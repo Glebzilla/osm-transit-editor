@@ -47,6 +47,7 @@ let loading = false;
 let loadSeq = 0;
 let autoTimer: number | undefined;
 let suppressFollowUntil = 0;
+let lastLoadedBBox: BBox | null = null;
 
 function setStatus(text: string, kind: 'info' | 'loading' | 'error' = 'info'): void {
   statusEl.textContent = text;
@@ -106,6 +107,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     const loaded = await fetchBBox(bbox);
     if (seq !== loadSeq) return;
     data = loaded;
+    lastLoadedBBox = bbox;
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && !!r.tags.route)
       .map((r) => r.id);
@@ -145,6 +147,12 @@ async function loadRoute(id: number): Promise<void> {
   }
 }
 
+function sameBBox(a: BBox, b: BBox): boolean {
+  const eps = 0.00002;
+  return Math.abs(a.west - b.west) < eps && Math.abs(a.south - b.south) < eps
+    && Math.abs(a.east - b.east) < eps && Math.abs(a.north - b.north) < eps;
+}
+
 function scheduleAutoLoad(): void {
   if (!followEl.checked || loading) return;
   if (autoTimer !== undefined) window.clearTimeout(autoTimer);
@@ -152,6 +160,7 @@ function scheduleAutoLoad(): void {
     autoTimer = undefined;
     if (!followEl.checked) return;
     const bbox = bboxFromInputs();
+    if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
     const area = (bbox.east - bbox.west) * (bbox.north - bbox.south);
     if (map.getZoom() < 13.3 || area > MAX_AUTO_AREA) {
       setStatus('Приблизьте карту: область слишком большая для OSM API');
