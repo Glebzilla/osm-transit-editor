@@ -253,3 +253,42 @@ footer {
 .drive-controls button:disabled {
   opacity: 0.35;
 }
+
+.data-lists details {
+  margin-bottom: 6px;
+}
+
+.data-lists summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.data-lists .count {
+  color: var(--text);
+  letter-spacing: 0;
+}
+
+.data-lists .list {
+  max-height: 130px;
+  overflow: auto;
+  margin-top: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #0d1016;
+}
+
+.list-item {
+  padding: 4px 6px;
+  border-bottom: 1px solid #1a1f28;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.list-item:last-child { border-bottom: 0; }
+.list-item:hover { background: #182233; }
+.list-item.muted { color: var(--muted); cursor: default; }

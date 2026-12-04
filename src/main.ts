@@ -3,7 +3,7 @@ import './style.css';
 import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
-import { distanceMeters, emptyData, mergeData } from './osm/types';
+import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
 import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateBus, updateData, updateDraft, updateRouteLabels, updateStart } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
@@ -119,6 +119,91 @@ function visibleGroups(): RouteGroup[] {
   return groupRoutes(routeRelations()).filter((group) => activeModes.has(group.mode));
 }
 
+
+function updateDataLists(): void {
+  const streetNames = new Set<string>();
+  for (const way of data.ways.values()) {
+    if (way.tags.highway && way.tags.name) streetNames.add(way.tags.name);
+  }
+  const streets = [...streetNames].sort((a, b) => a.localeCompare(b, 'ru'));
+  const streetList = document.getElementById('street-list') as HTMLDivElement;
+  const streetCount = document.getElementById('street-count') as HTMLSpanElement;
+  streetCount.textContent = String(streets.length);
+  streetList.textContent = '';
+  if (streets.length === 0) {
+    const row = document.createElement('div');
+    row.className = 'list-item muted';
+    row.textContent = 'Нет названных улиц в загруженной области';
+    streetList.appendChild(row);
+  }
+  for (const name of streets) {
+    const row = document.createElement('div');
+    row.className = 'list-item';
+    row.textContent = name;
+    row.title = 'Показать улицу';
+    row.addEventListener('click', () => {
+      if (driving) return;
+      let west = Infinity; let east = -Infinity; let south = Infinity; let north = -Infinity;
+      for (const way of data.ways.values()) {
+        if (way.tags.name !== name || !way.tags.highway) continue;
+        for (const coord of wayCoords(way, data)) {
+          west = Math.min(west, coord[0]); east = Math.max(east, coord[0]);
+          south = Math.min(south, coord[1]); north = Math.max(north, coord[1]);
+        }
+      }
+      if (west < east && south < north) {
+        map.fitBounds([[west, south], [east, north]], { padding: 60, pitch: 55 });
+      }
+    });
+    streetList.appendChild(row);
+  }
+
+  const center = map.getCenter();
+  const stops = [...stopCandidates].sort((a, b) =>
+    distanceMeters([center.lng, center.lat], [a.lon, a.lat])
+      - distanceMeters([center.lng, center.lat], [b.lon, b.lat]));
+  const stopList = document.getElementById('stop-list') as HTMLDivElement;
+  const stopCount = document.getElementById('stop-count') as HTMLSpanElement;
+  stopCount.textContent = String(stops.length);
+  stopList.textContent = '';
+  if (stops.length === 0) {
+    const row = document.createElement('div');
+    row.className = 'list-item muted';
+    row.textContent = 'Остановок в загруженной области нет';
+    stopList.appendChild(row);
+  }
+  for (const stop of stops) {
+    const row = document.createElement('div');
+    row.className = 'list-item';
+    row.textContent = stop.label;
+    row.title = 'Выбрать старт у этой остановки';
+    row.addEventListener('click', () => {
+      if (driving) return;
+      setStart([stop.lon, stop.lat], stop.label);
+      map.flyTo({ center: [stop.lon, stop.lat], zoom: 18.5, pitch: 65 });
+    });
+    stopList.appendChild(row);
+  }
+
+  const routeList = document.getElementById('route-stop-list') as HTMLDivElement;
+  const routeCount = document.getElementById('route-stop-count') as HTMLSpanElement;
+  const routeStops = draft?.stops ?? [];
+  routeCount.textContent = String(routeStops.length);
+  routeList.textContent = '';
+  if (routeStops.length === 0) {
+    const row = document.createElement('div');
+    row.className = 'list-item muted';
+    row.textContent = 'Остановки ещё не включены';
+    routeList.appendChild(row);
+  }
+  for (const stop of routeStops) {
+    const row = document.createElement('div');
+    row.className = 'list-item muted';
+    row.textContent = stop.label;
+    routeList.appendChild(row);
+  }
+}
+
 function render(): void {
   const groups = visibleGroups();
   updateData(map, data);
@@ -133,6 +218,7 @@ function render(): void {
     n.tags['public_transport'] === 'stop_position' || n.tags.highway === 'bus_stop' || n.tags.railway === 'tram_stop').length;
   setStatus('Дорог: ' + roads + ' · рельсов: ' + rails + ' · адресов: ' + addresses
     + ' · остановок: ' + stops + ' · маршрутов: ' + groups.length);
+  updateDataLists();
 }
 
 async function loadArea(bbox: BBox, auto = false): Promise<void> {
@@ -372,6 +458,7 @@ async function startDrive(): Promise<void> {
         draft = next;
         updateDraft(map, next.path);
         updateDriveStatus();
+        updateDataLists();
       },
       onFinished: () => stopDrive('Маршрут завершён'),
     });

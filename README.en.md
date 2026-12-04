@@ -26,6 +26,8 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - the bbox follows the map view; the area reloads automatically when zoomed
   in enough;
 - loading a specific relation by id (default 1276545);
+- street and stop lists in the panel: clicking a stop selects the start,
+  clicking a street shows it on the map;
 - layer chips: roads and rails, addresses, stops, routes;
 - route modes: buses, trams, trolleybuses and rail (rail is off by default);
   routes are grouped by `ref` so directions are not duplicated;
