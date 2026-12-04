@@ -25,12 +25,28 @@ export interface DriveCallbacks {
   onFinished(): void;
 }
 
-export type TurnChoice = 'straight' | 'left' | 'right' | 'uturn';
+export type TurnChoice = 'straight' | 'left' | 'right';
+
+interface SegmentRecord {
+  edge: GraphEdge;
+  wayAdded: boolean;
+  pathStart: number;
+  stopsStart: number;
+}
 
 const STOP_RADIUS = 28;
+const SEGMENT_SPEED = 16;
 
 function interpolate(a: LonLat, b: LonLat, t: number): LonLat {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+function ease(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
+function segmentDuration(length: number): number {
+  return Math.max(1.2, Math.min(7, length / SEGMENT_SPEED));
 }
 
 function nearestEdge(graph: RoadGraph, point: LonLat, mode: GraphMode): GraphEdge | null {
@@ -47,20 +63,25 @@ function nearestEdge(graph: RoadGraph, point: LonLat, mode: GraphMode): GraphEdg
   return best;
 }
 
+/**
+ * Движение по одному ребру графа между развилками.
+ * Автобус едет сам, на развилке останавливается и ждёт W/A/D.
+ * S откатывает текущий сегмент и возвращает к предыдущей развилке.
+ */
 export class DriveController {
   private readonly graph: RoadGraph;
   private readonly stops: StopCandidate[];
   private readonly callbacks: DriveCallbacks;
 
   private edge: GraphEdge;
-  private distance = 0;
-  private speed = 0;
-  private forward = false;
-  private backward = false;
+  private progress = 0;
+  private duration = 1;
+  private state: 'moving' | 'junction' | 'rollback' | 'idle' = 'moving';
   private junction: TurnOption[] | null = null;
   private near: StopCandidate | null = null;
   private readonly passed = new Set<number>();
   private readonly draft: RouteDraft;
+  private readonly history: SegmentRecord[] = [];
 
   active = true;
 
@@ -71,43 +92,47 @@ export class DriveController {
     const first = nearestEdge(graph, start, mode);
     if (!first) throw new Error('Нет подходящей дороги для старта');
     this.edge = first;
+    this.duration = segmentDuration(first.length);
     this.draft = {
       mode,
       ways: [first.wayId],
       stops: [],
       path: [...first.coords],
     };
-    this.callbacks.onPose(this.position(), this.edge.heading, 0);
+    this.history.push({ edge: first, wayAdded: true, pathStart: 0, stopsStart: 0 });
+    this.callbacks.onPose(this.position(), first.heading, 0);
     this.callbacks.onDraft(this.snapshot());
   }
 
-  setInput(forward: boolean, backward: boolean): void {
-    this.forward = forward;
-    this.backward = backward;
-  }
-
   hasJunction(): boolean {
-    return this.junction !== null;
+    return this.state === 'junction' && !!this.junction;
   }
 
   choose(choice: TurnChoice): void {
-    if (!this.junction || this.junction.length === 0) return;
-    let selected: GraphEdge | null = null;
+    if (this.state !== 'junction' || !this.junction || this.junction.length === 0) return;
+    let selected: GraphEdge;
     if (choice === 'straight') {
       selected = this.junction.reduce((best, option) =>
         Math.abs(option.delta) < Math.abs(best.delta) ? option : best).edge;
     } else if (choice === 'left') {
       selected = this.junction[0].edge;
-    } else if (choice === 'right') {
-      selected = this.junction[this.junction.length - 1].edge;
     } else {
-      selected = this.edge.to.edges.find((edge) =>
-        edge.to.id === this.edge.from.id && edge.wayId === this.edge.wayId) ?? null;
+      selected = this.junction[this.junction.length - 1].edge;
     }
-    if (!selected) return;
     this.junction = null;
     this.callbacks.onJunction(null);
     this.enter(selected);
+  }
+
+  /** Отменить текущую линию и уехать назад к предыдущей развилке. */
+  rollback(): void {
+    if (this.state === 'rollback' || this.history.length <= 1) return;
+    this.state = 'rollback';
+    this.junction = null;
+    this.callbacks.onJunction(null);
+    this.callbacks.onStop(null);
+    this.near = null;
+    this.duration = Math.max(0.45, Math.min(2.5, (this.edge.length * this.progress) / SEGMENT_SPEED));
   }
 
   includeStop(): void {
@@ -125,37 +150,35 @@ export class DriveController {
 
   stop(): void {
     this.active = false;
+    this.state = 'idle';
     this.callbacks.onJunction(null);
     this.callbacks.onStop(null);
   }
 
   update(dt: number): void {
-    if (!this.active || this.junction) return;
+    if (!this.active || this.state === 'idle' || this.state === 'junction') return;
 
-    const acceleration = (this.forward ? 5.5 : 0) - (this.backward ? 9 : 0);
-    this.speed += acceleration * dt;
-    const drag = 1.2 * dt;
-    if (this.speed > 0) this.speed = Math.max(0, this.speed - drag);
-    else if (this.speed < 0) this.speed = Math.min(0, this.speed + drag);
-    this.speed = Math.max(-2, Math.min(13, this.speed));
-
-    this.distance += this.speed * dt;
-
-    if (this.distance >= this.edge.length) {
-      this.distance = this.edge.length;
-      this.speed = 0;
-      this.arrive();
+    if (this.state === 'moving') {
+      this.progress += dt / this.duration;
+      if (this.progress >= 1) {
+        this.progress = 1;
+        this.pose();
+        this.arrive();
+        return;
+      }
+      this.pose();
+      this.checkStops(this.position());
       return;
     }
-    if (this.distance <= 0) {
-      this.distance = 0;
-      this.speed = 0;
-    }
 
-    const pos = this.position();
-    const heading = this.speed < 0 ? (this.edge.heading + 180) % 360 : this.edge.heading;
-    this.callbacks.onPose(pos, heading, this.speed);
-    this.checkStops(pos);
+    this.progress -= dt / this.duration;
+    if (this.progress <= 0) {
+      this.progress = 0;
+      this.pose();
+      this.finishRollback();
+      return;
+    }
+    this.pose();
   }
 
   private arrive(): void {
@@ -163,6 +186,7 @@ export class DriveController {
     const options = this.graph.options(node, this.edge);
     if (options.length === 0) {
       this.active = false;
+      this.state = 'idle';
       this.callbacks.onJunction(null);
       this.callbacks.onFinished();
       return;
@@ -171,30 +195,69 @@ export class DriveController {
       this.enter(options[0].edge);
       return;
     }
+    this.state = 'junction';
     this.junction = options;
     this.callbacks.onJunction(options);
     this.callbacks.onPose(this.position(), this.edge.heading, 0);
+    this.checkStops(this.position());
   }
 
   private enter(edge: GraphEdge): void {
     this.edge = edge;
-    this.distance = 0;
-    this.speed = 0;
-    if (this.draft.ways[this.draft.ways.length - 1] !== edge.wayId) {
-      this.draft.ways.push(edge.wayId);
-    }
+    this.progress = 0;
+    this.duration = segmentDuration(edge.length);
+    this.state = 'moving';
+    this.near = null;
+
+    const wayAdded = this.draft.ways[this.draft.ways.length - 1] !== edge.wayId;
+    if (wayAdded) this.draft.ways.push(edge.wayId);
+    const pathStart = this.draft.path.length;
+    const stopsStart = this.draft.stops.length;
     for (const coord of edge.coords) {
       const last = this.draft.path[this.draft.path.length - 1];
       if (!last || distanceMeters(last, coord) > 0.5) this.draft.path.push(coord);
     }
+    this.history.push({ edge, wayAdded, pathStart, stopsStart });
     this.callbacks.onDraft(this.snapshot());
+  }
+
+  private finishRollback(): void {
+    const record = this.history.pop();
+    if (!record) return;
+    this.draft.stops.length = Math.min(this.draft.stops.length, record.stopsStart);
+    this.draft.path.length = Math.min(this.draft.path.length, record.pathStart);
+    if (record.wayAdded && this.draft.ways.length > 0) this.draft.ways.pop();
+
+    if (this.history.length === 0) {
+      this.active = false;
+      this.state = 'idle';
+      this.callbacks.onDraft(this.snapshot());
+      this.callbacks.onFinished();
+      return;
+    }
+
+    const previous = this.history[this.history.length - 1];
+    this.edge = previous.edge;
+    this.progress = 1;
+    this.state = 'junction';
+    this.junction = this.graph.options(previous.edge.to, previous.edge);
+    this.callbacks.onJunction(this.junction.length > 0 ? this.junction : null);
+    this.callbacks.onPose(this.position(), previous.edge.heading, 0);
+    this.callbacks.onDraft(this.snapshot());
+  }
+
+  private pose(): void {
+    const heading = this.state === 'rollback'
+      ? (this.edge.heading + 180) % 360
+      : this.edge.heading;
+    this.callbacks.onPose(this.position(), heading, 0);
   }
 
   private position(): LonLat {
     const a = this.edge.coords[0];
     const b = this.edge.coords[this.edge.coords.length - 1];
-    const t = this.edge.length === 0 ? 0 : Math.min(1, Math.max(0, this.distance / this.edge.length));
-    return interpolate(a, b, t);
+    const t = this.state === 'moving' ? ease(this.progress) : this.progress;
+    return interpolate(a, b, Math.min(1, Math.max(0, t)));
   }
 
   private checkStops(position: LonLat): void {

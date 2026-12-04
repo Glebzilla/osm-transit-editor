@@ -1,6 +1,7 @@
 import type { Feature, FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { OsmData } from '../osm/types';
+import type { TurnOption } from '../route/graph';
 import { platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -40,7 +41,7 @@ function setData(map: MapLibreMap, id: string, data: FeatureCollection): void {
 }
 
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'addresses', 'stops', 'platforms', 'route-labels', 'draft']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'addresses', 'stops', 'platforms', 'route-labels', 'draft', 'junction-arrows', 'bus']) addSource(map, id);
 
   map.addLayer({
     id: 'road-casing',
@@ -194,6 +195,37 @@ export function initLayers(map: MapLibreMap): void {
   });
 
   map.addLayer({
+    id: 'bus-3d',
+    type: 'fill-extrusion',
+    source: 'bus',
+    paint: {
+      'fill-extrusion-color': '#f2c14b',
+      'fill-extrusion-height': 3,
+      'fill-extrusion-base': 0,
+      'fill-extrusion-opacity': 0.95,
+    },
+  });
+
+  map.addLayer({
+    id: 'junction-arrows',
+    type: 'symbol',
+    source: 'junction-arrows',
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 15,
+      'text-allow-overlap': true,
+      'text-ignore-placement': true,
+      'text-padding': 2,
+    },
+    paint: {
+      'text-color': '#ffe08a',
+      'text-halo-color': '#11151c',
+      'text-halo-width': 2.5,
+    },
+  });
+
+  map.addLayer({
     id: 'route-labels',
     type: 'symbol',
     source: 'route-labels',
@@ -318,6 +350,55 @@ export function updateDraft(map: MapLibreMap, path: number[][]): void {
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 
+export function updateBus(map: MapLibreMap, lon: number | null, lat: number | null, heading: number): void {
+  const source = map.getSource('bus');
+  if (!source) return;
+  const features: Feature[] = [];
+  if (lon !== null && lat !== null) {
+    const length = 6;
+    const width = 1.25;
+    const rad = heading * Math.PI / 180;
+    const dLat = 1 / 110540;
+    const dLon = 1 / (111320 * Math.cos(lat * Math.PI / 180));
+    const fx = Math.sin(rad) * dLon;
+    const fy = Math.cos(rad) * dLat;
+    const sx = Math.cos(rad) * dLon;
+    const sy = -Math.sin(rad) * dLat;
+    const corner = (f: number, s: number): [number, number] => [
+      lon + fx * length * f + sx * width * s,
+      lat + fy * length * f + sy * width * s,
+    ];
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[corner(1, -1), corner(1, 1), corner(-1, 1), corner(-1, -1), corner(1, -1)]],
+      },
+      properties: {},
+    });
+  }
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
+export function showJunctionArrows(map: MapLibreMap, options: TurnOption[] | null): void {
+  const source = map.getSource('junction-arrows');
+  if (!source) return;
+  if (!options || options.length === 0) {
+    (source as GeoJSONSource).setData({ type: 'FeatureCollection', features: [] });
+    return;
+  }
+  const features: Feature[] = options.map((option) => {
+    const point = option.edge.coords[Math.min(1, option.edge.coords.length - 1)];
+    const label = option.delta < -15 ? '← A' : option.delta > 15 ? '→ D' : '↑ W';
+    return {
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: point },
+      properties: { label },
+    };
+  });
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
 export function updateRouteLabels(map: MapLibreMap, data: OsmData, groups: RouteGroup[]): void {
   const features: Feature[] = [];
   for (const group of groups) {
@@ -341,7 +422,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     roads: ['road-casing', 'roads', 'road-labels', 'rail-casing', 'rail'],
     addresses: ['addresses', 'address-labels'],
     stops: ['platform-fill', 'platform-line', 'stops', 'stop-labels'],
-    routes: ['route-labels'],
+    routes: ['route-labels', 'junction-arrows'],
   };
   for (const id of ids[group] ?? []) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');

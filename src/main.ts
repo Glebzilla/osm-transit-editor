@@ -5,10 +5,9 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
 import { emptyData, mergeData } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, updateData, updateDraft, updateRouteLabels } from './render/layers';
+import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateBus, updateData, updateDraft, updateRouteLabels } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
-import { Bus3DLayer } from './render/bus3d';
-import { RoadGraph, type GraphMode } from './route/graph';
+import { RoadGraph, type GraphMode, type TurnOption } from './route/graph';
 import { DriveController, type RouteDraft } from './route/drive';
 import { collectStops, type StopCandidate } from './route/stops';
 import { buildRouteOsm, downloadOsm, type RouteMeta } from './route/export';
@@ -36,7 +35,6 @@ map.on('error', (event) => {
 });
 
 const routes3d = new Routes3DLayer();
-const bus3d = new Bus3DLayer();
 const statusEl = document.getElementById('status') as HTMLDivElement;
 const followEl = document.getElementById('follow') as HTMLInputElement;
 const driveStatusEl = document.getElementById('drive-status') as HTMLDivElement;
@@ -214,14 +212,15 @@ function updateDriveStatus(): void {
     + (driving ? ' · в пути' : ''));
 }
 
-function showJunction(options: unknown[] | null): void {
+function showJunction(options: TurnOption[] | null): void {
+  showJunctionArrows(map, options);
   if (!options || options.length === 0) {
     junctionEl.classList.add('hidden');
     junctionEl.textContent = '';
     return;
   }
   junctionEl.classList.remove('hidden');
-  junctionEl.textContent = 'Перекрёсток: W — прямо · A — налево · D — направо · S — разворот';
+  junctionEl.textContent = 'Развилка: W — прямо · A — налево · D — направо · S — откатиться назад';
 }
 
 function showStop(stop: StopCandidate | null): void {
@@ -260,15 +259,14 @@ async function startDrive(): Promise<void> {
   updateDraft(map, []);
   driving = true;
   followEl.checked = false;
-  bus3d.setVisible(true);
   setDriveStatus('Маршрут записывается…');
 
   try {
     drive = new DriveController(graph, stopCandidates, [center.lng, center.lat], 'road', {
       onPose: (position, heading) => {
-        bus3d.setPose(position[0], position[1], heading);
+        updateBus(map, position[0], position[1], heading);
         if (driving) {
-          map.jumpTo({ center: [position[0], position[1]], bearing: heading, pitch: 65, zoom: 17.2 });
+          map.jumpTo({ center: [position[0], position[1]], bearing: heading });
         }
       },
       onJunction: (options) => showJunction(options),
@@ -280,12 +278,12 @@ async function startDrive(): Promise<void> {
       },
       onFinished: () => stopDrive('Маршрут завершён'),
     });
-    map.easeTo({ pitch: 65, zoom: 17.2, duration: 500 });
+    map.jumpTo({ pitch: 65, zoom: 18.8 });
     lastFrame = performance.now();
     frameId = requestAnimationFrame(driveLoop);
   } catch (error) {
     driving = false;
-    bus3d.setVisible(false);
+    updateBus(map, null, null, 0);
     setDriveStatus('Не удалось начать: ' + (error instanceof Error ? error.message : String(error)));
   }
 }
@@ -296,7 +294,7 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   cancelAnimationFrame(frameId);
   drive?.stop();
   drive = null;
-  bus3d.setVisible(false);
+  updateBus(map, null, null, 0);
   showJunction(null);
   showStop(null);
   updateDraft(map, []);
@@ -419,19 +417,14 @@ function bindUi(): void {
       if (key === 'w') drive.choose('straight');
       else if (key === 'a') drive.choose('left');
       else if (key === 'd') drive.choose('right');
-      else if (key === 's') drive.choose('uturn');
+      else if (key === 's') drive.rollback();
       return;
     }
-    if (key === 'w') drive.setInput(true, false);
-    else if (key === 's') drive.setInput(false, true);
+    if (key === 's') drive.rollback();
     else if (key === ' ') drive.includeStop();
   });
 
-  window.addEventListener('keyup', (event) => {
-    if (!drive) return;
-    const key = event.key.toLowerCase();
-    if (key === 'w' || key === 's') drive.setInput(false, false);
-  });
+
 }
 
 map.on('moveend', () => {
@@ -445,8 +438,8 @@ map.on('moveend', () => {
 map.on('load', () => {
   initLayers(map);
   map.addLayer(routes3d);
-  map.addLayer(bus3d);
   if (map.getLayer('route-labels')) map.moveLayer('route-labels');
+  if (map.getLayer('bus-3d')) map.moveLayer('bus-3d');
   bindUi();
   writeBBox(KAZAN);
   void loadArea(KAZAN);
