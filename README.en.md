@@ -30,6 +30,8 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - route modes: buses, trams, trolleybuses and rail (rail is off by default);
   routes are grouped by `ref` so directions are not duplicated;
 - route numbers are labelled along the lines, road names in small text;
+- while driving, the area ahead is loaded and new ways are added to the
+  existing graph, so new junctions participate in route planning immediately;
 - start is explicit: «Старт» → click a road/stop, then «Поехали»; after loading
   a relation the start is set to its first stop automatically;
 - box driving: the bus moves to the next junction by itself; at a junction

@@ -51,12 +51,21 @@ export function angleDelta(from: number, to: number): number {
 export class RoadGraph {
   readonly nodes = new Map<string, GraphNode>();
   readonly edges: GraphEdge[] = [];
+  private readonly seenWays = new Set<number>();
+  private edgeSeq = 0;
 
   static build(data: OsmData): RoadGraph {
     const graph = new RoadGraph();
-    let edgeSeq = 0;
+    graph.addData(data);
+    return graph;
+  }
 
+  /** Добавляет в существующий граф только новые way из загруженного куска. */
+  addData(data: OsmData): number {
+    let added = 0;
     for (const way of data.ways.values()) {
+      if (this.seenWays.has(way.id)) continue;
+      this.seenWays.add(way.id);
       const highway = way.tags.highway ?? '';
       const railway = way.tags.railway ?? '';
       const mode: GraphMode | null = ROAD_HIGHWAYS.has(highway) ? 'road'
@@ -74,12 +83,12 @@ export class RoadGraph {
         if (a[0] === b[0] && a[1] === b[1]) continue;
         const fromId = 'n' + way.nodes[i - 1];
         const toId = 'n' + way.nodes[i];
-        const from = graph.node(fromId, a[0], a[1]);
-        const to = graph.node(toId, b[0], b[1]);
+        const from = this.node(fromId, a[0], a[1]);
+        const to = this.node(toId, b[0], b[1]);
         if (from === to) continue;
         const length = distanceMeters(a, b);
         const heading = bearing(a, b);
-        const id = 'e' + (edgeSeq++);
+        const id = 'e' + (this.edgeSeq++);
         const forward: GraphEdge = {
           id: id + 'f', wayId: way.id, from, to, coords: [a, b], length, heading, mode, tags: way.tags,
         };
@@ -89,15 +98,17 @@ export class RoadGraph {
         };
         if (!reverseOnly) {
           from.edges.push(forward);
-          graph.edges.push(forward);
+          this.edges.push(forward);
+          added++;
         }
         if (!oneway && !reverseOnly) {
           to.edges.push(reverse);
-          graph.edges.push(reverse);
+          this.edges.push(reverse);
+          added++;
         }
       }
     }
-    return graph;
+    return added;
   }
 
   private node(id: string, lon: number, lat: number): GraphNode {

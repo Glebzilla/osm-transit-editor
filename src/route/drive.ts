@@ -108,6 +108,16 @@ export class DriveController {
     return this.state === 'junction' && !!this.junction;
   }
 
+  /** Пересчитать варианты после подгрузки новых дорог. */
+  refreshJunction(): void {
+    if (this.state !== 'junction') return;
+    const options = this.graph.options(this.edge.to, this.edge);
+    if (options.length > 0) {
+      this.junction = options;
+      this.callbacks.onJunction(options);
+    }
+  }
+
   choose(choice: TurnChoice): void {
     if (this.state !== 'junction' || !this.junction || this.junction.length === 0) return;
     let selected: GraphEdge;

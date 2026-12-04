@@ -3,7 +3,7 @@ import './style.css';
 import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
-import { emptyData, mergeData } from './osm/types';
+import { distanceMeters, emptyData, mergeData } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
 import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateBus, updateData, updateDraft, updateRouteLabels, updateStart } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
@@ -68,6 +68,9 @@ let startPoint: [number, number] | null = null;
 let startLabel = 'старт';
 let pickingStart = false;
 let pendingStart = false;
+let prefetchBusy = false;
+let lastPrefetchAt = 0;
+let lastPrefetchCenter: [number, number] | null = null;
 
 function setStatus(text: string, kind: 'info' | 'loading' | 'error' = 'info'): void {
   statusEl.textContent = text;
@@ -100,9 +103,12 @@ function writeBBoxFromMap(): void {
   });
 }
 
-function refreshGraph(): void {
-  graph = RoadGraph.build(data);
-  stopCandidates = collectStops(data);
+function refreshGraph(reset = false): void {
+  if (!graph || reset) graph = RoadGraph.build(data);
+  else graph.addData(data);
+  const fresh = collectStops(data);
+  stopCandidates.length = 0;
+  stopCandidates.push(...fresh);
 }
 
 function routeRelations(): OsmRelation[] {
@@ -142,7 +148,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && !!r.tags.route)
       .map((r) => r.id);
-    refreshGraph();
+    refreshGraph(true);
     render();
   } catch (error) {
     if (seq !== loadSeq) return;
@@ -162,7 +168,7 @@ async function loadRoute(id: number): Promise<void> {
     const loaded = await fetchRelationFull(id);
     mergeData(data, loaded);
     if (!routeIds.includes(id)) routeIds.push(id);
-    refreshGraph();
+    refreshGraph(false);
     render();
     const relation = data.relations.get(id);
     if (relation) {
@@ -285,6 +291,46 @@ function driveLoop(time: number): void {
   frameId = requestAnimationFrame(driveLoop);
 }
 
+
+function movePoint(point: [number, number], heading: number, meters: number): [number, number] {
+  const rad = heading * Math.PI / 180;
+  const dLon = Math.sin(rad) * meters / (111320 * Math.cos(point[1] * Math.PI / 180));
+  const dLat = Math.cos(rad) * meters / 110540;
+  return [point[0] + dLon, point[1] + dLat];
+}
+
+/** Подгружает кусок OSM впереди автобуса и добавляет новые way в граф. */
+function prefetchDriveArea(position: [number, number], heading: number): void {
+  if (!driving || !graph || prefetchBusy) return;
+  if (lastPrefetchCenter && distanceMeters(lastPrefetchCenter, position) < 280) return;
+  const now = Date.now();
+  if (now - lastPrefetchAt < 2000) return;
+  lastPrefetchAt = now;
+  lastPrefetchCenter = position;
+  const ahead = movePoint(position, heading, 350);
+  const half = 0.004;
+  const bbox: BBox = {
+    west: ahead[0] - half,
+    south: ahead[1] - half,
+    east: ahead[0] + half,
+    north: ahead[1] + half,
+  };
+  prefetchBusy = true;
+  void fetchBBox(bbox).then((loaded) => {
+    mergeData(data, loaded);
+    graph?.addData(loaded);
+    drive?.refreshJunction();
+    const fresh = collectStops(data);
+    stopCandidates.length = 0;
+    stopCandidates.push(...fresh);
+    render();
+  }).catch((error) => {
+    console.warn('drive prefetch failed', error);
+  }).finally(() => {
+    prefetchBusy = false;
+  });
+}
+
 async function startDrive(): Promise<void> {
   if (driving) return;
   if (!graph) refreshGraph();
@@ -315,6 +361,7 @@ async function startDrive(): Promise<void> {
     drive = new DriveController(graph, stopCandidates, start, 'road', {
       onPose: (position, heading) => {
         updateBus(map, position[0], position[1], heading);
+        prefetchDriveArea([position[0], position[1]], heading);
         if (driving) {
           map.jumpTo({ center: [position[0], position[1]], bearing: heading });
         }
@@ -329,6 +376,8 @@ async function startDrive(): Promise<void> {
       onFinished: () => stopDrive('Маршрут завершён'),
     });
     updateDriveControls();
+    lastPrefetchCenter = start;
+    lastPrefetchAt = Date.now();
     map.jumpTo({ pitch: 65, zoom: 18.8 });
     lastFrame = performance.now();
     frameId = requestAnimationFrame(driveLoop);
