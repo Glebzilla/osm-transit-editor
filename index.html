@@ -39,6 +39,7 @@
       <section class="drive">
         <label>Вождение</label>
         <div class="actions">
+          <button id="pick-start">Старт</button>
           <button id="drive-start" class="primary">Поехали</button>
           <button id="drive-stop">Стоп</button>
           <button id="export-route">Экспорт .osm</button>
@@ -49,7 +50,14 @@
           <input id="route-to" placeholder="куда" />
         </div>
         <div id="drive-status">Маршрут не начат</div>
-        <div class="drive-hint">Автобус едет сам до развилки. На развилке: W — прямо · A — налево · D — направо · S — откатиться назад · Space — остановка · Esc — стоп</div>
+        <div class="drive-controls">
+          <button id="turn-w">W · прямо</button>
+          <button id="turn-a">A · налево</button>
+          <button id="turn-d">D · направо</button>
+          <button id="turn-s">S · назад</button>
+          <button id="stop-include">Space · остановка</button>
+        </div>
+        <div class="drive-hint">«Старт» → клик по дороге, затем «Поехали». Автобус едет сам до развилки. На развилке: W — прямо · A — налево · D — направо · S — откатиться назад · Space — остановка · Esc — стоп</div>
         <div id="junction" class="drive-overlay hidden"></div>
         <div id="stop-prompt" class="drive-overlay stop hidden"></div>
       </section>

@@ -5,11 +5,11 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
 import { emptyData, mergeData } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateBus, updateData, updateDraft, updateRouteLabels } from './render/layers';
+import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateBus, updateData, updateDraft, updateRouteLabels, updateStart } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type TurnOption } from './route/graph';
 import { DriveController, type RouteDraft } from './route/drive';
-import { collectStops, type StopCandidate } from './route/stops';
+import { collectStops, nearestStop, type StopCandidate } from './route/stops';
 import { buildRouteOsm, downloadOsm, type RouteMeta } from './route/export';
 import { groupRoutes, routeBounds, type RouteGroup, type RouteMode } from './osm/geo';
 
@@ -64,6 +64,10 @@ let draft: RouteDraft | null = null;
 let frameId = 0;
 let lastFrame = 0;
 let savedCamera: { center: [number, number]; bearing: number; pitch: number; zoom: number } | null = null;
+let startPoint: [number, number] | null = null;
+let startLabel = 'старт';
+let pickingStart = false;
+let pendingStart = false;
 
 function setStatus(text: string, kind: 'info' | 'loading' | 'error' = 'info'): void {
   statusEl.textContent = text;
@@ -134,6 +138,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     if (seq !== loadSeq) return;
     data = loaded;
     lastLoadedBBox = bbox;
+    setStart(null);
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && !!r.tags.route)
       .map((r) => r.id);
@@ -161,6 +166,11 @@ async function loadRoute(id: number): Promise<void> {
     render();
     const relation = data.relations.get(id);
     if (relation) {
+      const stopMember = relation.members.find((member) => member.type === 'node' && member.role === 'stop');
+      const stopNode = stopMember ? data.nodes.get(stopMember.ref) : null;
+      if (stopNode) {
+        setStart([stopNode.lon, stopNode.lat], stopNode.tags.name || 'первая остановка');
+      }
       const bounds = routeBounds([relation], data);
       if (bounds) {
         suppressFollowUntil = Date.now() + 1800;
@@ -203,6 +213,37 @@ function setDriveStatus(text: string): void {
   driveStatusEl.textContent = text;
 }
 
+function rollbackDrive(): void {
+  if (!drive || !driving) return;
+  drive.rollback();
+  setDriveStatus('Откат назад…');
+}
+
+function setStart(point: [number, number] | null, label = 'старт'): void {
+  startPoint = point;
+  startLabel = label;
+  updateStart(map, point, label);
+  if (point) setDriveStatus('Старт: ' + label + ' · нажмите «Поехали»');
+}
+
+function beginPickStart(autoStart: boolean): void {
+  if (driving) return;
+  pickingStart = true;
+  pendingStart = autoStart;
+  setDriveStatus('Кликните по дороге или остановке — откуда начать');
+  map.getCanvas().style.cursor = 'crosshair';
+}
+
+function updateDriveControls(): void {
+  const on = !!drive && driving;
+  const junction = drive?.hasJunction() ?? false;
+  (document.getElementById('turn-w') as HTMLButtonElement).disabled = !on || !junction;
+  (document.getElementById('turn-a') as HTMLButtonElement).disabled = !on || !junction;
+  (document.getElementById('turn-d') as HTMLButtonElement).disabled = !on || !junction;
+  (document.getElementById('turn-s') as HTMLButtonElement).disabled = !on;
+  (document.getElementById('stop-include') as HTMLButtonElement).disabled = !on;
+}
+
 function updateDriveStatus(): void {
   if (!draft) {
     setDriveStatus(driving ? 'Маршрут записывается…' : 'Маршрут не начат');
@@ -214,13 +255,16 @@ function updateDriveStatus(): void {
 
 function showJunction(options: TurnOption[] | null): void {
   showJunctionArrows(map, options);
+  updateDriveControls();
   if (!options || options.length === 0) {
     junctionEl.classList.add('hidden');
     junctionEl.textContent = '';
+    if (driving) setDriveStatus('Едем до следующей развилки…');
     return;
   }
   junctionEl.classList.remove('hidden');
   junctionEl.textContent = 'Развилка: W — прямо · A — налево · D — направо · S — откатиться назад';
+  setDriveStatus('Развилка · выберите направление W/A/D');
 }
 
 function showStop(stop: StopCandidate | null): void {
@@ -248,6 +292,11 @@ async function startDrive(): Promise<void> {
     setDriveStatus('Нет дорог для вождения — загрузите область');
     return;
   }
+  if (!startPoint) {
+    beginPickStart(true);
+    return;
+  }
+  const start = startPoint;
   const center = map.getCenter();
   savedCamera = {
     center: [center.lng, center.lat],
@@ -257,12 +306,13 @@ async function startDrive(): Promise<void> {
   };
   draft = null;
   updateDraft(map, []);
+  updateStart(map, null);
   driving = true;
   followEl.checked = false;
-  setDriveStatus('Маршрут записывается…');
+  setDriveStatus('Едем до первой развилки…');
 
   try {
-    drive = new DriveController(graph, stopCandidates, [center.lng, center.lat], 'road', {
+    drive = new DriveController(graph, stopCandidates, start, 'road', {
       onPose: (position, heading) => {
         updateBus(map, position[0], position[1], heading);
         if (driving) {
@@ -278,6 +328,7 @@ async function startDrive(): Promise<void> {
       },
       onFinished: () => stopDrive('Маршрут завершён'),
     });
+    updateDriveControls();
     map.jumpTo({ pitch: 65, zoom: 18.8 });
     lastFrame = performance.now();
     frameId = requestAnimationFrame(driveLoop);
@@ -298,6 +349,8 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   showJunction(null);
   showStop(null);
   updateDraft(map, []);
+  updateStart(map, startPoint, startLabel);
+  updateDriveControls();
   if (savedCamera) {
     suppressFollowUntil = Date.now() + 1200;
     map.easeTo({ ...savedCamera, duration: 600 });
@@ -396,12 +449,37 @@ function bindUi(): void {
     });
   }
 
+  (document.getElementById('pick-start') as HTMLButtonElement)
+    .addEventListener('click', () => beginPickStart(false));
   (document.getElementById('drive-start') as HTMLButtonElement)
     .addEventListener('click', () => void startDrive());
   (document.getElementById('drive-stop') as HTMLButtonElement)
     .addEventListener('click', () => stopDrive());
   (document.getElementById('export-route') as HTMLButtonElement)
     .addEventListener('click', () => exportDraft());
+  (document.getElementById('turn-w') as HTMLButtonElement)
+    .addEventListener('click', () => drive?.choose('straight'));
+  (document.getElementById('turn-a') as HTMLButtonElement)
+    .addEventListener('click', () => drive?.choose('left'));
+  (document.getElementById('turn-d') as HTMLButtonElement)
+    .addEventListener('click', () => drive?.choose('right'));
+  (document.getElementById('turn-s') as HTMLButtonElement)
+    .addEventListener('click', () => rollbackDrive());
+  (document.getElementById('stop-include') as HTMLButtonElement)
+    .addEventListener('click', () => drive?.includeStop());
+
+  map.on('click', (event) => {
+    if (!pickingStart) return;
+    const stop = nearestStop(stopCandidates, event.lngLat.lng, event.lngLat.lat, 45);
+    if (stop) setStart([stop.lon, stop.lat], stop.label);
+    else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
+    pickingStart = false;
+    map.getCanvas().style.cursor = '';
+    if (pendingStart) {
+      pendingStart = false;
+      void startDrive();
+    }
+  });
 
   window.addEventListener('keydown', (event) => {
     if (!driving || !drive) return;
@@ -417,10 +495,10 @@ function bindUi(): void {
       if (key === 'w') drive.choose('straight');
       else if (key === 'a') drive.choose('left');
       else if (key === 'd') drive.choose('right');
-      else if (key === 's') drive.rollback();
+      else if (key === 's') rollbackDrive();
       return;
     }
-    if (key === 's') drive.rollback();
+    if (key === 's') rollbackDrive();
     else if (key === ' ') drive.includeStop();
   });
 

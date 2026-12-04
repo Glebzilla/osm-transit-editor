@@ -126,7 +126,7 @@ export class DriveController {
 
   /** Отменить текущую линию и уехать назад к предыдущей развилке. */
   rollback(): void {
-    if (this.state === 'rollback' || this.history.length <= 1) return;
+    if (this.state === 'rollback') return;
     this.state = 'rollback';
     this.junction = null;
     this.callbacks.onJunction(null);

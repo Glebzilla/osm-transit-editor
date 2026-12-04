@@ -42,7 +42,7 @@ function setData(map: MapLibreMap, id: string, data: FeatureCollection): void {
 }
 
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'addresses', 'stops', 'platforms', 'route-labels', 'draft', 'junction-arrows', 'bus']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'addresses', 'stops', 'platforms', 'route-labels', 'draft', 'junction-arrows', 'bus', 'start']) addSource(map, id);
 
   map.addLayer({
     id: 'road-casing',
@@ -192,6 +192,35 @@ export function initLayers(map: MapLibreMap): void {
       'text-color': '#ffffff',
       'text-halo-color': '#11151c',
       'text-halo-width': 1.5,
+    },
+  });
+
+  map.addLayer({
+    id: 'start-marker',
+    type: 'circle',
+    source: 'start',
+    paint: {
+      'circle-radius': 7,
+      'circle-color': '#7aa7ff',
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 2,
+    },
+  });
+  map.addLayer({
+    id: 'start-label',
+    type: 'symbol',
+    source: 'start',
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 11,
+      'text-offset': [0, 1.2],
+      'text-anchor': 'top',
+    },
+    paint: {
+      'text-color': '#ffffff',
+      'text-halo-color': '#11151c',
+      'text-halo-width': 2,
     },
   });
 
@@ -347,6 +376,17 @@ export function updateDraft(map: MapLibreMap, path: number[][]): void {
     type: 'Feature',
     geometry: { type: 'LineString', coordinates: path },
     properties: {},
+  }] : [];
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
+export function updateStart(map: MapLibreMap, point: [number, number] | null, label = 'старт'): void {
+  const source = map.getSource('start');
+  if (!source) return;
+  const features: Feature[] = point ? [{
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: point },
+    properties: { label },
   }] : [];
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }

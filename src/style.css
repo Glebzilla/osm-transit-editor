@@ -237,3 +237,19 @@ footer {
   font-size: 10px;
   line-height: 1.35;
 }
+
+.drive-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.drive-controls button {
+  padding: 5px 6px;
+  font-size: 10px;
+}
+
+.drive-controls button:disabled {
+  opacity: 0.35;
+}
