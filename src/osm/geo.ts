@@ -1,0 +1,152 @@
+import type { Feature, FeatureCollection, LineString, MultiLineString, Point, Polygon } from 'geojson';
+import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './types';
+import { distanceMeters, wayCoords } from './types';
+
+export interface RouteInfo {
+  id: number;
+  name: string;
+  ref: string;
+  route: string;
+  color: string;
+  slot: number;
+}
+
+function hash(value: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function routeColor(key: string): string {
+  const hue = hash(key) % 360;
+  return 'hsl(' + hue + ' 78% 62%)';
+}
+
+export function routeInfo(relation: OsmRelation, slot: number): RouteInfo {
+  const ref = relation.tags.ref ?? '';
+  const name = relation.tags.name ?? ('Маршрут ' + (ref || relation.id));
+  const key = ref || name || String(relation.id);
+  return {
+    id: relation.id,
+    name,
+    ref,
+    route: relation.tags.route ?? '',
+    color: routeColor(key),
+    slot,
+  };
+}
+
+export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
+  const lines: LonLat[][] = [];
+  let current: LonLat[] = [];
+
+  const flush = () => {
+    if (current.length > 1) lines.push(current);
+    current = [];
+  };
+
+  for (const member of relation.members) {
+    if (member.type !== 'way') continue;
+    const way = data.ways.get(member.ref);
+    if (!way) continue;
+    let coords = wayCoords(way, data);
+    if (coords.length < 2) continue;
+
+    if (current.length > 0) {
+      const last: LonLat = current[current.length - 1];
+      const first = coords[0];
+      const end = coords[coords.length - 1];
+      if (distanceMeters(last, end) < distanceMeters(last, first)) {
+        coords = [...coords].reverse();
+      }
+      if (distanceMeters(last, coords[0]) > 2) flush();
+    }
+
+    for (const coord of coords) current.push(coord);
+  }
+  flush();
+  return lines;
+}
+
+export function routeFeature(relation: OsmRelation, data: OsmData, slot: number): Feature<MultiLineString | LineString> | null {
+  const lines = routeLines(relation, data);
+  if (lines.length === 0) return null;
+  const info = routeInfo(relation, slot);
+  const properties = {
+    id: info.id,
+    name: info.name,
+    ref: info.ref,
+    route: info.route,
+    color: info.color,
+    slot,
+  };
+  if (lines.length === 1) {
+    return { type: 'Feature', geometry: { type: 'LineString', coordinates: lines[0] }, properties };
+  }
+  return { type: 'Feature', geometry: { type: 'MultiLineString', coordinates: lines }, properties };
+}
+
+export function pointFeature(node: OsmNode, properties: Record<string, unknown>): Feature<Point> {
+  return { type: 'Feature', geometry: { type: 'Point', coordinates: [node.lon, node.lat] }, properties };
+}
+
+export function centroid(coords: LonLat[]): LonLat | null {
+  if (coords.length === 0) return null;
+  let lon = 0;
+  let lat = 0;
+  for (const c of coords) { lon += c[0]; lat += c[1]; }
+  return [lon / coords.length, lat / coords.length];
+}
+
+export function wayFeature(way: OsmWay, data: OsmData): Feature<LineString> | null {
+  const coords = wayCoords(way, data);
+  if (coords.length < 2) return null;
+  return {
+    type: 'Feature',
+    geometry: { type: 'LineString', coordinates: coords },
+    properties: { id: way.id, ...way.tags },
+  };
+}
+
+export function isClosed(coords: LonLat[]): boolean {
+  if (coords.length < 4) return false;
+  return distanceMeters([coords[0][0], coords[0][1]], [coords[coords.length - 1][0], coords[coords.length - 1][1]]) < 1;
+}
+
+export function platformFeature(way: OsmWay, data: OsmData): Feature<Polygon | LineString> | null {
+  const coords = wayCoords(way, data);
+  if (coords.length < 2) return null;
+  const properties = { id: way.id, ...way.tags };
+  if (isClosed(coords)) {
+    return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [coords] }, properties };
+  }
+  return { type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties };
+}
+
+export function bboxOf(coords: LonLat[]): BBox | null {
+  if (coords.length === 0) return null;
+  let west = coords[0][0];
+  let east = coords[0][0];
+  let south = coords[0][1];
+  let north = coords[0][1];
+  for (const c of coords) {
+    west = Math.min(west, c[0]); east = Math.max(east, c[0]);
+    south = Math.min(south, c[1]); north = Math.max(north, c[1]);
+  }
+  return { west, south, east, north };
+}
+
+export function routeBounds(relations: OsmRelation[], data: OsmData): BBox | null {
+  const all: LonLat[] = [];
+  for (const relation of relations) {
+    for (const line of routeLines(relation, data)) all.push(...line);
+  }
+  return bboxOf(all);
+}
+
+export function collection(features: Feature[]): FeatureCollection {
+  return { type: 'FeatureCollection', features };
+}

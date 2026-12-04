@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OSM Transit Editor</title>
+  </head>
+  <body>
+    <div id="map"></div>
+    <aside id="panel">
+      <header>
+        <h1>OSM Transit Editor</h1>
+        <p class="sub">M0 · просмотр дорог, адресов, остановок и маршрутов</p>
+      </header>
+
+      <section>
+        <label>Область, bbox</label>
+        <div class="bbox">
+          <input id="west" value="49.170" aria-label="west" />
+          <input id="south" value="55.735" aria-label="south" />
+          <input id="east" value="49.185" aria-label="east" />
+          <input id="north" value="55.745" aria-label="north" />
+        </div>
+        <div class="actions">
+          <button id="load" class="primary">Загрузить область</button>
+          <button id="kazan">Казань</button>
+        </div>
+      </section>
+
+      <section>
+        <label>Маршрут, relation id</label>
+        <div class="actions">
+          <input id="route-id" value="1276545" inputmode="numeric" />
+          <button id="load-route">Добавить маршрут</button>
+        </div>
+      </section>
+
+      <section class="layers">
+        <label>Слои</label>
+        <label><input type="checkbox" id="layer-roads" checked /> Дороги и рельсы</label>
+        <label><input type="checkbox" id="layer-addresses" checked /> Адреса</label>
+        <label><input type="checkbox" id="layer-stops" checked /> Остановки и платформы</label>
+        <label><input type="checkbox" id="layer-routes" checked /> Маршруты</label>
+      </section>
+
+      <footer>
+        <div id="status">Инициализация…</div>
+        <div class="hint">Данные © участники OpenStreetMap. Подложка © Esri.</div>
+      </footer>
+    </aside>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

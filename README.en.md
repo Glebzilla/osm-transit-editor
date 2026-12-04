@@ -1,0 +1,68 @@
+# OSM Transit Editor
+
+An online public transport route editor for OpenStreetMap data.
+This is **M0**: a 3D-perspective viewer for roads, addresses, stops and
+existing routes. Editing and driving come in later milestones.
+
+[Русский](README.md) | **English**
+
+## What works now
+
+- MapLibre GL JS + three.js stack (three.js is wired for the next stages);
+- satellite basemap;
+- OSM roads: highway=*, including busway and bus_guideway;
+- railways: railway=tram|light_rail|subway|rail|narrow_gauge;
+- address points from addr:housenumber (buildings are not drawn);
+- stops: public_transport=stop_position, legacy highway=bus_stop,
+  and railway=tram_stop;
+- platforms: public_transport=platform and railway=platform;
+- existing type=route relations as coloured lines, offset from each other;
+- loading an arbitrary bbox;
+- loading a specific relation by id (default 1276545);
+- layer toggles.
+
+## Run
+
+~~~
+npm install
+npm run dev
+~~~
+
+Build:
+
+~~~
+npm run build
+npm run preview
+~~~
+
+The site is static and has no backend: data is read from the OSM API
+(https://api.openstreetmap.org/api/0.6).
+
+## M0 limitations
+
+- no editing or uploading to OSM;
+- no bus driving or route recording;
+- no stop/platform/stop_area creation;
+- route lines use screen-space offsets, not 3D tubes;
+- a large bbox may fail because of the OSM API node limit.
+
+## Roadmap
+
+- **M0** — data viewer (this stage).
+- **M1** — road graph, box driving, branch choice at junctions, way and stop
+  recording, .osm export for JOSM.
+- **M2** — create/move stops, platforms, properties, stop_area, 3D shelters
+  and other objects.
+- **M3** — OAuth, changesets, validation and OSM upload.
+- **M4** — editing existing routes, route_master, opposite direction.
+
+See [PLAN.md](PLAN.md) for design decisions.
+
+## Data and licence
+
+Data © OpenStreetMap contributors, ODbL.
+Imagery © Esri, Maxar, Earthstar Geographics.
+Project code is MIT, see [LICENSE](LICENSE).
+
+The code was written with AI assistance (DeepSeek via OpenCode) and reviewed
+by the author against real OSM data.
