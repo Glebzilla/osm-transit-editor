@@ -7,6 +7,10 @@
 
 **Русский** | [English](README.en.md)
 
+Открыть: https://glebzilla.github.io/osm-transit-editor/
+
+Репозиторий: https://github.com/Glebzilla/osm-transit-editor
+
 ## Что уже есть
 
 - MapLibre GL JS + three.js-стек (three.js подключён для следующих этапов);

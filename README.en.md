@@ -6,6 +6,10 @@ existing routes. Editing and driving come in later milestones.
 
 [Русский](README.md) | **English**
 
+Open: https://glebzilla.github.io/osm-transit-editor/
+
+Repository: https://github.com/Glebzilla/osm-transit-editor
+
 ## What works now
 
 - MapLibre GL JS + three.js stack (three.js is wired for the next stages);
