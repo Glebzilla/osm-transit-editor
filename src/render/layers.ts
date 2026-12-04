@@ -1,7 +1,7 @@
-import type { FeatureCollection, Geometry } from 'geojson';
+import type { FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
-import type { OsmData, OsmRelation } from '../osm/types';
-import { collection, platformFeature, pointFeature, routeFeature, wayFeature } from '../osm/geo';
+import type { OsmData } from '../osm/types';
+import { platformFeature, pointFeature, wayFeature } from '../osm/geo';
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
@@ -39,7 +39,7 @@ function setData(map: MapLibreMap, id: string, data: FeatureCollection): void {
 }
 
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'addresses', 'stops', 'platforms', 'routes']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'addresses', 'stops', 'platforms']) addSource(map, id);
 
   map.addLayer({
     id: 'road-casing',
@@ -60,13 +60,23 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
   map.addLayer({
+    id: 'rail-casing',
+    type: 'line',
+    source: 'rail',
+    paint: {
+      'line-color': '#0b0e13',
+      'line-width': 4.5,
+      'line-opacity': 0.85,
+    },
+  });
+  map.addLayer({
     id: 'rail',
     type: 'line',
     source: 'rail',
     paint: {
-      'line-color': '#1e232c',
-      'line-width': 2.5,
-      'line-dasharray': [2, 1.5],
+      'line-color': '#7df9ff',
+      'line-width': 2.2,
+      'line-dasharray': [3, 2],
     },
   });
 
@@ -148,37 +158,14 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
 
-  map.addLayer({
-    id: 'routes-casing',
-    type: 'line',
-    source: 'routes',
-    paint: {
-      'line-color': '#0b0e13',
-      'line-width': 5,
-      'line-opacity': 0.8,
-      'line-offset': ['*', ['get', 'slot'], 2.5],
-    },
-  });
-  map.addLayer({
-    id: 'routes',
-    type: 'line',
-    source: 'routes',
-    paint: {
-      'line-color': ['get', 'color'],
-      'line-width': 3,
-      'line-opacity': 0.95,
-      'line-offset': ['*', ['get', 'slot'], 2.5],
-    },
-  });
 }
 
-export function updateData(map: MapLibreMap, data: OsmData, routeRelations: OsmRelation[]): void {
+export function updateData(map: MapLibreMap, data: OsmData): void {
   const roads: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const rail: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const addresses: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const stops: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const platforms: FeatureCollection = { type: 'FeatureCollection', features: [] };
-  const routes: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
   for (const way of data.ways.values()) {
     const highway = way.tags.highway;
@@ -260,25 +247,19 @@ export function updateData(map: MapLibreMap, data: OsmData, routeRelations: OsmR
     }
   }
 
-  routeRelations.forEach((relation, index) => {
-    const feature = routeFeature(relation, data, index);
-    if (feature) routes.features.push(feature);
-  });
 
   setData(map, 'roads', roads);
   setData(map, 'rail', rail);
   setData(map, 'addresses', addresses);
   setData(map, 'stops', stops);
   setData(map, 'platforms', platforms);
-  setData(map, 'routes', routes);
 }
 
 export function setGroupVisibility(map: MapLibreMap, group: string, visible: boolean): void {
   const ids: Record<string, string[]> = {
-    roads: ['road-casing', 'roads', 'rail'],
+    roads: ['road-casing', 'roads', 'rail-casing', 'rail'],
     addresses: ['addresses', 'address-labels'],
     stops: ['platform-fill', 'platform-line', 'stops', 'stop-labels'],
-    routes: ['routes-casing', 'routes'],
   };
   for (const id of ids[group] ?? []) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');

@@ -12,7 +12,7 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 
 ## What works now
 
-- MapLibre GL JS + three.js stack (three.js is wired for the next stages);
+- MapLibre GL JS + three.js: routes are drawn as 3D lines;
 - satellite basemap;
 - OSM roads: highway=*, including busway and bus_guideway;
 - railways: railway=tram|light_rail|subway|rail|narrow_gauge;
@@ -20,10 +20,12 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - stops: public_transport=stop_position, legacy highway=bus_stop,
   and railway=tram_stop;
 - platforms: public_transport=platform and railway=platform;
-- existing type=route relations as coloured lines, offset from each other;
-- loading an arbitrary bbox;
+- existing type=route relations as coloured 3D lines, each relation raised
+  above the previous one, so the stack is visible;
+- the bbox follows the map view; the area reloads automatically when zoomed
+  in enough;
 - loading a specific relation by id (default 1276545);
-- layer toggles.
+- layer chips: roads and rails, addresses, stops, routes.
 
 ## Run
 
@@ -47,7 +49,6 @@ The site is static and has no backend: data is read from the OSM API
 - no editing or uploading to OSM;
 - no bus driving or route recording;
 - no stop/platform/stop_area creation;
-- route lines use screen-space offsets, not 3D tubes;
 - a large bbox may fail because of the OSM API node limit.
 
 ## Roadmap

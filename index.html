@@ -16,15 +16,16 @@
       <section>
         <label>Область, bbox</label>
         <div class="bbox">
-          <input id="west" value="49.170" aria-label="west" />
-          <input id="south" value="55.735" aria-label="south" />
-          <input id="east" value="49.185" aria-label="east" />
-          <input id="north" value="55.745" aria-label="north" />
+          <input id="west" value="49.100" aria-label="west" />
+          <input id="south" value="55.770" aria-label="south" />
+          <input id="east" value="49.110" aria-label="east" />
+          <input id="north" value="55.778" aria-label="north" />
         </div>
         <div class="actions">
           <button id="load" class="primary">Загрузить область</button>
           <button id="kazan">Казань</button>
         </div>
+        <label class="follow"><input type="checkbox" id="follow" checked /> Следить за картой</label>
       </section>
 
       <section>
@@ -36,11 +37,13 @@
       </section>
 
       <section class="layers">
-        <label>Слои</label>
-        <label><input type="checkbox" id="layer-roads" checked /> Дороги и рельсы</label>
-        <label><input type="checkbox" id="layer-addresses" checked /> Адреса</label>
-        <label><input type="checkbox" id="layer-stops" checked /> Остановки и платформы</label>
-        <label><input type="checkbox" id="layer-routes" checked /> Маршруты</label>
+        <label>Слои карты</label>
+        <div class="chips">
+          <button class="layer-chip active" data-layer="roads" aria-pressed="true"><i class="swatch roads"></i>Дороги и рельсы</button>
+          <button class="layer-chip active" data-layer="addresses" aria-pressed="true"><i class="swatch addresses"></i>Адреса</button>
+          <button class="layer-chip active" data-layer="stops" aria-pressed="true"><i class="swatch stops"></i>Остановки</button>
+          <button class="layer-chip active" data-layer="routes" aria-pressed="true"><i class="swatch routes"></i>Маршруты</button>
+        </div>
       </section>
 
       <footer>

@@ -110,16 +110,53 @@ button:disabled { opacity: 0.5; cursor: wait; }
 .actions input { flex: 1; }
 .actions button { white-space: nowrap; }
 
-.layers label {
+.follow {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 6px 0;
-  color: var(--text);
-  font-size: 12px;
+  gap: 7px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
-.layers input { width: auto; }
+.follow input { width: auto; }
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.layer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #151922;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.layer-chip.active {
+  border-color: #3b4f78;
+  background: #1c2941;
+  color: var(--text);
+}
+
+.layer-chip .swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #555;
+}
+
+.layer-chip .swatch.roads { background: #f0d060; }
+.layer-chip .swatch.addresses { background: #ffffff; }
+.layer-chip .swatch.stops { background: #ff4d5e; }
+.layer-chip .swatch.routes { background: linear-gradient(135deg, #ff5e8a, #4ad6ff); }
 
 footer {
   margin-top: 14px;

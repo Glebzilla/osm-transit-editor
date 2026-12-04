@@ -6,17 +6,19 @@ import type { BBox, OsmData, OsmRelation } from './osm/types';
 import { emptyData, mergeData } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
 import { baseStyle, initLayers, setGroupVisibility, updateData } from './render/layers';
+import { Routes3DLayer } from './render/routes3d';
 import { routeBounds } from './osm/geo';
 
 setWorkerUrl(workerUrl);
 
-const KAZAN: BBox = { west: 49.170, south: 55.735, east: 49.185, north: 55.745 };
+const KAZAN: BBox = { west: 49.100, south: 55.770, east: 49.110, north: 55.778 };
+const MAX_AUTO_AREA = 0.001;
 
 const map = new MapLibreMap({
   container: 'map',
   style: baseStyle(),
-  center: [49.178, 55.740],
-  zoom: 15.3,
+  center: [49.105, 55.774],
+  zoom: 15.2,
   pitch: 55,
   bearing: -24,
   attributionControl: false,
@@ -28,7 +30,9 @@ map.on('error', (event) => {
   console.error('MapLibre error', event && event.error ? event.error : event);
 });
 
+const routes3d = new Routes3DLayer();
 const statusEl = document.getElementById('status') as HTMLDivElement;
+const followEl = document.getElementById('follow') as HTMLInputElement;
 const inputs = {
   west: document.getElementById('west') as HTMLInputElement,
   south: document.getElementById('south') as HTMLInputElement,
@@ -39,6 +43,10 @@ const inputs = {
 
 let data: OsmData = emptyData();
 let routeIds: number[] = [];
+let loading = false;
+let loadSeq = 0;
+let autoTimer: number | undefined;
+let suppressFollowUntil = 0;
 
 function setStatus(text: string, kind: 'info' | 'loading' | 'error' = 'info'): void {
   statusEl.textContent = text;
@@ -61,33 +69,56 @@ function writeBBox(bbox: BBox): void {
   inputs.north.value = bbox.north.toFixed(5);
 }
 
+function writeBBoxFromMap(): void {
+  const bounds = map.getBounds();
+  writeBBox({
+    west: bounds.getWest(),
+    south: bounds.getSouth(),
+    east: bounds.getEast(),
+    north: bounds.getNorth(),
+  });
+}
+
 function routeRelations(): OsmRelation[] {
   return routeIds.map((id) => data.relations.get(id)).filter((r): r is OsmRelation => !!r);
 }
 
 function render(): void {
-  updateData(map, data, routeRelations());
+  const relations = routeRelations();
+  updateData(map, data);
+  routes3d.setData(data, relations);
   const roads = [...data.ways.values()].filter((w) => !!w.tags.highway).length;
+  const rails = [...data.ways.values()].filter((w) =>
+    ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(w.tags.railway ?? '')).length;
   const addresses = [...data.nodes.values()].filter((n) => !!n.tags['addr:housenumber']).length
     + [...data.ways.values()].filter((w) => !!w.tags['addr:housenumber']).length;
   const stops = [...data.nodes.values()].filter((n) =>
     n.tags['public_transport'] === 'stop_position' || n.tags.highway === 'bus_stop' || n.tags.railway === 'tram_stop').length;
-  const routes = routeRelations().length;
-  setStatus('Дорог: ' + roads + ' · адресов: ' + addresses + ' · остановок: ' + stops + ' · маршрутов: ' + routes);
+  setStatus('Дорог: ' + roads + ' · рельсов: ' + rails + ' · адресов: ' + addresses
+    + ' · остановок: ' + stops + ' · маршрутов: ' + relations.length);
 }
 
-async function loadArea(bbox: BBox): Promise<void> {
-  setStatus('Загрузка области из OSM…', 'loading');
+async function loadArea(bbox: BBox, auto = false): Promise<void> {
+  const seq = ++loadSeq;
+  loading = true;
+  setStatus(auto ? 'Авто-загрузка области…' : 'Загрузка области из OSM…', 'loading');
   try {
     const loaded = await fetchBBox(bbox);
+    if (seq !== loadSeq) return;
     data = loaded;
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && !!r.tags.route)
       .map((r) => r.id);
     render();
   } catch (error) {
+    if (seq !== loadSeq) return;
     console.error(error);
-    setStatus('Ошибка загрузки: ' + (error instanceof Error ? error.message : String(error)), 'error');
+    const message = error instanceof Error ? error.message : String(error);
+    setStatus(message.includes('too many nodes')
+      ? 'Область слишком большая для OSM API — приблизьте карту'
+      : 'Ошибка загрузки: ' + message, 'error');
+  } finally {
+    if (seq === loadSeq) loading = false;
   }
 }
 
@@ -101,12 +132,33 @@ async function loadRoute(id: number): Promise<void> {
     const relation = data.relations.get(id);
     if (relation) {
       const bounds = routeBounds([relation], data);
-      if (bounds) map.fitBounds([[bounds.west, bounds.south], [bounds.east, bounds.north]], { padding: 80, pitch: 55, bearing: -24, duration: 600 });
+      if (bounds) {
+        suppressFollowUntil = Date.now() + 1800;
+        map.fitBounds([[bounds.west, bounds.south], [bounds.east, bounds.north]], {
+          padding: 80, pitch: 55, bearing: -24, duration: 600,
+        });
+      }
     }
   } catch (error) {
     console.error(error);
     setStatus('Ошибка загрузки relation: ' + (error instanceof Error ? error.message : String(error)), 'error');
   }
+}
+
+function scheduleAutoLoad(): void {
+  if (!followEl.checked || loading) return;
+  if (autoTimer !== undefined) window.clearTimeout(autoTimer);
+  autoTimer = window.setTimeout(() => {
+    autoTimer = undefined;
+    if (!followEl.checked) return;
+    const bbox = bboxFromInputs();
+    const area = (bbox.east - bbox.west) * (bbox.north - bbox.south);
+    if (map.getZoom() < 13.3 || area > MAX_AUTO_AREA) {
+      setStatus('Приблизьте карту: область слишком большая для OSM API');
+      return;
+    }
+    void loadArea(bbox, true);
+  }, 700);
 }
 
 function bindUi(): void {
@@ -120,12 +172,23 @@ function bindUi(): void {
       setStatus('bbox: нужны четыре числа', 'error');
       return;
     }
+    suppressFollowUntil = Date.now() + 1200;
+    map.fitBounds([[bbox.west, bbox.south], [bbox.east, bbox.north]], { padding: 40 });
     void loadArea(bbox);
   });
 
   kazanButton.addEventListener('click', () => {
     writeBBox(KAZAN);
+    suppressFollowUntil = Date.now() + 1200;
+    map.fitBounds([[KAZAN.west, KAZAN.south], [KAZAN.east, KAZAN.north]], { padding: 40 });
     void loadArea(KAZAN);
+  });
+
+  followEl.addEventListener('change', () => {
+    if (followEl.checked) {
+      writeBBoxFromMap();
+      scheduleAutoLoad();
+    }
   });
 
   routeButton.addEventListener('click', () => {
@@ -137,20 +200,29 @@ function bindUi(): void {
     void loadRoute(id);
   });
 
-  const groups: Array<[string, string]> = [
-    ['layer-roads', 'roads'],
-    ['layer-addresses', 'addresses'],
-    ['layer-stops', 'stops'],
-    ['layer-routes', 'routes'],
-  ];
-  for (const [inputId, group] of groups) {
-    const input = document.getElementById(inputId) as HTMLInputElement;
-    input.addEventListener('change', () => setGroupVisibility(map, group, input.checked));
+  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
+    chip.addEventListener('click', () => {
+      const on = !chip.classList.contains('active');
+      chip.classList.toggle('active', on);
+      chip.setAttribute('aria-pressed', String(on));
+      const group = chip.dataset.layer;
+      if (!group) return;
+      if (group === 'routes') routes3d.setVisible(on);
+      else setGroupVisibility(map, group, on);
+    });
   }
 }
 
+map.on('moveend', () => {
+  if (!followEl.checked) return;
+  writeBBoxFromMap();
+  if (Date.now() < suppressFollowUntil) return;
+  scheduleAutoLoad();
+});
+
 map.on('load', () => {
   initLayers(map);
+  map.addLayer(routes3d);
   bindUi();
   writeBBox(KAZAN);
   void loadArea(KAZAN);

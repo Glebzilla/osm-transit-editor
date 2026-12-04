@@ -20,9 +20,25 @@ function hash(value: string): number {
   return h >>> 0;
 }
 
+function hslToHex(h: number, s: number, l: number): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const hp = h / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  let r = 0; let g = 0; let b = 0;
+  if (hp < 1) { r = c; g = x; }
+  else if (hp < 2) { r = x; g = c; }
+  else if (hp < 3) { g = c; b = x; }
+  else if (hp < 4) { g = x; b = c; }
+  else if (hp < 5) { r = x; b = c; }
+  else { r = c; b = x; }
+  const m = l - c / 2;
+  const to = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return '#' + to(r) + to(g) + to(b);
+}
+
 export function routeColor(key: string): string {
   const hue = hash(key) % 360;
-  return 'hsl(' + hue + ' 78% 62%)';
+  return hslToHex(hue, 0.78, 0.62);
 }
 
 export function routeInfo(relation: OsmRelation, slot: number): RouteInfo {
