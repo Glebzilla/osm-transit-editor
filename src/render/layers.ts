@@ -1,6 +1,7 @@
 import type { Feature, FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
-import type { OsmData } from '../osm/types';
+import type { OsmData, LonLat } from '../osm/types';
+import { distanceMeters } from '../osm/types';
 import type { TurnOption } from '../route/graph';
 import { platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
 
@@ -124,7 +125,7 @@ export function initLayers(map: MapLibreMap): void {
     source: 'draft',
     paint: {
       'line-color': '#ffd166',
-      'line-width': 4,
+      'line-width': 7,
       'line-dasharray': [2, 1],
       'line-opacity': 0.95,
     },
@@ -388,7 +389,11 @@ export function showJunctionArrows(map: MapLibreMap, options: TurnOption[] | nul
     return;
   }
   const features: Feature[] = options.map((option) => {
-    const point = option.edge.coords[Math.min(1, option.edge.coords.length - 1)];
+    const a = option.edge.coords[0];
+    const b = option.edge.coords[Math.min(1, option.edge.coords.length - 1)];
+    const length = Math.max(0.1, distanceMeters(a, b));
+    const t = Math.min(1, 16 / length);
+    const point: LonLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     const label = option.delta < -15 ? '← A' : option.delta > 15 ? '→ D' : '↑ W';
     return {
       type: 'Feature',

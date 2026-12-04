@@ -247,10 +247,8 @@ export class DriveController {
   }
 
   private pose(): void {
-    const heading = this.state === 'rollback'
-      ? (this.edge.heading + 180) % 360
-      : this.edge.heading;
-    this.callbacks.onPose(this.position(), heading, 0);
+    // При откате камера и коробка не разворачиваются: автобус едет назад.
+    this.callbacks.onPose(this.position(), this.edge.heading, 0);
   }
 
   private position(): LonLat {
