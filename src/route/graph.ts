@@ -1,0 +1,134 @@
+import type { LonLat, OsmData } from '../osm/types';
+import { distanceMeters, wayCoords } from '../osm/types';
+
+export type GraphMode = 'road' | 'rail';
+
+export interface GraphNode {
+  id: string;
+  lon: number;
+  lat: number;
+  edges: GraphEdge[];
+}
+
+export interface GraphEdge {
+  id: string;
+  wayId: number;
+  from: GraphNode;
+  to: GraphNode;
+  coords: LonLat[];
+  length: number;
+  heading: number;
+  mode: GraphMode;
+  tags: Record<string, string>;
+}
+
+export interface TurnOption {
+  edge: GraphEdge;
+  delta: number;
+}
+
+const ROAD_HIGHWAYS = new Set([
+  'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
+  'unclassified', 'residential', 'living_street', 'service',
+  'busway', 'bus_guideway',
+  'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',
+]);
+const RAILWAYS = new Set(['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge']);
+
+function bearing(a: LonLat, b: LonLat): number {
+  const lat1 = a[1] * Math.PI / 180;
+  const lat2 = b[1] * Math.PI / 180;
+  const dLon = (b[0] - a[0]) * Math.PI / 180;
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+export function angleDelta(from: number, to: number): number {
+  return ((to - from + 540) % 360) - 180;
+}
+
+export class RoadGraph {
+  readonly nodes = new Map<string, GraphNode>();
+  readonly edges: GraphEdge[] = [];
+
+  static build(data: OsmData): RoadGraph {
+    const graph = new RoadGraph();
+    let edgeSeq = 0;
+
+    for (const way of data.ways.values()) {
+      const highway = way.tags.highway ?? '';
+      const railway = way.tags.railway ?? '';
+      const mode: GraphMode | null = ROAD_HIGHWAYS.has(highway) ? 'road'
+        : RAILWAYS.has(railway) ? 'rail' : null;
+      if (!mode) continue;
+
+      const coords = wayCoords(way, data);
+      if (coords.length < 2) continue;
+      const oneway = way.tags.oneway === 'yes' || way.tags.oneway === '1' || way.tags.oneway === 'true';
+      const reverseOnly = way.tags.oneway === '-1';
+
+      for (let i = 1; i < coords.length; i++) {
+        const a = coords[i - 1];
+        const b = coords[i];
+        if (a[0] === b[0] && a[1] === b[1]) continue;
+        const fromId = 'n' + way.nodes[i - 1];
+        const toId = 'n' + way.nodes[i];
+        const from = graph.node(fromId, a[0], a[1]);
+        const to = graph.node(toId, b[0], b[1]);
+        if (from === to) continue;
+        const length = distanceMeters(a, b);
+        const heading = bearing(a, b);
+        const id = 'e' + (edgeSeq++);
+        const forward: GraphEdge = {
+          id: id + 'f', wayId: way.id, from, to, coords: [a, b], length, heading, mode, tags: way.tags,
+        };
+        const reverse: GraphEdge = {
+          id: id + 'r', wayId: way.id, from: to, to: from, coords: [b, a],
+          length, heading: (heading + 180) % 360, mode, tags: way.tags,
+        };
+        if (!reverseOnly) {
+          from.edges.push(forward);
+          graph.edges.push(forward);
+        }
+        if (!oneway && !reverseOnly) {
+          to.edges.push(reverse);
+          graph.edges.push(reverse);
+        }
+      }
+    }
+    return graph;
+  }
+
+  private node(id: string, lon: number, lat: number): GraphNode {
+    let node = this.nodes.get(id);
+    if (!node) {
+      node = { id, lon, lat, edges: [] };
+      this.nodes.set(id, node);
+    }
+    return node;
+  }
+
+  nearestNode(lon: number, lat: number): GraphNode | null {
+    let best: GraphNode | null = null;
+    let bestDistance = Infinity;
+    for (const node of this.nodes.values()) {
+      const d = distanceMeters([lon, lat], [node.lon, node.lat]);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = node;
+      }
+    }
+    return best;
+  }
+
+  options(node: GraphNode, current: GraphEdge): TurnOption[] {
+    const sameMode = node.edges.filter((edge) => edge.mode === current.mode);
+    const withoutUturn = sameMode.filter((edge) =>
+      !(edge.to.id === current.from.id && edge.wayId === current.wayId));
+    const candidates = withoutUturn.length > 0 ? withoutUturn : sameMode;
+    return candidates
+      .map((edge) => ({ edge, delta: angleDelta(current.heading, edge.heading) }))
+      .sort((a, b) => a.delta - b.delta);
+  }
+}

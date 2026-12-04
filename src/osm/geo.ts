@@ -166,3 +166,83 @@ export function routeBounds(relations: OsmRelation[], data: OsmData): BBox | nul
 export function collection(features: Feature[]): FeatureCollection {
   return { type: 'FeatureCollection', features };
 }
+
+export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail';
+
+export interface RouteGroup {
+  key: string;
+  mode: RouteMode;
+  ref: string;
+  name: string;
+  relation: OsmRelation;
+  color: string;
+  slot: number;
+  label: string;
+}
+
+export function routeMode(relation: OsmRelation): RouteMode {
+  switch (relation.tags.route) {
+    case 'tram': return 'tram';
+    case 'trolleybus': return 'trolleybus';
+    case 'train':
+    case 'subway':
+    case 'light_rail':
+    case 'railway': return 'rail';
+    default: return 'bus';
+  }
+}
+
+export function routeModeLabel(mode: RouteMode): string {
+  switch (mode) {
+    case 'tram': return 'Т';
+    case 'trolleybus': return 'Тб';
+    case 'rail': return 'ЖД';
+    default: return 'А';
+  }
+}
+
+export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
+  const groups = new Map<string, RouteGroup>();
+  for (const relation of relations) {
+    const mode = routeMode(relation);
+    const ref = relation.tags.ref ?? '';
+    const name = relation.tags.name ?? ('Маршрут ' + (ref || relation.id));
+    const key = mode + ':' + (ref || name || relation.id);
+    if (groups.has(key)) continue;
+    groups.set(key, {
+      key,
+      mode,
+      ref,
+      name,
+      relation,
+      color: routeColor(key),
+      slot: groups.size,
+      label: routeModeLabel(mode) + ' ' + (ref || name),
+    });
+  }
+  return [...groups.values()];
+}
+
+function interpolate(a: LonLat, b: LonLat, t: number): LonLat {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+/** Точки вдоль линии через заданный интервал; offset сдвигает первую точку. */
+export function sampleLine(coords: LonLat[], spacing: number, offset: number): LonLat[] {
+  if (coords.length < 2 || spacing <= 0) return [];
+  const out: LonLat[] = [];
+  let travelled = 0;
+  let next = offset % spacing;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1];
+    const b = coords[i];
+    const len = distanceMeters(a, b);
+    if (len === 0) continue;
+    while (next <= travelled + len) {
+      out.push(interpolate(a, b, (next - travelled) / len));
+      next += spacing;
+    }
+    travelled += len;
+  }
+  return out;
+}

@@ -174,3 +174,66 @@ footer {
 #status.loading { color: var(--accent); }
 
 .maplibregl-ctrl-attrib { font-size: 10px; }
+
+.mode-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.mode-chip {
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.mode-chip.active {
+  border-color: #3b4f78;
+  background: #1c2941;
+  color: var(--text);
+}
+
+.route-meta {
+  display: grid;
+  grid-template-columns: 70px 1fr 1fr;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.route-meta input { font-size: 11px; padding: 5px 6px; }
+
+#drive-status {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.drive-overlay {
+  margin-top: 7px;
+  padding: 7px 9px;
+  border: 1px solid #3b4f78;
+  border-radius: 7px;
+  background: #17233a;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.drive-overlay.stop {
+  border-color: #7a5a26;
+  background: #2a2113;
+}
+
+.drive-overlay.hidden { display: none; }
+
+.drive-hint {
+  margin-top: 4px;
+  color: #6f7787;
+  font-size: 10px;
+  line-height: 1.35;
+}

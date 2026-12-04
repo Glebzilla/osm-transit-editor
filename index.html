@@ -36,6 +36,24 @@
         </div>
       </section>
 
+      <section class="drive">
+        <label>Вождение</label>
+        <div class="actions">
+          <button id="drive-start" class="primary">Поехали</button>
+          <button id="drive-stop">Стоп</button>
+          <button id="export-route">Экспорт .osm</button>
+        </div>
+        <div class="route-meta">
+          <input id="route-ref" placeholder="ref" />
+          <input id="route-from" placeholder="откуда" />
+          <input id="route-to" placeholder="куда" />
+        </div>
+        <div id="drive-status">Маршрут не начат</div>
+        <div class="drive-hint">W/S — газ и тормоз · A/D/W/S на перекрёстке — выбор ветки · Space — остановка · Esc — стоп</div>
+        <div id="junction" class="drive-overlay hidden"></div>
+        <div id="stop-prompt" class="drive-overlay stop hidden"></div>
+      </section>
+
       <section class="layers">
         <label>Слои карты</label>
         <div class="chips">
@@ -43,6 +61,12 @@
           <button class="layer-chip active" data-layer="addresses" aria-pressed="true"><i class="swatch addresses"></i>Адреса</button>
           <button class="layer-chip active" data-layer="stops" aria-pressed="true"><i class="swatch stops"></i>Остановки</button>
           <button class="layer-chip active" data-layer="routes" aria-pressed="true"><i class="swatch routes"></i>Маршруты</button>
+        </div>
+        <div class="mode-chips">
+          <button class="mode-chip active" data-mode="bus" aria-pressed="true">Автобусы</button>
+          <button class="mode-chip active" data-mode="tram" aria-pressed="true">Трамваи</button>
+          <button class="mode-chip active" data-mode="trolleybus" aria-pressed="true">Троллейбусы</button>
+          <button class="mode-chip" data-mode="rail" aria-pressed="false">ЖД</button>
         </div>
       </section>
 

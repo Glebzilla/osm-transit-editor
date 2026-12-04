@@ -5,9 +5,14 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
 import { emptyData, mergeData } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, updateData } from './render/layers';
+import { baseStyle, initLayers, setGroupVisibility, updateData, updateDraft, updateRouteLabels } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
-import { routeBounds } from './osm/geo';
+import { Bus3DLayer } from './render/bus3d';
+import { RoadGraph, type GraphMode } from './route/graph';
+import { DriveController, type RouteDraft } from './route/drive';
+import { collectStops, type StopCandidate } from './route/stops';
+import { buildRouteOsm, downloadOsm, type RouteMeta } from './route/export';
+import { groupRoutes, routeBounds, type RouteGroup, type RouteMode } from './osm/geo';
 
 setWorkerUrl(workerUrl);
 
@@ -31,8 +36,12 @@ map.on('error', (event) => {
 });
 
 const routes3d = new Routes3DLayer();
+const bus3d = new Bus3DLayer();
 const statusEl = document.getElementById('status') as HTMLDivElement;
 const followEl = document.getElementById('follow') as HTMLInputElement;
+const driveStatusEl = document.getElementById('drive-status') as HTMLDivElement;
+const junctionEl = document.getElementById('junction') as HTMLDivElement;
+const stopPromptEl = document.getElementById('stop-prompt') as HTMLDivElement;
 const inputs = {
   west: document.getElementById('west') as HTMLInputElement,
   south: document.getElementById('south') as HTMLInputElement,
@@ -48,6 +57,15 @@ let loadSeq = 0;
 let autoTimer: number | undefined;
 let suppressFollowUntil = 0;
 let lastLoadedBBox: BBox | null = null;
+const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus']);
+let graph: RoadGraph | null = null;
+let stopCandidates: StopCandidate[] = [];
+let drive: DriveController | null = null;
+let driving = false;
+let draft: RouteDraft | null = null;
+let frameId = 0;
+let lastFrame = 0;
+let savedCamera: { center: [number, number]; bearing: number; pitch: number; zoom: number } | null = null;
 
 function setStatus(text: string, kind: 'info' | 'loading' | 'error' = 'info'): void {
   statusEl.textContent = text;
@@ -80,14 +98,24 @@ function writeBBoxFromMap(): void {
   });
 }
 
+function refreshGraph(): void {
+  graph = RoadGraph.build(data);
+  stopCandidates = collectStops(data);
+}
+
 function routeRelations(): OsmRelation[] {
   return routeIds.map((id) => data.relations.get(id)).filter((r): r is OsmRelation => !!r);
 }
 
+function visibleGroups(): RouteGroup[] {
+  return groupRoutes(routeRelations()).filter((group) => activeModes.has(group.mode));
+}
+
 function render(): void {
-  const relations = routeRelations();
+  const groups = visibleGroups();
   updateData(map, data);
-  routes3d.setData(data, relations);
+  updateRouteLabels(map, data, groups);
+  routes3d.setData(data, groups.map((group) => group.relation));
   const roads = [...data.ways.values()].filter((w) => !!w.tags.highway).length;
   const rails = [...data.ways.values()].filter((w) =>
     ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(w.tags.railway ?? '')).length;
@@ -96,7 +124,7 @@ function render(): void {
   const stops = [...data.nodes.values()].filter((n) =>
     n.tags['public_transport'] === 'stop_position' || n.tags.highway === 'bus_stop' || n.tags.railway === 'tram_stop').length;
   setStatus('Дорог: ' + roads + ' · рельсов: ' + rails + ' · адресов: ' + addresses
-    + ' · остановок: ' + stops + ' · маршрутов: ' + relations.length);
+    + ' · остановок: ' + stops + ' · маршрутов: ' + groups.length);
 }
 
 async function loadArea(bbox: BBox, auto = false): Promise<void> {
@@ -111,6 +139,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && !!r.tags.route)
       .map((r) => r.id);
+    refreshGraph();
     render();
   } catch (error) {
     if (seq !== loadSeq) return;
@@ -130,6 +159,7 @@ async function loadRoute(id: number): Promise<void> {
     const loaded = await fetchRelationFull(id);
     mergeData(data, loaded);
     if (!routeIds.includes(id)) routeIds.push(id);
+    refreshGraph();
     render();
     const relation = data.relations.get(id);
     if (relation) {
@@ -168,6 +198,137 @@ function scheduleAutoLoad(): void {
     }
     void loadArea(bbox, true);
   }, 700);
+}
+
+
+function setDriveStatus(text: string): void {
+  driveStatusEl.textContent = text;
+}
+
+function updateDriveStatus(): void {
+  if (!draft) {
+    setDriveStatus(driving ? 'Маршрут записывается…' : 'Маршрут не начат');
+    return;
+  }
+  setDriveStatus('Маршрут: way ' + draft.ways.length + ' · остановок ' + draft.stops.length
+    + (driving ? ' · в пути' : ''));
+}
+
+function showJunction(options: unknown[] | null): void {
+  if (!options || options.length === 0) {
+    junctionEl.classList.add('hidden');
+    junctionEl.textContent = '';
+    return;
+  }
+  junctionEl.classList.remove('hidden');
+  junctionEl.textContent = 'Перекрёсток: W — прямо · A — налево · D — направо · S — разворот';
+}
+
+function showStop(stop: StopCandidate | null): void {
+  if (!stop) {
+    stopPromptEl.classList.add('hidden');
+    stopPromptEl.textContent = '';
+    return;
+  }
+  stopPromptEl.classList.remove('hidden');
+  stopPromptEl.textContent = 'Остановка «' + stop.label + '» — Space, чтобы включить в маршрут';
+}
+
+function driveLoop(time: number): void {
+  if (!driving || !drive) return;
+  const dt = Math.min(0.05, Math.max(0, (time - lastFrame) / 1000));
+  lastFrame = time;
+  drive.update(dt);
+  frameId = requestAnimationFrame(driveLoop);
+}
+
+async function startDrive(): Promise<void> {
+  if (driving) return;
+  if (!graph) refreshGraph();
+  if (!graph || graph.edges.length === 0) {
+    setDriveStatus('Нет дорог для вождения — загрузите область');
+    return;
+  }
+  const center = map.getCenter();
+  savedCamera = {
+    center: [center.lng, center.lat],
+    bearing: map.getBearing(),
+    pitch: map.getPitch(),
+    zoom: map.getZoom(),
+  };
+  draft = null;
+  updateDraft(map, []);
+  driving = true;
+  followEl.checked = false;
+  bus3d.setVisible(true);
+  setDriveStatus('Маршрут записывается…');
+
+  try {
+    drive = new DriveController(graph, stopCandidates, [center.lng, center.lat], 'road', {
+      onPose: (position, heading) => {
+        bus3d.setPose(position[0], position[1], heading);
+        if (driving) {
+          map.jumpTo({ center: [position[0], position[1]], bearing: heading, pitch: 65, zoom: 17.2 });
+        }
+      },
+      onJunction: (options) => showJunction(options),
+      onStop: (stop) => showStop(stop),
+      onDraft: (next) => {
+        draft = next;
+        updateDraft(map, next.path);
+        updateDriveStatus();
+      },
+      onFinished: () => stopDrive('Маршрут завершён'),
+    });
+    map.easeTo({ pitch: 65, zoom: 17.2, duration: 500 });
+    lastFrame = performance.now();
+    frameId = requestAnimationFrame(driveLoop);
+  } catch (error) {
+    driving = false;
+    bus3d.setVisible(false);
+    setDriveStatus('Не удалось начать: ' + (error instanceof Error ? error.message : String(error)));
+  }
+}
+
+function stopDrive(message = 'Маршрут остановлен'): void {
+  if (!driving && !drive) return;
+  driving = false;
+  cancelAnimationFrame(frameId);
+  drive?.stop();
+  drive = null;
+  bus3d.setVisible(false);
+  showJunction(null);
+  showStop(null);
+  updateDraft(map, []);
+  if (savedCamera) {
+    suppressFollowUntil = Date.now() + 1200;
+    map.easeTo({ ...savedCamera, duration: 600 });
+    followEl.checked = true;
+    savedCamera = null;
+  }
+  setDriveStatus(message);
+}
+
+function exportDraft(): void {
+  if (!draft || draft.ways.length === 0) {
+    setDriveStatus('Сначала проедьте маршрут');
+    return;
+  }
+  const ref = (document.getElementById('route-ref') as HTMLInputElement).value.trim();
+  const from = (document.getElementById('route-from') as HTMLInputElement).value.trim();
+  const to = (document.getElementById('route-to') as HTMLInputElement).value.trim();
+  const meta: RouteMeta = {
+    ref: ref || '—',
+    name: '',
+    from,
+    to,
+    route: draft.mode === 'rail' ? 'tram' : 'bus',
+    operator: '',
+    network: '',
+  };
+  const xml = buildRouteOsm(draft, data, meta);
+  downloadOsm(xml, 'route-' + (ref || 'draft') + '.osm');
+  setDriveStatus('Экспортировано: route-' + (ref || 'draft') + '.osm');
 }
 
 function bindUi(): void {
@@ -216,13 +377,65 @@ function bindUi(): void {
       chip.setAttribute('aria-pressed', String(on));
       const group = chip.dataset.layer;
       if (!group) return;
-      if (group === 'routes') routes3d.setVisible(on);
-      else setGroupVisibility(map, group, on);
+      if (group === 'routes') {
+        routes3d.setVisible(on);
+        setGroupVisibility(map, 'routes', on);
+      } else {
+        setGroupVisibility(map, group, on);
+      }
     });
   }
+
+  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-chip'))) {
+    chip.addEventListener('click', () => {
+      const mode = chip.dataset.mode as RouteMode | undefined;
+      if (!mode) return;
+      const on = !chip.classList.contains('active');
+      chip.classList.toggle('active', on);
+      chip.setAttribute('aria-pressed', String(on));
+      if (on) activeModes.add(mode); else activeModes.delete(mode);
+      render();
+    });
+  }
+
+  (document.getElementById('drive-start') as HTMLButtonElement)
+    .addEventListener('click', () => void startDrive());
+  (document.getElementById('drive-stop') as HTMLButtonElement)
+    .addEventListener('click', () => stopDrive());
+  (document.getElementById('export-route') as HTMLButtonElement)
+    .addEventListener('click', () => exportDraft());
+
+  window.addEventListener('keydown', (event) => {
+    if (!driving || !drive) return;
+    if (event.target instanceof HTMLInputElement) return;
+    const key = event.key.toLowerCase();
+    if (!['w', 'a', 's', 'd', ' ', 'escape'].includes(key)) return;
+    event.preventDefault();
+    if (key === 'escape') {
+      stopDrive();
+      return;
+    }
+    if (drive.hasJunction()) {
+      if (key === 'w') drive.choose('straight');
+      else if (key === 'a') drive.choose('left');
+      else if (key === 'd') drive.choose('right');
+      else if (key === 's') drive.choose('uturn');
+      return;
+    }
+    if (key === 'w') drive.setInput(true, false);
+    else if (key === 's') drive.setInput(false, true);
+    else if (key === ' ') drive.includeStop();
+  });
+
+  window.addEventListener('keyup', (event) => {
+    if (!drive) return;
+    const key = event.key.toLowerCase();
+    if (key === 'w' || key === 's') drive.setInput(false, false);
+  });
 }
 
 map.on('moveend', () => {
+  if (driving) return;
   if (!followEl.checked) return;
   writeBBoxFromMap();
   if (Date.now() < suppressFollowUntil) return;
@@ -232,6 +445,8 @@ map.on('moveend', () => {
 map.on('load', () => {
   initLayers(map);
   map.addLayer(routes3d);
+  map.addLayer(bus3d);
+  if (map.getLayer('route-labels')) map.moveLayer('route-labels');
   bindUi();
   writeBBox(KAZAN);
   void loadArea(KAZAN);

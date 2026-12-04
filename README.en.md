@@ -1,8 +1,9 @@
 # OSM Transit Editor
 
 An online public transport route editor for OpenStreetMap data.
-This is **M0**: a 3D-perspective viewer for roads, addresses, stops and
-existing routes. Editing and driving come in later milestones.
+This is **M0 plus a first M1 prototype**: a 3D-perspective viewer for roads,
+addresses, stops and existing routes, plus box driving on the road graph and
+`.osm` export of a route draft.
 
 [Русский](README.md) | **English**
 
@@ -25,7 +26,13 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - the bbox follows the map view; the area reloads automatically when zoomed
   in enough;
 - loading a specific relation by id (default 1276545);
-- layer chips: roads and rails, addresses, stops, routes.
+- layer chips: roads and rails, addresses, stops, routes;
+- route modes: buses, trams, trolleybuses and rail (rail is off by default);
+  routes are grouped by `ref` so directions are not duplicated;
+- route numbers are labelled along the lines, road names in small text;
+- box driving: W/S throttle/brake, A/D/W/S at a junction to choose a branch,
+  Space to include a passed stop, Esc to stop;
+- `.osm` export of the route draft for checking in JOSM.
 
 ## Run
 
@@ -47,8 +54,8 @@ The site is static and has no backend: data is read from the OSM API
 ## M0 limitations
 
 - no editing or uploading to OSM;
-- no bus driving or route recording;
-- no stop/platform/stop_area creation;
+- no stop/platform/stop_area creation or movement (M2);
+- no OAuth upload to OSM (M3);
 - a large bbox may fail because of the OSM API node limit.
 
 ## Roadmap
