@@ -57,24 +57,15 @@
           <button id="turn-s">S · назад</button>
           <button id="stop-include">Space · остановка</button>
         </div>
+        <div class="speed-row">
+          <span>Скорость</span>
+          <button class="speed-chip" data-speed="1">×1</button>
+          <button class="speed-chip" data-speed="4">×4</button>
+          <button class="speed-chip active" data-speed="10">×10</button>
+        </div>
         <div class="drive-hint">«Старт» → клик по дороге, затем «Поехали». Автобус едет сам до развилки. На развилке: W — прямо · A — налево · D — направо · S — откатиться назад · Space — остановка · Esc — стоп</div>
         <div id="junction" class="drive-overlay hidden"></div>
         <div id="stop-prompt" class="drive-overlay stop hidden"></div>
-      </section>
-
-      <section class="data-lists">
-        <details open>
-          <summary>Улицы <span id="street-count" class="count"></span></summary>
-          <div id="street-list" class="list"></div>
-        </details>
-        <details open>
-          <summary>Остановки <span id="stop-count" class="count"></span></summary>
-          <div id="stop-list" class="list"></div>
-        </details>
-        <details>
-          <summary>В маршруте <span id="route-stop-count" class="count"></span></summary>
-          <div id="route-stop-list" class="list"></div>
-        </details>
       </section>
 
       <section class="layers">
@@ -98,6 +89,23 @@
         <div class="hint">Данные © участники OpenStreetMap. Подложка © Esri.</div>
       </footer>
     </aside>
+    <aside id="route-panel">
+      <header>
+        <h2>Маршруты</h2>
+        <span id="route-count" class="count"></span>
+      </header>
+      <div id="route-list" class="route-list"></div>
+      <section class="route-details">
+        <h3 id="route-title">Маршрут не выбран</h3>
+        <div id="route-meta"></div>
+        <div id="route-stops" class="route-stops"></div>
+      </section>
+      <section class="route-changes">
+        <h3>Изменения</h3>
+        <div id="route-changes"></div>
+      </section>
+    </aside>
+    <div id="route-tooltip" class="route-tooltip hidden"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

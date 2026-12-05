@@ -26,8 +26,10 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - the bbox follows the map view; the area reloads automatically when zoomed
   in enough;
 - loading a specific relation by id (default 1276545);
-- street and stop lists in the panel: clicking a stop selects the start,
-  clicking a street shows it on the map;
+- right panel with visible routes; select by name or by clicking a line,
+  hover shows the name and from → to; the selected line is thicker;
+- selected route details include relation, operator, ways and stops;
+  below them are the current draft changes;
 - layer chips: roads and rails, addresses, stops, routes;
 - route modes: buses, trams, trolleybuses and rail (rail is off by default);
   routes are grouped by `ref` so directions are not duplicated;
@@ -36,11 +38,13 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
   existing graph, so new junctions participate in route planning immediately;
 - start is explicit: «Старт» → click a road/stop, then «Поехали»; after loading
   a relation the start is set to its first stop automatically;
-- box driving: the bus moves to the next junction by itself; at a junction
+- the bus stops at encountered stops and highlights the current road and
+  stop; at a junction
   W — straight, A — left, D — right, S — roll back to the previous junction;
   Space to include a passed stop, Esc to stop;
 - zoom is adjustable while driving, the camera follows the bus;
-- the same actions are available as panel buttons: W/A/D/S/Space.
+- the same actions are available as panel buttons: W/A/D/S/Space;
+- animation speed is ×1 / ×4 / ×10 (default ×10).
 - `.osm` export of the route draft for checking in JOSM.
 
 ## Run

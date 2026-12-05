@@ -3,9 +3,9 @@ import './style.css';
 import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
-import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
+import { distanceMeters, emptyData, mergeData } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateBus, updateData, updateDraft, updateRouteLabels, updateStart } from './render/layers';
+import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateRouteHit, updateRouteLabels, updateStart } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type TurnOption } from './route/graph';
 import { DriveController, type RouteDraft } from './route/drive';
@@ -56,6 +56,8 @@ let autoTimer: number | undefined;
 let suppressFollowUntil = 0;
 let lastLoadedBBox: BBox | null = null;
 const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus']);
+let selectedRouteKey: string | null = null;
+const fullRelations = new Set<number>();
 let graph: RoadGraph | null = null;
 let stopCandidates: StopCandidate[] = [];
 let drive: DriveController | null = null;
@@ -68,6 +70,7 @@ let startPoint: [number, number] | null = null;
 let startLabel = 'старт';
 let pickingStart = false;
 let pendingStart = false;
+let driveSpeed = 10;
 let prefetchBusy = false;
 let lastPrefetchAt = 0;
 let lastPrefetchCenter: [number, number] | null = null;
@@ -120,87 +123,143 @@ function visibleGroups(): RouteGroup[] {
 }
 
 
-function updateDataLists(): void {
-  const streetNames = new Set<string>();
-  for (const way of data.ways.values()) {
-    if (way.tags.highway && way.tags.name) streetNames.add(way.tags.name);
+async function ensureFullRelation(key: string): Promise<void> {
+  const group = visibleGroups().find((entry) => entry.key === key);
+  if (!group || fullRelations.has(group.relation.id)) return;
+  fullRelations.add(group.relation.id);
+  try {
+    const loaded = await fetchRelationFull(group.relation.id);
+    mergeData(data, loaded);
+    refreshGraph(false);
+    render();
+  } catch (error) {
+    fullRelations.delete(group.relation.id);
+    console.warn('relation load failed', error);
   }
-  const streets = [...streetNames].sort((a, b) => a.localeCompare(b, 'ru'));
-  const streetList = document.getElementById('street-list') as HTMLDivElement;
-  const streetCount = document.getElementById('street-count') as HTMLSpanElement;
-  streetCount.textContent = String(streets.length);
-  streetList.textContent = '';
-  if (streets.length === 0) {
-    const row = document.createElement('div');
-    row.className = 'list-item muted';
-    row.textContent = 'Нет названных улиц в загруженной области';
-    streetList.appendChild(row);
+}
+
+function selectRoute(key: string | null, fit = false): void {
+  selectedRouteKey = key;
+  routes3d.setSelected(key, false);
+  updateRoutePanel();
+  if (fit && key) {
+    const group = visibleGroups().find((entry) => entry.key === key);
+    if (group) {
+      const bounds = routeBounds([group.relation], data);
+      if (bounds) {
+        suppressFollowUntil = Date.now() + 1200;
+        map.fitBounds([[bounds.west, bounds.south], [bounds.east, bounds.north]], {
+          padding: 80, pitch: 55, bearing: -24, duration: 500,
+        });
+      }
+    }
   }
-  for (const name of streets) {
+}
+
+function updateRoutePanel(): void {
+  const groups = visibleGroups();
+  if (selectedRouteKey && !groups.some((group) => group.key === selectedRouteKey)) {
+    selectedRouteKey = null;
+    routes3d.setSelected(null, false);
+  }
+  const list = document.getElementById('route-list') as HTMLDivElement;
+  const count = document.getElementById('route-count') as HTMLSpanElement;
+  count.textContent = String(groups.length);
+  list.textContent = '';
+  if (groups.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'list-item muted';
+    empty.textContent = 'Нет видимых маршрутов';
+    list.appendChild(empty);
+  }
+  for (const group of groups) {
     const row = document.createElement('div');
-    row.className = 'list-item';
-    row.textContent = name;
-    row.title = 'Показать улицу';
+    row.className = 'route-item' + (group.key === selectedRouteKey ? ' active' : '');
+    row.dataset.key = group.key;
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.setProperty('--dot', group.color);
+    const ref = document.createElement('span');
+    ref.className = 'ref';
+    ref.textContent = group.label;
+    const info = document.createElement('span');
+    info.className = 'name';
+    const dir = document.createElement('div');
+    dir.className = 'dir';
+    const from = group.relation.tags.from ?? '';
+    const to = group.relation.tags.to ?? '';
+    info.textContent = group.name;
+    dir.textContent = from || to ? from + ' → ' + to : '';
+    info.appendChild(dir);
+    row.append(dot, ref, info);
     row.addEventListener('click', () => {
-      if (driving) return;
-      let west = Infinity; let east = -Infinity; let south = Infinity; let north = -Infinity;
-      for (const way of data.ways.values()) {
-        if (way.tags.name !== name || !way.tags.highway) continue;
-        for (const coord of wayCoords(way, data)) {
-          west = Math.min(west, coord[0]); east = Math.max(east, coord[0]);
-          south = Math.min(south, coord[1]); north = Math.max(north, coord[1]);
-        }
-      }
-      if (west < east && south < north) {
-        map.fitBounds([[west, south], [east, north]], { padding: 60, pitch: 55 });
-      }
+      selectRoute(group.key, true);
+      void ensureFullRelation(group.key);
     });
-    streetList.appendChild(row);
+    list.appendChild(row);
   }
 
-  const center = map.getCenter();
-  const stops = [...stopCandidates].sort((a, b) =>
-    distanceMeters([center.lng, center.lat], [a.lon, a.lat])
-      - distanceMeters([center.lng, center.lat], [b.lon, b.lat]));
-  const stopList = document.getElementById('stop-list') as HTMLDivElement;
-  const stopCount = document.getElementById('stop-count') as HTMLSpanElement;
-  stopCount.textContent = String(stops.length);
-  stopList.textContent = '';
-  if (stops.length === 0) {
-    const row = document.createElement('div');
-    row.className = 'list-item muted';
-    row.textContent = 'Остановок в загруженной области нет';
-    stopList.appendChild(row);
-  }
-  for (const stop of stops) {
-    const row = document.createElement('div');
-    row.className = 'list-item';
-    row.textContent = stop.label;
-    row.title = 'Выбрать старт у этой остановки';
-    row.addEventListener('click', () => {
-      if (driving) return;
-      setStart([stop.lon, stop.lat], stop.label);
-      map.flyTo({ center: [stop.lon, stop.lat], zoom: 18.5, pitch: 65 });
-    });
-    stopList.appendChild(row);
+  const title = document.getElementById('route-title') as HTMLHeadingElement;
+  const meta = document.getElementById('route-meta') as HTMLDivElement;
+  const routeStopsEl = document.getElementById('route-stops') as HTMLDivElement;
+  meta.textContent = '';
+  routeStopsEl.textContent = '';
+  const selected = groups.find((group) => group.key === selectedRouteKey);
+  if (!selected) {
+    title.textContent = 'Маршрут не выбран';
+    const hint = document.createElement('div');
+    hint.textContent = 'Выберите маршрут в списке или кликните по цветной линии.';
+    meta.appendChild(hint);
+  } else {
+    title.textContent = selected.label;
+    const rows: Array<[string, string]> = [
+      ['Название', selected.name],
+      ['Направление', (selected.relation.tags.from ?? '') + ' → ' + (selected.relation.tags.to ?? '')],
+      ['Relation', String(selected.relation.id)],
+      ['Тип', selected.relation.tags.route ?? ''],
+      ['Оператор', selected.relation.tags.operator ?? ''],
+      ['Сеть', selected.relation.tags.network ?? ''],
+      ['Way', String(selected.relation.members.filter((member) => member.type === 'way').length)],
+    ];
+    for (const [key, value] of rows) {
+      if (!value) continue;
+      const row = document.createElement('div');
+      row.className = 'row';
+      const b = document.createElement('b');
+      b.textContent = key + ': ';
+      row.append(b, document.createTextNode(value));
+      meta.appendChild(row);
+    }
+    const stopMembers = selected.relation.members.filter((member) => member.type === 'node' && member.role === 'stop');
+    if (stopMembers.length > 0) {
+      const heading = document.createElement('div');
+      heading.className = 'row';
+      heading.textContent = 'Остановки маршрута: ' + stopMembers.length;
+      routeStopsEl.appendChild(heading);
+      for (const member of stopMembers) {
+        const node = data.nodes.get(member.ref);
+        const row = document.createElement('div');
+        row.className = 'row';
+        row.textContent = '• ' + (node?.tags.name || node?.tags.ref || ('node ' + member.ref));
+        routeStopsEl.appendChild(row);
+      }
+    }
   }
 
-  const routeList = document.getElementById('route-stop-list') as HTMLDivElement;
-  const routeCount = document.getElementById('route-stop-count') as HTMLSpanElement;
-  const routeStops = draft?.stops ?? [];
-  routeCount.textContent = String(routeStops.length);
-  routeList.textContent = '';
-  if (routeStops.length === 0) {
-    const row = document.createElement('div');
-    row.className = 'list-item muted';
-    row.textContent = 'Остановки ещё не включены';
-    routeList.appendChild(row);
-  }
-  for (const stop of routeStops) {
-    const row = document.createElement('div');
-    row.className = 'list-item muted';
-    row.textContent = stop.label;
-    routeList.appendChild(row);
+  const changes = document.getElementById('route-changes') as HTMLDivElement;
+  changes.textContent = '';
+  if (!draft) {
+    changes.textContent = 'Записанного маршрута пока нет.';
+  } else {
+    const summary = document.createElement('div');
+    summary.textContent = 'way: ' + draft.ways.length + ' · остановок: ' + draft.stops.length;
+    changes.appendChild(summary);
+    for (const stop of draft.stops) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.textContent = '• ' + stop.label;
+      changes.appendChild(row);
+    }
   }
 }
 
@@ -208,7 +267,9 @@ function render(): void {
   const groups = visibleGroups();
   updateData(map, data);
   updateRouteLabels(map, data, groups);
-  routes3d.setData(data, groups.map((group) => group.relation));
+  updateRouteHit(map, data, groups);
+  routes3d.setData(data, groups);
+  routes3d.setSelected(selectedRouteKey, false);
   const roads = [...data.ways.values()].filter((w) => !!w.tags.highway).length;
   const rails = [...data.ways.values()].filter((w) =>
     ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(w.tags.railway ?? '')).length;
@@ -218,7 +279,7 @@ function render(): void {
     n.tags['public_transport'] === 'stop_position' || n.tags.highway === 'bus_stop' || n.tags.railway === 'tram_stop').length;
   setStatus('Дорог: ' + roads + ' · рельсов: ' + rails + ' · адресов: ' + addresses
     + ' · остановок: ' + stops + ' · маршрутов: ' + groups.length);
-  updateDataLists();
+  updateRoutePanel();
 }
 
 async function loadArea(bbox: BBox, auto = false): Promise<void> {
@@ -254,6 +315,7 @@ async function loadRoute(id: number): Promise<void> {
     const loaded = await fetchRelationFull(id);
     mergeData(data, loaded);
     if (!routeIds.includes(id)) routeIds.push(id);
+    fullRelations.add(id);
     refreshGraph(false);
     render();
     const relation = data.relations.get(id);
@@ -453,15 +515,20 @@ async function startDrive(): Promise<void> {
         }
       },
       onJunction: (options) => showJunction(options),
-      onStop: (stop) => showStop(stop),
+      onStop: (stop) => {
+        showStop(stop);
+        updateActiveStop(map, stop ? [stop.lon, stop.lat] : null);
+      },
+      onEdge: (edge) => updateCurrentRoad(map, edge ? edge.coords : null),
       onDraft: (next) => {
         draft = next;
         updateDraft(map, next.path);
         updateDriveStatus();
-        updateDataLists();
+        updateRoutePanel();
       },
       onFinished: () => stopDrive('Маршрут завершён'),
     });
+    drive.setSpeedFactor(driveSpeed);
     updateDriveControls();
     lastPrefetchCenter = start;
     lastPrefetchAt = Date.now();
@@ -482,6 +549,8 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   drive?.stop();
   drive = null;
   updateBus(map, null, null, 0);
+  updateCurrentRoad(map, null);
+  updateActiveStop(map, null);
   showJunction(null);
   showStop(null);
   updateDraft(map, []);
@@ -604,38 +673,97 @@ function bindUi(): void {
   (document.getElementById('stop-include') as HTMLButtonElement)
     .addEventListener('click', () => drive?.includeStop());
 
+  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.speed-chip'))) {
+    chip.addEventListener('click', () => {
+      const value = Number(chip.dataset.speed) || 4;
+      driveSpeed = value;
+      drive?.setSpeedFactor(value);
+      for (const other of Array.from(document.querySelectorAll<HTMLButtonElement>('.speed-chip'))) {
+        other.classList.toggle('active', other === chip);
+      }
+    });
+  }
+
   map.on('click', (event) => {
-    if (!pickingStart) return;
-    const stop = nearestStop(stopCandidates, event.lngLat.lng, event.lngLat.lat, 45);
-    if (stop) setStart([stop.lon, stop.lat], stop.label);
-    else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
-    pickingStart = false;
-    map.getCanvas().style.cursor = '';
-    if (pendingStart) {
-      pendingStart = false;
-      void startDrive();
+    if (pickingStart) {
+      const stop = nearestStop(stopCandidates, event.lngLat.lng, event.lngLat.lat, 45);
+      if (stop) setStart([stop.lon, stop.lat], stop.label);
+      else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
+      pickingStart = false;
+      map.getCanvas().style.cursor = '';
+      if (pendingStart) {
+        pendingStart = false;
+        void startDrive();
+      }
+      return;
+    }
+    const hit = map.queryRenderedFeatures(event.point, { layers: ['route-hit'] })[0];
+    if (hit) {
+      const key = String(hit.properties.key);
+      selectRoute(key);
+      void ensureFullRelation(key);
     }
   });
+
+  const tooltip = document.getElementById('route-tooltip') as HTMLDivElement;
+  const hideTooltip = (): void => {
+    tooltip.classList.add('hidden');
+    if (!pickingStart) map.getCanvas().style.cursor = '';
+  };
+  map.on('mousemove', (event) => {
+    if (pickingStart) return;
+    const hit = map.queryRenderedFeatures(event.point, { layers: ['route-hit'] })[0];
+    if (!hit) {
+      hideTooltip();
+      return;
+    }
+    const p = hit.properties;
+    tooltip.textContent = '';
+    const head = document.createElement('b');
+    head.textContent = String(p.label ?? 'маршрут');
+    tooltip.appendChild(head);
+    const name = document.createElement('div');
+    name.textContent = String(p.name ?? '');
+    tooltip.appendChild(name);
+    if (p.from || p.to) {
+      const dir = document.createElement('div');
+      dir.textContent = String(p.from ?? '') + ' → ' + String(p.to ?? '');
+      tooltip.appendChild(dir);
+    }
+    tooltip.style.left = Math.min(window.innerWidth - 280, event.point.x + 16) + 'px';
+    tooltip.style.top = Math.min(window.innerHeight - 90, event.point.y + 16) + 'px';
+    tooltip.classList.remove('hidden');
+    map.getCanvas().style.cursor = 'pointer';
+  });
+  map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
     if (!driving || !drive) return;
     if (event.target instanceof HTMLInputElement) return;
+    // event.code не зависит от раскладки: WASD работает и в русской.
+    const code = event.code;
     const key = event.key.toLowerCase();
-    if (!['w', 'a', 's', 'd', ' ', 'escape'].includes(key)) return;
+    if (!['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Escape'].includes(code)
+        && !['w', 'a', 's', 'd', ' ', 'escape'].includes(key)) return;
     event.preventDefault();
-    if (key === 'escape') {
+    if (code === 'Escape' || key === 'escape') {
       stopDrive();
       return;
     }
+    const forward = code === 'KeyW' || key === 'w';
+    const left = code === 'KeyA' || key === 'a';
+    const back = code === 'KeyS' || key === 's';
+    const right = code === 'KeyD' || key === 'd';
+    const space = code === 'Space' || key === ' ';
     if (drive.hasJunction()) {
-      if (key === 'w') drive.choose('straight');
-      else if (key === 'a') drive.choose('left');
-      else if (key === 'd') drive.choose('right');
-      else if (key === 's') rollbackDrive();
+      if (forward) drive.choose('straight');
+      else if (left) drive.choose('left');
+      else if (right) drive.choose('right');
+      else if (back) rollbackDrive();
       return;
     }
-    if (key === 's') rollbackDrive();
-    else if (key === ' ') drive.includeStop();
+    if (back) rollbackDrive();
+    else if (space) drive.includeStop();
   });
 
 

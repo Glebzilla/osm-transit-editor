@@ -42,7 +42,7 @@ function setData(map: MapLibreMap, id: string, data: FeatureCollection): void {
 }
 
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'addresses', 'stops', 'platforms', 'route-labels', 'draft', 'junction-arrows', 'bus', 'start']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop']) addSource(map, id);
 
   map.addLayer({
     id: 'road-casing',
@@ -120,6 +120,30 @@ export function initLayers(map: MapLibreMap): void {
   });
 
   map.addLayer({
+    id: 'current-road',
+    type: 'line',
+    source: 'current-road',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': '#7df9ff',
+      'line-width': 9,
+      'line-opacity': 0.9,
+    },
+  });
+  map.addLayer({
+    id: 'active-stop',
+    type: 'circle',
+    source: 'active-stop',
+    paint: {
+      'circle-radius': 11,
+      'circle-color': '#ffd166',
+      'circle-opacity': 0.35,
+      'circle-stroke-color': '#ffd166',
+      'circle-stroke-width': 3,
+    },
+  });
+
+  map.addLayer({
     id: 'draft-route',
     type: 'line',
     source: 'draft',
@@ -179,11 +203,11 @@ export function initLayers(map: MapLibreMap): void {
     id: 'stop-labels',
     type: 'symbol',
     source: 'stops',
-    minzoom: 16,
+    minzoom: 15,
     layout: {
       'text-field': ['coalesce', ['get', 'name'], ['get', 'ref'], ''],
       'text-font': ['Noto Sans Regular'],
-      'text-size': 11,
+      'text-size': 13,
       'text-offset': [0, 1.2],
       'text-anchor': 'top',
       'text-allow-overlap': false,
@@ -252,6 +276,18 @@ export function initLayers(map: MapLibreMap): void {
       'text-color': '#ffe08a',
       'text-halo-color': '#11151c',
       'text-halo-width': 2.5,
+    },
+  });
+
+  map.addLayer({
+    id: 'route-hit',
+    type: 'line',
+    source: 'route-hit',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': '#000000',
+      'line-width': 16,
+      'line-opacity': 0.01,
     },
   });
 
@@ -380,6 +416,28 @@ export function updateDraft(map: MapLibreMap, path: number[][]): void {
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 
+export function updateCurrentRoad(map: MapLibreMap, path: number[][] | null): void {
+  const source = map.getSource('current-road');
+  if (!source) return;
+  const features: Feature[] = path && path.length > 1 ? [{
+    type: 'Feature',
+    geometry: { type: 'LineString', coordinates: path },
+    properties: {},
+  }] : [];
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
+export function updateActiveStop(map: MapLibreMap, point: [number, number] | null): void {
+  const source = map.getSource('active-stop');
+  if (!source) return;
+  const features: Feature[] = point ? [{
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: point },
+    properties: {},
+  }] : [];
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
 export function updateStart(map: MapLibreMap, point: [number, number] | null, label = 'старт'): void {
   const source = map.getSource('start');
   if (!source) return;
@@ -444,6 +502,33 @@ export function showJunctionArrows(map: MapLibreMap, options: TurnOption[] | nul
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 
+export function updateRouteHit(map: MapLibreMap, data: OsmData, groups: RouteGroup[]): void {
+  const source = map.getSource('route-hit');
+  if (!source) return;
+  const features: Feature[] = [];
+  for (const group of groups) {
+    const lines = routeLines(group.relation, data);
+    if (lines.length === 0) continue;
+    const geometry = lines.length === 1
+      ? { type: 'LineString' as const, coordinates: lines[0] }
+      : { type: 'MultiLineString' as const, coordinates: lines };
+    features.push({
+      type: 'Feature',
+      geometry,
+      properties: {
+        key: group.key,
+        label: group.label,
+        ref: group.ref,
+        name: group.name,
+        from: group.relation.tags.from ?? '',
+        to: group.relation.tags.to ?? '',
+        color: group.color,
+      },
+    });
+  }
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
 export function updateRouteLabels(map: MapLibreMap, data: OsmData, groups: RouteGroup[]): void {
   const features: Feature[] = [];
   for (const group of groups) {
@@ -467,7 +552,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     roads: ['road-casing', 'roads', 'road-labels', 'rail-casing', 'rail'],
     addresses: ['addresses', 'address-labels'],
     stops: ['platform-fill', 'platform-line', 'stops', 'stop-labels'],
-    routes: ['route-labels', 'junction-arrows'],
+    routes: ['route-hit', 'route-labels', 'junction-arrows'],
   };
   for (const id of ids[group] ?? []) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');

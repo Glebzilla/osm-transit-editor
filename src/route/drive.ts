@@ -22,6 +22,7 @@ export interface DriveCallbacks {
   onJunction(options: TurnOption[] | null): void;
   onStop(stop: StopCandidate | null): void;
   onDraft(draft: RouteDraft): void;
+  onEdge(edge: GraphEdge | null): void;
   onFinished(): void;
 }
 
@@ -35,7 +36,7 @@ interface SegmentRecord {
 }
 
 const STOP_RADIUS = 28;
-const SEGMENT_SPEED = 16;
+const SEGMENT_SPEED = 70;
 
 function interpolate(a: LonLat, b: LonLat, t: number): LonLat {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
@@ -45,8 +46,8 @@ function ease(t: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function segmentDuration(length: number): number {
-  return Math.max(1.2, Math.min(7, length / SEGMENT_SPEED));
+function segmentDuration(length: number, factor: number): number {
+  return Math.max(0.35, Math.min(2.5, length / (SEGMENT_SPEED * factor)));
 }
 
 function nearestEdge(graph: RoadGraph, point: LonLat, mode: GraphMode): GraphEdge | null {
@@ -77,6 +78,8 @@ export class DriveController {
   private progress = 0;
   private duration = 1;
   private state: 'moving' | 'junction' | 'rollback' | 'idle' = 'moving';
+  private speedFactor = 10;
+  private pause = 0;
   private junction: TurnOption[] | null = null;
   private near: StopCandidate | null = null;
   private readonly passed = new Set<number>();
@@ -92,7 +95,7 @@ export class DriveController {
     const first = nearestEdge(graph, start, mode);
     if (!first) throw new Error('Нет подходящей дороги для старта');
     this.edge = first;
-    this.duration = segmentDuration(first.length);
+    this.duration = segmentDuration(first.length, this.speedFactor);
     this.draft = {
       mode,
       ways: [first.wayId],
@@ -100,8 +103,13 @@ export class DriveController {
       path: [...first.coords],
     };
     this.history.push({ edge: first, wayAdded: true, pathStart: 0, stopsStart: 0 });
+    this.callbacks.onEdge(first);
     this.callbacks.onPose(this.position(), first.heading, 0);
     this.callbacks.onDraft(this.snapshot());
+  }
+
+  setSpeedFactor(factor: number): void {
+    this.speedFactor = Math.max(0.5, Math.min(20, factor));
   }
 
   hasJunction(): boolean {
@@ -142,11 +150,12 @@ export class DriveController {
     this.callbacks.onJunction(null);
     this.callbacks.onStop(null);
     this.near = null;
-    this.duration = Math.max(0.45, Math.min(2.5, (this.edge.length * this.progress) / SEGMENT_SPEED));
+    this.duration = Math.max(0.25, Math.min(1.5, (this.edge.length * this.progress) / (SEGMENT_SPEED * this.speedFactor)));
   }
 
   includeStop(): void {
     if (!this.near) return;
+    this.pause = 0;
     this.passed.add(this.near.node.id);
     this.draft.stops.push({
       stopId: this.near.node.id,
@@ -167,6 +176,17 @@ export class DriveController {
 
   update(dt: number): void {
     if (!this.active || this.state === 'idle' || this.state === 'junction') return;
+
+    if (this.state === 'moving' && this.pause > 0) {
+      this.pause -= dt;
+      this.pose();
+      if (this.pause <= 0 && this.near) {
+        this.passed.add(this.near.node.id);
+        this.near = null;
+        this.callbacks.onStop(null);
+      }
+      return;
+    }
 
     if (this.state === 'moving') {
       this.progress += dt / this.duration;
@@ -215,9 +235,11 @@ export class DriveController {
   private enter(edge: GraphEdge): void {
     this.edge = edge;
     this.progress = 0;
-    this.duration = segmentDuration(edge.length);
+    this.duration = segmentDuration(edge.length, this.speedFactor);
     this.state = 'moving';
     this.near = null;
+    this.pause = 0;
+    this.callbacks.onEdge(edge);
 
     const wayAdded = this.draft.ways[this.draft.ways.length - 1] !== edge.wayId;
     if (wayAdded) this.draft.ways.push(edge.wayId);
@@ -252,6 +274,7 @@ export class DriveController {
     this.state = 'junction';
     this.junction = this.graph.options(previous.edge.to, previous.edge);
     this.callbacks.onJunction(this.junction.length > 0 ? this.junction : null);
+    this.callbacks.onEdge(previous.edge);
     this.callbacks.onPose(this.position(), previous.edge.heading, 0);
     this.callbacks.onDraft(this.snapshot());
   }
@@ -274,6 +297,7 @@ export class DriveController {
     if (found === this.near) return;
     if (this.near) this.passed.add(this.near.node.id);
     this.near = found;
+    if (found) this.pause = 1.1;
     this.callbacks.onStop(found);
   }
 
