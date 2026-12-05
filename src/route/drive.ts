@@ -36,7 +36,6 @@ interface SegmentRecord {
 }
 
 const STOP_RADIUS = 28;
-const STOP_DWELL = 4.0;
 const SEGMENT_SPEED = 70;
 
 function interpolate(a: LonLat, b: LonLat, t: number): LonLat {
@@ -78,9 +77,8 @@ export class DriveController {
   private edge: GraphEdge;
   private progress = 0;
   private duration = 1;
-  private state: 'moving' | 'junction' | 'rollback' | 'idle' = 'moving';
+  private state: 'moving' | 'junction' | 'stop' | 'rollback' | 'idle' = 'moving';
   private speedFactor = 10;
-  private pause = 0;
   private junction: TurnOption[] | null = null;
   private near: StopCandidate | null = null;
   private readonly passed = new Set<number>();
@@ -115,6 +113,10 @@ export class DriveController {
 
   hasJunction(): boolean {
     return this.state === 'junction' && !!this.junction;
+  }
+
+  stoppedAtStop(): boolean {
+    return this.state === 'stop' && !!this.near;
   }
 
   /** Пересчитать варианты после подгрузки новых дорог. */
@@ -159,13 +161,12 @@ export class DriveController {
     if (!this.near) return;
     this.passed.add(this.near.node.id);
     this.near = null;
-    this.pause = 0;
+    this.state = 'moving';
     this.callbacks.onStop(null);
   }
 
   includeStop(): void {
     if (!this.near) return;
-    this.pause = 0;
     this.passed.add(this.near.node.id);
     this.draft.stops.push({
       stopId: this.near.node.id,
@@ -173,6 +174,7 @@ export class DriveController {
       label: this.near.label,
     });
     this.near = null;
+    this.state = 'moving';
     this.callbacks.onStop(null);
     this.callbacks.onDraft(this.snapshot());
   }
@@ -185,18 +187,7 @@ export class DriveController {
   }
 
   update(dt: number): void {
-    if (!this.active || this.state === 'idle' || this.state === 'junction') return;
-
-    if (this.state === 'moving' && this.pause > 0) {
-      this.pause -= dt;
-      this.pose();
-      if (this.pause <= 0 && this.near) {
-        this.passed.add(this.near.node.id);
-        this.near = null;
-        this.callbacks.onStop(null);
-      }
-      return;
-    }
+    if (!this.active || this.state === 'idle' || this.state === 'junction' || this.state === 'stop') return;
 
     if (this.state === 'moving') {
       this.progress += dt / this.duration;
@@ -248,7 +239,6 @@ export class DriveController {
     this.duration = segmentDuration(edge.length, this.speedFactor);
     this.state = 'moving';
     this.near = null;
-    this.pause = 0;
     this.callbacks.onEdge(edge);
 
     const wayAdded = this.draft.ways[this.draft.ways.length - 1] !== edge.wayId;
@@ -307,8 +297,10 @@ export class DriveController {
     if (found === this.near) return;
     if (this.near) this.passed.add(this.near.node.id);
     this.near = found;
-    if (found) this.pause = STOP_DWELL;
-    this.callbacks.onStop(found);
+    if (found && this.state === 'moving') {
+      this.state = 'stop';
+      this.callbacks.onStop(found);
+    }
   }
 
   private snapshot(): RouteDraft {
