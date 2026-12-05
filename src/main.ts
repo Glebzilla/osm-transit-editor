@@ -428,7 +428,7 @@ function showStop(stop: StopCandidate | null): void {
     return;
   }
   stopPromptEl.classList.remove('hidden');
-  stopPromptEl.textContent = 'Остановка «' + stop.label + '» — Space, чтобы включить в маршрут';
+  stopPromptEl.textContent = 'Остановка «' + stop.label + '» — полная остановка 4 с · Space — включить · «Продолжить» — не включать';
 }
 
 function driveLoop(time: number): void {
@@ -672,6 +672,8 @@ function bindUi(): void {
     .addEventListener('click', () => rollbackDrive());
   (document.getElementById('stop-include') as HTMLButtonElement)
     .addEventListener('click', () => drive?.includeStop());
+  (document.getElementById('stop-skip') as HTMLButtonElement)
+    .addEventListener('click', () => drive?.skipStop());
 
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.speed-chip'))) {
     chip.addEventListener('click', () => {

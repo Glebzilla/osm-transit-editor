@@ -36,6 +36,7 @@ interface SegmentRecord {
 }
 
 const STOP_RADIUS = 28;
+const STOP_DWELL = 4.0;
 const SEGMENT_SPEED = 70;
 
 function interpolate(a: LonLat, b: LonLat, t: number): LonLat {
@@ -151,6 +152,15 @@ export class DriveController {
     this.callbacks.onStop(null);
     this.near = null;
     this.duration = Math.max(0.25, Math.min(1.5, (this.edge.length * this.progress) / (SEGMENT_SPEED * this.speedFactor)));
+  }
+
+  /** Закончить стоянку, не включая остановку в маршрут. */
+  skipStop(): void {
+    if (!this.near) return;
+    this.passed.add(this.near.node.id);
+    this.near = null;
+    this.pause = 0;
+    this.callbacks.onStop(null);
   }
 
   includeStop(): void {
@@ -297,7 +307,7 @@ export class DriveController {
     if (found === this.near) return;
     if (this.near) this.passed.add(this.near.node.id);
     this.near = found;
-    if (found) this.pause = 1.1;
+    if (found) this.pause = STOP_DWELL;
     this.callbacks.onStop(found);
   }
 
