@@ -37,7 +37,7 @@ export function parseOsmXml(xml: string): OsmData {
       const lat = numberAttr(el, 'lat');
       const lon = numberAttr(el, 'lon');
       if (id === null || lat === null || lon === null) continue;
-      const node: OsmNode = { type: 'node', id, lat, lon, tags: tagsOf(el) };
+      const node: OsmNode = { type: 'node', id, version: numberAttr(el, 'version') ?? 1, lat, lon, tags: tagsOf(el) };
       data.nodes.set(id, node);
     } else if (el.tagName === 'way') {
       const id = numberAttr(el, 'id');
@@ -49,7 +49,7 @@ export function parseOsmXml(xml: string): OsmData {
           if (ref !== null) nodes.push(ref);
         }
       }
-      const way: OsmWay = { type: 'way', id, nodes, tags: tagsOf(el) };
+      const way: OsmWay = { type: 'way', id, version: numberAttr(el, 'version') ?? 1, nodes, tags: tagsOf(el) };
       data.ways.set(id, way);
     } else if (el.tagName === 'relation') {
       const id = numberAttr(el, 'id');
@@ -63,7 +63,7 @@ export function parseOsmXml(xml: string): OsmData {
         if (type !== 'node' && type !== 'way' && type !== 'relation') continue;
         members.push({ type, ref, role: child.getAttribute('role') ?? '' });
       }
-      const relation: OsmRelation = { type: 'relation', id, members, tags: tagsOf(el) };
+      const relation: OsmRelation = { type: 'relation', id, version: numberAttr(el, 'version') ?? 1, members, tags: tagsOf(el) };
       data.relations.set(id, relation);
     }
   }

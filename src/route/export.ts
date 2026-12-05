@@ -53,8 +53,8 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
   for (const id of nodeIds) {
     const node = data.nodes.get(id);
     if (!node) continue;
-    xml += '  <node id="' + id + '" lat="' + node.lat.toFixed(7) + '" lon="'
-      + node.lon.toFixed(7) + '">\n';
+    xml += '  <node id="' + id + '" version="' + node.version + '" lat="'
+      + node.lat.toFixed(7) + '" lon="' + node.lon.toFixed(7) + '">\n';
     xml += tagsXml(node.tags);
     xml += '  </node>\n';
   }
@@ -62,7 +62,7 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
   for (const id of wayIds) {
     const way = data.ways.get(id);
     if (!way) continue;
-    xml += '  <way id="' + id + '">\n';
+    xml += '  <way id="' + id + '" version="' + way.version + '">\n';
     for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
     xml += tagsXml(way.tags);
     xml += '  </way>\n';

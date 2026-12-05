@@ -3,6 +3,7 @@ export type LonLat = [number, number];
 export interface OsmNode {
   type: 'node';
   id: number;
+  version: number;
   lat: number;
   lon: number;
   tags: Record<string, string>;
@@ -11,6 +12,7 @@ export interface OsmNode {
 export interface OsmWay {
   type: 'way';
   id: number;
+  version: number;
   nodes: number[];
   tags: Record<string, string>;
 }
@@ -24,6 +26,7 @@ export interface OsmMember {
 export interface OsmRelation {
   type: 'relation';
   id: number;
+  version: number;
   members: OsmMember[];
   tags: Record<string, string>;
 }
