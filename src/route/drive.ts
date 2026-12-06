@@ -157,11 +157,9 @@ export class DriveController {
     this.duration = Math.max(0.25, Math.min(1.5, (this.edge.length * this.progress) / (SEGMENT_SPEED * this.speedFactor)));
   }
 
-  /** Закончить стоянку, не включая остановку в маршрут. */
+  /** Уехать со стоянки, не меняя состав остановок. */
   skipStop(): void {
     if (!this.near) return;
-    const index = this.draft.stops.findIndex((stop) => stop.stopId === this.near!.node.id);
-    if (index >= 0) this.draft.stops.splice(index, 1);
     this.passed.add(this.near.node.id);
     this.near = null;
     this.state = 'moving';
@@ -172,6 +170,19 @@ export class DriveController {
   removeStop(index: number): void {
     if (index < 0 || index >= this.draft.stops.length) return;
     this.draft.stops.splice(index, 1);
+    this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Space на остановке: включить или убрать её из маршрута. */
+  toggleStop(): void {
+    if (!this.near) return;
+    const index = this.draft.stops.findIndex((stop) => stop.stopId === this.near!.node.id);
+    if (index >= 0) this.draft.stops.splice(index, 1);
+    else this.draft.stops.push({
+      stopId: this.near.node.id,
+      platform: this.near.platform,
+      label: this.near.label,
+    });
     this.callbacks.onDraft(this.snapshot());
   }
 

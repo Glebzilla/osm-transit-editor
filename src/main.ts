@@ -499,7 +499,7 @@ function showStop(stop: StopCandidate | null): void {
     return;
   }
   stopPromptEl.classList.remove('hidden');
-  stopPromptEl.textContent = 'Остановка «' + stop.label + '» — автобус стоит · Space/Enter — включить · W/«Продолжить» — не включать · S — назад';
+  stopPromptEl.textContent = 'Остановка «' + stop.label + '» — Space — включить/убрать · W/«Продолжить» — ехать дальше · S — назад';
 }
 
 function driveLoop(time: number): void {
@@ -773,7 +773,7 @@ function bindUi(): void {
   (document.getElementById('turn-s') as HTMLButtonElement)
     .addEventListener('click', () => rollbackDrive());
   (document.getElementById('stop-include') as HTMLButtonElement)
-    .addEventListener('click', () => drive?.includeStop());
+    .addEventListener('click', () => drive?.toggleStop());
   (document.getElementById('stop-skip') as HTMLButtonElement)
     .addEventListener('click', () => drive?.skipStop());
 
@@ -869,7 +869,7 @@ function bindUi(): void {
       return;
     }
     if (drive.stoppedAtStop()) {
-      if (space || enter) drive.includeStop();
+      if (space || enter) drive.toggleStop();
       else if (forward) drive.skipStop();
       else if (back) rollbackDrive();
       return;
