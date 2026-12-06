@@ -42,7 +42,7 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - start is explicit: «Старт» → click a road/stop, then «Поехали»; after loading
   a relation the start is set to its first stop automatically;
 - the bus stops at encountered stops and waits for a decision: Space includes
-  it, Space/W/«Продолжить» skips it, S goes back; the current road and stop are
+  it, W/«Продолжить» skips it, S goes back; the current road and stop are
   highlighted; at a junction
   W — straight, A — left, D — right, S — roll back to the previous junction;
   Space to include a passed stop, Esc to stop;
