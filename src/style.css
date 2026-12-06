@@ -438,3 +438,22 @@ footer {
   color: var(--text);
 }
 .route-stops .row.clickable:hover { color: #ffe08a; }
+
+.stop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.stop-remove {
+  padding: 0 5px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.stop-remove:hover { color: var(--danger); }

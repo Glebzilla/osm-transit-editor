@@ -48,7 +48,7 @@ export function initLayers(map: MapLibreMap): void {
     id: 'road-casing',
     type: 'line',
     source: 'roads',
-    paint: { 'line-color': '#11151c', 'line-width': ['+', ['get', 'width'], 2], 'line-opacity': 0.7 },
+    paint: { 'line-color': '#11151c', 'line-width': ['+', ['*', ['get', 'width'], 1.7], 2], 'line-opacity': 0.7 },
   });
   map.addLayer({
     id: 'roads',
@@ -58,8 +58,8 @@ export function initLayers(map: MapLibreMap): void {
       'line-color': ['match', ['get', 'class'],
         'motorway', '#f2b34b', 'trunk', '#f2c14b', 'primary', '#f0d060',
         'secondary', '#e8e8e8', 'tertiary', '#d8dde6', '#b9c0cc'],
-      'line-width': ['get', 'width'],
-      'line-opacity': 0.9,
+      'line-width': ['*', ['get', 'width'], 1.7],
+      'line-opacity': 0.92,
     },
   });
   map.addLayer({
@@ -68,7 +68,7 @@ export function initLayers(map: MapLibreMap): void {
     source: 'rail',
     paint: {
       'line-color': '#0b0e13',
-      'line-width': 4.5,
+      'line-width': 6,
       'line-opacity': 0.85,
     },
   });
@@ -78,7 +78,7 @@ export function initLayers(map: MapLibreMap): void {
     source: 'rail',
     paint: {
       'line-color': '#7df9ff',
-      'line-width': 2.2,
+      'line-width': 3.5,
       'line-dasharray': [3, 2],
     },
   });

@@ -307,10 +307,26 @@ function updateRoutePanel(): void {
     const summary = document.createElement('div');
     summary.textContent = 'way: ' + draft.ways.length + ' · остановок: ' + draft.stops.length;
     changes.appendChild(summary);
-    for (const stop of draft.stops) {
+    for (let i = 0; i < draft.stops.length; i++) {
+      const stop = draft.stops[i];
       const row = document.createElement('div');
-      row.className = 'row';
-      row.textContent = '• ' + stop.label;
+      row.className = 'row stop-row';
+      const label = document.createElement('span');
+      label.textContent = '• ' + stop.label;
+      const remove = document.createElement('button');
+      remove.className = 'stop-remove';
+      remove.textContent = '×';
+      remove.title = 'Убрать остановку из маршрута';
+      remove.addEventListener('click', () => {
+        if (drive) {
+          drive.removeStop(i);
+        } else if (draft) {
+          draft.stops.splice(i, 1);
+          updateRoutePanel();
+          updateDriveStatus();
+        }
+      });
+      row.append(label, remove);
       changes.appendChild(row);
     }
   }
@@ -483,7 +499,7 @@ function showStop(stop: StopCandidate | null): void {
     return;
   }
   stopPromptEl.classList.remove('hidden');
-  stopPromptEl.textContent = 'Остановка «' + stop.label + '» — автобус стоит · Space — включить · W/«Продолжить» — не включать · S — назад';
+  stopPromptEl.textContent = 'Остановка «' + stop.label + '» — автобус стоит · Enter — включить · Space/W/«Продолжить» — не включать · S — назад';
 }
 
 function driveLoop(time: number): void {
@@ -832,8 +848,8 @@ function bindUi(): void {
     // event.code не зависит от раскладки: WASD работает и в русской.
     const code = event.code;
     const key = event.key.toLowerCase();
-    if (!['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Escape'].includes(code)
-        && !['w', 'a', 's', 'd', ' ', 'escape'].includes(key)) return;
+    if (!['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Enter', 'Escape'].includes(code)
+        && !['w', 'a', 's', 'd', ' ', 'enter', 'escape'].includes(key)) return;
     event.preventDefault();
     if (code === 'Escape' || key === 'escape') {
       stopDrive();
@@ -844,6 +860,7 @@ function bindUi(): void {
     const back = code === 'KeyS' || key === 's';
     const right = code === 'KeyD' || key === 'd';
     const space = code === 'Space' || key === ' ';
+    const enter = code === 'Enter' || key === 'enter';
     if (drive.hasJunction()) {
       if (forward) drive.choose('straight');
       else if (left) drive.choose('left');
@@ -852,13 +869,12 @@ function bindUi(): void {
       return;
     }
     if (drive.stoppedAtStop()) {
-      if (space) drive.includeStop();
-      else if (forward) drive.skipStop();
+      if (enter) drive.includeStop();
+      else if (space || forward) drive.skipStop();
       else if (back) rollbackDrive();
       return;
     }
     if (back) rollbackDrive();
-    else if (space) drive.includeStop();
   });
 
 

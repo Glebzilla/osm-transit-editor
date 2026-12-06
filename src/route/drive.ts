@@ -160,20 +160,31 @@ export class DriveController {
   /** Закончить стоянку, не включая остановку в маршрут. */
   skipStop(): void {
     if (!this.near) return;
+    const index = this.draft.stops.findIndex((stop) => stop.stopId === this.near!.node.id);
+    if (index >= 0) this.draft.stops.splice(index, 1);
     this.passed.add(this.near.node.id);
     this.near = null;
     this.state = 'moving';
     this.callbacks.onStop(null);
+    this.callbacks.onDraft(this.snapshot());
+  }
+
+  removeStop(index: number): void {
+    if (index < 0 || index >= this.draft.stops.length) return;
+    this.draft.stops.splice(index, 1);
+    this.callbacks.onDraft(this.snapshot());
   }
 
   includeStop(): void {
     if (!this.near) return;
+    if (!this.draft.stops.some((stop) => stop.stopId === this.near!.node.id)) {
+      this.draft.stops.push({
+        stopId: this.near.node.id,
+        platform: this.near.platform,
+        label: this.near.label,
+      });
+    }
     this.passed.add(this.near.node.id);
-    this.draft.stops.push({
-      stopId: this.near.node.id,
-      platform: this.near.platform,
-      label: this.near.label,
-    });
     this.near = null;
     this.state = 'moving';
     this.callbacks.onStop(null);

@@ -30,18 +30,19 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
   3D line, hover shows the name and from → to; the selected line is thicker
   and its relation id is filled into the left field;
 - selected route details include relation, operator, ways and stops;
-  clicking a stop zooms the camera to it; below are draft changes;
+  clicking a stop zooms the camera to it; below are draft changes, included
+  stops can be removed with a cross;
 - layer chips: roads and rails, addresses, stops, routes;
 - route modes: buses, trams, trolleybuses and rail (rail is off by default);
   routes are grouped by `ref` so directions are not duplicated;
-- route numbers are labelled along the lines, road names in small text;
+- roads are wider, route numbers are labelled along the lines, road names in small text;
 - while driving, the area ahead is loaded and new ways are added to the
   existing graph; before a junction decision its neighbourhood is loaded too,
   so a new turn is not skipped;
 - start is explicit: «Старт» → click a road/stop, then «Поехали»; after loading
   a relation the start is set to its first stop automatically;
 - the bus stops at encountered stops and waits for a decision: Space includes
-  it, W/«Продолжить» skips it, S goes back; the current road and stop are
+  it, Space/W/«Продолжить» skips it, S goes back; the current road and stop are
   highlighted; at a junction
   W — straight, A — left, D — right, S — roll back to the previous junction;
   Space to include a passed stop, Esc to stop;
