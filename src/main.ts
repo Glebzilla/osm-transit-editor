@@ -123,6 +123,15 @@ function visibleGroups(): RouteGroup[] {
   return groupRoutes(routeRelations()).filter((group) => activeModes.has(group.mode));
 }
 
+function selectedGroup(): RouteGroup | null {
+  return visibleGroups().find((group) => group.key === selectedRouteKey) ?? null;
+}
+
+function driveModeForSelection(): GraphMode {
+  const group = selectedGroup();
+  return group && (group.mode === 'tram' || group.mode === 'rail') ? 'rail' : 'road';
+}
+
 
 async function ensureFullRelation(key: string): Promise<void> {
   const group = visibleGroups().find((entry) => entry.key === key);
@@ -180,7 +189,12 @@ function selectRoute(key: string | null, fit = false): void {
   selectedRouteKey = key;
   if (key) {
     const chosen = visibleGroups().find((group) => group.key === key);
-    if (chosen) inputs.route.value = String(chosen.relation.id);
+    if (chosen) {
+      inputs.route.value = String(chosen.relation.id);
+      const stopMember = chosen.relation.members.find((member) => member.type === 'node' && member.role === 'stop');
+      const stopNode = stopMember ? data.nodes.get(stopMember.ref) : null;
+      if (stopNode) setStart([stopNode.lon, stopNode.lat], stopNode.tags.name || 'первая остановка');
+    }
   }
   routes3d.setSelected(key, false);
   updateRoutePanel();
@@ -607,7 +621,8 @@ async function startDrive(): Promise<void> {
   setDriveStatus('Едем до первой развилки…');
 
   try {
-    drive = new DriveController(graph, stopCandidates, start, 'road', {
+    const driveMode = driveModeForSelection();
+    drive = new DriveController(graph, stopCandidates, start, driveMode, {
       onPose: (position, heading) => {
         updateBus(map, position[0], position[1], heading);
         prefetchDriveArea([position[0], position[1]], heading);
@@ -675,12 +690,13 @@ function exportDraft(): void {
   const ref = (document.getElementById('route-ref') as HTMLInputElement).value.trim();
   const from = (document.getElementById('route-from') as HTMLInputElement).value.trim();
   const to = (document.getElementById('route-to') as HTMLInputElement).value.trim();
+  const selected = selectedGroup();
   const meta: RouteMeta = {
     ref: ref || '—',
     name: '',
     from,
     to,
-    route: draft.mode === 'rail' ? 'tram' : 'bus',
+    route: selected?.relation.tags.route ?? (draft.mode === 'rail' ? 'tram' : 'bus'),
     operator: '',
     network: '',
   };

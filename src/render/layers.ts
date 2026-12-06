@@ -3,7 +3,7 @@ import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'mapl
 import type { OsmData, LonLat } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import type { TurnOption } from '../route/graph';
-import { platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
+import { isClosed, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
@@ -41,8 +41,38 @@ function setData(map: MapLibreMap, id: string, data: FeatureCollection): void {
   if (source) (source as GeoJSONSource).setData(data);
 }
 
+function cleanStreetName(value: string): string {
+  let s = value.trim();
+  const prefix = /^(улица|ул\.?|переулок|пер\.?|шоссе|ш\.?|проспект|пр-т|пр\.?|бульвар|б-р\.?|набережная|наб\.?|площадь|пл\.?|проезд|тупик|туп\.?|микрорайон|мкр\.?)\s+/iu;
+  const suffix = /\s+(улица|переулок|шоссе|проспект|бульвар|набережная|площадь|проезд|тупик|микрорайон)$/iu;
+  s = s.replace(prefix, '').replace(suffix, '').trim();
+  return s;
+}
+
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop']) addSource(map, id);
+
+  map.addLayer({
+    id: 'buildings-fill',
+    type: 'fill',
+    source: 'buildings',
+    minzoom: 14,
+    paint: {
+      'fill-color': '#d7d2c4',
+      'fill-opacity': 0.12,
+    },
+  });
+  map.addLayer({
+    id: 'buildings-line',
+    type: 'line',
+    source: 'buildings',
+    minzoom: 14,
+    paint: {
+      'line-color': '#ffcf6a',
+      'line-width': 1.7,
+      'line-opacity': 0.95,
+    },
+  });
 
   map.addLayer({
     id: 'road-casing',
@@ -174,17 +204,21 @@ export function initLayers(map: MapLibreMap): void {
     source: 'addresses',
     minzoom: 15,
     layout: {
-      'text-field': ['get', 'housenumber'],
+      'text-field': ['case',
+        ['==', ['get', 'street'], ''],
+        ['get', 'housenumber'],
+        ['concat', ['get', 'street'], '\n', ['get', 'housenumber']]],
       'text-font': ['Noto Sans Regular'],
       'text-size': 10,
-      'text-offset': [0, -0.9],
+      'text-line-height': 1.0,
+      'text-offset': [0, -0.15],
       'text-anchor': 'bottom',
       'text-allow-overlap': false,
     },
     paint: {
       'text-color': '#ffffff',
       'text-halo-color': '#11151c',
-      'text-halo-width': 1.5,
+      'text-halo-width': 1.7,
     },
   });
 
@@ -312,6 +346,7 @@ export function initLayers(map: MapLibreMap): void {
 
 export function updateData(map: MapLibreMap, data: OsmData): void {
   const roads: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const buildings: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const rail: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const addresses: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const stops: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -345,6 +380,17 @@ export function updateData(map: MapLibreMap, data: OsmData): void {
       }
     }
 
+    if (way.tags.building || way.tags['building:part']) {
+      const feature = wayFeature(way, data);
+      if (feature && isClosed(feature.geometry.coordinates as [number, number][])) {
+        buildings.features.push({
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [feature.geometry.coordinates] },
+          properties: { id: way.id, ...way.tags },
+        });
+      }
+    }
+
     const housenumber = way.tags['addr:housenumber'];
     if (housenumber) {
       const feature = wayFeature(way, data);
@@ -355,7 +401,7 @@ export function updateData(map: MapLibreMap, data: OsmData): void {
         addresses.features.push({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [lon / coords.length, lat / coords.length] },
-          properties: { housenumber, street: way.tags['addr:street'] ?? '' },
+          properties: { housenumber, street: cleanStreetName(way.tags['addr:street'] ?? way.tags['addr:place'] ?? '') },
         });
       }
     }
@@ -371,7 +417,7 @@ export function updateData(map: MapLibreMap, data: OsmData): void {
     if (housenumber) {
       addresses.features.push(pointFeature(node, {
         housenumber,
-        street: node.tags['addr:street'] ?? '',
+        street: cleanStreetName(node.tags['addr:street'] ?? node.tags['addr:place'] ?? ''),
       }));
     }
 
@@ -399,6 +445,7 @@ export function updateData(map: MapLibreMap, data: OsmData): void {
 
 
   setData(map, 'roads', roads);
+  setData(map, 'buildings', buildings);
   setData(map, 'rail', rail);
   setData(map, 'addresses', addresses);
   setData(map, 'stops', stops);
@@ -549,7 +596,7 @@ export function updateRouteLabels(map: MapLibreMap, data: OsmData, groups: Route
 
 export function setGroupVisibility(map: MapLibreMap, group: string, visible: boolean): void {
   const ids: Record<string, string[]> = {
-    roads: ['road-casing', 'roads', 'road-labels', 'rail-casing', 'rail'],
+    roads: ['buildings-fill', 'buildings-line', 'road-casing', 'roads', 'road-labels', 'rail-casing', 'rail'],
     addresses: ['addresses', 'address-labels'],
     stops: ['platform-fill', 'platform-line', 'stops', 'stop-labels'],
     routes: ['route-hit', 'route-labels', 'junction-arrows'],

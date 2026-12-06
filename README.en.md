@@ -17,7 +17,8 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - satellite basemap;
 - OSM roads: highway=*, including busway and bus_guideway;
 - railways: railway=tram|light_rail|subway|rail|narrow_gauge;
-- address points from addr:housenumber (buildings are not drawn);
+- building/foundation footprints from building=*;
+- addresses: street name without type words and house number on two lines;
 - stops: public_transport=stop_position, legacy highway=bus_stop,
   and railway=tram_stop;
 - platforms: public_transport=platform and railway=platform;

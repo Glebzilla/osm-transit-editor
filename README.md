@@ -17,7 +17,9 @@
 - спутниковая подложка;
 - дороги из OSM: highway=*, включая busway и bus_guideway;
 - железные дороги: railway=tram|light_rail|subway|rail|narrow_gauge;
-- адресные точки из addr:housenumber (без отрисовки домов);
+- контуры зданий/фундаментов из building=*;
+- адреса: название улицы без слов «улица/переулок/шоссе/проспект» и номер дома
+  двумя строками;
 - остановки public_transport=stop_position, старые highway=bus_stop,
   трамвайные railway=tram_stop;
 - платформы public_transport=platform и railway=platform;
