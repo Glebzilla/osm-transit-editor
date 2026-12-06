@@ -7,11 +7,11 @@ import { distanceMeters, emptyData, mergeData } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
 import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateRouteHit, updateRouteLabels, updateStart } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
-import { RoadGraph, type GraphMode, type TurnOption } from './route/graph';
+import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, type RouteDraft } from './route/drive';
 import { collectStops, nearestStop, type StopCandidate } from './route/stops';
 import { buildRouteOsm, downloadOsm, type RouteMeta } from './route/export';
-import { groupRoutes, routeBounds, type RouteGroup, type RouteMode } from './osm/geo';
+import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode } from './osm/geo';
 
 setWorkerUrl(workerUrl);
 
@@ -58,6 +58,7 @@ let lastLoadedBBox: BBox | null = null;
 const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus']);
 let selectedRouteKey: string | null = null;
 const fullRelations = new Set<number>();
+const loadedAreas: BBox[] = [];
 let graph: RoadGraph | null = null;
 let stopCandidates: StopCandidate[] = [];
 let drive: DriveController | null = null;
@@ -138,8 +139,49 @@ async function ensureFullRelation(key: string): Promise<void> {
   }
 }
 
+
+function segmentDistance(point: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSq = dx * dx + dy * dy;
+  if (lengthSq === 0) return Math.hypot(point.x - a.x, point.y - a.y);
+  let t = ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSq;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
+}
+
+/** Поиск ближайшей цветной 3D-линии в экранных координатах. */
+function routeAt(point: { x: number; y: number }): RouteGroup | null {
+  let best: RouteGroup | null = null;
+  let bestDistance = 14;
+  for (const group of visibleGroups()) {
+    const altitude = 2.5 + group.slot * 1.2;
+    for (const line of routeLines(group.relation, data)) {
+      let previous: { x: number; y: number } | null = null;
+      for (const coord of line) {
+        const current = routes3d.projectPoint(coord[0], coord[1], altitude);
+        if (!current) continue;
+        if (previous) {
+          const d = segmentDistance(point, previous, current);
+          if (d < bestDistance) {
+            bestDistance = d;
+            best = group;
+          }
+        }
+        previous = current;
+      }
+    }
+  }
+  return best;
+}
+
+
 function selectRoute(key: string | null, fit = false): void {
   selectedRouteKey = key;
+  if (key) {
+    const chosen = visibleGroups().find((group) => group.key === key);
+    if (chosen) inputs.route.value = String(chosen.relation.id);
+  }
   routes3d.setSelected(key, false);
   updateRoutePanel();
   if (fit && key) {
@@ -239,8 +281,19 @@ function updateRoutePanel(): void {
       for (const member of stopMembers) {
         const node = data.nodes.get(member.ref);
         const row = document.createElement('div');
-        row.className = 'row';
+        row.className = 'row' + (node ? ' clickable' : '');
         row.textContent = '• ' + (node?.tags.name || node?.tags.ref || ('node ' + member.ref));
+        if (node) {
+          row.title = 'Показать остановку на карте';
+          row.addEventListener('click', () => {
+            if (driving) return;
+            updateActiveStop(map, [node.lon, node.lat]);
+            map.flyTo({ center: [node.lon, node.lat], zoom: 18.5, pitch: 65 });
+            window.setTimeout(() => {
+              if (!driving) updateActiveStop(map, null);
+            }, 2500);
+          });
+        }
         routeStopsEl.appendChild(row);
       }
     }
@@ -291,6 +344,8 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     if (seq !== loadSeq) return;
     data = loaded;
     lastLoadedBBox = bbox;
+    loadedAreas.length = 0;
+    loadedAreas.push(bbox);
     setStart(null);
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && !!r.tags.route)
@@ -440,6 +495,35 @@ function driveLoop(time: number): void {
 }
 
 
+
+function bboxContains(bbox: BBox, lon: number, lat: number): boolean {
+  return lon >= bbox.west && lon <= bbox.east && lat >= bbox.south && lat <= bbox.north;
+}
+
+async function ensureNodeRoads(node: GraphNode): Promise<void> {
+  if (loadedAreas.some((bbox) => bboxContains(bbox, node.lon, node.lat))) return;
+  const half = 0.004;
+  const bbox: BBox = {
+    west: node.lon - half,
+    south: node.lat - half,
+    east: node.lon + half,
+    north: node.lat + half,
+  };
+  if (driving) setDriveStatus('Подгружаем дороги у развилки…');
+  try {
+    const loaded = await fetchBBox(bbox);
+    mergeData(data, loaded);
+    graph?.addData(loaded);
+    loadedAreas.push(bbox);
+    const fresh = collectStops(data);
+    stopCandidates.length = 0;
+    stopCandidates.push(...fresh);
+    render();
+  } catch (error) {
+    console.warn('junction area load failed', error);
+  }
+}
+
 function movePoint(point: [number, number], heading: number, meters: number): [number, number] {
   const rad = heading * Math.PI / 180;
   const dLon = Math.sin(rad) * meters / (111320 * Math.cos(point[1] * Math.PI / 180));
@@ -467,6 +551,7 @@ function prefetchDriveArea(position: [number, number], heading: number): void {
   void fetchBBox(bbox).then((loaded) => {
     mergeData(data, loaded);
     graph?.addData(loaded);
+    loadedAreas.push(bbox);
     drive?.refreshJunction();
     const fresh = collectStops(data);
     stopCandidates.length = 0;
@@ -520,6 +605,7 @@ async function startDrive(): Promise<void> {
         updateActiveStop(map, stop ? [stop.lon, stop.lat] : null);
       },
       onEdge: (edge) => updateCurrentRoad(map, edge ? edge.coords : null),
+      ensureRoads: (node) => ensureNodeRoads(node),
       onDraft: (next) => {
         draft = next;
         updateDraft(map, next.path);
@@ -700,10 +786,10 @@ function bindUi(): void {
       return;
     }
     const hit = map.queryRenderedFeatures(event.point, { layers: ['route-hit'] })[0];
-    if (hit) {
-      const key = String(hit.properties.key);
-      selectRoute(key);
-      void ensureFullRelation(key);
+    const route = routeAt({ x: event.point.x, y: event.point.y });
+    if (route) {
+      selectRoute(route.key);
+      void ensureFullRelation(route.key);
     }
   });
 
@@ -714,22 +800,23 @@ function bindUi(): void {
   };
   map.on('mousemove', (event) => {
     if (pickingStart) return;
-    const hit = map.queryRenderedFeatures(event.point, { layers: ['route-hit'] })[0];
-    if (!hit) {
+    const route = routeAt({ x: event.point.x, y: event.point.y });
+    if (!route) {
       hideTooltip();
       return;
     }
-    const p = hit.properties;
     tooltip.textContent = '';
     const head = document.createElement('b');
-    head.textContent = String(p.label ?? 'маршрут');
+    head.textContent = route.label;
     tooltip.appendChild(head);
     const name = document.createElement('div');
-    name.textContent = String(p.name ?? '');
+    name.textContent = route.name;
     tooltip.appendChild(name);
-    if (p.from || p.to) {
+    const from = route.relation.tags.from ?? '';
+    const to = route.relation.tags.to ?? '';
+    if (from || to) {
       const dir = document.createElement('div');
-      dir.textContent = String(p.from ?? '') + ' → ' + String(p.to ?? '');
+      dir.textContent = from + ' → ' + to;
       tooltip.appendChild(dir);
     }
     tooltip.style.left = Math.min(window.innerWidth - 280, event.point.x + 16) + 'px';

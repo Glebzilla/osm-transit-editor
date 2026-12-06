@@ -61,6 +61,24 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  /** Экранная точка для координаты на заданной высоте — для hit-test. */
+  projectPoint(lon: number, lat: number, altitude: number): { x: number; y: number } | null {
+    const canvas = this.map?.getCanvas();
+    if (!canvas) return null;
+    const m = MercatorCoordinate.fromLngLat([lon, lat], altitude);
+    const v = new THREE.Vector4(
+      m.x - this.origin.x,
+      m.y - this.origin.y,
+      m.z - this.origin.z,
+      1,
+    ).applyMatrix4(this.camera.projectionMatrix);
+    if (!Number.isFinite(v.w) || Math.abs(v.w) < 1e-9) return null;
+    return {
+      x: (v.x / v.w + 1) / 2 * canvas.clientWidth,
+      y: (1 - v.y / v.w) / 2 * canvas.clientHeight,
+    };
+  }
+
   setSelected(key: string | null, dimOthers = false): void {
     this.selectedKey = key;
     this.dimOthers = dimOthers;

@@ -432,3 +432,9 @@ footer {
   line-height: 1.4;
 }
 .route-stops .row { margin-bottom: 1px; }
+
+.route-stops .row.clickable {
+  cursor: pointer;
+  color: var(--text);
+}
+.route-stops .row.clickable:hover { color: #ffe08a; }

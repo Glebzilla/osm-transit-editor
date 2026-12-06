@@ -1,6 +1,6 @@
 import type { LonLat } from '../osm/types';
 import { distanceMeters } from '../osm/types';
-import type { GraphEdge, GraphMode, RoadGraph, TurnOption } from './graph';
+import type { GraphEdge, GraphMode, GraphNode, RoadGraph, TurnOption } from './graph';
 import type { PlatformRef, StopCandidate } from './stops';
 import { nearestStop } from './stops';
 
@@ -23,6 +23,7 @@ export interface DriveCallbacks {
   onStop(stop: StopCandidate | null): void;
   onDraft(draft: RouteDraft): void;
   onEdge(edge: GraphEdge | null): void;
+  ensureRoads(node: GraphNode): Promise<void>;
   onFinished(): void;
 }
 
@@ -77,7 +78,7 @@ export class DriveController {
   private edge: GraphEdge;
   private progress = 0;
   private duration = 1;
-  private state: 'moving' | 'junction' | 'stop' | 'rollback' | 'idle' = 'moving';
+  private state: 'moving' | 'junction' | 'stop' | 'checking' | 'rollback' | 'idle' = 'moving';
   private speedFactor = 10;
   private junction: TurnOption[] | null = null;
   private near: StopCandidate | null = null;
@@ -187,7 +188,8 @@ export class DriveController {
   }
 
   update(dt: number): void {
-    if (!this.active || this.state === 'idle' || this.state === 'junction' || this.state === 'stop') return;
+    if (!this.active || this.state === 'idle' || this.state === 'junction'
+        || this.state === 'stop' || this.state === 'checking') return;
 
     if (this.state === 'moving') {
       this.progress += dt / this.duration;
@@ -215,22 +217,38 @@ export class DriveController {
   private arrive(): void {
     const node = this.edge.to;
     const options = this.graph.options(node, this.edge);
-    if (options.length === 0) {
+    if (options.length > 1) {
+      this.state = 'junction';
+      this.junction = options;
+      this.callbacks.onJunction(options);
+      this.callbacks.onPose(this.position(), this.edge.heading, 0);
+      this.checkStops(this.position());
+      return;
+    }
+
+    // Перед развилкой догружаем окрестность узла: иначе новый поворот
+    // мог не попасть в граф и был бы пропущен.
+    this.state = 'checking';
+    this.callbacks.onJunction(null);
+    void this.callbacks.ensureRoads(node).then(() => {
+      if (!this.active || this.state !== 'checking') return;
+      const refreshed = this.graph.options(node, this.edge);
+      if (refreshed.length > 1) {
+        this.state = 'junction';
+        this.junction = refreshed;
+        this.callbacks.onJunction(refreshed);
+        this.callbacks.onPose(this.position(), this.edge.heading, 0);
+        this.checkStops(this.position());
+        return;
+      }
+      if (refreshed.length === 1) {
+        this.enter(refreshed[0].edge);
+        return;
+      }
       this.active = false;
       this.state = 'idle';
-      this.callbacks.onJunction(null);
       this.callbacks.onFinished();
-      return;
-    }
-    if (options.length === 1) {
-      this.enter(options[0].edge);
-      return;
-    }
-    this.state = 'junction';
-    this.junction = options;
-    this.callbacks.onJunction(options);
-    this.callbacks.onPose(this.position(), this.edge.heading, 0);
-    this.checkStops(this.position());
+    });
   }
 
   private enter(edge: GraphEdge): void {
