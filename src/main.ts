@@ -5,11 +5,11 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateRouteHit, updateRouteLabels, updateStart } from './render/layers';
+import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateNewStops, updateRouteHit, updateRouteLabels, updateStart } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
-import { DriveController, type RouteDraft } from './route/drive';
-import { collectStops, nearestStop, type StopCandidate } from './route/stops';
+import { DriveController, type CreatedStop, type RouteDraft } from './route/drive';
+import { collectStops, nearestStop, snapToWay, type StopCandidate } from './route/stops';
 import { buildRouteOsm, downloadOsm, type RouteMeta } from './route/export';
 import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode } from './osm/geo';
 
@@ -71,6 +71,10 @@ let startPoint: [number, number] | null = null;
 let startLabel = 'старт';
 let pickingStart = false;
 let pendingStart = false;
+let addStopMode = false;
+let pendingStop: { lon: number; lat: number; mode: CreatedStop['mode']; wayId: number } | null = null;
+const createdStops: CreatedStop[] = [];
+let nextTempId = -1001;
 let driveSpeed = 10;
 let prefetchBusy = false;
 let lastPrefetchAt = 0;
@@ -349,6 +353,7 @@ function updateRoutePanel(): void {
 function render(): void {
   const groups = visibleGroups();
   updateData(map, data);
+  updateNewStops(map, createdStops);
   updateRouteLabels(map, data, groups);
   updateRouteHit(map, data, groups);
   routes3d.setData(data, groups);
@@ -463,6 +468,72 @@ function setStart(point: [number, number] | null, label = 'старт'): void {
   startLabel = label;
   updateStart(map, point, label);
   if (point) setDriveStatus('Старт: ' + label + ' · нажмите «Поехали»');
+}
+
+function setAddStopMode(on: boolean): void {
+  addStopMode = on;
+  if (!on) hideStopForm();
+  const button = document.getElementById('add-stop') as HTMLButtonElement;
+  button.classList.toggle('active', on);
+  map.getCanvas().style.cursor = on ? 'crosshair' : '';
+  setDriveStatus(on
+    ? 'Кликните по дороге или рельсам — поставим остановку'
+    : 'Режим остановки выключен');
+}
+
+function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId: number): void {
+  pendingStop = { lon, lat, mode, wayId };
+  const form = document.getElementById('stop-form') as HTMLDivElement;
+  const input = document.getElementById('stop-name') as HTMLInputElement;
+  input.value = '';
+  form.classList.remove('hidden');
+  input.focus();
+}
+
+function hideStopForm(): void {
+  pendingStop = null;
+  (document.getElementById('stop-form') as HTMLDivElement).classList.add('hidden');
+}
+
+function renderCreatedStops(): void {
+  const box = document.getElementById('new-stops') as HTMLDivElement;
+  box.textContent = '';
+  for (const stop of createdStops) {
+    const row = document.createElement('div');
+    row.className = 'row created-stop';
+    const label = document.createElement('span');
+    label.textContent = '• ' + stop.name;
+    label.title = stop.mode + ' · ' + stop.lat.toFixed(5) + ', ' + stop.lon.toFixed(5);
+    const remove = document.createElement('button');
+    remove.className = 'stop-remove';
+    remove.textContent = '×';
+    remove.title = 'Удалить новую остановку';
+    remove.addEventListener('click', () => {
+      const index = createdStops.indexOf(stop);
+      if (index >= 0) createdStops.splice(index, 1);
+      renderCreatedStops();
+      updateNewStops(map, createdStops);
+    });
+    row.append(label, remove);
+    box.appendChild(row);
+  }
+}
+
+function saveStop(): void {
+  if (!pendingStop) return;
+  const input = document.getElementById('stop-name') as HTMLInputElement;
+  const name = input.value.trim() || ('Новая остановка ' + (createdStops.length + 1));
+  createdStops.push({
+    tempId: nextTempId--,
+    lon: pendingStop.lon,
+    lat: pendingStop.lat,
+    name,
+    mode: pendingStop.mode,
+  });
+  hideStopForm();
+  renderCreatedStops();
+  updateNewStops(map, createdStops);
+  setDriveStatus('Остановка «' + name + '» добавлена в черновик (всего новых: ' + createdStops.length + ')');
 }
 
 function beginPickStart(autoStart: boolean): void {
@@ -700,7 +771,12 @@ function exportDraft(): void {
     operator: '',
     network: '',
   };
-  const xml = buildRouteOsm(draft, data, meta);
+  const stops = draft.stops.concat(createdStops.map((created) => ({
+    stopId: created.tempId,
+    label: created.name,
+    created,
+  })));
+  const xml = buildRouteOsm({ ...draft, stops }, data, meta);
   downloadOsm(xml, 'route-' + (ref || 'draft') + '.osm');
   setDriveStatus('Экспортировано: route-' + (ref || 'draft') + '.osm');
 }
@@ -804,7 +880,33 @@ function bindUi(): void {
     });
   }
 
+  const addStopButton = document.getElementById('add-stop') as HTMLButtonElement;
+  addStopButton.addEventListener('click', () => setAddStopMode(!addStopMode));
+  (document.getElementById('stop-save') as HTMLButtonElement)
+    .addEventListener('click', () => saveStop());
+  (document.getElementById('stop-cancel') as HTMLButtonElement)
+    .addEventListener('click', () => hideStopForm());
+  const stopNameInput = document.getElementById('stop-name') as HTMLInputElement;
+  stopNameInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      saveStop();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      hideStopForm();
+    }
+  });
+
   map.on('click', (event) => {
+    if (addStopMode) {
+      const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
+      if (!snap) {
+        setDriveStatus('Рядом нет дороги или рельсов — кликните ближе к линии');
+        return;
+      }
+      showStopForm(snap.lon, snap.lat, snap.mode, snap.wayId);
+      return;
+    }
     if (pickingStart) {
       const stop = nearestStop(stopCandidates, event.lngLat.lng, event.lngLat.lat, 45);
       if (stop) setStart([stop.lon, stop.lat], stop.label);

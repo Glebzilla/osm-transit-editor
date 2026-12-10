@@ -1,13 +1,22 @@
 import type { LonLat } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import type { GraphEdge, GraphMode, GraphNode, RoadGraph, TurnOption } from './graph';
-import type { PlatformRef, StopCandidate } from './stops';
+import type { PlatformRef, StopCandidate, StopSnapMode } from './stops';
 import { nearestStop } from './stops';
+
+export interface CreatedStop {
+  tempId: number;
+  lon: number;
+  lat: number;
+  name: string;
+  mode: StopSnapMode;
+}
 
 export interface RouteStop {
   stopId: number;
   platform?: PlatformRef;
   label: string;
+  created?: CreatedStop;
 }
 
 export interface RouteDraft {

@@ -457,3 +457,21 @@ footer {
 }
 
 .stop-remove:hover { color: var(--danger); }
+
+.stops-new .actions { margin-bottom: 6px; }
+.stops-new button.active {
+  background: #3d2266;
+  border-color: #a766ff;
+  color: #f2e5ff;
+}
+.stop-form {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 6px;
+  margin: 6px 0;
+}
+.stop-form.hidden { display: none; }
+.stop-form input { min-width: 0; }
+.new-stops { display: grid; gap: 2px; }
+.new-stops .row { margin-bottom: 0; }
+.new-stops .row span { color: #d9b8ff; }

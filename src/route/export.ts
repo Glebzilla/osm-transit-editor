@@ -1,5 +1,5 @@
 import type { OsmData } from '../osm/types';
-import type { RouteDraft } from './drive';
+import type { CreatedStop, RouteDraft } from './drive';
 
 export interface RouteMeta {
   ref: string;
@@ -14,6 +14,16 @@ export interface RouteMeta {
 function esc(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+const MODE_TAG: Record<string, string> = { bus: 'bus', tram: 'tram', trolleybus: 'trolleybus', rail: 'rail' };
+
+function stopTags(stop: CreatedStop): Record<string, string> {
+  return {
+    public_transport: 'stop_position',
+    name: stop.name,
+    [MODE_TAG[stop.mode] ?? 'bus']: 'yes',
+  };
 }
 
 function tagsXml(tags: Record<string, string>, indent = '   '): string {
@@ -35,8 +45,10 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
     wayIds.add(wayId);
     for (const nodeId of way.nodes) nodeIds.add(nodeId);
   }
+  const createdStops: CreatedStop[] = [];
   for (const stop of draft.stops) {
-    nodeIds.add(stop.stopId);
+    if (stop.created) createdStops.push(stop.created);
+    else nodeIds.add(stop.stopId);
     if (stop.platform) {
       if (stop.platform.type === 'node') nodeIds.add(stop.platform.id);
       else {
@@ -59,6 +71,13 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
     xml += '  </node>\n';
   }
 
+  for (const stop of createdStops) {
+    xml += '  <node id="' + stop.tempId + '" version="0" lat="'
+      + stop.lat.toFixed(7) + '" lon="' + stop.lon.toFixed(7) + '">\n';
+    xml += tagsXml(stopTags(stop));
+    xml += '  </node>\n';
+  }
+
   for (const id of wayIds) {
     const way = data.ways.get(id);
     if (!way) continue;
@@ -70,7 +89,8 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
 
   xml += '  <relation id="-1" version="0">\n';
   for (const stop of draft.stops) {
-    xml += '    <member type="node" ref="' + stop.stopId + '" role="stop"/>\n';
+    const stopRef = stop.created ? stop.created.tempId : stop.stopId;
+    xml += '    <member type="node" ref="' + stopRef + '" role="stop"/>\n';
     if (stop.platform) {
       xml += '    <member type="' + stop.platform.type + '" ref="' + stop.platform.id + '" role="platform"/>\n';
     }

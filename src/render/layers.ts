@@ -50,7 +50,7 @@ function cleanStreetName(value: string): string {
 }
 
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops']) addSource(map, id);
 
   map.addLayer({
     id: 'buildings-fill',
@@ -170,6 +170,36 @@ export function initLayers(map: MapLibreMap): void {
       'circle-opacity': 0.35,
       'circle-stroke-color': '#ffd166',
       'circle-stroke-width': 3,
+    },
+  });
+
+  map.addLayer({
+    id: 'new-stops-dot',
+    type: 'circle',
+    source: 'new-stops',
+    paint: {
+      'circle-radius': 7,
+      'circle-color': '#c14dff',
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 2.5,
+    },
+  });
+  map.addLayer({
+    id: 'new-stops-label',
+    type: 'symbol',
+    source: 'new-stops',
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 11,
+      'text-offset': [0, -1.1],
+      'text-anchor': 'bottom',
+      'text-allow-overlap': true,
+    },
+    paint: {
+      'text-color': '#ffffff',
+      'text-halo-color': '#11151c',
+      'text-halo-width': 1.8,
     },
   });
 
@@ -604,4 +634,18 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
   for (const id of ids[group] ?? []) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
   }
+}
+
+export function updateNewStops(
+  map: MapLibreMap,
+  stops: { lon: number; lat: number; name: string }[],
+): void {
+  const source = map.getSource('new-stops');
+  if (!source) return;
+  const features: Feature[] = stops.map((stop) => ({
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [stop.lon, stop.lat] },
+    properties: { label: stop.name },
+  }));
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
