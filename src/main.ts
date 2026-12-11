@@ -3,14 +3,14 @@ import './style.css';
 import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
-import { distanceMeters, emptyData, mergeData } from './osm/types';
+import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart } from './render/layers';
+import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, type CreatedStop, type RouteDraft } from './route/drive';
-import { collectStops, nearestStop, snapToWay, type StopCandidate } from './route/stops';
-import { buildRouteOsm, buildStopsOsm, downloadOsm, type RouteMeta } from './route/export';
+import { collectStops, nearestStop, platformPoint, snapToWay, type StopCandidate } from './route/stops';
+import { buildRouteOsm, buildStopsOsm, downloadOsm, type RouteMeta, type StopAreaDraft } from './route/export';
 import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode } from './osm/geo';
 
 setWorkerUrl(workerUrl);
@@ -78,6 +78,11 @@ let nextTempId = -1001;
 let nextPlatformId = -2001;
 let nextAreaId = -3001;
 let platformTarget: CreatedStop | null = null;
+const movedStops = new Map<number, { lon: number; lat: number }>();
+const deletedStops = new Set<number>();
+const newAreas: StopAreaDraft[] = [];
+let selectedStop: StopCandidate | null = null;
+let moveTarget: StopCandidate | null = null;
 let driveSpeed = 10;
 let prefetchBusy = false;
 let lastPrefetchAt = 0;
@@ -355,8 +360,9 @@ function updateRoutePanel(): void {
 
 function render(): void {
   const groups = visibleGroups();
-  updateData(map, data);
+  updateData(map, data, { hidden: deletedStops, moved: movedStops });
   updateNewStops(map, createdStops);
+  renderOutlines();
   updateRouteLabels(map, data, groups);
   updateRouteHit(map, data, groups);
   routes3d.setData(data, groups);
@@ -500,9 +506,7 @@ function hideStopForm(): void {
 
 function renderCreatedStops(): void {
   const box = document.getElementById('new-stops') as HTMLDivElement;
-  const exportButton = document.getElementById('export-stops') as HTMLButtonElement;
-  exportButton.disabled = createdStops.length === 0;
-  exportButton.textContent = 'Экспорт остановок' + (createdStops.length ? ' (' + createdStops.length + ')' : '');
+  updateExportButton();
   box.textContent = '';
   for (const stop of createdStops) {
     const row = document.createElement('div');
@@ -543,19 +547,202 @@ function renderCreatedStops(): void {
   updateNewPlatforms(map, createdStops.filter((stop) => stop.platform).map((stop) => stop.platform!));
 }
 
+function coveredStops(): Set<number> {
+  const covered = new Set<number>();
+  for (const relation of data.relations.values()) {
+    if (relation.tags['public_transport'] !== 'stop_area') continue;
+    for (const member of relation.members) {
+      if (member.type === 'node') covered.add(member.ref);
+    }
+  }
+  for (const area of newAreas) covered.add(area.stopId);
+  return covered;
+}
+
+function stopCoords(stop: StopCandidate): [number, number] {
+  const moved = movedStops.get(stop.node.id);
+  return moved ? [moved.lon, moved.lat] : [stop.lon, stop.lat];
+}
+
+function wayCenter(wayId: number): [number, number] | null {
+  const way = data.ways.get(wayId);
+  if (!way) return null;
+  const coords = wayCoords(way, data);
+  if (coords.length === 0) return null;
+  let lon = 0;
+  let lat = 0;
+  for (const c of coords) { lon += c[0]; lat += c[1]; }
+  return [lon / coords.length, lat / coords.length];
+}
+
+function collectOutlineGroups(): [number, number][][] {
+  const groups: [number, number][][] = [];
+  const covered = coveredStops();
+  for (const relation of data.relations.values()) {
+    if (relation.tags['public_transport'] !== 'stop_area') continue;
+    const points: [number, number][] = [];
+    for (const member of relation.members) {
+      if (member.type === 'node') {
+        const node = data.nodes.get(member.ref);
+        if (!node || deletedStops.has(node.id)) continue;
+        const moved = movedStops.get(node.id);
+        points.push(moved ? [moved.lon, moved.lat] : [node.lon, node.lat]);
+      } else if (member.type === 'way') {
+        const center = wayCenter(member.ref);
+        if (center) points.push(center);
+      }
+    }
+    if (points.length >= 2) groups.push(points);
+  }
+  for (const stop of createdStops) {
+    if (stop.platform) {
+      groups.push([[stop.lon, stop.lat], [stop.platform.lon, stop.platform.lat]]);
+    }
+  }
+  for (const stop of stopCandidates) {
+    if (!stop.platform || covered.has(stop.node.id) || deletedStops.has(stop.node.id)) continue;
+    const point = platformPoint(data, stop.platform);
+    if (point) groups.push([stopCoords(stop), point]);
+  }
+  return groups;
+}
+
+function renderOutlines(): void {
+  updateStopAreas(map, collectOutlineGroups());
+}
+
+function renderStopEdit(): void {
+  const section = document.getElementById('stop-edit') as HTMLElement;
+  if (!selectedStop) {
+    section.classList.add('hidden');
+    return;
+  }
+  section.classList.remove('hidden');
+  const stop = selectedStop;
+  const id = stop.node.id;
+  const isDeleted = deletedStops.has(id);
+  const isMoved = movedStops.has(id);
+  const area = coveredStops().has(id);
+
+  (document.getElementById('stop-edit-title') as HTMLElement).textContent = stop.label + ' · #' + id;
+  const parts: string[] = [
+    'платформа: ' + (stop.platform
+      ? (stop.platform.type === 'way' ? 'линия #' : 'точка #') + stop.platform.id
+      : 'нет'),
+    'stop_area: ' + (area ? 'есть' : 'нет'),
+  ];
+  if (isMoved) parts.push('перемещена');
+  if (isDeleted) parts.push('будет удалена');
+  (document.getElementById('stop-edit-meta') as HTMLElement).textContent = parts.join(' · ');
+
+  const moveButton = document.getElementById('stop-move') as HTMLButtonElement;
+  moveButton.textContent = isMoved ? 'Вернуть на место' : 'Переместить';
+  moveButton.disabled = isDeleted;
+
+  const deleteButton = document.getElementById('stop-delete') as HTMLButtonElement;
+  deleteButton.textContent = isDeleted ? 'Вернуть' : 'Удалить';
+
+  const areaButton = document.getElementById('stop-area') as HTMLButtonElement;
+  areaButton.disabled = area || !stop.platform || isDeleted;
+  areaButton.textContent = area ? 'stop_area есть' : 'Создать stop_area';
+  areaButton.title = stop.platform ? '' : 'Сначала нужна платформа у остановки';
+  updateExportButton();
+}
+
+function selectStop(stop: StopCandidate | null): void {
+  selectedStop = stop;
+  if (!stop) moveTarget = null;
+  renderStopEdit();
+}
+
+function beginMove(): void {
+  if (!selectedStop) return;
+  const id = selectedStop.node.id;
+  if (movedStops.has(id)) {
+    movedStops.delete(id);
+    moveTarget = null;
+    map.getCanvas().style.cursor = '';
+    render();
+    renderStopEdit();
+    setDriveStatus('Остановка возвращена на исходное место');
+    return;
+  }
+  moveTarget = selectedStop;
+  map.getCanvas().style.cursor = 'crosshair';
+  setDriveStatus('Кликните новое место для «' + selectedStop.label + '»');
+}
+
+function toggleDelete(): void {
+  if (!selectedStop) return;
+  const id = selectedStop.node.id;
+  if (deletedStops.has(id)) deletedStops.delete(id);
+  else {
+    deletedStops.add(id);
+    movedStops.delete(id);
+  }
+  render();
+  renderStopEdit();
+}
+
+function createArea(): void {
+  if (!selectedStop || !selectedStop.platform) return;
+  if (coveredStops().has(selectedStop.node.id)) return;
+  newAreas.push({
+    id: nextAreaId--,
+    name: selectedStop.label,
+    stopId: selectedStop.node.id,
+    platformType: selectedStop.platform.type,
+    platformId: selectedStop.platform.id,
+  });
+  renderStopEdit();
+  renderOutlines();
+  setDriveStatus('stop_area для «' + selectedStop.label + '» добавлен в черновик');
+}
+
 function beginPlatform(stop: CreatedStop): void {
   platformTarget = stop;
   map.getCanvas().style.cursor = 'crosshair';
   setDriveStatus('Кликните рядом с остановкой «' + stop.name + '» — где платформа');
 }
 
+function stopChangeCount(): number {
+  return createdStops.length + movedStops.size + deletedStops.size + newAreas.length;
+}
+
+function updateExportButton(): void {
+  const button = document.getElementById('export-stops') as HTMLButtonElement;
+  const count = stopChangeCount();
+  button.disabled = count === 0;
+  button.textContent = 'Экспорт остановок' + (count ? ' (' + count + ')' : '');
+}
+
 function exportStops(): void {
-  if (createdStops.length === 0) {
-    setDriveStatus('Новых остановок пока нет');
+  const changes = stopChangeCount();
+  if (changes === 0) {
+    setDriveStatus('Изменений по остановкам пока нет');
     return;
   }
-  downloadOsm(buildStopsOsm(createdStops), 'stops-' + createdStops.length + '.osm');
-  setDriveStatus('Экспортировано остановок: ' + createdStops.length);
+  const areas: StopAreaDraft[] = newAreas.slice();
+  for (const stop of createdStops) {
+    if (stop.platform && stop.areaId) {
+      areas.push({
+        id: stop.areaId,
+        name: stop.name,
+        stopId: stop.tempId,
+        platformType: 'node',
+        platformId: stop.platform.tempId,
+      });
+    }
+  }
+  const moved = [...movedStops].map(([id, point]) => ({ id, lat: point.lat, lon: point.lon }));
+  const xml = buildStopsOsm({
+    created: createdStops,
+    areas,
+    moved,
+    deleted: [...deletedStops],
+  }, data);
+  downloadOsm(xml, 'stops-' + changes + '.osm');
+  setDriveStatus('Экспортировано изменений по остановкам: ' + changes);
 }
 
 function saveStop(): void {
@@ -922,6 +1109,12 @@ function bindUi(): void {
     .addEventListener('click', () => hideStopForm());
   (document.getElementById('export-stops') as HTMLButtonElement)
     .addEventListener('click', () => exportStops());
+  (document.getElementById('stop-move') as HTMLButtonElement)
+    .addEventListener('click', () => beginMove());
+  (document.getElementById('stop-delete') as HTMLButtonElement)
+    .addEventListener('click', () => toggleDelete());
+  (document.getElementById('stop-area') as HTMLButtonElement)
+    .addEventListener('click', () => createArea());
   const stopNameInput = document.getElementById('stop-name') as HTMLInputElement;
   stopNameInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
@@ -934,6 +1127,16 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (moveTarget) {
+      movedStops.set(moveTarget.node.id, { lon: event.lngLat.lng, lat: event.lngLat.lat });
+      const name = moveTarget.label;
+      moveTarget = null;
+      map.getCanvas().style.cursor = '';
+      render();
+      renderStopEdit();
+      setDriveStatus('Остановка «' + name + '» перемещена — в экспорт пойдут новые координаты');
+      return;
+    }
     if (platformTarget) {
       platformTarget.platform = {
         tempId: nextPlatformId--,
@@ -969,12 +1172,23 @@ function bindUi(): void {
       }
       return;
     }
-    const hit = map.queryRenderedFeatures(event.point, { layers: ['route-hit'] })[0];
+    const stopFeature = map.queryRenderedFeatures(event.point, { layers: ['stops'] })[0];
+    if (stopFeature) {
+      const id = Number(stopFeature.properties?.id);
+      const stop = stopCandidates.find((item) => item.node.id === id) ?? null;
+      if (stop) {
+        selectStop(stop);
+        return;
+      }
+    }
+
     const route = routeAt({ x: event.point.x, y: event.point.y });
     if (route) {
       selectRoute(route.key);
       void ensureFullRelation(route.key);
+      return;
     }
+    selectStop(null);
   });
 
   const tooltip = document.getElementById('route-tooltip') as HTMLDivElement;
@@ -1065,3 +1279,14 @@ map.on('load', () => {
   writeBBox(KAZAN);
   void loadArea(KAZAN);
 });
+
+// Отладочный доступ только в dev-сборке.
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).__editor = {
+    map,
+    get data() { return data; },
+    get stops() { return stopCandidates; },
+    selectStop,
+    stopCoords,
+  };
+}

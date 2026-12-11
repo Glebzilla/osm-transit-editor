@@ -105,8 +105,9 @@ export function routeFeature(relation: OsmRelation, data: OsmData, slot: number)
   return { type: 'Feature', geometry: { type: 'MultiLineString', coordinates: lines }, properties };
 }
 
-export function pointFeature(node: OsmNode, properties: Record<string, unknown>): Feature<Point> {
-  return { type: 'Feature', geometry: { type: 'Point', coordinates: [node.lon, node.lat] }, properties };
+export function pointFeature(node: OsmNode, properties: Record<string, unknown>, coords?: LonLat): Feature<Point> {
+  const point = coords ?? [node.lon, node.lat];
+  return { type: 'Feature', geometry: { type: 'Point', coordinates: point }, properties };
 }
 
 export function centroid(coords: LonLat[]): LonLat | null {

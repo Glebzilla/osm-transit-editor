@@ -50,7 +50,7 @@ function cleanStreetName(value: string): string {
 }
 
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline']) addSource(map, id);
 
   map.addLayer({
     id: 'buildings-fill',
@@ -216,6 +216,28 @@ export function initLayers(map: MapLibreMap): void {
   });
 
   map.addLayer({
+    id: 'stop-area-fill',
+    type: 'fill',
+    source: 'stop-area-outline',
+    paint: {
+      'fill-color': '#7aa7ff',
+      'fill-opacity': 0.05,
+    },
+  });
+  map.addLayer({
+    id: 'stop-area-outline',
+    type: 'line',
+    source: 'stop-area-outline',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': '#7aa7ff',
+      'line-width': 1.3,
+      'line-opacity': 0.6,
+      'line-dasharray': [2, 2],
+    },
+  });
+
+  map.addLayer({
     id: 'draft-route',
     type: 'line',
     source: 'draft',
@@ -270,8 +292,12 @@ export function initLayers(map: MapLibreMap): void {
     source: 'stops',
     paint: {
       'circle-radius': ['case', ['==', ['get', 'kind'], 'stop_position'], 6, 5],
-      'circle-color': ['case', ['==', ['get', 'kind'], 'stop_position'], '#ff4d5e', '#ffb02e'],
-      'circle-stroke-color': '#ffffff',
+      'circle-color': ['case',
+        ['==', ['get', 'deleted'], true], '#7a7f8c',
+        ['==', ['get', 'kind'], 'stop_position'], '#ff4d5e',
+        '#ffb02e'],
+      'circle-opacity': ['case', ['==', ['get', 'deleted'], true], 0.45, 1],
+      'circle-stroke-color': ['case', ['==', ['get', 'deleted'], true], '#ff3b3b', '#ffffff'],
       'circle-stroke-width': 2,
     },
   });
@@ -386,7 +412,12 @@ export function initLayers(map: MapLibreMap): void {
   });
 }
 
-export function updateData(map: MapLibreMap, data: OsmData): void {
+export interface DataEdits {
+  hidden?: Set<number>;
+  moved?: Map<number, { lat: number; lon: number }>;
+}
+
+export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): void {
   const roads: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const buildings: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const rail: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -468,12 +499,14 @@ export function updateData(map: MapLibreMap, data: OsmData): void {
     const isTram = node.tags.railway === 'tram_stop';
     if (isStop || isOldBus || isTram) {
       const kind = isStop ? 'stop_position' : isOldBus ? 'bus_stop' : 'tram_stop';
+      const moved = edits?.moved?.get(node.id);
       stops.features.push(pointFeature(node, {
         kind,
         name: node.tags.name ?? '',
         ref: node.tags.ref ?? '',
         id: node.id,
-      }));
+        deleted: edits?.hidden?.has(node.id) ?? false,
+      }, moved ? [moved.lon, moved.lat] : undefined));
     }
 
     if (node.tags['public_transport'] === 'platform' || node.tags.railway === 'platform') {
@@ -673,5 +706,65 @@ export function updateNewPlatforms(
     geometry: { type: 'Point', coordinates: [platform.lon, platform.lat] },
     properties: {},
   }));
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
+type Ring = [number, number][];
+
+function convexHull(points: Ring): Ring {
+  const pts = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length < 3) return pts;
+  const cross = (o: number[], a: number[], b: number[]): number =>
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: Ring = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: Ring = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+/// Общая обводка вокруг всех точек группы: буфер = выпуклая оболочка окружностей.
+function bufferRing(points: Ring, padMeters: number): Ring {
+  if (points.length === 0) return [];
+  const latRad = (points[0][1] * Math.PI) / 180;
+  const mPerLon = 111320 * Math.cos(latRad);
+  const mPerLat = 110540;
+  const cloud: Ring = [];
+  for (const point of points) {
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      cloud.push([
+        point[0] + (Math.cos(angle) * padMeters) / mPerLon,
+        point[1] + (Math.sin(angle) * padMeters) / mPerLat,
+      ]);
+    }
+  }
+  const hull = convexHull(cloud);
+  if (hull.length > 2) hull.push(hull[0]);
+  return hull;
+}
+
+export function updateStopAreas(map: MapLibreMap, groups: Ring[]): void {
+  const source = map.getSource('stop-area-outline');
+  if (!source) return;
+  const features: Feature[] = [];
+  for (const group of groups) {
+    const ring = bufferRing(group, 13);
+    if (ring.length < 4) continue;
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Polygon', coordinates: [ring] },
+      properties: {},
+    });
+  }
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }

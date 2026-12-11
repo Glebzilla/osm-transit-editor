@@ -131,3 +131,18 @@ export function snapToWay(data: OsmData, lon: number, lat: number, maxMeters: nu
   }
   return best;
 }
+
+/** Центр платформы (узла или линии) по ссылке. */
+export function platformPoint(data: OsmData, ref: PlatformRef): LonLat | null {
+  if (ref.type === 'node') {
+    const node = data.nodes.get(ref.id);
+    return node ? [node.lon, node.lat] : null;
+  }
+  const way = data.ways.get(ref.id);
+  if (!way) return null;
+  const coords = wayCoords(way, data);
+  if (coords.length === 0) return null;
+  let lon = 0; let lat = 0;
+  for (const c of coords) { lon += c[0]; lat += c[1]; }
+  return [lon / coords.length, lat / coords.length];
+}

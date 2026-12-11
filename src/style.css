@@ -480,3 +480,7 @@ footer {
   font-size: 11px;
   color: #ffc078;
 }
+.stop-edit.hidden { display: none; }
+.stop-edit-title { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+.stop-edit-meta { font-size: 11px; color: var(--muted); margin-bottom: 6px; line-height: 1.4; }
+.stop-edit-meta .warn { color: #ffb86b; }

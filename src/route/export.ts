@@ -125,36 +125,72 @@ export function downloadOsm(xml: string, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function buildStopsOsm(stops: CreatedStop[]): string {
+export interface StopAreaDraft {
+  id: number;
+  name: string;
+  stopId: number;
+  platformType: 'node' | 'way';
+  platformId: number;
+}
+
+export interface StopChanges {
+  created: CreatedStop[];
+  areas: StopAreaDraft[];
+  moved: { id: number; lat: number; lon: number }[];
+  deleted: number[];
+}
+
+function nodeXml(
+  id: number,
+  version: number,
+  lat: number,
+  lon: number,
+  tags: Record<string, string>,
+): string {
+  let xml = '  <node id="' + id + '" version="' + version + '" lat="'
+    + lat.toFixed(7) + '" lon="' + lon.toFixed(7) + '">\n';
+  xml += tagsXml(tags);
+  xml += '  </node>\n';
+  return xml;
+}
+
+export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
 
-  for (const stop of stops) {
-    xml += '  <node id="' + stop.tempId + '" version="0" lat="'
-      + stop.lat.toFixed(7) + '" lon="' + stop.lon.toFixed(7) + '">\n';
-    xml += tagsXml(stopTags(stop));
-    xml += '  </node>\n';
+  const deleted = new Set(changes.deleted);
+  for (const id of changes.deleted) {
+    const node = data.nodes.get(id);
+    if (!node) continue;
+    xml += '  <node id="' + id + '" version="' + node.version + '" action="delete"/>\n';
+  }
+
+  for (const stop of changes.created) {
+    xml += nodeXml(stop.tempId, 0, stop.lat, stop.lon, stopTags(stop));
     if (stop.platform) {
-      xml += '  <node id="' + stop.platform.tempId + '" version="0" lat="'
-        + stop.platform.lat.toFixed(7) + '" lon="' + stop.platform.lon.toFixed(7) + '">\n';
-      xml += tagsXml({
+      xml += nodeXml(stop.platform.tempId, 0, stop.platform.lat, stop.platform.lon, {
         public_transport: 'platform',
         name: stop.name,
         [MODE_TAG[stop.mode] ?? 'bus']: 'yes',
       });
-      xml += '  </node>\n';
     }
   }
 
-  for (const stop of stops) {
-    if (!stop.platform || !stop.areaId) continue;
-    xml += '  <relation id="' + stop.areaId + '" version="0">\n';
-    xml += '    <member type="node" ref="' + stop.tempId + '" role="stop"/>\n';
-    xml += '    <member type="node" ref="' + stop.platform.tempId + '" role="platform"/>\n';
+  for (const move of changes.moved) {
+    if (deleted.has(move.id)) continue;
+    const node = data.nodes.get(move.id);
+    if (!node) continue;
+    xml += nodeXml(node.id, node.version, move.lat, move.lon, node.tags);
+  }
+
+  for (const area of changes.areas) {
+    xml += '  <relation id="' + area.id + '" version="0">\n';
+    xml += '    <member type="node" ref="' + area.stopId + '" role="stop"/>\n';
+    xml += '    <member type="' + area.platformType + '" ref="' + area.platformId + '" role="platform"/>\n';
     xml += tagsXml({
       type: 'public_transport',
       public_transport: 'stop_area',
-      name: stop.name,
+      name: area.name,
     }, '    ');
     xml += '  </relation>\n';
   }
