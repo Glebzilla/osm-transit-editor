@@ -146,6 +146,18 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
   map.addLayer({
+    id: 'platform-points',
+    type: 'circle',
+    source: 'platforms',
+    filter: ['==', ['geometry-type'], 'Point'],
+    paint: {
+      'circle-radius': 5,
+      'circle-color': '#40c9b0',
+      'circle-stroke-color': '#0d1016',
+      'circle-stroke-width': 1.5,
+    },
+  });
+  map.addLayer({
     id: 'platform-line',
     type: 'line',
     source: 'platforms',

@@ -133,8 +133,16 @@ export interface StopAreaDraft {
   platformId: number;
 }
 
+export interface CreatedPlatformNode {
+  tempId: number;
+  lon: number;
+  lat: number;
+  name: string;
+}
+
 export interface StopChanges {
   created: CreatedStop[];
+  platforms: CreatedPlatformNode[];
   areas: StopAreaDraft[];
   moved: { id: number; lat: number; lon: number }[];
   deleted: number[];
@@ -174,6 +182,14 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
         [MODE_TAG[stop.mode] ?? 'bus']: 'yes',
       });
     }
+  }
+
+  for (const platform of changes.platforms) {
+    xml += nodeXml(platform.tempId, 0, platform.lat, platform.lon, {
+      public_transport: 'platform',
+      name: platform.name,
+      bus: 'yes',
+    });
   }
 
   for (const move of changes.moved) {
