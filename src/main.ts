@@ -80,6 +80,7 @@ interface CreatedPlatformNode { tempId: number; lon: number; lat: number; name: 
 const createdPlatforms: CreatedPlatformNode[] = [];
 interface ExistingPlatformSel { id: number; type: 'node' | 'way'; name: string; lon: number; lat: number }
 let selectedExistingPlatform: ExistingPlatformSel | null = null;
+let selectedArea: { id: number; name: string; ring: [number, number][]; kind: string } | null = null;
 let pendingPlatformForStop: StopCandidate | null = null;
 let pendingStopForPlatform: ExistingPlatformSel | null = null;
 let moveTargetExistingPlatform: ExistingPlatformSel | null = null;
@@ -682,8 +683,16 @@ function wayCenter(wayId: number): [number, number] | null {
   return [lon / coords.length, lat / coords.length];
 }
 
-function collectOutlineGroups(): { points: [number, number][]; active: boolean; kind: 'existing' | 'new' | 'pair' }[] {
-  const groups: { points: [number, number][]; active: boolean; kind: 'existing' | 'new' | 'pair' }[] = [];
+interface OutlineGroup {
+  points: [number, number][];
+  active: boolean;
+  kind: 'existing' | 'new' | 'pair';
+  id?: number;
+  name?: string;
+}
+
+function collectOutlineGroups(): OutlineGroup[] {
+  const groups: OutlineGroup[] = [];
   const covered = coveredStops();
   const selectedId = selectedStop?.node.id ?? null;
   const selectedPlatform = selectedStop?.platform ?? null;
@@ -707,7 +716,15 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean; 
         }
       }
     }
-    if (points.length >= 2) groups.push({ points, active, kind: 'existing' });
+    if (points.length >= 2) {
+      groups.push({
+        points,
+        active,
+        kind: 'existing',
+        id: relation.id,
+        name: relation.tags.name ?? '',
+      });
+    }
   }
 
   for (const platform of createdPlatforms) {
@@ -718,6 +735,8 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean; 
       points: [moved ? [moved.lon, moved.lat] : [node.lon, node.lat], [platform.lon, platform.lat]],
       active: node.id === selectedId,
       kind: 'new',
+      id: undefined,
+      name: platform.name,
     });
   }
 
@@ -727,6 +746,8 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean; 
         points: [[stop.lon, stop.lat], [stop.platform.lon, stop.platform.lat]],
         active: selectedCreated?.tempId === stop.tempId,
         kind: 'new',
+        id: stop.areaId,
+        name: stop.name,
       });
     }
   }
@@ -742,6 +763,8 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean; 
       points: [moved ? [moved.lon, moved.lat] : [stop.lon, stop.lat], platform],
       active: stop.id === selectedId,
       kind: 'new',
+      id: area.id,
+      name: area.name,
     });
   }
 
@@ -753,6 +776,8 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean; 
         points: [stopCoords(stop), point],
         active: stop.node.id === selectedId,
         kind: 'pair',
+        id: undefined,
+        name: stop.label,
       });
     }
   }
@@ -768,6 +793,25 @@ function renderStopEdit(): void {
   const moveButton = document.getElementById('stop-move') as HTMLButtonElement;
   const deleteButton = document.getElementById('stop-delete') as HTMLButtonElement;
   const areaButton = document.getElementById('stop-area') as HTMLButtonElement;
+  section.classList.toggle('area-mode', !!selectedArea);
+
+  if (selectedArea) {
+    section.classList.remove('hidden');
+    const titleEl = document.getElementById('stop-edit-title') as HTMLElement;
+    const metaEl = document.getElementById('stop-edit-meta') as HTMLElement;
+    const prefix = selectedArea.kind === 'existing'
+      ? 'stop_area «'
+      : selectedArea.kind === 'pair' ? 'Пара «' : 'Новый stop_area «';
+    titleEl.textContent = prefix + (selectedArea.name || 'без названия') + '»'
+      + (selectedArea.id ? ' · #' + selectedArea.id : '');
+    metaEl.textContent = selectedArea.kind === 'pair'
+      ? 'отношения stop_area ещё нет'
+      : selectedArea.kind === 'existing'
+        ? 'отношение из OSM'
+        : 'черновик, ещё не залит';
+    updateExportButton();
+    return;
+  }
 
   if (selectedExistingPlatform) {
     const platform = selectedExistingPlatform;
@@ -927,6 +971,7 @@ function renderStopEdit(): void {
 
 function selectStop(stop: StopCandidate | null): void {
   selectedStop = stop;
+  selectedArea = null;
   selectedCreated = null;
   selectedNewPlatform = null;
   selectedExistingPlatform = null;
@@ -936,6 +981,7 @@ function selectStop(stop: StopCandidate | null): void {
 }
 
 function selectCreated(created: CreatedStop): void {
+  selectedArea = null;
   selectedCreated = created;
   selectedNewPlatform = null;
   selectedExistingPlatform = null;
@@ -945,7 +991,24 @@ function selectCreated(created: CreatedStop): void {
   renderStopEdit();
 }
 
+function selectArea(feature: { geometry: { coordinates: number[][][] }; properties: Record<string, unknown> }): void {
+  selectedArea = {
+    id: Number(feature.properties?.id),
+    name: String(feature.properties?.name ?? ''),
+    ring: feature.geometry.coordinates[0] as [number, number][],
+    kind: String(feature.properties?.kind ?? 'existing'),
+  };
+  selectedStop = null;
+  selectedCreated = null;
+  selectedNewPlatform = null;
+  selectedExistingPlatform = null;
+  moveTarget = null;
+  render();
+  renderStopEdit();
+}
+
 function selectExistingPlatform(platform: ExistingPlatformSel): void {
+  selectedArea = null;
   selectedExistingPlatform = platform;
   selectedStop = null;
   selectedCreated = null;
@@ -972,6 +1035,7 @@ function beginStopForPlatform(): void {
 }
 
 function selectCreatedPlatform(owner: CreatedStop): void {
+  selectedArea = null;
   selectedNewPlatform = owner;
   selectedCreated = null;
   selectedExistingPlatform = null;
@@ -1663,6 +1727,20 @@ function bindUi(): void {
     .addEventListener('click', () => beginStopForPlatform());
   (document.getElementById('history-undo') as HTMLButtonElement)
     .addEventListener('click', () => undoLast());
+  (document.getElementById('area-show') as HTMLButtonElement).addEventListener('click', () => {
+    if (!selectedArea) return;
+    let minLon = Infinity;
+    let minLat = Infinity;
+    let maxLon = -Infinity;
+    let maxLat = -Infinity;
+    for (const [lon, lat] of selectedArea.ring) {
+      minLon = Math.min(minLon, lon);
+      minLat = Math.min(minLat, lat);
+      maxLon = Math.max(maxLon, lon);
+      maxLat = Math.max(maxLat, lat);
+    }
+    map.fitBounds([[minLon, minLat], [maxLon, maxLat]], { padding: 100, duration: 600 });
+  });
   renderHistory();
   const stopNameInput = document.getElementById('stop-name') as HTMLInputElement;
   stopNameInput.addEventListener('keydown', (event) => {
@@ -1824,23 +1902,49 @@ function bindUi(): void {
       setDriveStatus('Платформа и stop_area для «' + name + '» готовы');
       return;
     }
-    const createdFeature = map.queryRenderedFeatures(event.point, { layers: ['new-stops-dot'] })[0];
-    if (createdFeature) {
-      const tempId = Number(createdFeature.properties?.id);
-      const created = createdStops.find((item) => item.tempId === tempId);
-      if (created) {
-        selectCreated(created);
-        return;
+    // выбираем ближайший к клику маркер, а не слой по приоритету
+    const R = 5;
+    const box: [[number, number], [number, number]] = [
+      [event.point.x - R, event.point.y - R],
+      [event.point.x + R, event.point.y + R],
+    ];
+    const pointLayers = ['stops', 'platform-points', 'new-stops-dot', 'new-platforms-dot'];
+    let best: { layer: string; feature: any; distance: number } | null = null;
+    for (const feature of map.queryRenderedFeatures(box, { layers: pointLayers })) {
+      const geom = feature.geometry;
+      if (!geom || geom.type !== 'Point') continue;
+      const pt = map.project(geom.coordinates as [number, number]);
+      const distance = Math.hypot(pt.x - event.point.x, pt.y - event.point.y);
+      if (distance > 7) continue;
+      if (!best || distance < best.distance) {
+        best = { layer: feature.layer.id, feature, distance };
       }
     }
-
-    const stopFeature = map.queryRenderedFeatures(event.point, { layers: ['stops'] })[0];
-    if (stopFeature) {
-      const id = Number(stopFeature.properties?.id);
-      const stop = stopCandidates.find((item) => item.node.id === id) ?? null;
-      if (stop) {
-        selectStop(stop);
+    if (best) {
+      const id = Number(best.feature.properties?.id);
+      if (best.layer === 'stops') {
+        const stop = stopCandidates.find((item) => item.node.id === id) ?? null;
+        if (stop) {
+          selectStop(stop);
+          return;
+        }
+      } else if (best.layer === 'platform-points') {
+        const geom = best.feature.geometry;
+        const name = String(best.feature.properties?.name ?? '') || ('Платформа ' + id);
+        selectExistingPlatform({ id, type: 'node', name, lon: geom.coordinates[0], lat: geom.coordinates[1] });
         return;
+      } else if (best.layer === 'new-stops-dot') {
+        const created = createdStops.find((item) => item.tempId === id);
+        if (created) {
+          selectCreated(created);
+          return;
+        }
+      } else if (best.layer === 'new-platforms-dot') {
+        const owner = createdStops.find((item) => item.platform && item.platform.tempId === id);
+        if (owner) {
+          selectCreatedPlatform(owner);
+          return;
+        }
       }
     }
 
@@ -1902,6 +2006,13 @@ function bindUi(): void {
         pendingStart = false;
         void startDrive();
       }
+      return;
+    }
+
+    const areaFeatures = map.queryRenderedFeatures(event.point, { layers: ['stop-area-fill'] });
+    const areaFeature = areaFeatures.find((item) => Number.isFinite(Number(item.properties?.id)));
+    if (areaFeature) {
+      selectArea(areaFeature as unknown as { geometry: { coordinates: number[][][] }; properties: Record<string, unknown> });
       return;
     }
 

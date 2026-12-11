@@ -603,3 +603,6 @@ footer {
   cursor: pointer;
 }
 .link-btn:hover { color: #b7ffdb; }
+#area-show { display: none; width: 100%; margin-bottom: 6px; }
+#stop-edit.area-mode #area-show { display: block; }
+#stop-edit.area-mode .actions { display: none; }

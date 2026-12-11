@@ -857,6 +857,8 @@ export interface StopAreaOutline {
   points: Ring;
   active?: boolean;
   kind?: StopAreaKind;
+  id?: number;
+  name?: string;
 }
 
 export function updateStopAreas(map: MapLibreMap, groups: StopAreaOutline[]): void {
@@ -869,7 +871,12 @@ export function updateStopAreas(map: MapLibreMap, groups: StopAreaOutline[]): vo
     features.push({
       type: 'Feature',
       geometry: { type: 'Polygon', coordinates: [ring] },
-      properties: { active: group.active === true, kind: group.kind ?? 'existing' },
+      properties: {
+        active: group.active === true,
+        kind: group.kind ?? 'existing',
+        id: group.id ?? null,
+        name: group.name ?? '',
+      },
     });
   }
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
