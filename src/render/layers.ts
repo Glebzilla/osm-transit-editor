@@ -753,14 +753,14 @@ export function updateNewStops(
 
 export function updateNewPlatforms(
   map: MapLibreMap,
-  platforms: { lon: number; lat: number; name?: string }[],
+  platforms: { lon: number; lat: number; name?: string; tempId?: number }[],
 ): void {
   const source = map.getSource('new-platforms');
   if (!source) return;
   const features: Feature[] = platforms.map((platform) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [platform.lon, platform.lat] },
-    properties: { label: platform.name ?? '' },
+    properties: { label: platform.name ?? '', id: platform.tempId ?? null },
   }));
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }

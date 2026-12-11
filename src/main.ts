@@ -83,8 +83,10 @@ const deletedStops = new Set<number>();
 const newAreas: StopAreaDraft[] = [];
 let selectedStop: StopCandidate | null = null;
 let selectedCreated: CreatedStop | null = null;
+let selectedNewPlatform: CreatedStop | null = null;
 let moveTarget: StopCandidate | null = null;
 let moveTargetCreated: CreatedStop | null = null;
+let moveTargetNewPlatform: CreatedStop | null = null;
 
 interface HistoryEntry {
   label: string;
@@ -707,18 +709,42 @@ function renderStopEdit(): void {
   const deleteButton = document.getElementById('stop-delete') as HTMLButtonElement;
   const areaButton = document.getElementById('stop-area') as HTMLButtonElement;
 
+  if (selectedNewPlatform && selectedNewPlatform.platform) {
+    const owner = selectedNewPlatform;
+    section.classList.remove('hidden');
+    (document.getElementById('stop-edit-title') as HTMLElement).textContent = 'Платформа «' + owner.name + '» · новая';
+    (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
+      'остановка: #' + owner.tempId + ' · stop_area: есть'
+      + (moveTargetNewPlatform === owner ? ' · режим перемещения: кликайте по карте, Esc — выключить' : '');
+    const platformMoving = moveTargetNewPlatform === owner;
+    moveButton.textContent = 'Переместить';
+    moveButton.classList.toggle('active', platformMoving);
+    moveButton.disabled = false;
+    deleteButton.textContent = 'Удалить';
+    deleteButton.classList.remove('active');
+    areaButton.disabled = true;
+    areaButton.textContent = 'Создать stop_area';
+    areaButton.title = 'Остановку и платформу можно двигать по отдельности';
+    updateExportButton();
+    return;
+  }
+
   if (selectedCreated) {
     const created = selectedCreated;
     section.classList.remove('hidden');
     (document.getElementById('stop-edit-title') as HTMLElement).textContent = created.name + ' · новая';
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       'платформа: ' + (created.platform ? 'есть' : 'нет')
-      + ' · stop_area: ' + (created.platform ? 'создастся вместе с платформой' : 'нужна платформа');
+      + ' · stop_area: ' + (created.platform ? 'создастся вместе с платформой' : 'нужна платформа')
+      + (moveTargetCreated === created ? ' · режим перемещения: кликайте по карте, Esc — выключить' : '');
+    const createdMoving = moveTargetCreated === created;
     moveButton.textContent = 'Переместить';
+    moveButton.classList.toggle('active', createdMoving);
     moveButton.disabled = false;
     deleteButton.textContent = 'Удалить';
+    deleteButton.classList.remove('active');
     areaButton.disabled = true;
-    areaButton.textContent = created.platform ? 'stop_area есть' : 'stop_area нет';
+    areaButton.textContent = 'Создать stop_area';
     areaButton.title = 'У новых остановок stop_area создаётся вместе с платформой';
     updateExportButton();
     return;
@@ -734,6 +760,7 @@ function renderStopEdit(): void {
   const isDeleted = deletedStops.has(id);
   const isMoved = movedStops.has(id);
   const area = coveredStops().has(id);
+  const stopMoving = moveTarget === stop;
 
   (document.getElementById('stop-edit-title') as HTMLElement).textContent = stop.label + ' · #' + id;
   const parts: string[] = [
@@ -744,13 +771,16 @@ function renderStopEdit(): void {
   ];
   if (isMoved) parts.push('перемещена');
   if (isDeleted) parts.push('будет удалена');
+  if (stopMoving) parts.push('режим перемещения: кликайте по карте, Esc — выключить');
   (document.getElementById('stop-edit-meta') as HTMLElement).textContent = parts.join(' · ');
 
-  moveButton.textContent = isMoved ? 'Вернуть на место' : 'Переместить';
+  moveButton.textContent = 'Переместить';
+  moveButton.classList.toggle('active', stopMoving);
   moveButton.disabled = isDeleted;
-  deleteButton.textContent = isDeleted ? 'Вернуть' : 'Удалить';
+  deleteButton.textContent = 'Удалить';
+  deleteButton.classList.toggle('active', isDeleted);
   areaButton.disabled = area || !stop.platform || isDeleted;
-  areaButton.textContent = area ? 'stop_area есть' : 'Создать stop_area';
+  areaButton.textContent = 'Создать stop_area';
   areaButton.title = stop.platform ? '' : 'Сначала нужна платформа у остановки';
   updateExportButton();
 }
@@ -758,6 +788,7 @@ function renderStopEdit(): void {
 function selectStop(stop: StopCandidate | null): void {
   selectedStop = stop;
   selectedCreated = null;
+  selectedNewPlatform = null;
   if (!stop) moveTarget = null;
   render();
   renderStopEdit();
@@ -765,37 +796,82 @@ function selectStop(stop: StopCandidate | null): void {
 
 function selectCreated(created: CreatedStop): void {
   selectedCreated = created;
+  selectedNewPlatform = null;
   selectedStop = null;
   moveTarget = null;
   render();
   renderStopEdit();
 }
 
+function selectCreatedPlatform(owner: CreatedStop): void {
+  selectedNewPlatform = owner;
+  selectedCreated = null;
+  selectedStop = null;
+  moveTarget = null;
+  render();
+  renderStopEdit();
+}
+
+function isMoving(): boolean {
+  return !!(moveTarget || moveTargetCreated || moveTargetNewPlatform);
+}
+
+function endMoveMode(): void {
+  moveTarget = null;
+  moveTargetCreated = null;
+  moveTargetNewPlatform = null;
+  map.getCanvas().style.cursor = '';
+  renderStopEdit();
+}
+
 function beginMove(): void {
+  if (isMoving()) {
+    endMoveMode();
+    setDriveStatus('Режим перемещения выключен');
+    return;
+  }
+  if (selectedNewPlatform && selectedNewPlatform.platform) {
+    moveTargetNewPlatform = selectedNewPlatform;
+    moveTarget = null;
+    moveTargetCreated = null;
+    map.getCanvas().style.cursor = 'crosshair';
+    setDriveStatus('Кликните новое место для платформы «' + selectedNewPlatform.name + '»');
+    renderStopEdit();
+    return;
+  }
   if (selectedCreated) {
     moveTarget = null;
     moveTargetCreated = selectedCreated;
     map.getCanvas().style.cursor = 'crosshair';
     setDriveStatus('Кликните новое место для «' + selectedCreated.name + '»');
+    renderStopEdit();
     return;
   }
   if (!selectedStop) return;
-  const id = selectedStop.node.id;
-  if (movedStops.has(id)) {
-    movedStops.delete(id);
-    moveTarget = null;
-    map.getCanvas().style.cursor = '';
-    render();
-    renderStopEdit();
-    setDriveStatus('Остановка возвращена на исходное место');
-    return;
-  }
   moveTarget = selectedStop;
   map.getCanvas().style.cursor = 'crosshair';
   setDriveStatus('Кликните новое место для «' + selectedStop.label + '»');
+  renderStopEdit();
 }
 
 function toggleDelete(): void {
+  if (selectedNewPlatform) {
+    const owner = selectedNewPlatform;
+    const platform = owner.platform;
+    const areaId = owner.areaId;
+    owner.platform = undefined;
+    owner.areaId = undefined;
+    pushHistory('удаление платформы «' + owner.name + '»', () => {
+      owner.platform = platform;
+      owner.areaId = areaId;
+    });
+    selectedNewPlatform = null;
+    renderCreatedStops();
+    render();
+    renderStopEdit();
+    setDriveStatus('Платформа «' + owner.name + '» удалена');
+    return;
+  }
   if (selectedCreated) {
     const created = selectedCreated;
     const index = createdStops.indexOf(created);
@@ -864,7 +940,8 @@ function updateExportButton(): void {
   const button = document.getElementById('export-stops') as HTMLButtonElement;
   const count = stopChangeCount();
   button.disabled = count === 0;
-  button.textContent = 'Экспорт остановок' + (count ? ' (' + count + ')' : '');
+  button.textContent = 'Экспорт остановок';
+  button.title = count ? 'Изменений: ' + count : 'Пока нечего экспортировать';
 }
 
 function exportStops(): void {
@@ -1372,6 +1449,22 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (moveTargetNewPlatform && moveTargetNewPlatform.platform) {
+      const owner = moveTargetNewPlatform;
+      const platform = owner.platform!;
+      const prev = { lon: platform.lon, lat: platform.lat };
+      platform.lon = event.lngLat.lng;
+      platform.lat = event.lngLat.lat;
+      pushHistory('перенос платформы «' + owner.name + '»', () => {
+        platform.lon = prev.lon;
+        platform.lat = prev.lat;
+      });
+      renderCreatedStops();
+      render();
+      renderStopEdit();
+      setDriveStatus('Платформа «' + owner.name + '» на новом месте · кликайте дальше или «Готово»');
+      return;
+    }
     if (moveTargetCreated) {
       const created = moveTargetCreated;
       const prev = {
@@ -1379,28 +1472,16 @@ function bindUi(): void {
         lat: created.lat,
         platform: created.platform ? { ...created.platform } : undefined,
       };
-      const dLon = event.lngLat.lng - created.lon;
-      const dLat = event.lngLat.lat - created.lat;
       created.lon = event.lngLat.lng;
       created.lat = event.lngLat.lat;
-      if (created.platform) {
-        created.platform.lon += dLon;
-        created.platform.lat += dLat;
-      }
-      moveTargetCreated = null;
-      map.getCanvas().style.cursor = '';
       pushHistory('перенос «' + created.name + '»', () => {
         created.lon = prev.lon;
         created.lat = prev.lat;
-        if (created.platform && prev.platform) {
-          created.platform.lon = prev.platform.lon;
-          created.platform.lat = prev.platform.lat;
-        }
       });
       renderCreatedStops();
       render();
       renderStopEdit();
-      setDriveStatus('Остановка «' + created.name + '» перенесена вместе с платформой');
+      setDriveStatus('Остановка «' + created.name + '» на новом месте · кликайте дальше или «Готово»');
       return;
     }
     if (moveTarget) {
@@ -1412,11 +1493,9 @@ function bindUi(): void {
         if (prevMove) movedStops.set(movedId, prevMove);
         else movedStops.delete(movedId);
       });
-      moveTarget = null;
-      map.getCanvas().style.cursor = '';
       render();
       renderStopEdit();
-      setDriveStatus('Остановка «' + name + '» перемещена — в экспорт пойдут новые координаты');
+      setDriveStatus('Остановка «' + name + '» на новом месте · кликайте дальше или «Готово»');
       return;
     }
     if (platformTarget) {
@@ -1438,6 +1517,16 @@ function bindUi(): void {
       setDriveStatus('Платформа и stop_area для «' + name + '» готовы');
       return;
     }
+    const newPlatformFeature = map.queryRenderedFeatures(event.point, { layers: ['new-platforms-dot'] })[0];
+    if (newPlatformFeature) {
+      const platformId = Number(newPlatformFeature.properties?.id);
+      const owner = createdStops.find((item) => item.platform && item.platform.tempId === platformId);
+      if (owner) {
+        selectCreatedPlatform(owner);
+        return;
+      }
+    }
+
     const createdFeature = map.queryRenderedFeatures(event.point, { layers: ['new-stops-dot'] })[0];
     if (createdFeature) {
       const tempId = Number(createdFeature.properties?.id);
@@ -1523,6 +1612,12 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    if ((event.code === 'Escape' || event.key === 'Escape') && isMoving()) {
+      endMoveMode();
+      setDriveStatus('Режим перемещения выключен');
+      event.preventDefault();
+      return;
+    }
     if (!driving || !drive) return;
     if (event.target instanceof HTMLInputElement) return;
     // event.code не зависит от раскладки: WASD работает и в русской.

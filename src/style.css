@@ -582,3 +582,14 @@ footer {
 }
 .outline-legend .lg.new { border-top-color: #6ee7a8; }
 .outline-legend .lg.pair { border-top-style: dotted; border-top-color: #9aa4b5; }
+#stop-move.active {
+  background: #2b4a86;
+  border-color: #4f7fe0;
+  color: #fff;
+  box-shadow: 0 0 0 1px rgba(122, 167, 255, 0.45) inset;
+}
+#stop-delete.active {
+  background: #4a2230;
+  border-color: #a2404f;
+  color: #ffd7de;
+}
