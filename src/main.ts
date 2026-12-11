@@ -877,7 +877,7 @@ function renderStopEdit(): void {
     const created = selectedCreated;
     section.classList.remove('hidden');
     (document.getElementById('stop-edit-title') as HTMLElement).textContent =
-      'Новая точка остановки «' + created.name + '»';
+      'Новая остановка «' + created.name + '»';
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       'платформа: ' + (created.platform ? 'есть' : 'нет')
       + ' · stop_area: ' + (created.platform ? 'создастся вместе с платформой' : 'нужна платформа')
@@ -919,7 +919,7 @@ function renderStopEdit(): void {
   const stopMoving = moveTarget === stop;
 
   (document.getElementById('stop-edit-title') as HTMLElement).textContent =
-    'Точка остановки «' + stop.label + '» · #' + id;
+    'Остановка «' + stop.label + '» · #' + id;
   const draftPlatform = draftPlatformFor(stop.node.id);
   const parts: string[] = [
     'платформа: ' + (stop.platform
