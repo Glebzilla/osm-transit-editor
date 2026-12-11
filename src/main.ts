@@ -81,6 +81,7 @@ const createdPlatforms: CreatedPlatformNode[] = [];
 interface ExistingPlatformSel { id: number; type: 'node' | 'way'; name: string; lon: number; lat: number }
 let selectedExistingPlatform: ExistingPlatformSel | null = null;
 let selectedArea: { id: number; name: string; ring: [number, number][]; kind: string } | null = null;
+let lastPick: { x: number; y: number; index: number; time: number } | null = null;
 let pendingPlatformForStop: StopCandidate | null = null;
 let pendingStopForPlatform: ExistingPlatformSel | null = null;
 let moveTargetExistingPlatform: ExistingPlatformSel | null = null;
@@ -876,7 +877,7 @@ function renderStopEdit(): void {
     const created = selectedCreated;
     section.classList.remove('hidden');
     (document.getElementById('stop-edit-title') as HTMLElement).textContent =
-      'Новая остановка «' + created.name + '»';
+      'Новая точка остановки «' + created.name + '»';
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       'платформа: ' + (created.platform ? 'есть' : 'нет')
       + ' · stop_area: ' + (created.platform ? 'создастся вместе с платформой' : 'нужна платформа')
@@ -918,7 +919,7 @@ function renderStopEdit(): void {
   const stopMoving = moveTarget === stop;
 
   (document.getElementById('stop-edit-title') as HTMLElement).textContent =
-    'Остановка «' + stop.label + '» · #' + id;
+    'Точка остановки «' + stop.label + '» · #' + id;
   const draftPlatform = draftPlatformFor(stop.node.id);
   const parts: string[] = [
     'платформа: ' + (stop.platform
@@ -1903,22 +1904,31 @@ function bindUi(): void {
       return;
     }
     // выбираем ближайший к клику маркер, а не слой по приоритету
-    const R = 5;
+    const R = 16;
     const box: [[number, number], [number, number]] = [
       [event.point.x - R, event.point.y - R],
       [event.point.x + R, event.point.y + R],
     ];
     const pointLayers = ['stops', 'platform-points', 'new-stops-dot', 'new-platforms-dot'];
-    let best: { layer: string; feature: any; distance: number } | null = null;
+    const candidates: { layer: string; feature: any; distance: number }[] = [];
     for (const feature of map.queryRenderedFeatures(box, { layers: pointLayers })) {
       const geom = feature.geometry;
       if (!geom || geom.type !== 'Point') continue;
       const pt = map.project(geom.coordinates as [number, number]);
       const distance = Math.hypot(pt.x - event.point.x, pt.y - event.point.y);
-      if (distance > 7) continue;
-      if (!best || distance < best.distance) {
-        best = { layer: feature.layer.id, feature, distance };
-      }
+      if (distance > 16) continue;
+      candidates.push({ layer: feature.layer.id, feature, distance });
+    }
+    candidates.sort((a, b) => a.distance - b.distance);
+    let best: { layer: string; feature: any; distance: number } | null = null;
+    if (candidates.length > 0) {
+      const now = performance.now();
+      const sameSpot = lastPick !== null
+        && Math.hypot(event.point.x - lastPick.x, event.point.y - lastPick.y) < 4
+        && now - lastPick.time < 2000;
+      const index = sameSpot ? (lastPick!.index + 1) % candidates.length : 0;
+      best = candidates[index];
+      lastPick = { x: event.point.x, y: event.point.y, index, time: now };
     }
     if (best) {
       const id = Number(best.feature.properties?.id);
@@ -2008,6 +2018,8 @@ function bindUi(): void {
       }
       return;
     }
+
+    lastPick = null;
 
     const areaFeatures = map.queryRenderedFeatures(event.point, { layers: ['stop-area-fill'] });
     const areaFeature = areaFeatures.find((item) => Number.isFinite(Number(item.properties?.id)));
@@ -2113,6 +2125,8 @@ map.on('moveend', () => {
 map.on('load', () => {
   initLayers(map);
   map.addLayer(routes3d);
+  if (map.getLayer('platform-points')) map.moveLayer('platform-points');
+  if (map.getLayer('platform-labels')) map.moveLayer('platform-labels');
   if (map.getLayer('route-labels')) map.moveLayer('route-labels');
   if (map.getLayer('bus-3d')) map.moveLayer('bus-3d');
   bindUi();
