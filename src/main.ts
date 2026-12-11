@@ -82,6 +82,7 @@ interface ExistingPlatformSel { id: number; type: 'node' | 'way'; name: string; 
 let selectedExistingPlatform: ExistingPlatformSel | null = null;
 let pendingPlatformForStop: StopCandidate | null = null;
 let pendingStopForPlatform: ExistingPlatformSel | null = null;
+let moveTargetExistingPlatform: ExistingPlatformSel | null = null;
 let nextAreaId = -3001;
 let platformTarget: CreatedStop | null = null;
 const movedStops = new Map<number, { lon: number; lat: number }>();
@@ -776,12 +777,16 @@ function renderStopEdit(): void {
     makeStopButton.title = linkedStop
       ? 'Платформа уже связана с остановкой «' + linkedStop.label + '»'
       : 'Поставить остановку для этой платформы';
+    const canEdit = platform.type === 'node';
+    const platformMoving = !!moveTargetExistingPlatform && moveTargetExistingPlatform.id === platform.id;
     moveButton.textContent = 'Переместить';
-    moveButton.disabled = true;
-    moveButton.classList.remove('active');
+    moveButton.disabled = !canEdit;
+    moveButton.classList.toggle('active', platformMoving && canEdit);
+    moveButton.title = canEdit ? '' : 'Перенос платформы-линии пока не поддержан';
     deleteButton.textContent = 'Удалить';
-    deleteButton.disabled = true;
-    deleteButton.classList.remove('active');
+    deleteButton.disabled = !canEdit;
+    deleteButton.classList.toggle('active', canEdit && deletedStops.has(platform.id));
+    deleteButton.title = canEdit ? '' : 'Удаление платформы-линии пока не поддержано';
     areaButton.disabled = true;
     areaButton.textContent = 'stop_area';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = true;
@@ -931,18 +936,40 @@ function selectCreatedPlatform(owner: CreatedStop): void {
 }
 
 function isMoving(): boolean {
-  return !!(moveTarget || moveTargetCreated || moveTargetNewPlatform);
+  return !!(moveTarget || moveTargetCreated || moveTargetNewPlatform || moveTargetExistingPlatform);
 }
 
 function endMoveMode(): void {
   moveTarget = null;
   moveTargetCreated = null;
   moveTargetNewPlatform = null;
+  moveTargetExistingPlatform = null;
   map.getCanvas().style.cursor = '';
   renderStopEdit();
 }
 
 function beginMove(): void {
+  if (selectedExistingPlatform) {
+    if (selectedExistingPlatform.type !== 'node') {
+      setDriveStatus('Платформу-линию пока нельзя переносить');
+      return;
+    }
+    if (moveTargetExistingPlatform && moveTargetExistingPlatform.id === selectedExistingPlatform.id) {
+      moveTargetExistingPlatform = null;
+      map.getCanvas().style.cursor = '';
+      renderStopEdit();
+      setDriveStatus('Режим перемещения выключен');
+      return;
+    }
+    moveTargetExistingPlatform = selectedExistingPlatform;
+    moveTargetNewPlatform = null;
+    moveTargetCreated = null;
+    moveTarget = null;
+    map.getCanvas().style.cursor = 'crosshair';
+    setDriveStatus('Кликните новое место для платформы «' + selectedExistingPlatform.name + '»');
+    renderStopEdit();
+    return;
+  }
   if (isMoving()) {
     endMoveMode();
     setDriveStatus('Режим перемещения выключен');
@@ -973,6 +1000,27 @@ function beginMove(): void {
 }
 
 function toggleDelete(): void {
+  if (selectedExistingPlatform) {
+    if (selectedExistingPlatform.type !== 'node') {
+      setDriveStatus('Платформу-линию пока нельзя удалить');
+      return;
+    }
+    const id = selectedExistingPlatform.id;
+    const name = selectedExistingPlatform.name;
+    const wasDeleted = deletedStops.has(id);
+    if (wasDeleted) deletedStops.delete(id);
+    else {
+      deletedStops.add(id);
+      movedStops.delete(id);
+    }
+    pushHistory((wasDeleted ? 'возврат платформы «' : 'удаление платформы «') + name + '»', () => {
+      if (wasDeleted) deletedStops.add(id);
+      else deletedStops.delete(id);
+    });
+    render();
+    renderStopEdit();
+    return;
+  }
   if (selectedNewPlatform) {
     const owner = selectedNewPlatform;
     const platform = owner.platform;
@@ -1582,6 +1630,20 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (moveTargetExistingPlatform) {
+      const platform = moveTargetExistingPlatform;
+      const id = platform.id;
+      const prev = movedStops.get(id);
+      movedStops.set(id, { lon: event.lngLat.lng, lat: event.lngLat.lat });
+      pushHistory('перенос платформы «' + platform.name + '»', () => {
+        if (prev) movedStops.set(id, prev);
+        else movedStops.delete(id);
+      });
+      render();
+      renderStopEdit();
+      setDriveStatus('Платформа «' + platform.name + '» на новом месте · кликайте дальше или Esc');
+      return;
+    }
     if (pendingPlatformForStop) {
       const stop = pendingPlatformForStop;
       const platform: CreatedPlatformNode = {

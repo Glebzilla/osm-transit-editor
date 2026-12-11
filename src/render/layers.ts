@@ -151,9 +151,10 @@ export function initLayers(map: MapLibreMap): void {
     source: 'platforms',
     filter: ['==', ['geometry-type'], 'Point'],
     paint: {
-      'circle-radius': 5,
+      'circle-radius': ['case', ['==', ['get', 'active'], true], 7, 5],
       'circle-color': '#40c9b0',
-      'circle-stroke-color': '#0d1016',
+      'circle-opacity': ['case', ['==', ['get', 'deleted'], true], 0.4, 1],
+      'circle-stroke-color': ['case', ['==', ['get', 'deleted'], true], '#ff3b3b', '#0d1016'],
       'circle-stroke-width': 1.5,
     },
   });
@@ -576,13 +577,15 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
 
     if (node.tags['public_transport'] === 'platform' || node.tags.railway === 'platform') {
       const active = isSelectedPlatform('node', node.id);
+      const moved = edits?.moved?.get(node.id);
       platforms.features.push(pointFeature(node, {
         kind: 'platform',
         name: node.tags.name ?? '',
         id: node.id,
         active,
         dim: selectedId !== null && !active,
-      }));
+        deleted: edits?.hidden?.has(node.id) ?? false,
+      }, moved ? [moved.lon, moved.lat] : undefined));
     }
   }
 
