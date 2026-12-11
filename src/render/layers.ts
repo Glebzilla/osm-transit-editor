@@ -151,14 +151,38 @@ export function initLayers(map: MapLibreMap): void {
     source: 'platforms',
     filter: ['==', ['geometry-type'], 'Point'],
     paint: {
-      'circle-radius': ['case', ['==', ['get', 'active'], true], 7, 5],
-      'circle-color': '#40c9b0',
+      'circle-radius': ['case', ['==', ['get', 'active'], true], 9, 5],
+      'circle-color': ['case', ['==', ['get', 'active'], true], '#8cf5bd', '#40c9b0'],
       'circle-opacity': ['case',
         ['==', ['get', 'deleted'], true], 0.4,
         ['==', ['get', 'dim'], true], 0.55,
         1],
-      'circle-stroke-color': ['case', ['==', ['get', 'deleted'], true], '#ff3b3b', '#0d1016'],
-      'circle-stroke-width': 1.5,
+      'circle-stroke-color': ['case',
+        ['==', ['get', 'deleted'], true], '#ff3b3b',
+        ['==', ['get', 'active'], true], '#ffffff',
+        '#0d1016'],
+      'circle-stroke-width': ['case', ['==', ['get', 'active'], true], 3, 1.5],
+    },
+  });
+  map.addLayer({
+    id: 'platform-labels',
+    type: 'symbol',
+    source: 'platforms',
+    filter: ['all',
+      ['==', ['geometry-type'], 'Point'],
+      ['==', ['get', 'active'], true]],
+    layout: {
+      'text-field': ['get', 'name'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 11,
+      'text-offset': [0, 1.3],
+      'text-anchor': 'top',
+      'text-allow-overlap': true,
+    },
+    paint: {
+      'text-color': '#a9f7d6',
+      'text-halo-color': '#11151c',
+      'text-halo-width': 1.8,
     },
   });
   map.addLayer({

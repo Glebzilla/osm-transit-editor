@@ -418,11 +418,14 @@ function updateRoutePanel(): void {
 
 function render(): void {
   const groups = visibleGroups();
+  const activePlatform = selectedExistingPlatform
+    ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
+    : selectedStop?.platform ?? null;
   updateData(map, data, {
     hidden: deletedStops,
     moved: movedStops,
     selected: selectedStop?.node.id ?? null,
-    selectedPlatform: selectedStop?.platform ?? null,
+    selectedPlatform: activePlatform,
   });
   updateNewStops(map, createdStops);
   renderOutlines();
