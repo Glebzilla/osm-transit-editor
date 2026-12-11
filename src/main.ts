@@ -753,16 +753,36 @@ function collectOutlineGroups(): OutlineGroup[] {
     }
   }
 
-  // черновики stop_area для существующих пар живут только в newAreas
+  // черновики stop_area живут только в newAreas: остановка и платформа могут быть и новыми
   for (const area of newAreas) {
-    const stop = data.nodes.get(area.stopId);
-    if (!stop || deletedStops.has(stop.id)) continue;
-    const platform = platformPoint(data, { type: area.platformType, id: area.platformId });
-    if (!platform) continue;
-    const moved = movedStops.get(stop.id);
+    let stopPoint: [number, number] | null = null;
+    const node = data.nodes.get(area.stopId);
+    if (node) {
+      if (deletedStops.has(node.id)) continue;
+      const moved = movedStops.get(node.id);
+      stopPoint = moved ? [moved.lon, moved.lat] : [node.lon, node.lat];
+    } else {
+      const created = createdStops.find((item) => item.tempId === area.stopId);
+      if (created) stopPoint = [created.lon, created.lat];
+    }
+    if (!stopPoint) continue;
+
+    let platformPointValue: [number, number] | null = null;
+    if (area.platformType === 'node') {
+      const platformNode = data.nodes.get(area.platformId);
+      if (platformNode) platformPointValue = [platformNode.lon, platformNode.lat];
+      else {
+        const draftPlatform = createdPlatforms.find((item) => item.tempId === area.platformId);
+        if (draftPlatform) platformPointValue = [draftPlatform.lon, draftPlatform.lat];
+      }
+    } else {
+      platformPointValue = platformPoint(data, { type: area.platformType, id: area.platformId });
+    }
+    if (!platformPointValue) continue;
+
     groups.push({
-      points: [moved ? [moved.lon, moved.lat] : [stop.lon, stop.lat], platform],
-      active: stop.id === selectedId,
+      points: [stopPoint, platformPointValue],
+      active: node ? node.id === selectedId : false,
       kind: 'new',
       id: area.id,
       name: area.name,

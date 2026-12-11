@@ -313,6 +313,27 @@ export function initLayers(map: MapLibreMap): void {
   outline('stop-area-line-pair', 'pair', '#c3cbd8', 2.4, [1, 2]);
 
   map.addLayer({
+    id: 'stop-area-label',
+    type: 'symbol',
+    source: 'stop-area-outline',
+    minzoom: 16,
+    filter: ['==', ['get', 'kind'], 'existing'],
+    layout: {
+      'text-field': ['get', 'name'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 10,
+      'text-allow-overlap': true,
+      'text-ignore-placement': true,
+      'text-padding': 2,
+    },
+    paint: {
+      'text-color': '#cfe0ff',
+      'text-halo-color': '#11151c',
+      'text-halo-width': 1.6,
+    },
+  });
+
+  map.addLayer({
     id: 'draft-route',
     type: 'line',
     source: 'draft',
