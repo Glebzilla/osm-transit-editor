@@ -243,15 +243,15 @@ export function initLayers(map: MapLibreMap): void {
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': color,
-        'line-width': ['case', ['==', ['get', 'active'], true], 2.6, width],
+        'line-width': ['case', ['==', ['get', 'active'], true], 3.6, width],
         'line-opacity': ['case', ['==', ['get', 'active'], true], 1, 0.75],
         'line-dasharray': dash,
       },
     });
   };
-  outline('stop-area-line-existing', 'existing', '#a9c9ff', 1.4, [3, 1.5]);
-  outline('stop-area-line-new', 'new', '#8cf5bd', 1.6, [2, 1]);
-  outline('stop-area-line-pair', 'pair', '#c3cbd8', 1, [1, 2]);
+  outline('stop-area-line-existing', 'existing', '#a9c9ff', 2.2, [3, 1.5]);
+  outline('stop-area-line-new', 'new', '#8cf5bd', 2.4, [2, 1]);
+  outline('stop-area-line-pair', 'pair', '#c3cbd8', 1.6, [1, 2]);
 
   map.addLayer({
     id: 'draft-route',
