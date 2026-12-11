@@ -83,6 +83,53 @@ const deletedStops = new Set<number>();
 const newAreas: StopAreaDraft[] = [];
 let selectedStop: StopCandidate | null = null;
 let moveTarget: StopCandidate | null = null;
+
+interface HistoryEntry {
+  label: string;
+  undo: () => void;
+}
+const history: HistoryEntry[] = [];
+
+function refreshAfterChange(): void {
+  render();
+  renderCreatedStops();
+  renderStopEdit();
+}
+
+function renderHistory(): void {
+  const list = document.getElementById('history-list') as HTMLDivElement;
+  const button = document.getElementById('history-undo') as HTMLButtonElement;
+  if (!list || !button) return;
+  list.textContent = '';
+  if (history.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'history-empty';
+    empty.textContent = 'Пока пусто';
+    list.appendChild(empty);
+  } else {
+    for (let i = history.length - 1; i >= 0; i--) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.textContent = (i + 1) + '. ' + history[i].label;
+      list.appendChild(row);
+    }
+  }
+  button.disabled = history.length === 0;
+}
+
+function pushHistory(label: string, undo: () => void): void {
+  history.push({ label, undo });
+  renderHistory();
+}
+
+function undoLast(): void {
+  const entry = history.pop();
+  if (!entry) return;
+  entry.undo();
+  renderHistory();
+  refreshAfterChange();
+  setDriveStatus('Отменено: ' + entry.label);
+}
 let driveSpeed = 10;
 let prefetchBusy = false;
 let lastPrefetchAt = 0;
@@ -617,6 +664,19 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean }
     }
   }
 
+  // черновики stop_area для существующих пар живут только в newAreas
+  for (const area of newAreas) {
+    const stop = data.nodes.get(area.stopId);
+    if (!stop || deletedStops.has(stop.id)) continue;
+    const platform = platformPoint(data, { type: area.platformType, id: area.platformId });
+    if (!platform) continue;
+    const moved = movedStops.get(stop.id);
+    groups.push({
+      points: [moved ? [moved.lon, moved.lat] : [stop.lon, stop.lat], platform],
+      active: stop.id === selectedId,
+    });
+  }
+
   for (const stop of stopCandidates) {
     if (!stop.platform || covered.has(stop.node.id) || deletedStops.has(stop.node.id)) continue;
     const point = platformPoint(data, stop.platform);
@@ -699,11 +759,22 @@ function beginMove(): void {
 function toggleDelete(): void {
   if (!selectedStop) return;
   const id = selectedStop.node.id;
-  if (deletedStops.has(id)) deletedStops.delete(id);
-  else {
+  const wasDeleted = deletedStops.has(id);
+  const prevMoved = movedStops.get(id);
+  if (wasDeleted) {
+    deletedStops.delete(id);
+  } else {
     deletedStops.add(id);
     movedStops.delete(id);
   }
+  pushHistory((wasDeleted ? 'возврат «' : 'удаление «') + selectedStop.label + '»', () => {
+    if (wasDeleted) {
+      deletedStops.add(id);
+    } else {
+      deletedStops.delete(id);
+      if (prevMoved) movedStops.set(id, prevMoved);
+    }
+  });
   render();
   renderStopEdit();
 }
@@ -711,12 +782,17 @@ function toggleDelete(): void {
 function createArea(): void {
   if (!selectedStop || !selectedStop.platform) return;
   if (coveredStops().has(selectedStop.node.id)) return;
-  newAreas.push({
+  const area: StopAreaDraft = {
     id: nextAreaId--,
     name: selectedStop.label,
     stopId: selectedStop.node.id,
     platformType: selectedStop.platform.type,
     platformId: selectedStop.platform.id,
+  };
+  newAreas.push(area);
+  pushHistory('stop_area для «' + selectedStop.label + '»', () => {
+    const index = newAreas.indexOf(area);
+    if (index >= 0) newAreas.splice(index, 1);
   });
   renderStopEdit();
   renderOutlines();
@@ -773,12 +849,17 @@ function saveStop(): void {
   if (!pendingStop) return;
   const input = document.getElementById('stop-name') as HTMLInputElement;
   const name = input.value.trim() || ('Новая остановка ' + (createdStops.length + 1));
-  createdStops.push({
+  const created: CreatedStop = {
     tempId: nextTempId--,
     lon: pendingStop.lon,
     lat: pendingStop.lat,
     name,
     mode: pendingStop.mode,
+  };
+  createdStops.push(created);
+  pushHistory('остановка «' + name + '»', () => {
+    const index = createdStops.indexOf(created);
+    if (index >= 0) createdStops.splice(index, 1);
   });
   hideStopForm();
   renderCreatedStops();
@@ -1026,7 +1107,87 @@ function exportDraft(): void {
   setDriveStatus('Экспортировано: route-' + (ref || 'draft') + '.osm');
 }
 
+const COLLAPSED_KEY = 'otc.collapsed';
+
+function loadCollapsed(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_KEY);
+    return new Set<string>(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set<string>();
+  }
+}
+
+const collapsedKeys = loadCollapsed();
+
+function saveCollapsed(): void {
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsedKeys]));
+  } catch {
+    // localStorage может быть недоступен — не критично
+  }
+}
+
+function attachToggle(target: HTMLElement, key: string, button: HTMLButtonElement): void {
+  const apply = (): void => {
+    const isCollapsed = collapsedKeys.has(key);
+    target.classList.toggle('collapsed', isCollapsed);
+    button.textContent = isCollapsed ? '+' : '−';
+    button.title = isCollapsed ? 'Развернуть' : 'Свернуть';
+  };
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (collapsedKeys.has(key)) collapsedKeys.delete(key);
+    else collapsedKeys.add(key);
+    saveCollapsed();
+    apply();
+  });
+  apply();
+}
+
+function makeSectionCollapsible(section: HTMLElement, key: string, fallbackTitle: string): void {
+  if (section.querySelector(':scope > .sec-toggle')) return;
+  const source = section.querySelector(':scope > label, :scope > h3, :scope > h2');
+  const title = document.createElement('div');
+  title.className = 'sec-title';
+  title.textContent = (source?.textContent || fallbackTitle).trim();
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'sec-toggle';
+  section.append(title, button);
+  section.classList.add('collapsible');
+  attachToggle(section, key, button);
+}
+
+function makePanelCollapsible(panel: HTMLElement, header: HTMLElement, key: string): void {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'panel-toggle';
+  header.appendChild(button);
+  attachToggle(panel, key, button);
+}
+
+function setupCollapse(): void {
+  const left = document.getElementById('panel');
+  const right = document.getElementById('route-panel');
+  if (left) {
+    const header = left.querySelector('header');
+    if (header) makePanelCollapsible(left, header as HTMLElement, 'panel.left');
+    left.querySelectorAll<HTMLElement>(':scope > section').forEach((section, index) => {
+      makeSectionCollapsible(section, 'left.' + (section.id || String(index)), 'Раздел');
+    });
+  }
+  if (right) {
+    const header = right.querySelector('header');
+    if (header) makePanelCollapsible(right, header as HTMLElement, 'panel.right');
+    right.querySelectorAll<HTMLElement>(':scope > section, :scope > .route-list').forEach((section, index) => {
+      makeSectionCollapsible(section, 'right.' + (section.id || String(index)), 'Список маршрутов');
+    });
+  }
+}
+
 function bindUi(): void {
+  setupCollapse();
   const loadButton = document.getElementById('load') as HTMLButtonElement;
   const kazanButton = document.getElementById('kazan') as HTMLButtonElement;
   const routeButton = document.getElementById('load-route') as HTMLButtonElement;
@@ -1139,6 +1300,9 @@ function bindUi(): void {
     .addEventListener('click', () => toggleDelete());
   (document.getElementById('stop-area') as HTMLButtonElement)
     .addEventListener('click', () => createArea());
+  (document.getElementById('history-undo') as HTMLButtonElement)
+    .addEventListener('click', () => undoLast());
+  renderHistory();
   const stopNameInput = document.getElementById('stop-name') as HTMLInputElement;
   stopNameInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
@@ -1152,8 +1316,14 @@ function bindUi(): void {
 
   map.on('click', (event) => {
     if (moveTarget) {
-      movedStops.set(moveTarget.node.id, { lon: event.lngLat.lng, lat: event.lngLat.lat });
+      const movedId = moveTarget.node.id;
+      const prevMove = movedStops.get(movedId);
+      movedStops.set(movedId, { lon: event.lngLat.lng, lat: event.lngLat.lat });
       const name = moveTarget.label;
+      pushHistory('перенос «' + name + '»', () => {
+        if (prevMove) movedStops.set(movedId, prevMove);
+        else movedStops.delete(movedId);
+      });
       moveTarget = null;
       map.getCanvas().style.cursor = '';
       render();
@@ -1169,6 +1339,11 @@ function bindUi(): void {
       };
       platformTarget.areaId = nextAreaId--;
       const name = platformTarget.name;
+      const owner = platformTarget;
+      pushHistory('платформа для «' + name + '»', () => {
+        owner.platform = undefined;
+        owner.areaId = undefined;
+      });
       platformTarget = null;
       map.getCanvas().style.cursor = '';
       renderCreatedStops();

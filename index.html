@@ -9,8 +9,10 @@
     <div id="map"></div>
     <aside id="panel">
       <header>
-        <h1>OSM Transit Editor</h1>
-        <p class="sub">M0–M2 · просмотр, вождение, остановки вне маршрута</p>
+        <div class="head-text">
+          <h1>OSM Transit Editor</h1>
+          <p class="sub">M0–M2 · просмотр, вождение, остановки вне маршрута</p>
+        </div>
       </header>
 
       <section>
@@ -129,6 +131,11 @@
       <section class="route-changes">
         <h3>Изменения</h3>
         <div id="route-changes"></div>
+      </section>
+      <section class="history">
+        <h3>История правок</h3>
+        <div id="history-list" class="history-list"></div>
+        <button id="history-undo" class="history-undo" disabled>Отменить последнее</button>
       </section>
     </aside>
     <div id="route-tooltip" class="route-tooltip hidden"></div>
