@@ -80,7 +80,8 @@ interface CreatedPlatformNode { tempId: number; lon: number; lat: number; name: 
 const createdPlatforms: CreatedPlatformNode[] = [];
 interface ExistingPlatformSel { id: number; type: 'node' | 'way'; name: string; lon: number; lat: number }
 let selectedExistingPlatform: ExistingPlatformSel | null = null;
-let selectedArea: { id: number; name: string; ring: [number, number][]; kind: string } | null = null;
+let selectedArea: { id: number; name: string; points: [number, number][]; kind: string } | null = null;
+let outlineCache: OutlineGroup[] = [];
 let lastPick: { x: number; y: number; index: number; time: number } | null = null;
 let pendingPlatformForStop: StopCandidate | null = null;
 let pendingStopForPlatform: ExistingPlatformSel | null = null;
@@ -806,7 +807,8 @@ function collectOutlineGroups(): OutlineGroup[] {
 }
 
 function renderOutlines(): void {
-  updateStopAreas(map, collectOutlineGroups());
+  outlineCache = collectOutlineGroups();
+  updateStopAreas(map, outlineCache);
 }
 
 function renderStopEdit(): void {
@@ -1016,7 +1018,7 @@ function selectArea(feature: { geometry: { coordinates: number[][][] }; properti
   selectedArea = {
     id: Number(feature.properties?.id),
     name: String(feature.properties?.name ?? ''),
-    ring: feature.geometry.coordinates[0] as [number, number][],
+    points: feature.geometry.coordinates[0] as [number, number][],
     kind: String(feature.properties?.kind ?? 'existing'),
   };
   selectedStop = null;
@@ -1026,6 +1028,39 @@ function selectArea(feature: { geometry: { coordinates: number[][][] }; properti
   moveTarget = null;
   render();
   renderStopEdit();
+}
+
+function selectAreaGroup(group: OutlineGroup): void {
+  if (!Number.isFinite(Number(group.id))) return;
+  selectedArea = {
+    id: Number(group.id),
+    name: group.name ?? '',
+    points: group.points,
+    kind: group.kind,
+  };
+  selectedStop = null;
+  selectedCreated = null;
+  selectedNewPlatform = null;
+  selectedExistingPlatform = null;
+  moveTarget = null;
+  render();
+  renderStopEdit();
+}
+
+function areaGroupFor(memberId: number): OutlineGroup | null {
+  for (const group of outlineCache) {
+    if (!Number.isFinite(Number(group.id))) continue;
+    if (hasMember(group, memberId)) return group;
+  }
+  return null;
+}
+
+function hasMember(group: OutlineGroup, memberId: number): boolean {
+  const relation = group.id ? data.relations.get(group.id) : null;
+  if (relation) return relation.members.some((member) => member.ref === memberId);
+  const draft = group.id ? newAreas.find((area) => area.id === group.id) : null;
+  if (draft) return draft.stopId === memberId || draft.platformId === memberId;
+  return false;
 }
 
 function selectExistingPlatform(platform: ExistingPlatformSel): void {
@@ -1754,7 +1789,7 @@ function bindUi(): void {
     let minLat = Infinity;
     let maxLon = -Infinity;
     let maxLat = -Infinity;
-    for (const [lon, lat] of selectedArea.ring) {
+    for (const [lon, lat] of selectedArea.points) {
       minLon = Math.min(minLon, lon);
       minLat = Math.min(minLat, lat);
       maxLon = Math.max(maxLon, lon);
@@ -1923,7 +1958,7 @@ function bindUi(): void {
       setDriveStatus('Платформа и отношение остановки для «' + name + '» готовы');
       return;
     }
-    // выбираем ближайший к клику маркер, а не слой по приоритету
+    // точки-кандидаты: ближайшие к курсору
     const R = 16;
     const box: [[number, number], [number, number]] = [
       [event.point.x - R, event.point.y - R],
@@ -1939,18 +1974,32 @@ function bindUi(): void {
       if (distance > 16) continue;
       candidates.push({ layer: feature.layer.id, feature, distance });
     }
-    candidates.sort((a, b) => a.distance - b.distance);
-    let best: { layer: string; feature: any; distance: number } | null = null;
+    candidates.sort((left, right) => left.distance - right.distance);
+
+    // цикл по пользователю: объект → его отношение → объект → …
+    const steps: any[] = [];
     if (candidates.length > 0) {
+      const first = candidates[0];
+      steps.push({ type: 'point', pick: first });
+      const group = areaGroupFor(Number(first.feature.properties?.id));
+      if (group) steps.push({ type: 'area', group });
+    }
+
+    if (steps.length > 0) {
       const now = performance.now();
       const sameSpot = lastPick !== null
         && Math.hypot(event.point.x - lastPick.x, event.point.y - lastPick.y) < 4
-        && now - lastPick.time < 2000;
-      const index = sameSpot ? (lastPick!.index + 1) % candidates.length : 0;
-      best = candidates[index];
+        && now - lastPick.time < 2500;
+      const index = sameSpot ? (lastPick!.index + 1) % steps.length : 0;
       lastPick = { x: event.point.x, y: event.point.y, index, time: now };
-    }
-    if (best) {
+      const step = steps[index];
+
+      if (step.type === 'area') {
+        selectAreaGroup(step.group);
+        return;
+      }
+
+      const best = step.pick;
       const id = Number(best.feature.properties?.id);
       if (best.layer === 'stops') {
         const stop = stopCandidates.find((item) => item.node.id === id) ?? null;
