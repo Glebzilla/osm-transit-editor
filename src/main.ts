@@ -610,9 +610,17 @@ function renderCreatedStops(): void {
     row.append(remove);
     box.appendChild(row);
   }
-  updateNewPlatforms(map, createdStops
-    .filter((stop) => stop.platform)
-    .map((stop) => ({ ...stop.platform!, name: stop.name })));
+  updateNewPlatforms(map, [
+    ...createdStops
+      .filter((stop) => stop.platform)
+      .map((stop) => ({ ...stop.platform!, name: stop.name })),
+    ...createdPlatforms.map((platform) => ({
+      lon: platform.lon,
+      lat: platform.lat,
+      name: platform.name,
+      tempId: platform.tempId,
+    })),
+  ]);
 }
 
 function platformLinkedStop(platform: ExistingPlatformSel): StopCandidate | null {
@@ -1673,6 +1681,7 @@ function bindUi(): void {
       });
       pendingPlatformForStop = null;
       map.getCanvas().style.cursor = '';
+      renderCreatedStops();
       render();
       renderStopEdit();
       renderOutlines();
