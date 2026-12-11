@@ -763,7 +763,12 @@ function renderStopEdit(): void {
       'Платформа «' + platform.name + '» · #' + platform.id;
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       'остановка: ' + (linkedStop ? linkedStop.label + ' #' + linkedStop.node.id : 'нет')
-      + ' · stop_area: ' + (linkedStop && platformRelationExists(linkedStop.node.id) ? 'есть' : 'нет');
+      + ' · stop_area: ' + (linkedStop && platformRelationExists(linkedStop.node.id) ? 'есть' : 'нет')
+      + (linkedStop ? ' · остановка уже есть' : ' · можно создать остановку');
+    const makeStopButton = document.getElementById('make-stop') as HTMLButtonElement;
+    makeStopButton.title = linkedStop
+      ? 'Платформа уже связана с остановкой «' + linkedStop.label + '»'
+      : 'Поставить остановку для этой платформы';
     moveButton.textContent = 'Переместить';
     moveButton.disabled = true;
     moveButton.classList.remove('active');
