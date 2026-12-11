@@ -612,7 +612,6 @@ function renderCreatedStops(): void {
 }
 
 function platformLinkedStop(platform: ExistingPlatformSel): StopCandidate | null {
-  const inArea = new Set<number>();
   for (const relation of data.relations.values()) {
     if (relation.tags['public_transport'] !== 'stop_area') continue;
     const hasPlatform = relation.members.some(
@@ -620,13 +619,16 @@ function platformLinkedStop(platform: ExistingPlatformSel): StopCandidate | null
     );
     if (!hasPlatform) continue;
     for (const member of relation.members) {
-      if (member.type === 'node') inArea.add(member.ref);
+      if (member.type !== 'node') continue;
+      const stop = stopCandidates.find((item) => item.node.id === member.ref);
+      if (stop) return stop;
     }
   }
+  return null;
+}
+
+function nearbyStopFor(platform: ExistingPlatformSel): StopCandidate | null {
   for (const stop of stopCandidates) {
-    if (!stop.platform) continue;
-    if (stop.platform.type !== platform.type || stop.platform.id !== platform.id) continue;
-    if (inArea.has(stop.node.id)) return stop;
     if (distanceMeters([stop.lon, stop.lat], [platform.lon, platform.lat]) <= 30) return stop;
   }
   return null;
@@ -758,13 +760,18 @@ function renderStopEdit(): void {
   if (selectedExistingPlatform) {
     const platform = selectedExistingPlatform;
     const linkedStop = platformLinkedStop(platform);
+    const nearby = nearbyStopFor(platform);
     section.classList.remove('hidden');
     (document.getElementById('stop-edit-title') as HTMLElement).textContent =
       'Платформа «' + platform.name + '» · #' + platform.id;
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       'остановка: ' + (linkedStop ? linkedStop.label + ' #' + linkedStop.node.id : 'нет')
       + ' · stop_area: ' + (linkedStop && platformRelationExists(linkedStop.node.id) ? 'есть' : 'нет')
-      + (linkedStop ? ' · остановка уже есть' : ' · можно создать остановку');
+      + (linkedStop
+        ? ' · остановка уже есть'
+        : nearby
+          ? ' · рядом «' + nearby.label + '» без stop_area · можно создать новую'
+          : ' · можно создать остановку');
     const makeStopButton = document.getElementById('make-stop') as HTMLButtonElement;
     makeStopButton.title = linkedStop
       ? 'Платформа уже связана с остановкой «' + linkedStop.label + '»'
@@ -1900,6 +1907,7 @@ if (import.meta.env.DEV) {
     get data() { return data; },
     get stops() { return stopCandidates; },
     selectStop,
+    selectExistingPlatform,
     stopCoords,
     render,
   };
