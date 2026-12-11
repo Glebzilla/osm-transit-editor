@@ -627,8 +627,8 @@ function wayCenter(wayId: number): [number, number] | null {
   return [lon / coords.length, lat / coords.length];
 }
 
-function collectOutlineGroups(): { points: [number, number][]; active: boolean }[] {
-  const groups: { points: [number, number][]; active: boolean }[] = [];
+function collectOutlineGroups(): { points: [number, number][]; active: boolean; kind: 'existing' | 'new' | 'pair' }[] {
+  const groups: { points: [number, number][]; active: boolean; kind: 'existing' | 'new' | 'pair' }[] = [];
   const covered = coveredStops();
   const selectedId = selectedStop?.node.id ?? null;
   const selectedPlatform = selectedStop?.platform ?? null;
@@ -652,7 +652,7 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean }
         }
       }
     }
-    if (points.length >= 2) groups.push({ points, active });
+    if (points.length >= 2) groups.push({ points, active, kind: 'existing' });
   }
 
   for (const stop of createdStops) {
@@ -660,6 +660,7 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean }
       groups.push({
         points: [[stop.lon, stop.lat], [stop.platform.lon, stop.platform.lat]],
         active: false,
+        kind: 'new',
       });
     }
   }
@@ -674,6 +675,7 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean }
     groups.push({
       points: [moved ? [moved.lon, moved.lat] : [stop.lon, stop.lat], platform],
       active: stop.id === selectedId,
+      kind: 'new',
     });
   }
 
@@ -684,6 +686,7 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean }
       groups.push({
         points: [stopCoords(stop), point],
         active: stop.node.id === selectedId,
+        kind: 'pair',
       });
     }
   }

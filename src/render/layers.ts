@@ -227,22 +227,31 @@ export function initLayers(map: MapLibreMap): void {
     type: 'fill',
     source: 'stop-area-outline',
     paint: {
-      'fill-color': '#a8ccff',
-      'fill-opacity': ['case', ['==', ['get', 'active'], true], 0.12, 0.05],
+      'fill-color': ['case',
+        ['==', ['get', 'kind'], 'new'], '#6ee7a8',
+        ['==', ['get', 'kind'], 'pair'], '#9aa4b5',
+        '#8fb8ff'],
+      'fill-opacity': ['case', ['==', ['get', 'active'], true], 0.14, 0.05],
     },
   });
-  map.addLayer({
-    id: 'stop-area-outline',
-    type: 'line',
-    source: 'stop-area-outline',
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-color': ['case', ['==', ['get', 'active'], true], '#e8f2ff', '#bcd8ff'],
-      'line-width': ['case', ['==', ['get', 'active'], true], 2.2, 1.1],
-      'line-opacity': ['case', ['==', ['get', 'active'], true], 1, 0.3],
-      'line-dasharray': [2, 2],
-    },
-  });
+  const outline = (id: string, kind: string, color: string, width: number, dash: number[]): void => {
+    map.addLayer({
+      id,
+      type: 'line',
+      source: 'stop-area-outline',
+      filter: ['==', ['get', 'kind'], kind],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': color,
+        'line-width': ['case', ['==', ['get', 'active'], true], 2.6, width],
+        'line-opacity': ['case', ['==', ['get', 'active'], true], 1, 0.75],
+        'line-dasharray': dash,
+      },
+    });
+  };
+  outline('stop-area-line-existing', 'existing', '#a9c9ff', 1.4, [3, 1.5]);
+  outline('stop-area-line-new', 'new', '#8cf5bd', 1.6, [2, 1]);
+  outline('stop-area-line-pair', 'pair', '#c3cbd8', 1, [1, 2]);
 
   map.addLayer({
     id: 'draft-route',
@@ -781,9 +790,12 @@ function bufferRing(points: Ring, padMeters: number): Ring {
   return hull;
 }
 
+export type StopAreaKind = 'existing' | 'new' | 'pair';
+
 export interface StopAreaOutline {
   points: Ring;
   active?: boolean;
+  kind?: StopAreaKind;
 }
 
 export function updateStopAreas(map: MapLibreMap, groups: StopAreaOutline[]): void {
@@ -796,7 +808,7 @@ export function updateStopAreas(map: MapLibreMap, groups: StopAreaOutline[]): vo
     features.push({
       type: 'Feature',
       geometry: { type: 'Polygon', coordinates: [ring] },
-      properties: { active: group.active === true },
+      properties: { active: group.active === true, kind: group.kind ?? 'existing' },
     });
   }
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });

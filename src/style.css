@@ -565,3 +565,20 @@ footer {
     max-height: none;
   }
 }
+.outline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 6px 0 2px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.outline-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.outline-legend .lg {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed #8fb8ff;
+}
+.outline-legend .lg.new { border-top-color: #6ee7a8; }
+.outline-legend .lg.pair { border-top-style: dotted; border-top-color: #9aa4b5; }
