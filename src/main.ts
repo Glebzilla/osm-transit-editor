@@ -1128,12 +1128,18 @@ function saveCollapsed(): void {
   }
 }
 
-function attachToggle(target: HTMLElement, key: string, button: HTMLButtonElement): void {
+function attachToggle(
+  target: HTMLElement,
+  key: string,
+  button: HTMLButtonElement,
+  mode: 'section' | 'panel' = 'section',
+): void {
   const apply = (): void => {
     const isCollapsed = collapsedKeys.has(key);
-    target.classList.toggle('collapsed', isCollapsed);
-    button.textContent = isCollapsed ? '+' : '−';
-    button.title = isCollapsed ? 'Развернуть' : 'Свернуть';
+    if (mode === 'panel') target.classList.toggle('minimized', isCollapsed);
+    else target.classList.toggle('collapsed', isCollapsed);
+    button.textContent = isCollapsed ? (mode === 'panel' ? '▣' : '+') : '−';
+    button.title = isCollapsed ? 'Развернуть' : 'Свернуть в квадратик';
   };
   button.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -1164,7 +1170,7 @@ function makePanelCollapsible(panel: HTMLElement, header: HTMLElement, key: stri
   button.type = 'button';
   button.className = 'panel-toggle';
   header.appendChild(button);
-  attachToggle(panel, key, button);
+  attachToggle(panel, key, button, 'panel');
 }
 
 function setupCollapse(): void {
