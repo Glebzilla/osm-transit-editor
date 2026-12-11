@@ -611,6 +611,27 @@ function renderCreatedStops(): void {
     .map((stop) => ({ ...stop.platform!, name: stop.name })));
 }
 
+function platformLinkedStop(platform: ExistingPlatformSel): StopCandidate | null {
+  const inArea = new Set<number>();
+  for (const relation of data.relations.values()) {
+    if (relation.tags['public_transport'] !== 'stop_area') continue;
+    const hasPlatform = relation.members.some(
+      (member) => member.type === platform.type && member.ref === platform.id,
+    );
+    if (!hasPlatform) continue;
+    for (const member of relation.members) {
+      if (member.type === 'node') inArea.add(member.ref);
+    }
+  }
+  for (const stop of stopCandidates) {
+    if (!stop.platform) continue;
+    if (stop.platform.type !== platform.type || stop.platform.id !== platform.id) continue;
+    if (inArea.has(stop.node.id)) return stop;
+    if (distanceMeters([stop.lon, stop.lat], [platform.lon, platform.lat]) <= 30) return stop;
+  }
+  return null;
+}
+
 function draftPlatformFor(stopId: number): CreatedPlatformNode | undefined {
   return createdPlatforms.find((platform) => platform.stopId === stopId);
 }
@@ -736,8 +757,7 @@ function renderStopEdit(): void {
 
   if (selectedExistingPlatform) {
     const platform = selectedExistingPlatform;
-    const linkedStop = stopCandidates.find((item) => item.platform
-      && item.platform.id === platform.id && item.platform.type === platform.type);
+    const linkedStop = platformLinkedStop(platform);
     section.classList.remove('hidden');
     (document.getElementById('stop-edit-title') as HTMLElement).textContent =
       'Платформа «' + platform.name + '» · #' + platform.id;
