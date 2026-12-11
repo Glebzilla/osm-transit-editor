@@ -47,6 +47,8 @@ function platformFor(node: OsmNode, data: OsmData): PlatformRef | undefined {
 export function collectStops(data: OsmData): StopCandidate[] {
   const out: StopCandidate[] = [];
   for (const node of data.nodes.values()) {
+    const isPlatform = node.tags['public_transport'] === 'platform' || node.tags.railway === 'platform';
+    if (isPlatform) continue;
     const isStop = node.tags['public_transport'] === 'stop_position';
     const isBus = node.tags.highway === 'bus_stop';
     const isTram = node.tags.railway === 'tram_stop';

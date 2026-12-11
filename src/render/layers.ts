@@ -255,10 +255,10 @@ export function initLayers(map: MapLibreMap): void {
     type: 'circle',
     source: 'new-platforms',
     paint: {
-      'circle-radius': 6,
+      'circle-radius': 7,
       'circle-color': '#ffa94d',
-      'circle-stroke-color': '#141820',
-      'circle-stroke-width': 2,
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 2.5,
     },
   });
 

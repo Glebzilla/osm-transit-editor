@@ -588,13 +588,13 @@ function renderCreatedStops(): void {
       const mark = document.createElement('span');
       mark.className = 'platform-mark';
       mark.textContent = '▭ платформа';
-      mark.title = 'Платформа добавлена, stop_area создан';
+      mark.title = 'Платформа добавлена, отношение остановки создано';
       row.appendChild(mark);
     } else {
       const addPlatform = document.createElement('button');
       addPlatform.className = 'stop-remove';
       addPlatform.textContent = '▭';
-      addPlatform.title = 'Добавить платформу и stop_area';
+      addPlatform.title = 'Добавить платформу и отношение остановки';
       addPlatform.addEventListener('click', () => beginPlatform(stop));
       row.appendChild(addPlatform);
     }
@@ -821,12 +821,12 @@ function renderStopEdit(): void {
     const titleEl = document.getElementById('stop-edit-title') as HTMLElement;
     const metaEl = document.getElementById('stop-edit-meta') as HTMLElement;
     const prefix = selectedArea.kind === 'existing'
-      ? 'stop_area «'
-      : selectedArea.kind === 'pair' ? 'Пара «' : 'Новый stop_area «';
+      ? 'Отношение остановки «'
+      : selectedArea.kind === 'pair' ? 'Пара «' : 'Новое отношение «';
     titleEl.textContent = prefix + (selectedArea.name || 'без названия') + '»'
       + (selectedArea.id ? ' · #' + selectedArea.id : '');
     metaEl.textContent = selectedArea.kind === 'pair'
-      ? 'отношения stop_area ещё нет'
+      ? 'отношения остановки ещё нет'
       : selectedArea.kind === 'existing'
         ? 'отношение из OSM'
         : 'черновик, ещё не залит';
@@ -843,11 +843,11 @@ function renderStopEdit(): void {
       'Платформа «' + platform.name + '» · #' + platform.id;
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       'остановка: ' + (linkedStop ? linkedStop.label + ' #' + linkedStop.node.id : 'нет')
-      + ' · stop_area: ' + (linkedStop && platformRelationExists(linkedStop.node.id) ? 'есть' : 'нет')
+      + ' · отношение остановки: ' + (linkedStop && platformRelationExists(linkedStop.node.id) ? 'есть' : 'нет')
       + (linkedStop
         ? ' · остановка уже есть'
         : nearby
-          ? ' · рядом «' + nearby.label + '» без stop_area · можно создать новую'
+          ? ' · рядом «' + nearby.label + '» без отношения остановки · можно создать новую'
           : ' · можно создать остановку');
     const makeStopButton = document.getElementById('make-stop') as HTMLButtonElement;
     makeStopButton.title = linkedStop
@@ -864,7 +864,7 @@ function renderStopEdit(): void {
     deleteButton.classList.toggle('active', canEdit && deletedStops.has(platform.id));
     deleteButton.title = canEdit ? '' : 'Удаление платформы-линии пока не поддержано';
     areaButton.disabled = true;
-    areaButton.textContent = 'stop_area';
+    areaButton.textContent = 'отношение';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = true;
     (document.getElementById('make-stop') as HTMLButtonElement).disabled = !!linkedStop;
     updateExportButton();
@@ -876,7 +876,7 @@ function renderStopEdit(): void {
     section.classList.remove('hidden');
     (document.getElementById('stop-edit-title') as HTMLElement).textContent = 'Платформа «' + owner.name + '» · новая';
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
-      'остановка: #' + owner.tempId + ' · stop_area: есть'
+      'остановка: #' + owner.tempId + ' · отношение остановки: есть'
       + (moveTargetNewPlatform === owner ? ' · режим перемещения: кликайте по карте, Esc — выключить' : '');
     const platformMoving = moveTargetNewPlatform === owner;
     moveButton.textContent = 'Переместить';
@@ -885,7 +885,7 @@ function renderStopEdit(): void {
     deleteButton.textContent = 'Удалить';
     deleteButton.classList.remove('active');
     areaButton.disabled = true;
-    areaButton.textContent = 'stop_area';
+    areaButton.textContent = 'отношение';
     areaButton.title = 'Остановку и платформу можно двигать по отдельности';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = true;
     (document.getElementById('make-stop') as HTMLButtonElement).disabled = true;
@@ -900,7 +900,7 @@ function renderStopEdit(): void {
       'Новая остановка «' + created.name + '»';
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       'платформа: ' + (created.platform ? 'есть' : 'нет')
-      + ' · stop_area: ' + (created.platform ? 'создастся вместе с платформой' : 'нужна платформа')
+      + ' · отношение остановки: ' + (created.platform ? 'создастся вместе с платформой' : 'нужна платформа')
       + (moveTargetCreated === created ? ' · режим перемещения: кликайте по карте, Esc — выключить' : '');
     if (created.platform) {
       const metaEl = document.getElementById('stop-edit-meta') as HTMLElement;
@@ -918,8 +918,8 @@ function renderStopEdit(): void {
     deleteButton.textContent = 'Удалить';
     deleteButton.classList.remove('active');
     areaButton.disabled = true;
-    areaButton.textContent = 'stop_area';
-    areaButton.title = 'У новых остановок stop_area создаётся вместе с платформой';
+    areaButton.textContent = 'отношение';
+    areaButton.title = 'У новых остановок отношение остановки создаётся вместе с платформой';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = !!created.platform;
     (document.getElementById('make-stop') as HTMLButtonElement).disabled = true;
     updateExportButton();
@@ -945,7 +945,7 @@ function renderStopEdit(): void {
     'платформа: ' + (stop.platform
       ? (stop.platform.type === 'way' ? 'линия #' : 'точка #') + stop.platform.id
       : draftPlatform ? 'новая (черновик)' : 'нет'),
-    'stop_area: ' + (area ? 'есть' : 'нет'),
+    'отношение остановки: ' + (area ? 'есть' : 'нет'),
   ];
   if (isMoved) parts.push('перемещена');
   if (isDeleted) parts.push('будет удалена');
@@ -980,7 +980,7 @@ function renderStopEdit(): void {
   deleteButton.textContent = 'Удалить';
   deleteButton.classList.toggle('active', isDeleted);
   areaButton.disabled = area || (!stop.platform && !draftPlatform) || isDeleted;
-  areaButton.textContent = 'stop_area';
+  areaButton.textContent = 'отношение';
   (document.getElementById('make-platform') as HTMLButtonElement).disabled =
     !!stop.platform || !!draftPlatform || isDeleted;
   const makeStopButton = document.getElementById('make-stop') as HTMLButtonElement;
@@ -1219,13 +1219,13 @@ function createArea(): void {
     platformId: platformRef.id,
   };
   newAreas.push(area);
-  pushHistory('stop_area для «' + selectedStop.label + '»', () => {
+  pushHistory('отношение остановки для «' + selectedStop.label + '»', () => {
     const index = newAreas.indexOf(area);
     if (index >= 0) newAreas.splice(index, 1);
   });
   renderStopEdit();
   renderOutlines();
-  setDriveStatus('stop_area для «' + selectedStop.label + '» добавлен в черновик');
+  setDriveStatus('отношение остановки для «' + selectedStop.label + '» добавлено в черновик');
 }
 
 function beginPlatform(stop: CreatedStop): void {
@@ -1819,7 +1819,7 @@ function bindUi(): void {
       render();
       renderStopEdit();
       renderOutlines();
-      setDriveStatus('Платформа и stop_area для «' + stop.label + '» добавлены');
+      setDriveStatus('Платформа и отношение остановки для «' + stop.label + '» добавлены');
       return;
     }
     if (pendingStopForPlatform) {
@@ -1852,7 +1852,7 @@ function bindUi(): void {
       render();
       renderStopEdit();
       renderOutlines();
-      setDriveStatus('Остановка и stop_area для платформы «' + target.name + '» добавлены');
+      setDriveStatus('Остановка и отношение остановки для платформы «' + target.name + '» добавлены');
       return;
     }
     if (moveTargetNewPlatform && moveTargetNewPlatform.platform) {
@@ -1920,7 +1920,7 @@ function bindUi(): void {
       platformTarget = null;
       map.getCanvas().style.cursor = '';
       renderCreatedStops();
-      setDriveStatus('Платформа и stop_area для «' + name + '» готовы');
+      setDriveStatus('Платформа и отношение остановки для «' + name + '» готовы');
       return;
     }
     // выбираем ближайший к клику маркер, а не слой по приоритету
@@ -2147,6 +2147,10 @@ map.on('load', () => {
   map.addLayer(routes3d);
   if (map.getLayer('platform-points')) map.moveLayer('platform-points');
   if (map.getLayer('platform-labels')) map.moveLayer('platform-labels');
+  if (map.getLayer('new-stops-dot')) map.moveLayer('new-stops-dot');
+  if (map.getLayer('new-stops-label')) map.moveLayer('new-stops-label');
+  if (map.getLayer('new-platforms-dot')) map.moveLayer('new-platforms-dot');
+  if (map.getLayer('new-platforms-label')) map.moveLayer('new-platforms-label');
   if (map.getLayer('route-labels')) map.moveLayer('route-labels');
   if (map.getLayer('bus-3d')) map.moveLayer('bus-3d');
   bindUi();
