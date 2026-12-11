@@ -10,7 +10,7 @@
     <aside id="panel">
       <header>
         <h1>OSM Transit Editor</h1>
-        <p class="sub">M0 · просмотр дорог, адресов, остановок и маршрутов</p>
+        <p class="sub">M0–M2 · просмотр, вождение, остановки вне маршрута</p>
       </header>
 
       <section>
@@ -37,9 +37,10 @@
       </section>
 
       <section class="stops-new">
-        <label>Новая остановка</label>
+        <label>Остановки вне маршрута</label>
         <div class="actions">
           <button id="add-stop">+ Остановка</button>
+          <button id="export-stops" disabled>Экспорт остановок</button>
         </div>
         <div id="stop-form" class="stop-form hidden">
           <input id="stop-name" placeholder="Название остановки" />

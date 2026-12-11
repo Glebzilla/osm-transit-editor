@@ -124,3 +124,16 @@ export function downloadOsm(xml: string, filename: string): void {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+export function buildStopsOsm(stops: CreatedStop[]): string {
+  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+  xml += '<osm version="0.6" generator="osm-transit-editor">\n';
+  for (const stop of stops) {
+    xml += '  <node id="' + stop.tempId + '" version="0" lat="'
+      + stop.lat.toFixed(7) + '" lon="' + stop.lon.toFixed(7) + '">\n';
+    xml += tagsXml(stopTags(stop));
+    xml += '  </node>\n';
+  }
+  xml += '</osm>\n';
+  return xml;
+}

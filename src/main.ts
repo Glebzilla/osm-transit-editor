@@ -10,7 +10,7 @@ import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, type CreatedStop, type RouteDraft } from './route/drive';
 import { collectStops, nearestStop, snapToWay, type StopCandidate } from './route/stops';
-import { buildRouteOsm, downloadOsm, type RouteMeta } from './route/export';
+import { buildRouteOsm, buildStopsOsm, downloadOsm, type RouteMeta } from './route/export';
 import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode } from './osm/geo';
 
 setWorkerUrl(workerUrl);
@@ -497,6 +497,9 @@ function hideStopForm(): void {
 
 function renderCreatedStops(): void {
   const box = document.getElementById('new-stops') as HTMLDivElement;
+  const exportButton = document.getElementById('export-stops') as HTMLButtonElement;
+  exportButton.disabled = createdStops.length === 0;
+  exportButton.textContent = 'Экспорт остановок' + (createdStops.length ? ' (' + createdStops.length + ')' : '');
   box.textContent = '';
   for (const stop of createdStops) {
     const row = document.createElement('div');
@@ -517,6 +520,15 @@ function renderCreatedStops(): void {
     row.append(label, remove);
     box.appendChild(row);
   }
+}
+
+function exportStops(): void {
+  if (createdStops.length === 0) {
+    setDriveStatus('Новых остановок пока нет');
+    return;
+  }
+  downloadOsm(buildStopsOsm(createdStops), 'stops-' + createdStops.length + '.osm');
+  setDriveStatus('Экспортировано остановок: ' + createdStops.length);
 }
 
 function saveStop(): void {
@@ -771,12 +783,7 @@ function exportDraft(): void {
     operator: '',
     network: '',
   };
-  const stops = draft.stops.concat(createdStops.map((created) => ({
-    stopId: created.tempId,
-    label: created.name,
-    created,
-  })));
-  const xml = buildRouteOsm({ ...draft, stops }, data, meta);
+  const xml = buildRouteOsm(draft, data, meta);
   downloadOsm(xml, 'route-' + (ref || 'draft') + '.osm');
   setDriveStatus('Экспортировано: route-' + (ref || 'draft') + '.osm');
 }
@@ -886,6 +893,8 @@ function bindUi(): void {
     .addEventListener('click', () => saveStop());
   (document.getElementById('stop-cancel') as HTMLButtonElement)
     .addEventListener('click', () => hideStopForm());
+  (document.getElementById('export-stops') as HTMLButtonElement)
+    .addEventListener('click', () => exportStops());
   const stopNameInput = document.getElementById('stop-name') as HTMLInputElement;
   stopNameInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
