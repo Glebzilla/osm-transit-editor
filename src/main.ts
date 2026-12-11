@@ -831,7 +831,8 @@ function renderStopEdit(): void {
   if (selectedCreated) {
     const created = selectedCreated;
     section.classList.remove('hidden');
-    (document.getElementById('stop-edit-title') as HTMLElement).textContent = created.name + ' · новая';
+    (document.getElementById('stop-edit-title') as HTMLElement).textContent =
+      'Новая остановка «' + created.name + '»';
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       'платформа: ' + (created.platform ? 'есть' : 'нет')
       + ' · stop_area: ' + (created.platform ? 'создастся вместе с платформой' : 'нужна платформа')
@@ -863,7 +864,8 @@ function renderStopEdit(): void {
   const area = coveredStops().has(id);
   const stopMoving = moveTarget === stop;
 
-  (document.getElementById('stop-edit-title') as HTMLElement).textContent = stop.label + ' · #' + id;
+  (document.getElementById('stop-edit-title') as HTMLElement).textContent =
+    'Остановка «' + stop.label + '» · #' + id;
   const draftPlatform = draftPlatformFor(stop.node.id);
   const parts: string[] = [
     'платформа: ' + (stop.platform
@@ -885,7 +887,9 @@ function renderStopEdit(): void {
   areaButton.textContent = 'stop_area';
   (document.getElementById('make-platform') as HTMLButtonElement).disabled =
     !!stop.platform || !!draftPlatform || isDeleted;
-  (document.getElementById('make-stop') as HTMLButtonElement).disabled = true;
+  const makeStopButton = document.getElementById('make-stop') as HTMLButtonElement;
+  makeStopButton.disabled = true;
+  makeStopButton.title = 'Остановку создают для платформы: выберите платформу на карте';
   areaButton.title = stop.platform ? '' : 'Сначала нужна платформа у остановки';
   updateExportButton();
 }
