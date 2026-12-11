@@ -5,7 +5,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateNewStops, updateRouteHit, updateRouteLabels, updateStart } from './render/layers';
+import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, type CreatedStop, type RouteDraft } from './route/drive';
@@ -75,6 +75,9 @@ let addStopMode = false;
 let pendingStop: { lon: number; lat: number; mode: CreatedStop['mode']; wayId: number } | null = null;
 const createdStops: CreatedStop[] = [];
 let nextTempId = -1001;
+let nextPlatformId = -2001;
+let nextAreaId = -3001;
+let platformTarget: CreatedStop | null = null;
 let driveSpeed = 10;
 let prefetchBusy = false;
 let lastPrefetchAt = 0;
@@ -507,6 +510,23 @@ function renderCreatedStops(): void {
     const label = document.createElement('span');
     label.textContent = '• ' + stop.name;
     label.title = stop.mode + ' · ' + stop.lat.toFixed(5) + ', ' + stop.lon.toFixed(5);
+    row.appendChild(label);
+
+    if (stop.platform) {
+      const mark = document.createElement('span');
+      mark.className = 'platform-mark';
+      mark.textContent = '▭ платформа';
+      mark.title = 'Платформа добавлена, stop_area создан';
+      row.appendChild(mark);
+    } else {
+      const addPlatform = document.createElement('button');
+      addPlatform.className = 'stop-remove';
+      addPlatform.textContent = '▭';
+      addPlatform.title = 'Добавить платформу и stop_area';
+      addPlatform.addEventListener('click', () => beginPlatform(stop));
+      row.appendChild(addPlatform);
+    }
+
     const remove = document.createElement('button');
     remove.className = 'stop-remove';
     remove.textContent = '×';
@@ -517,9 +537,16 @@ function renderCreatedStops(): void {
       renderCreatedStops();
       updateNewStops(map, createdStops);
     });
-    row.append(label, remove);
+    row.append(remove);
     box.appendChild(row);
   }
+  updateNewPlatforms(map, createdStops.filter((stop) => stop.platform).map((stop) => stop.platform!));
+}
+
+function beginPlatform(stop: CreatedStop): void {
+  platformTarget = stop;
+  map.getCanvas().style.cursor = 'crosshair';
+  setDriveStatus('Кликните рядом с остановкой «' + stop.name + '» — где платформа');
 }
 
 function exportStops(): void {
@@ -907,6 +934,20 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (platformTarget) {
+      platformTarget.platform = {
+        tempId: nextPlatformId--,
+        lon: event.lngLat.lng,
+        lat: event.lngLat.lat,
+      };
+      platformTarget.areaId = nextAreaId--;
+      const name = platformTarget.name;
+      platformTarget = null;
+      map.getCanvas().style.cursor = '';
+      renderCreatedStops();
+      setDriveStatus('Платформа и stop_area для «' + name + '» готовы');
+      return;
+    }
     if (addStopMode) {
       const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
       if (!snap) {

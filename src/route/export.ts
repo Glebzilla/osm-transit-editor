@@ -128,12 +128,37 @@ export function downloadOsm(xml: string, filename: string): void {
 export function buildStopsOsm(stops: CreatedStop[]): string {
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
+
   for (const stop of stops) {
     xml += '  <node id="' + stop.tempId + '" version="0" lat="'
       + stop.lat.toFixed(7) + '" lon="' + stop.lon.toFixed(7) + '">\n';
     xml += tagsXml(stopTags(stop));
     xml += '  </node>\n';
+    if (stop.platform) {
+      xml += '  <node id="' + stop.platform.tempId + '" version="0" lat="'
+        + stop.platform.lat.toFixed(7) + '" lon="' + stop.platform.lon.toFixed(7) + '">\n';
+      xml += tagsXml({
+        public_transport: 'platform',
+        name: stop.name,
+        [MODE_TAG[stop.mode] ?? 'bus']: 'yes',
+      });
+      xml += '  </node>\n';
+    }
   }
+
+  for (const stop of stops) {
+    if (!stop.platform || !stop.areaId) continue;
+    xml += '  <relation id="' + stop.areaId + '" version="0">\n';
+    xml += '    <member type="node" ref="' + stop.tempId + '" role="stop"/>\n';
+    xml += '    <member type="node" ref="' + stop.platform.tempId + '" role="platform"/>\n';
+    xml += tagsXml({
+      type: 'public_transport',
+      public_transport: 'stop_area',
+      name: stop.name,
+    }, '    ');
+    xml += '  </relation>\n';
+  }
+
   xml += '</osm>\n';
   return xml;
 }

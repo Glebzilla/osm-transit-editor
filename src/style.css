@@ -475,3 +475,8 @@ footer {
 .new-stops { display: grid; gap: 2px; }
 .new-stops .row { margin-bottom: 0; }
 .new-stops .row span { color: #d9b8ff; }
+.created-stop .platform-mark {
+  margin-left: 6px;
+  font-size: 11px;
+  color: #ffc078;
+}

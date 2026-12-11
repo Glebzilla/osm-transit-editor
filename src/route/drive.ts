@@ -4,12 +4,20 @@ import type { GraphEdge, GraphMode, GraphNode, RoadGraph, TurnOption } from './g
 import type { PlatformRef, StopCandidate, StopSnapMode } from './stops';
 import { nearestStop } from './stops';
 
+export interface CreatedPlatform {
+  tempId: number;
+  lon: number;
+  lat: number;
+}
+
 export interface CreatedStop {
   tempId: number;
   lon: number;
   lat: number;
   name: string;
   mode: StopSnapMode;
+  platform?: CreatedPlatform;
+  areaId?: number;
 }
 
 export interface RouteStop {

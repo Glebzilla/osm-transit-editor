@@ -50,7 +50,7 @@ function cleanStreetName(value: string): string {
 }
 
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms']) addSource(map, id);
 
   map.addLayer({
     id: 'buildings-fill',
@@ -200,6 +200,18 @@ export function initLayers(map: MapLibreMap): void {
       'text-color': '#ffffff',
       'text-halo-color': '#11151c',
       'text-halo-width': 1.8,
+    },
+  });
+
+  map.addLayer({
+    id: 'new-platforms-dot',
+    type: 'circle',
+    source: 'new-platforms',
+    paint: {
+      'circle-radius': 6,
+      'circle-color': '#ffa94d',
+      'circle-stroke-color': '#141820',
+      'circle-stroke-width': 2,
     },
   });
 
@@ -646,6 +658,20 @@ export function updateNewStops(
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [stop.lon, stop.lat] },
     properties: { label: stop.name },
+  }));
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
+export function updateNewPlatforms(
+  map: MapLibreMap,
+  platforms: { lon: number; lat: number }[],
+): void {
+  const source = map.getSource('new-platforms');
+  if (!source) return;
+  const features: Feature[] = platforms.map((platform) => ({
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [platform.lon, platform.lat] },
+    properties: {},
   }));
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
