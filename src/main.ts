@@ -596,7 +596,9 @@ function renderCreatedStops(): void {
     row.append(remove);
     box.appendChild(row);
   }
-  updateNewPlatforms(map, createdStops.filter((stop) => stop.platform).map((stop) => stop.platform!));
+  updateNewPlatforms(map, createdStops
+    .filter((stop) => stop.platform)
+    .map((stop) => ({ ...stop.platform!, name: stop.name })));
 }
 
 function coveredStops(): Set<number> {

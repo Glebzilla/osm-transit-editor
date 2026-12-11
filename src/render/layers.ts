@@ -223,6 +223,25 @@ export function initLayers(map: MapLibreMap): void {
   });
 
   map.addLayer({
+    id: 'new-platforms-label',
+    type: 'symbol',
+    source: 'new-platforms',
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 10,
+      'text-offset': [0, 1.2],
+      'text-anchor': 'top',
+      'text-allow-overlap': true,
+    },
+    paint: {
+      'text-color': '#ffd9b0',
+      'text-halo-color': '#11151c',
+      'text-halo-width': 1.6,
+    },
+  });
+
+  map.addLayer({
     id: 'stop-area-fill',
     type: 'fill',
     source: 'stop-area-outline',
@@ -734,14 +753,14 @@ export function updateNewStops(
 
 export function updateNewPlatforms(
   map: MapLibreMap,
-  platforms: { lon: number; lat: number }[],
+  platforms: { lon: number; lat: number; name?: string }[],
 ): void {
   const source = map.getSource('new-platforms');
   if (!source) return;
   const features: Feature[] = platforms.map((platform) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [platform.lon, platform.lat] },
-    properties: {},
+    properties: { label: platform.name ?? '' },
   }));
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
