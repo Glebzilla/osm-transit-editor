@@ -220,8 +220,8 @@ export function initLayers(map: MapLibreMap): void {
     type: 'fill',
     source: 'stop-area-outline',
     paint: {
-      'fill-color': '#7aa7ff',
-      'fill-opacity': 0.05,
+      'fill-color': '#a8ccff',
+      'fill-opacity': 0.06,
     },
   });
   map.addLayer({
@@ -230,9 +230,9 @@ export function initLayers(map: MapLibreMap): void {
     source: 'stop-area-outline',
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
-      'line-color': '#7aa7ff',
-      'line-width': 1.3,
-      'line-opacity': 0.6,
+      'line-color': '#bcd8ff',
+      'line-width': 1.1,
+      'line-opacity': 1,
       'line-dasharray': [2, 2],
     },
   });
@@ -758,7 +758,7 @@ export function updateStopAreas(map: MapLibreMap, groups: Ring[]): void {
   if (!source) return;
   const features: Feature[] = [];
   for (const group of groups) {
-    const ring = bufferRing(group, 13);
+    const ring = bufferRing(group, 9);
     if (ring.length < 4) continue;
     features.push({
       type: 'Feature',
