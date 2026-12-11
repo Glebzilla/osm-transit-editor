@@ -837,6 +837,15 @@ function renderStopEdit(): void {
       'платформа: ' + (created.platform ? 'есть' : 'нет')
       + ' · stop_area: ' + (created.platform ? 'создастся вместе с платформой' : 'нужна платформа')
       + (moveTargetCreated === created ? ' · режим перемещения: кликайте по карте, Esc — выключить' : '');
+    if (created.platform) {
+      const metaEl = document.getElementById('stop-edit-meta') as HTMLElement;
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'link-btn';
+      link.textContent = 'выбрать платформу';
+      link.addEventListener('click', () => selectCreatedPlatform(created));
+      metaEl.append(' · ', link);
+    }
     const createdMoving = moveTargetCreated === created;
     moveButton.textContent = 'Переместить';
     moveButton.classList.toggle('active', createdMoving);
@@ -876,7 +885,29 @@ function renderStopEdit(): void {
   if (isMoved) parts.push('перемещена');
   if (isDeleted) parts.push('будет удалена');
   if (stopMoving) parts.push('режим перемещения: кликайте по карте, Esc — выключить');
-  (document.getElementById('stop-edit-meta') as HTMLElement).textContent = parts.join(' · ');
+  const metaEl = document.getElementById('stop-edit-meta') as HTMLElement;
+  metaEl.textContent = parts.join(' · ');
+  if (stop.platform) {
+    const point = platformPoint(data, stop.platform);
+    if (point) {
+      const name = stop.platform.type === 'node'
+        ? (data.nodes.get(stop.platform.id)?.tags.name ?? stop.label)
+        : (data.ways.get(stop.platform.id)?.tags.name ?? stop.label);
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'link-btn';
+      link.textContent = 'выбрать платформу';
+      link.title = 'Открыть панель платформы #' + stop.platform.id;
+      link.addEventListener('click', () => selectExistingPlatform({
+        id: stop.platform!.id,
+        type: stop.platform!.type,
+        name,
+        lon: point[0],
+        lat: point[1],
+      }));
+      metaEl.append(' · ', link);
+    }
+  }
 
   moveButton.textContent = 'Переместить';
   moveButton.classList.toggle('active', stopMoving);

@@ -593,3 +593,13 @@ footer {
   border-color: #a2404f;
   color: #ffd7de;
 }
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #8cf5bd;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.link-btn:hover { color: #b7ffdb; }
