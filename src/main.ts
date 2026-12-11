@@ -421,9 +421,10 @@ function updateRoutePanel(): void {
 
 function render(): void {
   const groups = visibleGroups();
+  // подсвечиваем ровно один объект: либо выбранную платформу, либо ничего
   const activePlatform = selectedExistingPlatform
     ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
-    : selectedStop?.platform ?? null;
+    : null;
   updateData(map, data, {
     hidden: deletedStops,
     moved: movedStops,

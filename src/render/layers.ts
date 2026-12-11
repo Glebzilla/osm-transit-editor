@@ -290,7 +290,7 @@ export function initLayers(map: MapLibreMap): void {
         ['==', ['get', 'kind'], 'new'], '#6ee7a8',
         ['==', ['get', 'kind'], 'pair'], '#9aa4b5',
         '#8fb8ff'],
-      'fill-opacity': ['case', ['==', ['get', 'active'], true], 0.14, 0.05],
+      'fill-opacity': ['case', ['==', ['get', 'active'], true], 0.2, 0.05],
     },
   });
   const outline = (id: string, kind: string, color: string, width: number, dash: number[]): void => {
@@ -302,7 +302,7 @@ export function initLayers(map: MapLibreMap): void {
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': color,
-        'line-width': ['case', ['==', ['get', 'active'], true], 5, width],
+        'line-width': ['case', ['==', ['get', 'active'], true], 4, width],
         'line-opacity': ['case', ['==', ['get', 'active'], true], 1, 0.75],
         'line-dasharray': dash,
       },
