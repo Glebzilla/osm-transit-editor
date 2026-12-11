@@ -140,13 +140,20 @@ export function initLayers(map: MapLibreMap): void {
     type: 'fill',
     source: 'platforms',
     filter: ['==', ['geometry-type'], 'Polygon'],
-    paint: { 'fill-color': '#40c9b0', 'fill-opacity': 0.35 },
+    paint: {
+      'fill-color': '#40c9b0',
+      'fill-opacity': ['case', ['==', ['get', 'dim'], true], 0.12, 0.35],
+    },
   });
   map.addLayer({
     id: 'platform-line',
     type: 'line',
     source: 'platforms',
-    paint: { 'line-color': '#40c9b0', 'line-width': 2.5, 'line-opacity': 0.95 },
+    paint: {
+      'line-color': ['case', ['==', ['get', 'active'], true], '#7ef0dc', '#40c9b0'],
+      'line-width': ['case', ['==', ['get', 'active'], true], 4, 2.5],
+      'line-opacity': ['case', ['==', ['get', 'dim'], true], 0.25, 0.95],
+    },
   });
 
   map.addLayer({
@@ -221,7 +228,7 @@ export function initLayers(map: MapLibreMap): void {
     source: 'stop-area-outline',
     paint: {
       'fill-color': '#a8ccff',
-      'fill-opacity': 0.06,
+      'fill-opacity': ['case', ['==', ['get', 'active'], true], 0.12, 0.05],
     },
   });
   map.addLayer({
@@ -230,9 +237,9 @@ export function initLayers(map: MapLibreMap): void {
     source: 'stop-area-outline',
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
-      'line-color': '#bcd8ff',
-      'line-width': 1.1,
-      'line-opacity': 1,
+      'line-color': ['case', ['==', ['get', 'active'], true], '#e8f2ff', '#bcd8ff'],
+      'line-width': ['case', ['==', ['get', 'active'], true], 2.2, 1.1],
+      'line-opacity': ['case', ['==', ['get', 'active'], true], 1, 0.3],
       'line-dasharray': [2, 2],
     },
   });
@@ -291,14 +298,20 @@ export function initLayers(map: MapLibreMap): void {
     type: 'circle',
     source: 'stops',
     paint: {
-      'circle-radius': ['case', ['==', ['get', 'kind'], 'stop_position'], 6, 5],
+      'circle-radius': ['case',
+        ['==', ['get', 'selected'], true], 9,
+        ['==', ['get', 'kind'], 'stop_position'], 6, 5],
       'circle-color': ['case',
         ['==', ['get', 'deleted'], true], '#7a7f8c',
+        ['==', ['get', 'selected'], true], '#ffe27a',
         ['==', ['get', 'kind'], 'stop_position'], '#ff4d5e',
         '#ffb02e'],
-      'circle-opacity': ['case', ['==', ['get', 'deleted'], true], 0.45, 1],
+      'circle-opacity': ['case',
+        ['==', ['get', 'deleted'], true], 0.45,
+        ['==', ['get', 'dim'], true], 0.25,
+        1],
       'circle-stroke-color': ['case', ['==', ['get', 'deleted'], true], '#ff3b3b', '#ffffff'],
-      'circle-stroke-width': 2,
+      'circle-stroke-width': ['case', ['==', ['get', 'selected'], true], 3, 2],
     },
   });
   map.addLayer({
@@ -415,9 +428,15 @@ export function initLayers(map: MapLibreMap): void {
 export interface DataEdits {
   hidden?: Set<number>;
   moved?: Map<number, { lat: number; lon: number }>;
+  selected?: number | null;
+  selectedPlatform?: { type: 'node' | 'way'; id: number } | null;
 }
 
 export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): void {
+  const selectedId = edits?.selected ?? null;
+  const selectedPlatform = edits?.selectedPlatform ?? null;
+  const isSelectedPlatform = (type: 'node' | 'way', id: number): boolean =>
+    !!selectedPlatform && selectedPlatform.type === type && selectedPlatform.id === id;
   const roads: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const buildings: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const rail: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -481,7 +500,11 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
 
     if (way.tags['public_transport'] === 'platform' || way.tags.railway === 'platform') {
       const feature = platformFeature(way, data);
-      if (feature) platforms.features.push(feature);
+      if (feature) {
+        const active = isSelectedPlatform('way', way.id);
+        feature.properties = { ...feature.properties, active, dim: selectedId !== null && !active };
+        platforms.features.push(feature);
+      }
     }
   }
 
@@ -506,14 +529,19 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
         ref: node.tags.ref ?? '',
         id: node.id,
         deleted: edits?.hidden?.has(node.id) ?? false,
+        selected: selectedId !== null && node.id === selectedId,
+        dim: selectedId !== null && node.id !== selectedId,
       }, moved ? [moved.lon, moved.lat] : undefined));
     }
 
     if (node.tags['public_transport'] === 'platform' || node.tags.railway === 'platform') {
+      const active = isSelectedPlatform('node', node.id);
       platforms.features.push(pointFeature(node, {
         kind: 'platform',
         name: node.tags.name ?? '',
         id: node.id,
+        active,
+        dim: selectedId !== null && !active,
       }));
     }
   }
@@ -753,17 +781,22 @@ function bufferRing(points: Ring, padMeters: number): Ring {
   return hull;
 }
 
-export function updateStopAreas(map: MapLibreMap, groups: Ring[]): void {
+export interface StopAreaOutline {
+  points: Ring;
+  active?: boolean;
+}
+
+export function updateStopAreas(map: MapLibreMap, groups: StopAreaOutline[]): void {
   const source = map.getSource('stop-area-outline');
   if (!source) return;
   const features: Feature[] = [];
   for (const group of groups) {
-    const ring = bufferRing(group, 9);
+    const ring = bufferRing(group.points, 9);
     if (ring.length < 4) continue;
     features.push({
       type: 'Feature',
       geometry: { type: 'Polygon', coordinates: [ring] },
-      properties: {},
+      properties: { active: group.active === true },
     });
   }
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });

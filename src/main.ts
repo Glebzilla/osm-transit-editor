@@ -360,7 +360,12 @@ function updateRoutePanel(): void {
 
 function render(): void {
   const groups = visibleGroups();
-  updateData(map, data, { hidden: deletedStops, moved: movedStops });
+  updateData(map, data, {
+    hidden: deletedStops,
+    moved: movedStops,
+    selected: selectedStop?.node.id ?? null,
+    selectedPlatform: selectedStop?.platform ?? null,
+  });
   updateNewStops(map, createdStops);
   renderOutlines();
   updateRouteLabels(map, data, groups);
@@ -575,34 +580,52 @@ function wayCenter(wayId: number): [number, number] | null {
   return [lon / coords.length, lat / coords.length];
 }
 
-function collectOutlineGroups(): [number, number][][] {
-  const groups: [number, number][][] = [];
+function collectOutlineGroups(): { points: [number, number][]; active: boolean }[] {
+  const groups: { points: [number, number][]; active: boolean }[] = [];
   const covered = coveredStops();
+  const selectedId = selectedStop?.node.id ?? null;
+  const selectedPlatform = selectedStop?.platform ?? null;
+
   for (const relation of data.relations.values()) {
     if (relation.tags['public_transport'] !== 'stop_area') continue;
     const points: [number, number][] = [];
+    let active = false;
     for (const member of relation.members) {
       if (member.type === 'node') {
         const node = data.nodes.get(member.ref);
         if (!node || deletedStops.has(node.id)) continue;
+        if (node.id === selectedId) active = true;
         const moved = movedStops.get(node.id);
         points.push(moved ? [moved.lon, moved.lat] : [node.lon, node.lat]);
       } else if (member.type === 'way') {
         const center = wayCenter(member.ref);
         if (center) points.push(center);
+        if (selectedPlatform && selectedPlatform.type === 'way' && selectedPlatform.id === member.ref) {
+          active = true;
+        }
       }
     }
-    if (points.length >= 2) groups.push(points);
+    if (points.length >= 2) groups.push({ points, active });
   }
+
   for (const stop of createdStops) {
     if (stop.platform) {
-      groups.push([[stop.lon, stop.lat], [stop.platform.lon, stop.platform.lat]]);
+      groups.push({
+        points: [[stop.lon, stop.lat], [stop.platform.lon, stop.platform.lat]],
+        active: false,
+      });
     }
   }
+
   for (const stop of stopCandidates) {
     if (!stop.platform || covered.has(stop.node.id) || deletedStops.has(stop.node.id)) continue;
     const point = platformPoint(data, stop.platform);
-    if (point) groups.push([stopCoords(stop), point]);
+    if (point) {
+      groups.push({
+        points: [stopCoords(stop), point],
+        active: stop.node.id === selectedId,
+      });
+    }
   }
   return groups;
 }
@@ -652,6 +675,7 @@ function renderStopEdit(): void {
 function selectStop(stop: StopCandidate | null): void {
   selectedStop = stop;
   if (!stop) moveTarget = null;
+  render();
   renderStopEdit();
 }
 
