@@ -11,11 +11,17 @@
       <header>
         <div class="head-text">
           <h1>OSM Transit Editor</h1>
-          <p class="sub">M0–M2 · просмотр, вождение, остановки вне маршрута</p>
+          <p class="sub">M0–M2 · просмотр, запись маршрута, остановки</p>
         </div>
       </header>
 
-      <section>
+      <div class="mode-switch">
+        <button class="mode-btn active" data-mode="view">Просмотр</button>
+        <button class="mode-btn" data-mode="route">Новый маршрут</button>
+        <button class="mode-btn" data-mode="stops">Остановки</button>
+      </div>
+
+      <section data-modes="view">
         <label>Область, bbox</label>
         <div class="bbox">
           <input id="west" value="49.100" aria-label="west" />
@@ -30,15 +36,7 @@
         <label class="follow"><input type="checkbox" id="follow" checked /> Следить за картой</label>
       </section>
 
-      <section>
-        <label>Маршрут, relation id</label>
-        <div class="actions">
-          <input id="route-id" value="1276545" inputmode="numeric" />
-          <button id="load-route">Добавить маршрут</button>
-        </div>
-      </section>
-
-      <section class="stops-new">
+      <section class="stops-new" data-modes="stops">
         <label>Остановки вне маршрута</label>
         <div class="actions">
           <button id="add-stop">+ Остановка</button>
@@ -52,7 +50,7 @@
         <div id="new-stops" class="new-stops"></div>
       </section>
 
-      <section id="stop-edit" class="stop-edit hidden">
+      <section id="stop-edit" class="stop-edit hidden" data-modes="stops">
         <label>Выбранная остановка</label>
         <div id="stop-edit-title" class="stop-edit-title"></div>
         <div id="stop-edit-meta" class="stop-edit-meta"></div>
@@ -68,7 +66,7 @@
         </div>
       </section>
 
-      <section class="drive">
+      <section class="drive" data-modes="route">
         <label>Вождение</label>
         <div class="actions">
           <button id="pick-start">Старт</button>
@@ -132,6 +130,10 @@
         <h2>Маршруты</h2>
         <span id="route-count" class="count"></span>
       </header>
+      <div class="route-find">
+        <input id="route-id" placeholder="relation id" value="1276545" inputmode="numeric" />
+        <button id="load-route">Найти</button>
+      </div>
       <div id="route-list" class="route-list"></div>
       <section class="route-details">
         <h3 id="route-title">Маршрут не выбран</h3>

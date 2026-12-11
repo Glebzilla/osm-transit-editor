@@ -83,6 +83,8 @@ let selectedExistingPlatform: ExistingPlatformSel | null = null;
 let selectedArea: { id: number; name: string; points: [number, number][]; kind: string } | null = null;
 let outlineCache: OutlineGroup[] = [];
 let lastPick: { x: number; y: number; index: number; time: number } | null = null;
+type UiMode = 'view' | 'route' | 'stops';
+let uiMode: UiMode = 'view';
 let pendingPlatformForStop: StopCandidate | null = null;
 let pendingStopForPlatform: ExistingPlatformSel | null = null;
 let moveTargetExistingPlatform: ExistingPlatformSel | null = null;
@@ -148,6 +150,31 @@ let driveSpeed = 10;
 let prefetchBusy = false;
 let lastPrefetchAt = 0;
 let lastPrefetchCenter: [number, number] | null = null;
+
+function setMode(mode: UiMode): void {
+  uiMode = mode;
+  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
+    button.classList.toggle('active', button.dataset.mode === mode);
+  }
+  for (const section of Array.from(document.querySelectorAll<HTMLElement>('[data-modes]'))) {
+    const modes = (section.dataset.modes ?? '').split(' ');
+    section.classList.toggle('hidden', !modes.includes(mode));
+  }
+  if (mode !== 'stops') {
+    selectStop(null);
+    selectedArea = null;
+    selectedCreated = null;
+    selectedNewPlatform = null;
+    selectedExistingPlatform = null;
+    pendingPlatformForStop = null;
+    pendingStopForPlatform = null;
+    if (addStopMode) setAddStopMode(false);
+    if (isMoving()) endMoveMode();
+    renderStopEdit();
+  }
+  if (mode !== 'route' && driving) stopDrive();
+  try { localStorage.setItem('otc.mode', mode); } catch { /* ignore */ }
+}
 
 function setStatus(text: string, kind: 'info' | 'loading' | 'error' = 'info'): void {
   statusEl.textContent = text;
@@ -1784,6 +1811,15 @@ function bindUi(): void {
     .addEventListener('click', () => beginStopForPlatform());
   (document.getElementById('history-undo') as HTMLButtonElement)
     .addEventListener('click', () => undoLast());
+  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
+    button.addEventListener('click', () => setMode((button.dataset.mode ?? 'view') as UiMode));
+  }
+  try {
+    const saved = localStorage.getItem('otc.mode');
+    setMode(saved === 'route' || saved === 'stops' ? saved : 'view');
+  } catch {
+    setMode('view');
+  }
   (document.getElementById('area-show') as HTMLButtonElement).addEventListener('click', () => {
     if (!selectedArea) return;
     let minLon = Infinity;
@@ -1959,6 +1995,7 @@ function bindUi(): void {
       setDriveStatus('Платформа и отношение остановки для «' + name + '» готовы');
       return;
     }
+    if (uiMode === 'stops') {
     // точки-кандидаты: ближайшие к курсору
     const R = 16;
     const box: [[number, number], [number, number]] = [
@@ -2067,6 +2104,8 @@ function bindUi(): void {
       }
     }
 
+    }
+
     if (addStopMode) {
       const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
       if (!snap) {
@@ -2091,11 +2130,13 @@ function bindUi(): void {
 
     lastPick = null;
 
-    const areaFeatures = map.queryRenderedFeatures(event.point, { layers: ['stop-area-fill'] });
-    const areaFeature = areaFeatures.find((item) => Number.isFinite(Number(item.properties?.id)));
-    if (areaFeature) {
-      selectArea(areaFeature as unknown as { geometry: { coordinates: number[][][] }; properties: Record<string, unknown> });
-      return;
+    if (uiMode === 'stops') {
+      const areaFeatures = map.queryRenderedFeatures(event.point, { layers: ['stop-area-fill'] });
+      const areaFeature = areaFeatures.find((item) => Number.isFinite(Number(item.properties?.id)));
+      if (areaFeature) {
+        selectArea(areaFeature as unknown as { geometry: { coordinates: number[][][] }; properties: Record<string, unknown> });
+        return;
+      }
     }
 
     const route = routeAt({ x: event.point.x, y: event.point.y });

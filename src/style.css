@@ -606,3 +606,36 @@ footer {
 #area-show { display: none; width: 100%; margin-bottom: 6px; }
 #stop-edit.area-mode #area-show { display: block; }
 #stop-edit.area-mode .actions { display: none; }
+/* Режимы */
+.mode-switch {
+  display: flex;
+  gap: 4px;
+  margin: 10px 0 4px;
+}
+.mode-btn {
+  flex: 1;
+  padding: 6px 4px;
+  font-size: 11px;
+  border-radius: 7px;
+  background: #1a1e26;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.mode-btn.active {
+  background: #23385f;
+  border-color: #365487;
+  color: #fff;
+}
+[data-modes].hidden { display: none; }
+.route-find {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.route-find input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.route-find button { white-space: nowrap; font-size: 12px; }
