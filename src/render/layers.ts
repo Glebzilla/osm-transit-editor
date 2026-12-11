@@ -739,14 +739,14 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
 
 export function updateNewStops(
   map: MapLibreMap,
-  stops: { lon: number; lat: number; name: string }[],
+  stops: { lon: number; lat: number; name: string; tempId?: number }[],
 ): void {
   const source = map.getSource('new-stops');
   if (!source) return;
   const features: Feature[] = stops.map((stop) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [stop.lon, stop.lat] },
-    properties: { label: stop.name },
+    properties: { label: stop.name, id: stop.tempId ?? null },
   }));
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }

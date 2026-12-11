@@ -82,7 +82,9 @@ const movedStops = new Map<number, { lon: number; lat: number }>();
 const deletedStops = new Set<number>();
 const newAreas: StopAreaDraft[] = [];
 let selectedStop: StopCandidate | null = null;
+let selectedCreated: CreatedStop | null = null;
 let moveTarget: StopCandidate | null = null;
+let moveTargetCreated: CreatedStop | null = null;
 
 interface HistoryEntry {
   label: string;
@@ -661,7 +663,7 @@ function collectOutlineGroups(): { points: [number, number][]; active: boolean; 
     if (stop.platform) {
       groups.push({
         points: [[stop.lon, stop.lat], [stop.platform.lon, stop.platform.lat]],
-        active: false,
+        active: selectedCreated?.tempId === stop.tempId,
         kind: 'new',
       });
     }
@@ -701,6 +703,27 @@ function renderOutlines(): void {
 
 function renderStopEdit(): void {
   const section = document.getElementById('stop-edit') as HTMLElement;
+  const moveButton = document.getElementById('stop-move') as HTMLButtonElement;
+  const deleteButton = document.getElementById('stop-delete') as HTMLButtonElement;
+  const areaButton = document.getElementById('stop-area') as HTMLButtonElement;
+
+  if (selectedCreated) {
+    const created = selectedCreated;
+    section.classList.remove('hidden');
+    (document.getElementById('stop-edit-title') as HTMLElement).textContent = created.name + ' · новая';
+    (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
+      'платформа: ' + (created.platform ? 'есть' : 'нет')
+      + ' · stop_area: ' + (created.platform ? 'создастся вместе с платформой' : 'нужна платформа');
+    moveButton.textContent = 'Переместить';
+    moveButton.disabled = false;
+    deleteButton.textContent = 'Удалить';
+    areaButton.disabled = true;
+    areaButton.textContent = created.platform ? 'stop_area есть' : 'stop_area нет';
+    areaButton.title = 'У новых остановок stop_area создаётся вместе с платформой';
+    updateExportButton();
+    return;
+  }
+
   if (!selectedStop) {
     section.classList.add('hidden');
     return;
@@ -723,14 +746,9 @@ function renderStopEdit(): void {
   if (isDeleted) parts.push('будет удалена');
   (document.getElementById('stop-edit-meta') as HTMLElement).textContent = parts.join(' · ');
 
-  const moveButton = document.getElementById('stop-move') as HTMLButtonElement;
   moveButton.textContent = isMoved ? 'Вернуть на место' : 'Переместить';
   moveButton.disabled = isDeleted;
-
-  const deleteButton = document.getElementById('stop-delete') as HTMLButtonElement;
   deleteButton.textContent = isDeleted ? 'Вернуть' : 'Удалить';
-
-  const areaButton = document.getElementById('stop-area') as HTMLButtonElement;
   areaButton.disabled = area || !stop.platform || isDeleted;
   areaButton.textContent = area ? 'stop_area есть' : 'Создать stop_area';
   areaButton.title = stop.platform ? '' : 'Сначала нужна платформа у остановки';
@@ -739,12 +757,28 @@ function renderStopEdit(): void {
 
 function selectStop(stop: StopCandidate | null): void {
   selectedStop = stop;
+  selectedCreated = null;
   if (!stop) moveTarget = null;
   render();
   renderStopEdit();
 }
 
+function selectCreated(created: CreatedStop): void {
+  selectedCreated = created;
+  selectedStop = null;
+  moveTarget = null;
+  render();
+  renderStopEdit();
+}
+
 function beginMove(): void {
+  if (selectedCreated) {
+    moveTarget = null;
+    moveTargetCreated = selectedCreated;
+    map.getCanvas().style.cursor = 'crosshair';
+    setDriveStatus('Кликните новое место для «' + selectedCreated.name + '»');
+    return;
+  }
   if (!selectedStop) return;
   const id = selectedStop.node.id;
   if (movedStops.has(id)) {
@@ -762,6 +796,18 @@ function beginMove(): void {
 }
 
 function toggleDelete(): void {
+  if (selectedCreated) {
+    const created = selectedCreated;
+    const index = createdStops.indexOf(created);
+    if (index >= 0) createdStops.splice(index, 1);
+    pushHistory('удаление «' + created.name + '»', () => { createdStops.push(created); });
+    selectedCreated = null;
+    renderCreatedStops();
+    render();
+    renderStopEdit();
+    setDriveStatus('Новая остановка «' + created.name + '» удалена');
+    return;
+  }
   if (!selectedStop) return;
   const id = selectedStop.node.id;
   const wasDeleted = deletedStops.has(id);
@@ -1326,6 +1372,37 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (moveTargetCreated) {
+      const created = moveTargetCreated;
+      const prev = {
+        lon: created.lon,
+        lat: created.lat,
+        platform: created.platform ? { ...created.platform } : undefined,
+      };
+      const dLon = event.lngLat.lng - created.lon;
+      const dLat = event.lngLat.lat - created.lat;
+      created.lon = event.lngLat.lng;
+      created.lat = event.lngLat.lat;
+      if (created.platform) {
+        created.platform.lon += dLon;
+        created.platform.lat += dLat;
+      }
+      moveTargetCreated = null;
+      map.getCanvas().style.cursor = '';
+      pushHistory('перенос «' + created.name + '»', () => {
+        created.lon = prev.lon;
+        created.lat = prev.lat;
+        if (created.platform && prev.platform) {
+          created.platform.lon = prev.platform.lon;
+          created.platform.lat = prev.platform.lat;
+        }
+      });
+      renderCreatedStops();
+      render();
+      renderStopEdit();
+      setDriveStatus('Остановка «' + created.name + '» перенесена вместе с платформой');
+      return;
+    }
     if (moveTarget) {
       const movedId = moveTarget.node.id;
       const prevMove = movedStops.get(movedId);
@@ -1361,6 +1438,26 @@ function bindUi(): void {
       setDriveStatus('Платформа и stop_area для «' + name + '» готовы');
       return;
     }
+    const createdFeature = map.queryRenderedFeatures(event.point, { layers: ['new-stops-dot'] })[0];
+    if (createdFeature) {
+      const tempId = Number(createdFeature.properties?.id);
+      const created = createdStops.find((item) => item.tempId === tempId);
+      if (created) {
+        selectCreated(created);
+        return;
+      }
+    }
+
+    const stopFeature = map.queryRenderedFeatures(event.point, { layers: ['stops'] })[0];
+    if (stopFeature) {
+      const id = Number(stopFeature.properties?.id);
+      const stop = stopCandidates.find((item) => item.node.id === id) ?? null;
+      if (stop) {
+        selectStop(stop);
+        return;
+      }
+    }
+
     if (addStopMode) {
       const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
       if (!snap) {
@@ -1381,15 +1478,6 @@ function bindUi(): void {
         void startDrive();
       }
       return;
-    }
-    const stopFeature = map.queryRenderedFeatures(event.point, { layers: ['stops'] })[0];
-    if (stopFeature) {
-      const id = Number(stopFeature.properties?.id);
-      const stop = stopCandidates.find((item) => item.node.id === id) ?? null;
-      if (stop) {
-        selectStop(stop);
-        return;
-      }
     }
 
     const route = routeAt({ x: event.point.x, y: event.point.y });
