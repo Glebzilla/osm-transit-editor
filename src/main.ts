@@ -2673,8 +2673,7 @@ function bindUi(): void {
 
     // выбор маршрута кликом по линии: в просмотре всегда,
     // в редактировании — когда не идёт запись и не выбираем старт
-    const canSelectRoute = uiMode === 'view'
-      || (uiMode === 'route' && !driving && !pickingStart);
+    const canSelectRoute = uiMode !== 'stops';
     if (canSelectRoute) {
       const route = routeAt({ x: event.point.x, y: event.point.y });
       if (route) {
