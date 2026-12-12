@@ -1943,7 +1943,6 @@ function updateRunButtons(): void {
     const el = document.getElementById(id) as HTMLButtonElement | null;
     if (el) el.disabled = disabled;
   };
-  set('route-run', !hasRoute);
   set('route-back', !running);
   set('route-forward', !running);
   set('route-stop', !running);
@@ -2103,7 +2102,6 @@ function bindUi(): void {
     .addEventListener('click', () => beginStopForPlatform());
   (document.getElementById('history-undo') as HTMLButtonElement)
     .addEventListener('click', () => undoLast());
-  (document.getElementById('route-run') as HTMLButtonElement).addEventListener('click', () => void startRouteRun(0));
   (document.getElementById('route-back') as HTMLButtonElement).addEventListener('click', () => runBack());
   (document.getElementById('route-forward') as HTMLButtonElement).addEventListener('click', () => runForward());
   (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => stopRouteRun());
