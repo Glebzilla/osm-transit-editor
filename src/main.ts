@@ -1601,18 +1601,7 @@ function showJunction(options: TurnOption[] | null): void {
   junctionEl.textContent = '';
   const text = document.createElement('div');
   text.textContent = 'Развилка: W — прямо · A — налево · D — направо · S — откатиться назад';
-  const row = document.createElement('div');
-  row.className = 'start-choices';
-  const toggle = document.createElement('button');
-  toggle.textContent = 'проехать 2 узла';
-  toggle.classList.toggle('active', doubleStep);
-  toggle.addEventListener('click', () => {
-    doubleStep = !doubleStep;
-    drive?.setDoubleStep(doubleStep);
-    toggle.classList.toggle('active', doubleStep);
-  });
-  row.appendChild(toggle);
-  junctionEl.append(text, row);
+  junctionEl.append(text);
   setDriveStatus('Развилка · выберите направление W/A/D');
 }
 
@@ -2484,16 +2473,31 @@ function bindUi(): void {
   map.on('click', (event) => {
     if (driving && drive?.hasJunction()) {
       const clickPoint: [number, number] = [event.lngLat.lng, event.lngLat.lat];
-      let best: { id: string; distance: number } | null = null;
+      type Candidate = { id: string; parent?: string; coords: number[][] };
+      const candidates: Candidate[] = [];
       for (const option of drive.junctionOptions()) {
-        for (const coord of option.edge.coords) {
-          const distance = distanceMeters(clickPoint, coord);
-          if (!best || distance < best.distance) best = { id: option.edge.id, distance };
+        candidates.push({ id: option.edge.id, coords: option.edge.coords });
+        for (const next of option.edge.to.edges) {
+          if (next.to.id === option.edge.from.id) continue; // разворот не предлагаем
+          candidates.push({ id: next.id, parent: option.edge.id, coords: next.coords });
         }
       }
-      if (best && best.distance < 60 && drive.chooseEdge(best.id)) {
-        setDriveStatus('Едем по выбранной улице');
-        return;
+      let best: { candidate: Candidate; distance: number } | null = null;
+      for (const candidate of candidates) {
+        for (const coord of candidate.coords) {
+          const distance = distanceMeters(clickPoint, coord as [number, number]);
+          if (!best || distance < best.distance) best = { candidate, distance };
+        }
+      }
+      if (best && best.distance < 60) {
+        const target = best.candidate;
+        const ok = target.parent
+          ? drive.chooseEdge(target.parent, target.id)
+          : drive.chooseEdge(target.id);
+        if (ok) {
+          setDriveStatus(target.parent ? 'Едем через узел к выбранной улице' : 'Едем по выбранной улице');
+          return;
+        }
       }
     }
 

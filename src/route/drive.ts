@@ -120,6 +120,7 @@ export class DriveController {
   private wrongWay = false;
   private doubleStep = false;
   private pendingDouble = false;
+  private pendingTarget: string | null = null;
   private direction: 1 | -1 = 1;
   private rollbackTarget = 0;
   private readonly passed = new Set<number>();
@@ -211,13 +212,14 @@ export class DriveController {
   }
 
   /** Выбрать ветку по клику на карте. */
-  chooseEdge(edgeId: string): boolean {
+  chooseEdge(edgeId: string, targetId?: string): boolean {
     if (this.state !== 'junction' || !this.junction) return false;
     const option = this.junction.find((item) => item.edge.id === edgeId);
     if (!option) return false;
     this.junction = null;
     this.callbacks.onJunction(null);
-    this.pendingDouble = this.doubleStep;
+    this.pendingDouble = this.doubleStep || !!targetId;
+    this.pendingTarget = targetId ?? null;
     this.enter(option.edge);
     return true;
   }
@@ -376,6 +378,15 @@ export class DriveController {
   private arrive(): void {
     const node = this.direction === 1 ? this.edge.to : this.edge.from;
     const options = this.graph.options(node, this.edge);
+    if (this.pendingTarget && options.length > 0) {
+      const target = this.pendingTarget;
+      this.pendingTarget = null;
+      this.pendingDouble = false;
+      const match = options.find((option) => option.edge.id === target)
+        ?? options.reduce((best, option) => Math.abs(option.delta) < Math.abs(best.delta) ? option : best);
+      this.enter(match.edge);
+      return;
+    }
     if (this.pendingDouble && options.length > 0) {
       this.pendingDouble = false;
       const straight = options.reduce((best, option) =>
