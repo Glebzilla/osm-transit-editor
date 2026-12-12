@@ -432,15 +432,25 @@ export class DriveController {
         || this.state === 'waiting' || this.state === 'checking') return;
 
     if (this.state === 'moving') {
-      this.progress += (dt / this.duration) * this.direction;
-      if (this.progress >= 1 || this.progress <= 0) {
-        this.progress = this.progress >= 1 ? 1 : 0;
-        this.pose();
-        this.arrive();
-        return;
+      const from = this.progress;
+      const to = from + (dt / this.duration) * this.direction;
+      const clamped = Math.max(0, Math.min(1, to));
+      // Остановку ищем на всём отрезке кадра: на большой скорости автобус
+      // проскакивал её между кадрами и «улетал» дальше по дороге.
+      const steps = Math.max(1, Math.ceil(Math.abs(clamped - from) / 0.02));
+      for (let k = 1; k <= steps; k++) {
+        this.progress = from + (clamped - from) * (k / steps);
+        this.checkStops(this.position());
+        if (this.state !== 'moving') {
+          // Встаём ровно у остановки, а не там, где кончился шаг кадра.
+          this.snapToNear();
+          this.pose();
+          return;
+        }
       }
+      this.progress = clamped;
       this.pose();
-      this.checkStops(this.position());
+      if (to >= 1 || to <= 0) this.arrive();
       return;
     }
 
@@ -555,6 +565,14 @@ export class DriveController {
     this.callbacks.onEdge(previous.edge);
     this.callbacks.onPose(this.position(), previous.edge.heading, 0);
     this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Ставит автобус в точку остановки на текущем ребре. */
+  private snapToNear(): void {
+    if (!this.near) return;
+    const coords = this.edge.coords;
+    const t = projectOnEndpoints(coords[0], coords[coords.length - 1], [this.near.lon, this.near.lat]);
+    if (Number.isFinite(t)) this.progress = Math.max(0, Math.min(1, t));
   }
 
   private heading(): number {
