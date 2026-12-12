@@ -90,6 +90,15 @@ let doubleStep = false;
 let activeStopPoint: [number, number] | null = null;
 let activeNear: NearStop | null = null;
 
+function positionJunctionActions(): void {
+  const el = document.getElementById('junction-actions');
+  if (!el || el.classList.contains('hidden')) return;
+  const center = map.getCenter();
+  const pt = map.project([center.lng, center.lat]);
+  el.style.left = pt.x + 'px';
+  el.style.top = (pt.y + 46) + 'px';
+}
+
 function positionStopActions(): void {
   const el = document.getElementById('stop-actions');
   if (!el || !activeStopPoint) return;
@@ -1671,17 +1680,33 @@ function showJunction(options: TurnOption[] | null): void {
   updateDriveControls();
   if (!options || options.length === 0) {
     updateHoverRoad(map, null);
+    document.getElementById('junction-actions')?.classList.add('hidden');
     junctionEl.classList.add('hidden');
     junctionEl.textContent = '';
     if (driving) setDriveStatus('Едем до следующей развилки…');
     return;
   }
-  junctionEl.classList.remove('hidden');
+  junctionEl.classList.add('hidden');
   junctionEl.textContent = '';
-  const text = document.createElement('div');
-  text.textContent = 'Развилка: W — прямо · A — налево · D — направо · S — откатиться назад';
-  junctionEl.append(text);
-  setDriveStatus('Развилка · выберите направление W/A/D');
+
+  const actions = document.getElementById('junction-actions') as HTMLDivElement;
+  actions.textContent = '';
+  const sorted = options.slice().sort((left, right) => left.delta - right.delta);
+  for (const option of sorted) {
+    const button = document.createElement('button');
+    button.textContent = Math.abs(option.delta) < 25 ? '↑' : option.delta < 0 ? '↰' : '↱';
+    button.title = 'ехать этой улицей';
+    button.addEventListener('mouseenter', () => updateHoverRoad(map, option.edge.coords));
+    button.addEventListener('mouseleave', () => updateHoverRoad(map, null));
+    button.addEventListener('click', () => {
+      updateHoverRoad(map, null);
+      drive?.chooseEdge(option.edge.id);
+    });
+    actions.appendChild(button);
+  }
+  actions.classList.remove('hidden');
+  positionJunctionActions();
+  setDriveStatus('Развилка · наведите на кнопку или кликните по дороге');
 }
 
 function showStop(near: NearStop | null): void {
@@ -2510,6 +2535,7 @@ function bindUi(): void {
     setDriveStatus(kind === 'platform' ? 'Платформа пропущена' : 'Остановка пропущена');
   });
   map.on('move', positionStopActions);
+  map.on('move', positionJunctionActions);
   (document.getElementById('history-undo') as HTMLButtonElement)
     .addEventListener('click', () => undoLast());
   (document.getElementById('history-redo') as HTMLButtonElement)
