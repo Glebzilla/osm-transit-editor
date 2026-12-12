@@ -1413,9 +1413,16 @@ function beginMove(): void {
     return;
   }
   if (!selectedStop) return;
-  moveTarget = selectedStop;
+  const stopToMove = selectedStop;
+  moveTarget = stopToMove;
   map.getCanvas().style.cursor = 'crosshair';
-  setDriveStatus('Кликните новое место для «' + selectedStop.label + '»');
+  // Если нода остановки — вершина way, перенос изогнёт дорогу: предупреждаем.
+  const hostWays = [...data.ways.values()].filter((way) => way.nodes.includes(stopToMove.node.id));
+  setDriveStatus(hostWays.length > 0
+    ? '⚠ «' + selectedStop.label + '» — вершина way '
+      + hostWays.map((way) => way.tags.name || ('#' + way.id)).join(', ')
+      + ': дорога изогнётся · кликните новое место'
+    : 'Кликните новое место для «' + selectedStop.label + '»');
   renderStopEdit();
 }
 
