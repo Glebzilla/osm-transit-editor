@@ -16,7 +16,7 @@ import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode }
 setWorkerUrl(workerUrl);
 
 const KAZAN: BBox = { west: 49.100, south: 55.770, east: 49.110, north: 55.778 };
-const MAX_AUTO_AREA = 0.001;
+const MAX_AUTO_AREA = 0.006;
 
 const map = new MapLibreMap({
   container: 'map',
@@ -234,6 +234,7 @@ function driveModeForSelection(): GraphMode {
 
 
 const relationLoads = new Map<number, Promise<void>>();
+const fullCache = new Map<number, OsmData>();
 
 async function ensureFullRelation(key: string): Promise<void> {
   const group = visibleGroups().find((entry) => entry.key === key);
@@ -245,6 +246,7 @@ async function ensureFullRelation(key: string): Promise<void> {
   const task = (async () => {
     try {
       const loaded = await fetchRelationFull(id);
+      fullCache.set(id, loaded);
       mergeData(data, loaded);
       refreshGraph(false);
       fullRelations.add(id);
@@ -518,6 +520,8 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     const loaded = await fetchBBox(bbox);
     if (seq !== loadSeq) return;
     data = loaded;
+    // загруженные целиком отношения не должны теряться при смене области
+    for (const cached of fullCache.values()) mergeData(data, cached);
     lastLoadedBBox = bbox;
     loadedAreas.length = 0;
     loadedAreas.push(bbox);
@@ -543,6 +547,7 @@ async function loadRoute(id: number): Promise<void> {
   setStatus('Загрузка relation ' + id + '…', 'loading');
   try {
     const loaded = await fetchRelationFull(id);
+    fullCache.set(id, loaded);
     mergeData(data, loaded);
     if (!routeIds.includes(id)) routeIds.push(id);
     fullRelations.add(id);
@@ -584,7 +589,7 @@ function scheduleAutoLoad(): void {
     const bbox = bboxFromInputs();
     if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
     const area = (bbox.east - bbox.west) * (bbox.north - bbox.south);
-    if (map.getZoom() < 13.3 || area > MAX_AUTO_AREA) {
+    if (map.getZoom() < 12.5 || area > MAX_AUTO_AREA) {
       setStatus('Приблизьте карту: область слишком большая для OSM API');
       return;
     }
