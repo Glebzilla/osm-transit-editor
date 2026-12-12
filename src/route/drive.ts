@@ -197,7 +197,7 @@ export class DriveController {
   private pendingEdge: GraphEdge | null = null;
   private direction: 1 | -1 = 1;
   private rollbackTarget = 0;
-  private readonly passed = new Set<string>();
+  private readonly passed = new Map<string, LonLat>();
   private readonly draft: RouteDraft;
   private readonly history: SegmentRecord[] = [];
 
@@ -427,7 +427,7 @@ export class DriveController {
   /** ✖: не включать остановку, но остаться стоять и ждать «ехать». */
   skipStop(): void {
     if (!this.near) return;
-    this.passed.add(nearKey(this.near));
+    this.passed.set(nearKey(this.near), [this.near.lon, this.near.lat]);
     this.holdAtStop();
   }
 
@@ -539,7 +539,7 @@ export class DriveController {
       label: stop.label,
       created,
     });
-    this.passed.add(key);
+    this.passed.set(key, [stop.lon, stop.lat]);
     this.callbacks.onDraft(this.snapshot());
   }
 
@@ -550,7 +550,7 @@ export class DriveController {
     if (!this.draft.stops.some((stop) => memberKey(stop) === key)) {
       this.draft.stops.push(this.memberFor(near));
     }
-    this.passed.add(key);
+    this.passed.set(key, [near.lon, near.lat]);
     this.holdAtStop();
   }
 
@@ -774,6 +774,10 @@ export class DriveController {
   }
 
   private checkStops(position: LonLat): void {
+    // остановку можно встретить снова (кольцевой маршрут): метка снимается, когда автобус отъехал
+    for (const [key, point] of this.passed) {
+      if (distanceMeters(position, point) > 50) this.passed.delete(key);
+    }
     const found = this.nearestNear(position);
     const foundKey = found ? nearKey(found) : null;
     const currentKey = this.near ? nearKey(this.near) : null;
@@ -781,7 +785,7 @@ export class DriveController {
       this.near = found;
       return;
     }
-    if (currentKey) this.passed.add(currentKey);
+    if (currentKey) this.passed.set(currentKey, [this.near!.lon, this.near!.lat]);
     this.near = found;
     if (found && this.state === 'moving') {
       this.state = 'stop';

@@ -2,7 +2,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { BBox, OsmData, OsmRelation } from './osm/types';
+import type { BBox, OsmData, OsmNode, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
 import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
@@ -2199,7 +2199,12 @@ function prefetchDriveArea(position: [number, number], heading: number): void {
 
 function showStartChoice(): void {
   junctionEl.classList.remove('hidden');
-  junctionEl.textContent = 'Кликните по дороге в ту сторону, куда ехать · Esc — отмена';
+  const startWayId = drive?.startWayId();
+  const startWay = startWayId !== undefined && startWayId !== null ? data.ways.get(startWayId) : undefined;
+  const startWhere = startWay
+    ? ' · старт на: ' + (startWay.tags.name || ('way ' + startWayId)) + ' (' + (startWay.tags.highway || startWay.tags.railway || '?') + ')'
+    : '';
+  junctionEl.textContent = 'Кликните по дороге в ту сторону, куда ехать' + startWhere + ' · Esc — отмена';
   setDriveStatus('Куда едем: кликните по дороге или нажмите стрелку');
 
   const actions = document.getElementById('junction-actions') as HTMLDivElement | null;
@@ -2259,7 +2264,20 @@ async function startDrive(): Promise<void> {
     autoFromTag = true;
     autoToTag = true;
     prepareRouteTags(driveMode);
-    drive = new DriveController(graph, stopCandidates, platformCandidates, start, driveMode, {
+    const createdStopCandidates: StopCandidate[] = createdStops.map((created) => ({
+      node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: {} } as OsmNode,
+      label: created.name,
+      lon: created.lon,
+      lat: created.lat,
+    }));
+    const createdPlatformCandidates: PlatformCandidate[] = createdPlatforms.map((platform) => ({
+      ref: { type: 'node' as const, id: platform.tempId },
+      label: platform.name,
+      lon: platform.lon,
+      lat: platform.lat,
+    }));
+    drive = new DriveController(graph, [...stopCandidates, ...createdStopCandidates],
+      [...platformCandidates, ...createdPlatformCandidates], start, driveMode, {
       onPose: (position, heading) => {
         updateBus(map, position[0], position[1], heading);
         prefetchDriveArea([position[0], position[1]], heading);
