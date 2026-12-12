@@ -789,6 +789,55 @@ footer {
   font-size: 12px;
   font-weight: 600;
 }
+/* Информация о резке way — не ошибка, а предупреждение. */
+.wrong-way.info {
+  background: #24303f;
+  border-color: #3a5a7a;
+  color: #cfe4ff;
+  font-weight: 500;
+}
+.split-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 10, 16, 0.62);
+  backdrop-filter: blur(2px);
+}
+.split-card {
+  width: min(540px, 100%);
+  max-height: min(76vh, 600px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+.split-card h3 { margin: 0; font-size: 15px; }
+.split-card p { margin: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.split-list {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.split-row {
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #1b2030;
+  border: 1px solid #2a3348;
+}
+.split-row b { color: #ffd166; font-weight: 600; }
+.split-row.muted { color: var(--muted); }
+.split-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* универсальное скрытие */
 .hidden { display: none !important; }

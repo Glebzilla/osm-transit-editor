@@ -4,13 +4,24 @@ import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
-import { fetchBBox, fetchRelationFull } from './osm/api';
+import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
 import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
-import { buildRouteOsm, buildStopsOsm, defaultRouteName, downloadOsm, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildRouteOsm, buildStopsOsm, defaultRouteName, downloadOsm, mergeOsm, type RouteMeta, type StopAreaDraft } from './route/export';
+import {
+  buildSplitOsm,
+  buildSplitPlan,
+  cutNeeded,
+  isSplitFailure,
+  replaceDraftWays,
+  type AffectedRelation,
+  type RelationLoader,
+  type SplitPlan,
+  type SplitRequest,
+} from './route/split';
 import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode } from './osm/geo';
 
 setWorkerUrl(workerUrl);
@@ -2275,7 +2286,12 @@ async function startDrive(): Promise<void> {
       const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
       drive.addInitialStop(startStopCandidate, createdRef);
     }
-    document.getElementById('split-warning')?.classList.toggle('hidden', !drive.startInsideWay());
+    const startWay = data.ways.get(drive.startWayId());
+    if (startWay && cutNeeded(startWay, data, drive.startPosition())) {
+      showSplitNotice('⚠ Старт в середине way — при экспорте будет разрезано');
+    } else {
+      hideSplitNotice();
+    }
     drive.setSpeedFactor(driveSpeed);
     updateDriveControls();
     lastPrefetchCenter = start;
@@ -2309,7 +2325,7 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   updateStart(map, startPoint, startLabel);
   updateDriveControls();
   document.getElementById('wrong-way')?.classList.add('hidden');
-  document.getElementById('split-warning')?.classList.add('hidden');
+  updateSplitWarning();
   updateDriveStatus();
   updateRoutePanel();
   if (savedCamera) {
@@ -2521,57 +2537,216 @@ function routeExportMeta(mode: GraphMode): RouteMeta {
   };
 }
 
-function mergeOsm(parts: string[]): string {
-  const strip = (xml: string): string => xml
-    .replace(/^<\?xml[^>]*>\s*/, '')
-    .replace(/^<osm[^>]*>\s*/, '')
-    .replace(/<\/osm>\s*$/, '');
-  return '<?xml version="1.0" encoding="UTF-8"?>\n'
-    + '<osm version="0.6" generator="osm-transit-editor">\n'
-    + parts.map(strip).join('')
-    + '</osm>\n';
+const splitLoader: RelationLoader = {
+  wayRelations: async (wayId) => [...(await fetchWayRelations(wayId)).relations.values()],
+  relationFull: (id) => fetchRelationFull(id),
+};
+
+/** Точки старта и финиша, где way придётся резать. */
+function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
+  const requests: SplitRequest[] = [];
+  if (next.path.length === 0 || next.ways.length === 0) return requests;
+  const startWay = data.ways.get(next.ways[0]);
+  const startPoint = next.path[0];
+  if (startWay && cutNeeded(startWay, data, startPoint)) {
+    requests.push({ wayId: startWay.id, point: startPoint, end: 'start' });
+  }
+  const finishWay = data.ways.get(next.ways[next.ways.length - 1]);
+  const finishPoint = next.path[next.path.length - 1];
+  if (finishWay && cutNeeded(finishWay, data, finishPoint)) {
+    requests.push({ wayId: finishWay.id, point: finishPoint, end: 'finish' });
+  }
+  return requests;
 }
 
-function exportAll(): void {
-  const parts: string[] = [];
-  const hasStopChanges = createdStops.length + createdPlatforms.length
-    + movedStops.size + deletedStops.size + newAreas.length > 0;
-  if (hasStopChanges) {
-    const areas: StopAreaDraft[] = newAreas.slice();
-    for (const stop of createdStops) {
-      if (stop.platform && stop.areaId) {
-        areas.push({
-          id: stop.areaId,
-          name: stop.name,
-          stopId: stop.tempId,
-          platformType: 'node',
-          platformId: stop.platform.tempId,
-        });
-      }
-    }
-    const moved = [...movedStops].map(([id, point]) => ({ id, lat: point.lat, lon: point.lon }));
-    parts.push(buildStopsOsm({
-      created: createdStops,
-      platforms: createdPlatforms.map((platform) => ({
-        tempId: platform.tempId,
-        lon: platform.lon,
-        lat: platform.lat,
-        name: platform.name,
-      })),
-      areas,
-      moved,
-      deleted: [...deletedStops],
-    }, data));
+/** Посчитать резку; null — резать нечего, строка — понятная ошибка. */
+async function prepareSplit(): Promise<SplitPlan | string | null> {
+  if (!draft || draft.ways.length === 0) return null;
+  const requests = splitRequestsForDraft(draft);
+  if (requests.length === 0) return null;
+  setDriveStatus('Проверяем отношения, где состоит way…');
+  const plan = await buildSplitPlan(requests, data, splitLoader);
+  if (isSplitFailure(plan)) return plan.error;
+  if (plan.cuts.length === 0) return null;
+  return plan;
+}
+
+let splitModalResolve: ((ok: boolean) => void) | null = null;
+
+function closeSplitModal(ok: boolean): void {
+  document.getElementById('split-modal')?.classList.add('hidden');
+  const resolve = splitModalResolve;
+  splitModalResolve = null;
+  resolve?.(ok);
+}
+
+function roleLabel(role: string): string {
+  return role ? '«' + role + '»' : 'без роли';
+}
+
+function splitRelationRow(relation: AffectedRelation): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'split-row';
+  const type = document.createElement('b');
+  type.textContent = relation.type;
+  row.appendChild(type);
+  const name = relation.name ? ' «' + relation.name + '»' : '';
+  const roles = relation.roles.map(roleLabel).join(', ');
+  row.appendChild(document.createTextNode(' #' + relation.id + name + ' · way: ' + roles
+    + (relation.loaded ? ' · догружено из OSM' : '')));
+  return row;
+}
+
+/** Подтверждение резки: свой overlay, без window.confirm. */
+function askSplitConfirm(plan: SplitPlan): Promise<boolean> {
+  const modal = document.getElementById('split-modal') as HTMLDivElement | null;
+  const text = document.getElementById('split-modal-text') as HTMLParagraphElement | null;
+  const list = document.getElementById('split-modal-list') as HTMLDivElement | null;
+  if (!modal || !text || !list) return Promise.resolve(true);
+  const wayList = [...new Set(plan.cuts.map((cut) => cut.originalWayId))].join(', ');
+  text.textContent = 'Старт или финиш маршрута попал в середину way ' + wayList + '. '
+    + 'Чтобы маршрут был связным, при экспорте way будет разрезан на два (A и B, '
+    + 'теги сохранятся), а отношения, где он состоит членом, — переписаны на эти половины. '
+    + 'Затронуто отношений: ' + plan.affected.length + '.';
+  list.textContent = '';
+  if (plan.affected.length === 0) {
+    const row = document.createElement('div');
+    row.className = 'split-row muted';
+    row.textContent = 'Этот way не входит ни в одно отношение — переписывать нечего.';
+    list.appendChild(row);
   }
-  if (draft && draft.ways.length > 0) {
-    parts.push(buildRouteOsm(draft, data, routeExportMeta(draft.mode)));
+  for (const relation of plan.affected) list.appendChild(splitRelationRow(relation));
+  for (const warning of plan.warnings) {
+    const row = document.createElement('div');
+    row.className = 'split-row muted';
+    row.textContent = '⚠ ' + warning;
+    list.appendChild(row);
   }
-  if (parts.length === 0) {
-    setDriveStatus('Нечего экспортировать');
+  modal.classList.remove('hidden');
+  (document.getElementById('split-modal-ok') as HTMLButtonElement | null)?.focus();
+  return new Promise((resolve) => { splitModalResolve = resolve; });
+}
+
+let splitProbe = 0;
+
+function showSplitNotice(text: string, error = false): void {
+  const el = document.getElementById('split-warning');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('info', !error);
+  el.classList.remove('hidden');
+}
+
+function hideSplitNotice(): void {
+  const el = document.getElementById('split-warning');
+  if (!el) return;
+  el.classList.add('hidden');
+  el.textContent = '';
+}
+
+/** «Старт/финиш в середине way — при экспорте будет разрезано, затронуто N отношений». */
+function updateSplitWarning(): void {
+  if (!draft || draft.ways.length === 0) {
+    hideSplitNotice();
     return;
   }
-  downloadOsm(mergeOsm(parts), 'changes.osm');
-  setDriveStatus('Экспортировано: changes.osm');
+  const requests = splitRequestsForDraft(draft);
+  if (requests.length === 0) {
+    hideSplitNotice();
+    return;
+  }
+  const what = requests.length > 1 ? 'Старт и финиш'
+    : requests[0].end === 'start' ? 'Старт' : 'Финиш';
+  const base = '⚠ ' + what + ' в середине way — при экспорте будет разрезано';
+  showSplitNotice(base);
+  const seq = ++splitProbe;
+  void (async () => {
+    try {
+      const plan = await buildSplitPlan(requests, data, splitLoader);
+      if (seq !== splitProbe) return;
+      if (isSplitFailure(plan)) {
+        showSplitNotice('⚠ Резка невозможна: ' + plan.error, true);
+        return;
+      }
+      showSplitNotice(base + (plan.affected.length > 0
+        ? ', затронуто отношений: ' + plan.affected.length
+        : '; этот way не входит в отношения'));
+    } catch (error) {
+      if (seq !== splitProbe) return;
+      showSplitNotice(base + ' (отношения проверить не удалось: '
+        + (error instanceof Error ? error.message : String(error)) + ')');
+    }
+  })();
+}
+
+let exporting = false;
+
+async function exportAll(): Promise<void> {
+  if (exporting) return;
+  exporting = true;
+  try {
+    const parts: string[] = [];
+    const hasStopChanges = createdStops.length + createdPlatforms.length
+      + movedStops.size + deletedStops.size + newAreas.length > 0;
+    if (hasStopChanges) {
+      const areas: StopAreaDraft[] = newAreas.slice();
+      for (const stop of createdStops) {
+        if (stop.platform && stop.areaId) {
+          areas.push({
+            id: stop.areaId,
+            name: stop.name,
+            stopId: stop.tempId,
+            platformType: 'node',
+            platformId: stop.platform.tempId,
+          });
+        }
+      }
+      const moved = [...movedStops].map(([id, point]) => ({ id, lat: point.lat, lon: point.lon }));
+      parts.push(buildStopsOsm({
+        created: createdStops,
+        platforms: createdPlatforms.map((platform) => ({
+          tempId: platform.tempId,
+          lon: platform.lon,
+          lat: platform.lat,
+          name: platform.name,
+        })),
+        areas,
+        moved,
+        deleted: [...deletedStops],
+      }, data));
+    }
+    let split: SplitPlan | null = null;
+    if (draft && draft.ways.length > 0) {
+      const prepared = await prepareSplit();
+      if (typeof prepared === 'string') {
+        setDriveStatus('Резка невозможна: ' + prepared);
+        showSplitNotice('⚠ Резка невозможна: ' + prepared, true);
+        return;
+      }
+      split = prepared;
+      if (split && !(await askSplitConfirm(split))) {
+        setDriveStatus('Экспорт отменён: way не разрезан');
+        return;
+      }
+    }
+    if (draft && draft.ways.length > 0) {
+      const routeDraft = split ? replaceDraftWays(draft, split) : draft;
+      const routeData = split ? split.data : data;
+      parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode)));
+    }
+    if (split) {
+      const relationXml = buildSplitOsm(split);
+      if (relationXml) parts.push(relationXml);
+    }
+    if (parts.length === 0) {
+      setDriveStatus('Нечего экспортировать');
+      return;
+    }
+    downloadOsm(mergeOsm(parts), 'changes.osm');
+    setDriveStatus('Экспортировано: changes.osm' + (split ? ' · way разрезан' : ''));
+  } finally {
+    exporting = false;
+  }
 }
 
 function exportDraft(): void {
@@ -3051,7 +3226,14 @@ function bindUi(): void {
   (document.getElementById('drive-stop') as HTMLButtonElement)
     .addEventListener('click', () => stopDrive());
   (document.getElementById('export-route') as HTMLButtonElement)
-    .addEventListener('click', () => exportAll());
+    .addEventListener('click', () => void exportAll());
+  (document.getElementById('split-modal-ok') as HTMLButtonElement)
+    .addEventListener('click', () => closeSplitModal(true));
+  (document.getElementById('split-modal-cancel') as HTMLButtonElement)
+    .addEventListener('click', () => closeSplitModal(false));
+  document.getElementById('split-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeSplitModal(false);
+  });
   (document.getElementById('route-tag-add') as HTMLButtonElement)
     .addEventListener('click', () => addRouteTag());
   (document.getElementById('member-add') as HTMLButtonElement)
@@ -3614,6 +3796,11 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    // Пока открыто подтверждение резки, остальные горячие клавиши молчат.
+    if (splitModalResolve) {
+      if (event.key === 'Escape') closeSplitModal(false);
+      return;
+    }
     if (event.target instanceof HTMLInputElement) return;
     if (event.code === 'Escape' || event.key === 'Escape') {
       if (addMemberMode) {

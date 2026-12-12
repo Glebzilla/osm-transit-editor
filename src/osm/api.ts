@@ -24,3 +24,9 @@ export async function fetchRelationFull(id: number): Promise<OsmData> {
   const url = API + '/relation/' + id + '/full';
   return parseOsmXml(await getXml(url));
 }
+
+/** Все отношения, где way состоит членом (нужно перед резкой way). */
+export async function fetchWayRelations(wayId: number): Promise<OsmData> {
+  const url = API + '/way/' + wayId + '/relations';
+  return parseOsmXml(await getXml(url));
+}

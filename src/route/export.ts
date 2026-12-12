@@ -163,6 +163,32 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
   return xml;
 }
 
+const OSM_ELEMENT_RE = /<(node|way|relation)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1>)/g;
+
+/**
+ * Склеить части changes.osm. Повторный объект (тот же id) второй раз не
+ * пишется: остановки и маршрут могут ссылаться на один узел, а двойные
+ * элементы ломают загрузку в JOSM. Побеждает первая часть — она свежее.
+ */
+export function mergeOsm(parts: string[]): string {
+  const seen = new Set<string>();
+  let body = '';
+  for (const xml of parts) {
+    for (const match of xml.matchAll(OSM_ELEMENT_RE)) {
+      const block = match[0];
+      const id = /\bid="(-?\d+)"/.exec(block);
+      const key = match[1] + ':' + (id ? id[1] : block);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      body += '  ' + block + '\n';
+    }
+  }
+  return '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<osm version="0.6" generator="osm-transit-editor">\n'
+    + body
+    + '</osm>\n';
+}
+
 export function downloadOsm(xml: string, filename: string): void {
   const blob = new Blob([xml], { type: 'application/xml' });
   const url = URL.createObjectURL(blob);

@@ -81,7 +81,7 @@
         </div>
         <div id="drive-status">Маршрут не начат</div>
         <div id="wrong-way" class="wrong-way hidden">⚠ едем против одностороннего</div>
-        <div id="split-warning" class="wrong-way hidden">⚠ старт в середине way: при загрузке в OSM такой участок придётся разрезать, а на нём могут быть маршруты, границы и другие отношения</div>
+        <div id="split-warning" class="wrong-way hidden">⚠ старт или финиш в середине way — при экспорте будет разрезано</div>
         <div class="drive-controls">
           <button id="turn-w">W · прямо</button>
           <button id="turn-a">A · налево</button>
@@ -199,6 +199,17 @@
       <button id="stop-no" title="пропустить">✖</button>
     </div>
     <div id="route-tooltip" class="route-tooltip hidden"></div>
+    <div id="split-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="split-modal-title">
+      <div class="split-card">
+        <h3 id="split-modal-title">Разрезать way при экспорте</h3>
+        <p id="split-modal-text"></p>
+        <div id="split-modal-list" class="split-list"></div>
+        <div class="actions split-actions">
+          <button id="split-modal-cancel">Отмена</button>
+          <button id="split-modal-ok" class="primary">Продолжить</button>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

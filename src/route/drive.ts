@@ -243,6 +243,11 @@ export class DriveController {
     return this.position();
   }
 
+  /** way, на котором выбран старт — для проверки, придётся ли его резать. */
+  startWayId(): number {
+    return this.edge.wayId;
+  }
+
   /** Точки на дороге в ~45 м в обе стороны от старта — куда можно поехать. */
   startTargets(): { point: LonLat; reverse: boolean }[] {
     if (this.state !== 'start') return [];
