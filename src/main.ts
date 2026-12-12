@@ -346,6 +346,31 @@ function refreshStopCandidates(): void {
   const freshPlatforms = collectPlatforms(data);
   platformCandidates.length = 0;
   platformCandidates.push(...freshPlatforms);
+  // созданные объекты живут в тех же списках: контроллер держит их по ссылке
+  for (const created of createdStops) {
+    stopCandidates.push({
+      node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: {} } as OsmNode,
+      label: created.name,
+      lon: created.lon,
+      lat: created.lat,
+    });
+    if (created.platform) {
+      platformCandidates.push({
+        ref: { type: 'node', id: created.platform.tempId },
+        label: created.name,
+        lon: created.platform.lon,
+        lat: created.platform.lat,
+      });
+    }
+  }
+  for (const platform of createdPlatforms) {
+    platformCandidates.push({
+      ref: { type: 'node', id: platform.tempId },
+      label: platform.name,
+      lon: platform.lon,
+      lat: platform.lat,
+    });
+  }
 }
 
 function refreshGraph(reset = false): void {
@@ -2271,30 +2296,8 @@ async function startDrive(): Promise<void> {
     autoFromTag = true;
     autoToTag = true;
     prepareRouteTags(driveMode);
-    const createdStopCandidates: StopCandidate[] = createdStops.map((created) => ({
-      node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: {} } as OsmNode,
-      label: created.name,
-      lon: created.lon,
-      lat: created.lat,
-    }));
-    const createdPlatformCandidates: PlatformCandidate[] = createdPlatforms.map((platform) => ({
-      ref: { type: 'node' as const, id: platform.tempId },
-      label: platform.name,
-      lon: platform.lon,
-      lat: platform.lat,
-    }));
-    // платформы, созданные вместе с новой остановкой, лежат внутри createdStops
-    for (const created of createdStops) {
-      if (!created.platform) continue;
-      createdPlatformCandidates.push({
-        ref: { type: 'node', id: created.platform.tempId },
-        label: created.name,
-        lon: created.platform.lon,
-        lat: created.platform.lat,
-      });
-    }
-    drive = new DriveController(graph, [...stopCandidates, ...createdStopCandidates],
-      [...platformCandidates, ...createdPlatformCandidates], start, driveMode, {
+    refreshStopCandidates();
+    drive = new DriveController(graph, stopCandidates, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
         updateBus(map, position[0], position[1], heading);
         prefetchDriveArea([position[0], position[1]], heading);
