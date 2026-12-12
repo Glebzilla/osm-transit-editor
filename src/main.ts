@@ -1915,11 +1915,11 @@ function exportAll(): void {
     const to = (document.getElementById('route-to') as HTMLInputElement).value.trim();
     const selected = selectedGroup();
     parts.push(buildRouteOsm(draft, data, {
-      ref: ref || '—',
+      ref,
       name: '',
       from,
       to,
-      route: selected?.relation.tags.route ?? (draft.mode === 'rail' ? 'tram' : 'bus'),
+      route: draft.mode === 'rail' ? 'tram' : 'bus',
       operator: '',
       network: '',
     }));

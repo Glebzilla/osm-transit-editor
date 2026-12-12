@@ -109,8 +109,11 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
     type: 'route',
     route: meta.route || 'bus',
     ref: meta.ref,
-    name: meta.name || ((meta.route === 'tram' ? 'Трамвай ' : 'Автобус ') + meta.ref
-      + (meta.from || meta.to ? ': ' + meta.from + ' → ' + meta.to : '')),
+    name: meta.name || (
+      (meta.route === 'tram' ? 'Трамвай' : meta.route === 'trolleybus' ? 'Троллейбус' : 'Автобус')
+      + (meta.ref ? ' ' + meta.ref : '')
+      + (meta.from || meta.to ? ': ' + meta.from + ' → ' + meta.to : '')
+    ),
     from: meta.from,
     to: meta.to,
     operator: meta.operator,
