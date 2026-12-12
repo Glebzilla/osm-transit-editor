@@ -2283,6 +2283,16 @@ async function startDrive(): Promise<void> {
       lon: platform.lon,
       lat: platform.lat,
     }));
+    // платформы, созданные вместе с новой остановкой, лежат внутри createdStops
+    for (const created of createdStops) {
+      if (!created.platform) continue;
+      createdPlatformCandidates.push({
+        ref: { type: 'node', id: created.platform.tempId },
+        label: created.name,
+        lon: created.platform.lon,
+        lat: created.platform.lat,
+      });
+    }
     drive = new DriveController(graph, [...stopCandidates, ...createdStopCandidates],
       [...platformCandidates, ...createdPlatformCandidates], start, driveMode, {
       onPose: (position, heading) => {
