@@ -155,6 +155,7 @@ export function initLayers(map: MapLibreMap): void {
       'circle-color': ['case', ['==', ['get', 'active'], true], '#8cf5bd', '#40c9b0'],
       'circle-opacity': ['case',
         ['==', ['get', 'deleted'], true], 0.4,
+        ['==', ['get', 'offRoute'], true], 0.12,
         ['==', ['get', 'dim'], true], 0.55,
         1],
       'circle-stroke-color': ['case',
@@ -397,6 +398,7 @@ export function initLayers(map: MapLibreMap): void {
         '#ffb02e'],
       'circle-opacity': ['case',
         ['==', ['get', 'deleted'], true], 0.45,
+        ['==', ['get', 'offRoute'], true], 0.12,
         ['==', ['get', 'dim'], true], 0.55,
         1],
       'circle-stroke-color': ['case', ['==', ['get', 'deleted'], true], '#ff3b3b', '#ffffff'],
@@ -516,6 +518,7 @@ export function initLayers(map: MapLibreMap): void {
 
 export interface DataEdits {
   hidden?: Set<number>;
+  routeStops?: Set<number> | null;
   moved?: Map<number, { lat: number; lon: number }>;
   selected?: number | null;
   selectedPlatform?: { type: 'node' | 'way'; id: number } | null;
@@ -612,6 +615,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
     if (isStop || isOldBus || isTram) {
       const kind = isStop ? 'stop_position' : isOldBus ? 'bus_stop' : 'tram_stop';
       const moved = edits?.moved?.get(node.id);
+      const offRoute = !!edits?.routeStops && !edits.routeStops.has(node.id);
       stops.features.push(pointFeature(node, {
         kind,
         name: node.tags.name ?? '',
@@ -619,19 +623,22 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
         id: node.id,
         deleted: edits?.hidden?.has(node.id) ?? false,
         selected: selectedId !== null && node.id === selectedId,
-        dim: selectedId !== null && node.id !== selectedId,
+        dim: (selectedId !== null && node.id !== selectedId) || offRoute,
+        offRoute,
       }, moved ? [moved.lon, moved.lat] : undefined));
     }
 
     if (node.tags['public_transport'] === 'platform' || node.tags.railway === 'platform') {
       const active = isSelectedPlatform('node', node.id);
       const moved = edits?.moved?.get(node.id);
+      const offRoute = !!edits?.routeStops && !edits.routeStops.has(node.id);
       platforms.features.push(pointFeature(node, {
         kind: 'platform',
         name: node.tags.name ?? '',
         id: node.id,
         active,
-        dim: selectedId !== null && !active,
+        dim: (selectedId !== null && !active) || offRoute,
+        offRoute,
         deleted: edits?.hidden?.has(node.id) ?? false,
       }, moved ? [moved.lon, moved.lat] : undefined));
     }

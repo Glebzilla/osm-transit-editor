@@ -296,8 +296,11 @@ function selectRoute(key: string | null, fit = false): void {
       if (stopNode) setStart([stopNode.lon, stopNode.lat], stopNode.tags.name || 'первая остановка');
     }
   }
-  routes3d.setSelected(key, false);
+  routes3d.setSelected(key, key !== null);
+  if (key) void ensureFullRelation(key);
+  render();
   updateRoutePanel();
+  updateRunButtons();
   if (fit && key) {
     const group = visibleGroups().find((entry) => entry.key === key);
     if (group) {
@@ -396,7 +399,9 @@ function updateRoutePanel(): void {
         const node = data.nodes.get(member.ref);
         const row = document.createElement('div');
         row.className = 'row' + (node ? ' clickable' : '');
-        row.textContent = '• ' + (node?.tags.name || node?.tags.ref || ('node ' + member.ref));
+        const label = document.createElement('span');
+        label.textContent = '• ' + (node?.tags.name || node?.tags.ref || ('node ' + member.ref));
+        row.appendChild(label);
         if (node) {
           row.title = 'Показать остановку на карте';
           row.addEventListener('click', () => {
@@ -407,6 +412,15 @@ function updateRoutePanel(): void {
               if (!driving) updateActiveStop(map, null);
             }, 2500);
           });
+          const play = document.createElement('button');
+          play.className = 'stop-run';
+          play.textContent = '▶';
+          play.title = 'Запустить маршрут от этой остановки';
+          play.addEventListener('click', (event) => {
+            event.stopPropagation();
+            startRunFromStop(node.id);
+          });
+          row.appendChild(play);
         }
         routeStopsEl.appendChild(row);
       }
@@ -452,18 +466,27 @@ function render(): void {
   const activePlatform = selectedExistingPlatform
     ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
     : null;
+  const selectedGroup = selectedRouteKey
+    ? visibleGroups().find((group) => group.key === selectedRouteKey) ?? null
+    : null;
+  const routeStops = selectedGroup
+    ? new Set(selectedGroup.relation.members
+      .filter((member) => member.type === 'node')
+      .map((member) => member.ref))
+    : null;
   updateData(map, data, {
     hidden: deletedStops,
     moved: movedStops,
     selected: selectedStop?.node.id ?? null,
     selectedPlatform: activePlatform,
+    routeStops,
   });
   updateNewStops(map, createdStops);
   renderOutlines();
   updateRouteLabels(map, data, groups);
   updateRouteHit(map, data, groups);
   routes3d.setData(data, groups);
-  routes3d.setSelected(selectedRouteKey, false);
+  routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null);
   const roads = [...data.ways.values()].filter((w) => !!w.tags.highway).length;
   const rails = [...data.ways.values()].filter((w) =>
     ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(w.tags.railway ?? '')).length;
@@ -1691,6 +1714,259 @@ function setupCollapse(): void {
   }
 }
 
+
+interface RunStop {
+  distance: number;
+  name: string;
+  nodeId: number;
+}
+
+interface RouteRun {
+  coords: [number, number][];
+  cum: number[];
+  total: number;
+  stops: RunStop[];
+  distance: number;
+  paused: boolean;
+  atStop: boolean;
+  next: number;
+  raf: number;
+  last: number;
+  speed: number;
+}
+
+let routeRun: RouteRun | null = null;
+const disabledRoutes = new Set<number>();
+
+function projectDistance(coords: [number, number][], cum: number[], point: [number, number]): number {
+  let best = Infinity;
+  let bestDistance = 0;
+  const latRad = (point[1] * Math.PI) / 180;
+  const mx = (lon: number): number => lon * 111320 * Math.cos(latRad);
+  const my = (lat: number): number => lat * 110540;
+  const px = mx(point[0]);
+  const py = my(point[1]);
+  for (let i = 1; i < coords.length; i++) {
+    const ax = mx(coords[i - 1][0]);
+    const ay = my(coords[i - 1][1]);
+    const bx = mx(coords[i][0]);
+    const by = my(coords[i][1]);
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    const qx = ax + dx * t;
+    const qy = ay + dy * t;
+    const d = Math.hypot(px - qx, py - qy);
+    if (d < best) {
+      best = d;
+      bestDistance = cum[i - 1] + Math.sqrt(len2) * t;
+    }
+  }
+  return bestDistance;
+}
+
+function buildRun(group: RouteGroup): RouteRun | null {
+  const coords: [number, number][] = [];
+  for (const line of routeLines(group.relation, data)) {
+    for (const point of line) coords.push(point as [number, number]);
+  }
+  if (coords.length < 2) return null;
+  const cum: number[] = [0];
+  for (let i = 1; i < coords.length; i++) {
+    cum.push(cum[i - 1] + distanceMeters(coords[i - 1], coords[i]));
+  }
+  const total = cum[cum.length - 1];
+  const stops: RunStop[] = [];
+  for (const member of group.relation.members) {
+    if (member.type !== 'node' || member.role !== 'stop') continue;
+    const node = data.nodes.get(member.ref);
+    if (!node) continue;
+    stops.push({
+      distance: projectDistance(coords, cum, [node.lon, node.lat]),
+      name: node.tags.name ?? ('Остановка ' + node.id),
+      nodeId: node.id,
+    });
+  }
+  stops.sort((left, right) => left.distance - right.distance);
+  const unique: RunStop[] = [];
+  for (const stop of stops) {
+    if (!unique.length || stop.distance - unique[unique.length - 1].distance > 5) unique.push(stop);
+  }
+  return {
+    coords,
+    cum,
+    total,
+    stops: unique,
+    distance: 0,
+    paused: false,
+    atStop: false,
+    next: 0,
+    raf: 0,
+    last: 0,
+    speed: 80,
+  };
+}
+
+function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number; heading: number } {
+  let i = 1;
+  while (i < run.cum.length - 1 && run.cum[i] < distance) i++;
+  const segLength = run.cum[i] - run.cum[i - 1] || 1;
+  const t = Math.max(0, Math.min(1, (distance - run.cum[i - 1]) / segLength));
+  const a = run.coords[i - 1];
+  const b = run.coords[i];
+  const lon = a[0] + (b[0] - a[0]) * t;
+  const lat = a[1] + (b[1] - a[1]) * t;
+  const heading = Math.atan2(
+    (b[0] - a[0]) * Math.cos((lat * Math.PI) / 180),
+    b[1] - a[1],
+  ) * 180 / Math.PI;
+  return { lon, lat, heading: (heading + 360) % 360 };
+}
+
+function runFrame(now: number): void {
+  const run = routeRun;
+  if (!run) return;
+  const dt = run.last ? Math.min(0.1, (now - run.last) / 1000) : 0;
+  run.last = now;
+  if (!run.paused) {
+    run.distance += run.speed * dt;
+    const nextStop = run.stops[run.next];
+    if (nextStop && run.distance >= nextStop.distance) {
+      run.distance = nextStop.distance;
+      run.paused = true;
+      run.atStop = true;
+      setDriveStatus('Остановка «' + nextStop.name + '» · вперёд — ехать дальше');
+    } else if (run.distance >= run.total) {
+      run.distance = run.total;
+      run.paused = true;
+      run.atStop = false;
+      setDriveStatus('Конец маршрута');
+    }
+  }
+  const pose = pointOnRun(run, run.distance);
+  updateBus(map, pose.lon, pose.lat, pose.heading);
+  if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
+  run.raf = requestAnimationFrame(runFrame);
+}
+
+function stopRouteRun(message = true): void {
+  if (!routeRun) return;
+  cancelAnimationFrame(routeRun.raf);
+  routeRun = null;
+  updateBus(map, null, null, 0);
+  if (message) setDriveStatus('Запуск остановлен');
+  updateRunButtons();
+}
+
+function startRouteRun(fromDistance = 0): void {
+  const group = selectedGroup();
+  if (!group) {
+    setDriveStatus('Сначала выберите маршрут');
+    return;
+  }
+  stopRouteRun(false);
+  const run = buildRun(group);
+  if (!run) {
+    setDriveStatus('Не удалось построить линию маршрута');
+    return;
+  }
+  run.distance = Math.max(0, Math.min(run.total, fromDistance));
+  const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
+  run.next = nextIndex < 0 ? run.stops.length : nextIndex;
+  routeRun = run;
+  updateRunButtons();
+  setDriveStatus('Едем по маршруту «' + group.label + '» · Стоп/Esc — выйти');
+  run.raf = requestAnimationFrame(runFrame);
+}
+
+function runForward(): void {
+  const run = routeRun;
+  if (!run) return;
+  if (run.distance >= run.total - 0.5) {
+    setDriveStatus('Конец маршрута');
+    return;
+  }
+  if (run.atStop) {
+    run.atStop = false;
+    run.next += 1;
+  }
+  run.paused = false;
+  setDriveStatus('Едем дальше');
+}
+
+function runBack(): void {
+  const run = routeRun;
+  if (!run) return;
+  let previous: RunStop | null = null;
+  for (let i = run.stops.length - 1; i >= 0; i--) {
+    if (run.stops[i].distance < run.distance - 5) { previous = run.stops[i]; break; }
+  }
+  run.distance = previous ? previous.distance : Math.max(0, run.distance - 100);
+  const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
+  run.next = nextIndex < 0 ? run.stops.length : nextIndex;
+  run.paused = false;
+  run.atStop = false;
+  setDriveStatus('Назад');
+}
+
+function startRunFromStop(nodeId: number): void {
+  const group = selectedGroup();
+  if (!group) return;
+  const run = buildRun(group);
+  if (!run) return;
+  const stop = run.stops.find((item) => item.nodeId === nodeId);
+  startRouteRun(stop ? stop.distance : 0);
+}
+
+function updateRunButtons(): void {
+  const hasRoute = !!selectedGroup();
+  const running = !!routeRun;
+  const set = (id: string, disabled: boolean): void => {
+    const el = document.getElementById(id) as HTMLButtonElement | null;
+    if (el) el.disabled = disabled;
+  };
+  set('route-run', !hasRoute);
+  set('route-back', !running);
+  set('route-forward', !running);
+  set('route-stop', !running);
+  set('route-reset', !hasRoute);
+  set('route-delete', !hasRoute);
+  set('route-disable', !hasRoute);
+}
+
+function deleteSelectedRoute(): void {
+  const group = selectedGroup();
+  if (!group) return;
+  stopRouteRun(false);
+  data.relations.delete(group.relation.id);
+  routeIds = routeIds.filter((id) => id !== group.relation.id);
+  selectedRouteKey = null;
+  render();
+  updateRoutePanel();
+  setDriveStatus('Маршрут #' + group.relation.id + ' убран с карты');
+}
+
+function toggleDisableSelectedRoute(): void {
+  const group = selectedGroup();
+  if (!group) return;
+  const id = group.relation.id;
+  if (disabledRoutes.has(id)) disabledRoutes.delete(id);
+  else disabledRoutes.add(id);
+  updateRoutePanel();
+  render();
+  setDriveStatus(disabledRoutes.has(id)
+    ? 'Маршрут помечен выключенным (disused:*) — уйдёт в экспорт изменений'
+    : 'Маршрут снова включён');
+}
+
+function clearRouteSelection(): void {
+  stopRouteRun(false);
+  selectRoute(null);
+  setDriveStatus('Выбор маршрута снят');
+}
+
 function bindUi(): void {
   setupCollapse();
   const loadButton = document.getElementById('load') as HTMLButtonElement;
@@ -1811,6 +2087,13 @@ function bindUi(): void {
     .addEventListener('click', () => beginStopForPlatform());
   (document.getElementById('history-undo') as HTMLButtonElement)
     .addEventListener('click', () => undoLast());
+  (document.getElementById('route-run') as HTMLButtonElement).addEventListener('click', () => startRouteRun(0));
+  (document.getElementById('route-back') as HTMLButtonElement).addEventListener('click', () => runBack());
+  (document.getElementById('route-forward') as HTMLButtonElement).addEventListener('click', () => runForward());
+  (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => stopRouteRun());
+  (document.getElementById('route-reset') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
+  (document.getElementById('route-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedRoute());
+  (document.getElementById('route-disable') as HTMLButtonElement).addEventListener('click', () => toggleDisableSelectedRoute());
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
     button.addEventListener('click', () => setMode((button.dataset.mode ?? 'view') as UiMode));
   }
@@ -2182,11 +2465,24 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
-    if ((event.code === 'Escape' || event.key === 'Escape') && isMoving()) {
-      endMoveMode();
-      setDriveStatus('Режим перемещения выключен');
-      event.preventDefault();
-      return;
+    if (event.target instanceof HTMLInputElement) return;
+    if (event.code === 'Escape' || event.key === 'Escape') {
+      if (routeRun) {
+        stopRouteRun();
+        event.preventDefault();
+        return;
+      }
+      if (isMoving()) {
+        endMoveMode();
+        setDriveStatus('Режим перемещения выключен');
+        event.preventDefault();
+        return;
+      }
+      if (selectedRouteKey) {
+        clearRouteSelection();
+        event.preventDefault();
+        return;
+      }
     }
     if (!driving || !drive) return;
     if (event.target instanceof HTMLInputElement) return;

@@ -639,3 +639,25 @@ footer {
   font-size: 12px;
 }
 .route-find button { white-space: nowrap; font-size: 12px; }
+.route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.route-actions button {
+  flex: 1 1 auto;
+  padding: 6px 8px;
+  font-size: 11px;
+}
+.route-actions button.active { background: #2b4a86; border-color: #4f7fe0; color: #fff; }
+.route-stops .row { display: flex; align-items: center; gap: 6px; }
+.route-stops .row span { flex: 1; }
+.stop-run {
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+  background: #23385f;
+  border-color: #365487;
+}
+.stop-run:hover { background: #2b4a86; }
