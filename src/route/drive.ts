@@ -178,6 +178,10 @@ export class DriveController {
   beginMove(): void {
     if (this.state !== 'start') return;
     this.state = 'moving';
+    const tags = this.edge.tags;
+    const oneway = tags.oneway === 'yes' || tags.oneway === '1' || tags.oneway === 'true';
+    const reverseOnly = tags.oneway === '-1';
+    this.wrongWay = this.direction === -1 ? oneway : reverseOnly;
     if (this.draft.ways.length === 0) {
       this.draft.ways = [this.edge.wayId];
       const coords = this.edge.coords;
@@ -231,8 +235,9 @@ export class DriveController {
     this.direction = this.direction === 1 ? -1 : 1;
     const oneway = this.edge.tags.oneway === 'yes'
       || this.edge.tags.oneway === '1'
-      || this.edge.tags.oneway === '-1';
-    this.wrongWay = oneway && this.direction === -1;
+      || this.edge.tags.oneway === 'true';
+    const reverseOnly = this.edge.tags.oneway === '-1';
+    this.wrongWay = this.direction === -1 ? oneway : reverseOnly;
     this.callbacks.onPose(this.position(), this.heading(), 0);
     return true;
   }
@@ -381,7 +386,7 @@ export class DriveController {
   }
 
   private enter(edge: GraphEdge): void {
-    this.wrongWay = false;
+    this.wrongWay = edge.contra === true;
     this.direction = 1;
     this.edge = edge;
     this.progress = 0;

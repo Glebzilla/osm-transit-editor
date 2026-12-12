@@ -20,6 +20,8 @@ export interface GraphEdge {
   heading: number;
   mode: GraphMode;
   tags: Record<string, string>;
+  /** Ребро ведёт против oneway — ехать можно, но с предупреждением. */
+  contra?: boolean;
 }
 
 export interface TurnOption {
@@ -90,22 +92,23 @@ export class RoadGraph {
         const heading = bearing(a, b);
         const id = 'e' + (this.edgeSeq++);
         const forward: GraphEdge = {
-          id: id + 'f', wayId: way.id, from, to, coords: [a, b], length, heading, mode, tags: way.tags,
+          id: id + 'f', wayId: way.id, from, to, coords: [a, b], length, heading, mode,
+          tags: way.tags, contra: reverseOnly,
         };
         const reverse: GraphEdge = {
           id: id + 'r', wayId: way.id, from: to, to: from, coords: [b, a],
-          length, heading: (heading + 180) % 360, mode, tags: way.tags,
+          length, heading: (heading + 180) % 360, mode, tags: way.tags, contra: oneway,
         };
+        // обе стороны добавляем всегда: редактор должен уметь записать
+        // движение против oneway (автобусам иногда разрешено), но с флагом contra
         if (!reverseOnly) {
           from.edges.push(forward);
           this.edges.push(forward);
           added++;
         }
-        if (!oneway && !reverseOnly) {
-          to.edges.push(reverse);
-          this.edges.push(reverse);
-          added++;
-        }
+        to.edges.push(reverse);
+        this.edges.push(reverse);
+        added++;
       }
     }
     return added;
