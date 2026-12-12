@@ -1687,6 +1687,10 @@ function updateDriveStatus(): void {
     setDriveStatus('Куда едем: кликните по дороге в нужную сторону');
     return;
   }
+  if (drive?.expectingGo()) {
+    setDriveStatus('Стоим · W или клик по дороге — ехать');
+    return;
+  }
   if (!draft) {
     setDriveStatus(driving ? 'Маршрут записывается…' : 'Маршрут не начат');
     return;
@@ -1729,7 +1733,9 @@ function showJunction(options: TurnOption[] | null): void {
   }
   actions.classList.remove('hidden');
   positionJunctionActions();
-  setDriveStatus('Развилка · наведите на кнопку или кликните по дороге');
+  setDriveStatus(sorted.length === 1
+    ? 'Дальше одна дорога · нажмите W или кликните по ней'
+    : 'Развилка · наведите на кнопку или кликните по дороге');
 }
 
 function showStop(near: NearStop | null): void {
@@ -1747,6 +1753,29 @@ function showStop(near: NearStop | null): void {
   actions.classList.remove('hidden');
   setDriveStatus((near.kind === 'platform' ? 'Платформа «' : 'Остановка «') + near.label
     + '»: ✔ включить · ✖ пропустить');
+}
+
+/** После ✔/✖ стоим на месте: кружок W на дороге впереди начинает движение. */
+function showResume(): void {
+  const actions = document.getElementById('junction-actions') as HTMLDivElement | null;
+  const point = drive?.resumePoint();
+  if (!actions || !point) return;
+  actions.textContent = '';
+  const button = document.createElement('button');
+  button.textContent = 'W';
+  button.dataset.lng = String(point[0]);
+  button.dataset.lat = String(point[1]);
+  button.title = 'ехать дальше';
+  button.addEventListener('click', () => resumeDrive());
+  actions.appendChild(button);
+  actions.classList.remove('hidden');
+  positionJunctionActions();
+}
+
+function resumeDrive(): void {
+  if (!drive?.resume()) return;
+  document.getElementById('junction-actions')?.classList.add('hidden');
+  setDriveStatus('Едем до следующей развилки…');
 }
 
 function driveLoop(time: number): void {
@@ -2548,7 +2577,10 @@ function bindUi(): void {
   (document.getElementById('stop-include') as HTMLButtonElement)
     .addEventListener('click', () => drive?.toggleStop());
   (document.getElementById('stop-skip') as HTMLButtonElement)
-    .addEventListener('click', () => drive?.skipStop());
+    .addEventListener('click', () => {
+      drive?.skipStop();
+      showResume();
+    });
 
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.speed-chip'))) {
     chip.addEventListener('click', () => {
@@ -2584,14 +2616,18 @@ function bindUi(): void {
     drive?.includeStop();
     updateActiveStop(map, null);
     showStop(null);
-    setDriveStatus(kind === 'platform' ? 'Платформа включена в маршрут' : 'Остановка включена в маршрут');
+    showResume();
+    setDriveStatus((kind === 'platform' ? 'Платформа включена в маршрут' : 'Остановка включена в маршрут')
+      + ' · W или клик по дороге — ехать');
   });
   (document.getElementById('stop-no') as HTMLButtonElement).addEventListener('click', () => {
     const kind = activeNear?.kind;
     drive?.skipStop();
     updateActiveStop(map, null);
     showStop(null);
-    setDriveStatus(kind === 'platform' ? 'Платформа пропущена' : 'Остановка пропущена');
+    showResume();
+    setDriveStatus((kind === 'platform' ? 'Платформа пропущена' : 'Остановка пропущена')
+      + ' · W или клик по дороге — ехать');
   });
   map.on('move', positionStopActions);
   map.on('move', positionJunctionActions);
@@ -2668,6 +2704,15 @@ function bindUi(): void {
           setDriveStatus(target.parent ? 'Едем через узел к выбранной улице' : 'Едем по выбранной улице');
           return;
         }
+      }
+    }
+
+    if (driving && drive?.expectingGo()) {
+      const road = drive.roadAhead();
+      if (road.length > 0
+          && distanceToLine([event.lngLat.lng, event.lngLat.lat], road) < 60) {
+        resumeDrive();
+        return;
       }
     }
 
@@ -3127,7 +3172,15 @@ function bindUi(): void {
     }
     if (drive.stoppedAtStop()) {
       if (space || enter) drive.toggleStop();
-      else if (forward) drive.skipStop();
+      else if (forward) {
+        // W — не включая остановку, ехать дальше
+        drive.skipStop();
+        resumeDrive();
+      } else if (back) rollbackDrive();
+      return;
+    }
+    if (drive.expectingGo()) {
+      if (forward || enter) resumeDrive();
       else if (back) rollbackDrive();
       return;
     }

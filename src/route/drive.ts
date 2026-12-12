@@ -147,7 +147,7 @@ export class DriveController {
   private edge: GraphEdge;
   private progress = 0;
   private duration = 1;
-  private state: 'start' | 'moving' | 'junction' | 'stop' | 'checking' | 'rollback' | 'idle' = 'start';
+  private state: 'start' | 'moving' | 'junction' | 'stop' | 'waiting' | 'checking' | 'rollback' | 'idle' = 'start';
   private speedFactor = 10;
   private junction: TurnOption[] | null = null;
   private near: NearStop | null = null;
@@ -329,12 +329,51 @@ export class DriveController {
       (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
   }
 
-  /** Уехать со стоянки, не меняя состав остановок. */
+  /** ✖: не включать остановку, но остаться стоять и ждать «ехать». */
   skipStop(): void {
     if (!this.near) return;
     this.passed.add(nearKey(this.near));
-    this.near = null;
+    this.holdAtStop();
+  }
+
+  /** Стоим после ✔/✖: движение только по явной команде (W, кружок, клик по дороге). */
+  expectingGo(): boolean {
+    return this.state === 'waiting';
+  }
+
+  /** Продолжить движение со стоянки. */
+  resume(): boolean {
+    if (this.state !== 'waiting') return false;
     this.state = 'moving';
+    return true;
+  }
+
+  /** Кружок «ехать» — точка на дороге чуть впереди автобуса. */
+  resumePoint(): LonLat | null {
+    if (this.state !== 'waiting') return null;
+    const coords = this.edge.coords;
+    const a = coords[0];
+    const b = coords[coords.length - 1];
+    const step = 28 / Math.max(1, this.edge.length);
+    const t = this.direction === 1
+      ? Math.min(1, this.progress + step)
+      : Math.max(0, this.progress - step);
+    return interpolate(a, b, t);
+  }
+
+  /** Участок текущего ребра от автобуса до узла впереди — для клика «ехать». */
+  roadAhead(): LonLat[] {
+    const coords = this.edge.coords;
+    const a = coords[0];
+    const b = coords[coords.length - 1];
+    const t = Math.min(1, Math.max(0, this.progress));
+    return [interpolate(a, b, t), this.direction === 1 ? b : a];
+  }
+
+  /** ✔/✖ меняют только состав маршрута: автобус остаётся на месте. */
+  private holdAtStop(): void {
+    this.near = null;
+    this.state = 'waiting';
     this.callbacks.onStop(null);
     this.callbacks.onDraft(this.snapshot());
   }
@@ -377,10 +416,7 @@ export class DriveController {
       this.draft.stops.push(this.memberFor(near));
     }
     this.passed.add(key);
-    this.near = null;
-    this.state = 'moving';
-    this.callbacks.onStop(null);
-    this.callbacks.onDraft(this.snapshot());
+    this.holdAtStop();
   }
 
   stop(): void {
@@ -392,7 +428,8 @@ export class DriveController {
 
   update(dt: number): void {
     if (!this.active || this.state === 'start' || this.state === 'idle'
-        || this.state === 'junction' || this.state === 'stop' || this.state === 'checking') return;
+        || this.state === 'junction' || this.state === 'stop'
+        || this.state === 'waiting' || this.state === 'checking') return;
 
     if (this.state === 'moving') {
       this.progress += (dt / this.duration) * this.direction;
@@ -452,16 +489,13 @@ export class DriveController {
     void this.callbacks.ensureRoads(node).then(() => {
       if (!this.active || this.state !== 'checking') return;
       const refreshed = this.graph.options(node, this.edge);
-      if (refreshed.length > 1) {
+      // Даже единственный вариант не проезжаем сами: ждём W или клика по дороге.
+      if (refreshed.length > 0) {
         this.state = 'junction';
         this.junction = refreshed;
         this.callbacks.onJunction(refreshed);
         this.callbacks.onPose(this.position(), this.heading(), 0);
         this.checkStops(this.position());
-        return;
-      }
-      if (refreshed.length === 1) {
-        this.enter(refreshed[0].edge);
         return;
       }
       this.active = false;
