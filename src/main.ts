@@ -69,6 +69,7 @@ let lastFrame = 0;
 let savedCamera: { center: [number, number]; bearing: number; pitch: number; zoom: number } | null = null;
 let startPoint: [number, number] | null = null;
 let startLabel = 'старт';
+let startStopCandidate: StopCandidate | null = null;
 let pickingStart = false;
 let pendingStart = false;
 let addStopMode = false;
@@ -643,6 +644,7 @@ function rollbackDrive(): void {
 }
 
 function setStart(point: [number, number] | null, label = 'старт'): void {
+  if (!point) startStopCandidate = null;
   startPoint = point;
   startLabel = label;
   updateStart(map, point, label);
@@ -1468,22 +1470,30 @@ function renderDraftMembers(): void {
     box.appendChild(empty);
     return;
   }
-  const ways = document.createElement('div');
-  ways.className = 'row';
-  ways.textContent = 'way: ' + draft.ways.length;
-  box.appendChild(ways);
-  if (draft.stops.length > 0) {
-    const heading = document.createElement('div');
-    heading.className = 'row';
-    heading.textContent = 'остановки по порядку:';
-    box.appendChild(heading);
-    draft.stops.forEach((stop, index) => {
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.textContent = (index + 1) + '. ' + stop.label;
-      box.appendChild(row);
-    });
-  }
+  const stopsHeading = document.createElement('div');
+  stopsHeading.className = 'row muted';
+  stopsHeading.textContent = 'Остановки: ' + draft.stops.length;
+  box.appendChild(stopsHeading);
+  draft.stops.forEach((stop, index) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.textContent = (index + 1) + '. ' + stop.label + (stop.platform ? ' + платформа' : '');
+    box.appendChild(row);
+  });
+
+  const waysHeading = document.createElement('div');
+  waysHeading.className = 'row muted';
+  waysHeading.textContent = 'Дороги: ' + draft.ways.length;
+  box.appendChild(waysHeading);
+  draft.ways.forEach((id, index) => {
+    const way = data.ways.get(id);
+    const name = way?.tags.name || ('way ' + id);
+    const kind = way?.tags.highway || way?.tags.railway || '';
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.textContent = (index + 1) + '. ' + name + (kind ? ' (' + kind + ')' : '');
+    box.appendChild(row);
+  });
 }
 
 function updateDriveStatus(): void {
@@ -1637,7 +1647,8 @@ async function startDrive(): Promise<void> {
       onJunction: (options) => showJunction(options),
       onStop: (stop) => {
         showStop(stop);
-        updateActiveStop(map, stop ? [stop.lon, stop.lat] : null);
+        const platformPt = stop?.platform ? platformPoint(data, stop.platform) : null;
+        updateActiveStop(map, stop ? [stop.lon, stop.lat] : null, platformPt);
       },
       onEdge: (edge) => updateCurrentRoad(map, edge ? edge.coords : null),
       ensureRoads: (node) => ensureNodeRoads(node),
@@ -1649,6 +1660,7 @@ async function startDrive(): Promise<void> {
       },
       onFinished: () => stopDrive('Маршрут завершён'),
     });
+    if (startStopCandidate) drive.addInitialStop(startStopCandidate);
     drive.setSpeedFactor(driveSpeed);
     updateDriveControls();
     lastPrefetchCenter = start;
@@ -1775,9 +1787,21 @@ function makePanelCollapsible(panel: HTMLElement, header: HTMLElement, key: stri
   attachToggle(panel, key, button, 'panel');
 }
 
+function makeInfoCollapsible(panel: HTMLElement, key: string): void {
+  const header = panel.querySelector('header');
+  if (!header) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'sec-toggle';
+  header.appendChild(button);
+  attachToggle(panel, key, button, 'section');
+}
+
 function setupCollapse(): void {
   const left = document.getElementById('panel');
   const right = document.getElementById('route-panel');
+  const info = document.getElementById('info-panel');
+  if (info) makeInfoCollapsible(info, 'panel.info');
   if (left) {
     const header = left.querySelector('header');
     if (header) makePanelCollapsible(left, header as HTMLElement, 'panel.left');
@@ -2524,6 +2548,7 @@ function bindUi(): void {
     }
     if (pickingStart) {
       const stop = nearestStop(stopCandidates, event.lngLat.lng, event.lngLat.lat, 45);
+      startStopCandidate = stop;
       if (stop) setStart([stop.lon, stop.lat], stop.label);
       else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
       pickingStart = false;

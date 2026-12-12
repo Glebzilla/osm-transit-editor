@@ -214,9 +214,9 @@ export function initLayers(map: MapLibreMap): void {
     source: 'active-stop',
     paint: {
       'circle-radius': 11,
-      'circle-color': '#ffd166',
+      'circle-color': ['case', ['==', ['get', 'kind'], 'platform'], '#8cf5bd', '#ffd166'],
       'circle-opacity': 0.35,
-      'circle-stroke-color': '#ffd166',
+      'circle-stroke-color': ['case', ['==', ['get', 'kind'], 'platform'], '#8cf5bd', '#ffd166'],
       'circle-stroke-width': 3,
     },
   });
@@ -675,14 +675,24 @@ export function updateCurrentRoad(map: MapLibreMap, path: number[][] | null): vo
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 
-export function updateActiveStop(map: MapLibreMap, point: [number, number] | null): void {
+export function updateActiveStop(
+  map: MapLibreMap,
+  point: [number, number] | null,
+  platformPoint: [number, number] | null = null,
+): void {
   const source = map.getSource('active-stop');
   if (!source) return;
-  const features: Feature[] = point ? [{
-    type: 'Feature',
-    geometry: { type: 'Point', coordinates: point },
-    properties: {},
-  }] : [];
+  const features: Feature[] = [];
+  if (point) {
+    features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: point }, properties: { kind: 'stop' } });
+  }
+  if (platformPoint) {
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: platformPoint },
+      properties: { kind: 'platform' },
+    });
+  }
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 

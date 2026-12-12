@@ -203,6 +203,18 @@ export class DriveController {
     this.callbacks.onDraft(this.snapshot());
   }
 
+  /** Старт выбран на остановке — сразу включаем её (и платформу) в маршрут. */
+  addInitialStop(stop: StopCandidate): void {
+    if (this.draft.stops.some((item) => item.stopId === stop.node.id)) return;
+    this.draft.stops.push({
+      stopId: stop.node.id,
+      platform: stop.platform,
+      label: stop.label,
+    });
+    this.passed.add(stop.node.id);
+    this.callbacks.onDraft(this.snapshot());
+  }
+
   includeStop(): void {
     if (!this.near) return;
     if (!this.draft.stops.some((stop) => stop.stopId === this.near!.node.id)) {

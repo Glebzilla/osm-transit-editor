@@ -31,7 +31,7 @@ html, body {
   top: 12px;
   left: 12px;
   width: min(340px, calc(100vw - 24px));
-  max-height: calc(100% - 24px);
+  max-height: calc(100% - 108px);
   overflow: auto;
   padding: 14px;
   border: 1px solid var(--border);
@@ -680,3 +680,33 @@ footer {
 .draft-members .row { font-size: 11px; margin-bottom: 1px; }
 .draft-members .row:first-child { color: var(--muted); }
 .draft-members .empty { font-size: 11px; color: var(--muted); }
+.draft-members .row.muted { color: var(--muted); margin-top: 6px; }
+#info-panel {
+  position: absolute;
+  z-index: 10;
+  left: 12px;
+  bottom: 12px;
+  width: min(320px, calc(100vw - 24px));
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  font-size: 11px;
+}
+#info-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#info-panel .info-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#info-panel.collapsed > :not(header) { display: none; }
+#info-panel header .sec-toggle { position: static; }
+#info-panel.collapsed { padding-bottom: 8px; }
