@@ -1778,6 +1778,14 @@ function saveCollapsed(): void {
   }
 }
 
+function layoutPanels(): void {
+  const info = document.getElementById('info-panel');
+  const panel = document.getElementById('panel');
+  if (!info || !panel) return;
+  const height = info.getBoundingClientRect().height;
+  panel.style.maxHeight = Math.max(180, window.innerHeight - height - 36) + 'px';
+}
+
 function attachToggle(
   target: HTMLElement,
   key: string,
@@ -1797,6 +1805,7 @@ function attachToggle(
     else collapsedKeys.add(key);
     saveCollapsed();
     apply();
+    layoutPanels();
   });
   apply();
 }
@@ -2278,6 +2287,8 @@ function bindUi(): void {
   filterButton.addEventListener('click', () => applyFilter(!routeFilterAll));
   try { applyFilter(localStorage.getItem('otc.routeFilter') === 'all'); } catch { applyFilter(false); }
 
+  layoutPanels();
+  window.addEventListener('resize', layoutPanels);
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
     button.addEventListener('click', () => setMode((button.dataset.mode ?? 'view') as UiMode));
   }

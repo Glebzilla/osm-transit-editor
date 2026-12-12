@@ -713,3 +713,8 @@ footer {
 .start-choices { display: flex; gap: 8px; margin-top: 6px; }
 .start-choices button { flex: 1; padding: 8px 6px; }
 .draft-reset { margin-top: 8px; width: 100%; font-size: 11px; }
+#info-panel .layers { margin-top: 6px; }
+#info-panel .layers label { font-size: 10px; }
+#info-panel .chips button,
+#info-panel .mode-chips button { font-size: 10px; padding: 3px 7px; }
+#info-panel .outline-legend { font-size: 9px; }

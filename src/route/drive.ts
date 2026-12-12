@@ -68,6 +68,24 @@ function segmentDuration(length: number, factor: number): number {
   return Math.max(0.35, Math.min(2.5, length / (SEGMENT_SPEED * factor)));
 }
 
+function projectOnEndpoints(a: LonLat, b: LonLat, point: LonLat): number {
+  const latRad = (point[1] * Math.PI) / 180;
+  const mx = (lon: number): number => lon * 111320 * Math.cos(latRad);
+  const my = (lat: number): number => lat * 110540;
+  const ax = mx(a[0]);
+  const ay = my(a[1]);
+  const bx = mx(b[0]);
+  const by = my(b[1]);
+  const px = mx(point[0]);
+  const py = my(point[1]);
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return 0;
+  const t = ((px - ax) * dx + (py - ay) * dy) / len2;
+  return Math.max(0, Math.min(1, t));
+}
+
 function nearestEdge(graph: RoadGraph, point: LonLat, mode: GraphMode): GraphEdge | null {
   let best: GraphEdge | null = null;
   let bestDistance = Infinity;
@@ -112,14 +130,18 @@ export class DriveController {
     const first = nearestEdge(graph, start, mode);
     if (!first) throw new Error('Нет подходящей дороги для старта');
     this.edge = first;
+    this.progress = projectOnEndpoints(
+      first.coords[0],
+      first.coords[first.coords.length - 1],
+      start,
+    );
     this.duration = segmentDuration(first.length, this.speedFactor);
     this.draft = {
       mode,
-      ways: [first.wayId],
+      ways: [],
       stops: [],
-      path: [...first.coords],
+      path: [],
     };
-    this.history.push({ edge: first, wayAdded: true, pathStart: 0, stopsStart: 0 });
     this.callbacks.onEdge(first);
     this.callbacks.onPose(this.position(), first.heading, 0);
     this.callbacks.onDraft(this.snapshot());
@@ -142,7 +164,14 @@ export class DriveController {
   }
 
   beginMove(): void {
-    if (this.state === 'start') this.state = 'moving';
+    if (this.state !== 'start') return;
+    this.state = 'moving';
+    if (this.draft.ways.length === 0) {
+      this.draft.ways = [this.edge.wayId];
+      this.draft.path = [...this.edge.coords];
+      this.history.push({ edge: this.edge, wayAdded: true, pathStart: 0, stopsStart: 0 });
+    }
+    this.callbacks.onDraft(this.snapshot());
   }
 
   hasJunction(): boolean {
@@ -181,10 +210,9 @@ export class DriveController {
 
   /** В самом начале маршрута разворачивает автобус в обратную сторону. */
   flipStart(): boolean {
-    if (this.history.length !== 1 || this.progress > 0.02) return false;
-    if (this.state !== 'moving' && this.state !== 'start') return false;
+    if (this.state !== 'start') return false;
     const first = this.edge;
-    const reversed: GraphEdge = {
+    this.edge = {
       ...first,
       id: first.id + ':rev',
       from: first.to,
@@ -192,13 +220,9 @@ export class DriveController {
       coords: [...first.coords].reverse(),
       heading: (first.heading + 180) % 360,
     };
-    this.edge = reversed;
-    this.draft.ways = [reversed.wayId];
-    this.draft.path = [...reversed.coords];
-    this.history[0] = { edge: reversed, wayAdded: true, pathStart: 0, stopsStart: 0 };
-    this.callbacks.onEdge(reversed);
-    this.callbacks.onPose(this.position(), reversed.heading, 0);
-    this.callbacks.onDraft(this.snapshot());
+    this.progress = 1 - this.progress;
+    this.callbacks.onEdge(this.edge);
+    this.callbacks.onPose(this.position(), this.edge.heading, 0);
     return true;
   }
 
