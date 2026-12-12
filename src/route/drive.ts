@@ -236,6 +236,8 @@ export class DriveController {
   rollback(): void {
     if (this.state === 'rollback') return;
     this.state = 'rollback';
+    // при возврате назад пройденные остановки снова доступны
+    this.passed.clear();
     this.junction = null;
     this.callbacks.onJunction(null);
     this.callbacks.onStop(null);
