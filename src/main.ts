@@ -328,15 +328,37 @@ function selectRoute(key: string | null, fit = false): void {
   }
 }
 
+function groupsInView(): RouteGroup[] {
+  const bounds = map.getBounds();
+  const west = bounds.getWest();
+  const east = bounds.getEast();
+  const south = bounds.getSouth();
+  const north = bounds.getNorth();
+  return visibleGroups().filter((group) => {
+    const box = routeBounds([group.relation], data);
+    if (!box) return false;
+    return !(box.east < west || box.west > east || box.north < south || box.south > north);
+  });
+}
+
 function updateRoutePanel(): void {
-  const groups = visibleGroups();
-  if (selectedRouteKey && !groups.some((group) => group.key === selectedRouteKey)) {
+  const allGroups = visibleGroups();
+  const inView = groupsInView();
+  const selectedInView = selectedRouteKey;
+  const groups = inView.slice();
+  const selectedGroupItem = selectedRouteKey
+    ? allGroups.find((group) => group.key === selectedRouteKey) ?? null
+    : null;
+  if (selectedGroupItem && !groups.some((group) => group.key === selectedGroupItem.key)) {
+    groups.unshift(selectedGroupItem);
+  }
+  if (selectedInView && !allGroups.some((group) => group.key === selectedRouteKey)) {
     selectedRouteKey = null;
     routes3d.setSelected(null, false);
   }
   const list = document.getElementById('route-list') as HTMLDivElement;
   const count = document.getElementById('route-count') as HTMLSpanElement;
-  count.textContent = String(groups.length);
+  count.textContent = String(inView.length);
   list.textContent = '';
   if (groups.length === 0) {
     const empty = document.createElement('div');
@@ -360,7 +382,7 @@ function updateRoutePanel(): void {
     dir.className = 'dir';
     const from = group.relation.tags.from ?? '';
     const to = group.relation.tags.to ?? '';
-    info.textContent = group.name;
+    info.textContent = group.name + (inView.some((item) => item.key === group.key) ? '' : ' · вне экрана');
     dir.textContent = from || to ? from + ' → ' + to : '';
     info.appendChild(dir);
     row.append(dot, ref, info);
@@ -2555,6 +2577,7 @@ function bindUi(): void {
 }
 
 map.on('moveend', () => {
+  updateRoutePanel();
   if (driving) return;
   if (!followEl.checked) return;
   writeBBoxFromMap();
