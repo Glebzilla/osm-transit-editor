@@ -100,6 +100,8 @@ interface SegmentRecord {
 }
 
 const STOP_RADIUS = 28;
+/** Платформы часто стоят в стороне от полосы — берём шире. */
+const PLATFORM_RADIUS = 45;
 const SEGMENT_SPEED = 70;
 
 function interpolate(a: LonLat, b: LonLat, t: number): LonLat {
@@ -740,11 +742,11 @@ export class DriveController {
   /** Ближайшая остановка или платформа в радиусе стоянки. */
   private nearestNear(position: LonLat): NearStop | null {
     let best: NearStop | null = null;
-    let bestDistance = STOP_RADIUS;
+    let bestDistance = Math.max(STOP_RADIUS, PLATFORM_RADIUS);
     for (const stop of this.stops) {
       if (this.passed.has(stopKey(stop.node.id))) continue;
       const d = distanceMeters(position, [stop.lon, stop.lat]);
-      if (d < bestDistance) {
+      if (d <= STOP_RADIUS && d < bestDistance) {
         bestDistance = d;
         best = {
           kind: 'stop',
@@ -759,7 +761,7 @@ export class DriveController {
     for (const platform of this.platforms) {
       if (this.passed.has(platformKey(platform.ref))) continue;
       const d = distanceMeters(position, [platform.lon, platform.lat]);
-      if (d < bestDistance) {
+      if (d <= PLATFORM_RADIUS && d < bestDistance) {
         bestDistance = d;
         best = {
           kind: 'platform',
