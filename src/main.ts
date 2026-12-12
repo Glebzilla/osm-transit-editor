@@ -192,13 +192,35 @@ function junctionCandidates(): JunctionCandidate[] {
   return list;
 }
 
+function distanceToLine(point: [number, number], coords: [number, number][]): number {
+  const latRad = (point[1] * Math.PI) / 180;
+  const mx = (lon: number): number => lon * 111320 * Math.cos(latRad);
+  const my = (lat: number): number => lat * 110540;
+  const px = mx(point[0]);
+  const py = my(point[1]);
+  let best = Infinity;
+  for (let i = 1; i < coords.length; i++) {
+    const ax = mx(coords[i - 1][0]);
+    const ay = my(coords[i - 1][1]);
+    const bx = mx(coords[i][0]);
+    const by = my(coords[i][1]);
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    best = Math.min(best, Math.hypot(px - (ax + dx * t), py - (ay + dy * t)));
+  }
+  return best;
+}
+
 function nearestJunctionCandidate(point: [number, number]): { candidate: JunctionCandidate; distance: number } | null {
   let best: { candidate: JunctionCandidate; distance: number } | null = null;
   for (const candidate of junctionCandidates()) {
-    for (const coord of candidate.coords) {
-      const distance = distanceMeters(point, coord);
-      if (!best || distance < best.distance) best = { candidate, distance };
-    }
+    const raw = distanceToLine(point, candidate.coords);
+    // ближний уровень предпочтительнее: дальние варианты получают штраф
+    const distance = raw + (candidate.parent ? 8 : 0);
+    if (!best || distance < best.distance) best = { candidate, distance };
   }
   return best;
 }
