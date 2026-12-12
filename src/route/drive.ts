@@ -489,13 +489,17 @@ export class DriveController {
     void this.callbacks.ensureRoads(node).then(() => {
       if (!this.active || this.state !== 'checking') return;
       const refreshed = this.graph.options(node, this.edge);
-      // Даже единственный вариант не проезжаем сами: ждём W или клика по дороге.
-      if (refreshed.length > 0) {
+      if (refreshed.length > 1) {
         this.state = 'junction';
         this.junction = refreshed;
         this.callbacks.onJunction(refreshed);
         this.callbacks.onPose(this.position(), this.heading(), 0);
         this.checkStops(this.position());
+        return;
+      }
+      // Единственный вариант — продолжение дороги, а не выбор: едем дальше сами.
+      if (refreshed.length === 1) {
+        this.enter(refreshed[0].edge);
         return;
       }
       this.active = false;
