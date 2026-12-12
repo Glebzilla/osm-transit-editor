@@ -107,8 +107,10 @@ let moveTargetNewPlatform: CreatedStop | null = null;
 interface HistoryEntry {
   label: string;
   undo: () => void;
+  redo?: () => void;
 }
 const history: HistoryEntry[] = [];
+const undone: HistoryEntry[] = [];
 
 function refreshAfterChange(): void {
   render();
@@ -135,10 +137,13 @@ function renderHistory(): void {
     }
   }
   button.disabled = history.length === 0;
+  const redoButton = document.getElementById('history-redo') as HTMLButtonElement;
+  if (redoButton) redoButton.disabled = !undone.some((entry) => !!entry.redo);
 }
 
-function pushHistory(label: string, undo: () => void): void {
-  history.push({ label, undo });
+function pushHistory(label: string, undo: () => void, redo?: () => void): void {
+  history.push({ label, undo, redo });
+  undone.length = 0;
   renderHistory();
 }
 
@@ -146,9 +151,20 @@ function undoLast(): void {
   const entry = history.pop();
   if (!entry) return;
   entry.undo();
+  undone.push(entry);
   renderHistory();
   refreshAfterChange();
   setDriveStatus('Отменено: ' + entry.label);
+}
+
+function redoLast(): void {
+  const entry = undone.pop();
+  if (!entry || !entry.redo) return;
+  entry.redo();
+  history.push(entry);
+  renderHistory();
+  refreshAfterChange();
+  setDriveStatus('Повторено: ' + entry.label);
 }
 let driveSpeed = 10;
 let prefetchBusy = false;
@@ -1385,6 +1401,8 @@ function createArea(): void {
   pushHistory('отношение остановки для «' + selectedStop.label + '»', () => {
     const index = newAreas.indexOf(area);
     if (index >= 0) newAreas.splice(index, 1);
+  }, () => {
+    newAreas.push(area);
   });
   renderStopEdit();
   renderOutlines();
@@ -1459,6 +1477,8 @@ function saveStop(): void {
   pushHistory('остановка «' + name + '»', () => {
     const index = createdStops.indexOf(created);
     if (index >= 0) createdStops.splice(index, 1);
+  }, () => {
+    createdStops.push(created);
   });
   hideStopForm();
   renderCreatedStops();
@@ -2306,6 +2326,8 @@ function bindUi(): void {
     .addEventListener('click', () => beginStopForPlatform());
   (document.getElementById('history-undo') as HTMLButtonElement)
     .addEventListener('click', () => undoLast());
+  (document.getElementById('history-redo') as HTMLButtonElement)
+    .addEventListener('click', () => redoLast());
   (document.getElementById('route-back') as HTMLButtonElement).addEventListener('click', () => runBack());
   (document.getElementById('route-forward') as HTMLButtonElement).addEventListener('click', () => runForward());
   (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => stopRouteRun());
@@ -2515,9 +2537,14 @@ function bindUi(): void {
       platformTarget.areaId = nextAreaId--;
       const name = platformTarget.name;
       const owner = platformTarget;
+      const createdPlatformRef = owner.platform;
+      const createdAreaId = owner.areaId;
       pushHistory('платформа для «' + name + '»', () => {
         owner.platform = undefined;
         owner.areaId = undefined;
+      }, () => {
+        owner.platform = createdPlatformRef;
+        owner.areaId = createdAreaId;
       });
       platformTarget = null;
       map.getCanvas().style.cursor = '';

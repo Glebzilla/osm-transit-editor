@@ -736,3 +736,5 @@ footer {
 
 /* универсальное скрытие */
 .hidden { display: none !important; }
+.history-actions { display: flex; gap: 6px; }
+.history-actions button { flex: 1; }
