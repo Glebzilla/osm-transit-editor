@@ -93,10 +93,30 @@ let activeNear: NearStop | null = null;
 function positionJunctionActions(): void {
   const el = document.getElementById('junction-actions');
   if (!el || el.classList.contains('hidden')) return;
-  const center = map.getCenter();
-  const pt = map.project([center.lng, center.lat]);
-  el.style.left = pt.x + 'px';
-  el.style.top = (pt.y + 46) + 'px';
+  for (const button of Array.from(el.querySelectorAll<HTMLButtonElement>('button'))) {
+    const lon = Number(button.dataset.lng);
+    const lat = Number(button.dataset.lat);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    const pt = map.project([lon, lat]);
+    button.style.left = pt.x + 'px';
+    button.style.top = pt.y + 'px';
+  }
+}
+
+function pointAlong(coords: [number, number][], meters: number): [number, number] {
+  let acc = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const d = distanceMeters(coords[i - 1], coords[i]);
+    if (acc + d >= meters) {
+      const t = (meters - acc) / (d || 1);
+      return [
+        coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * t,
+        coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * t,
+      ];
+    }
+    acc += d;
+  }
+  return coords[coords.length - 1];
 }
 
 function positionStopActions(): void {
@@ -1694,7 +1714,10 @@ function showJunction(options: TurnOption[] | null): void {
   const sorted = options.slice().sort((left, right) => left.delta - right.delta);
   for (const option of sorted) {
     const button = document.createElement('button');
-    button.textContent = Math.abs(option.delta) < 25 ? '↑' : option.delta < 0 ? '↰' : '↱';
+    button.textContent = '';
+    const point = pointAlong(option.edge.coords, 28);
+    button.dataset.lng = String(point[0]);
+    button.dataset.lat = String(point[1]);
     button.title = 'ехать этой улицей';
     button.addEventListener('mouseenter', () => updateHoverRoad(map, option.edge.coords));
     button.addEventListener('mouseleave', () => updateHoverRoad(map, null));
@@ -1826,7 +1849,9 @@ function showStartChoice(): void {
     const bearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
     const screen = (bearing - mapBearing + 360) % 360;
     const button = document.createElement('button');
-    button.textContent = arrows[Math.round(screen / 45) % 8];
+    button.textContent = '';
+    button.dataset.lng = String(start[0] + (target.point[0] - start[0]) * 0.2);
+    button.dataset.lat = String(start[1] + (target.point[1] - start[1]) * 0.2);
     button.title = 'ехать в эту сторону';
     button.addEventListener('click', () => {
       if (!drive) return;
