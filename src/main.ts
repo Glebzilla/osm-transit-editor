@@ -5,7 +5,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, type CreatedStop, type RouteDraft } from './route/drive';
@@ -172,6 +172,36 @@ let driveSpeed = 10;
 let prefetchBusy = false;
 let lastPrefetchAt = 0;
 let lastPrefetchCenter: [number, number] | null = null;
+
+interface JunctionCandidate {
+  id: string;
+  parent?: string;
+  coords: [number, number][];
+}
+
+function junctionCandidates(): JunctionCandidate[] {
+  if (!drive?.hasJunction()) return [];
+  const list: JunctionCandidate[] = [];
+  for (const option of drive.junctionOptions()) {
+    list.push({ id: option.edge.id, coords: option.edge.coords });
+    for (const next of option.edge.to.edges) {
+      if (next.to.id === option.edge.from.id) continue;
+      list.push({ id: next.id, parent: option.edge.id, coords: next.coords });
+    }
+  }
+  return list;
+}
+
+function nearestJunctionCandidate(point: [number, number]): { candidate: JunctionCandidate; distance: number } | null {
+  let best: { candidate: JunctionCandidate; distance: number } | null = null;
+  for (const candidate of junctionCandidates()) {
+    for (const coord of candidate.coords) {
+      const distance = distanceMeters(point, coord);
+      if (!best || distance < best.distance) best = { candidate, distance };
+    }
+  }
+  return best;
+}
 
 function setMode(mode: UiMode): void {
   uiMode = mode;
@@ -1592,6 +1622,7 @@ function showJunction(options: TurnOption[] | null): void {
   showJunctionArrows(map, options);
   updateDriveControls();
   if (!options || options.length === 0) {
+    updateHoverRoad(map, null);
     junctionEl.classList.add('hidden');
     junctionEl.textContent = '';
     if (driving) setDriveStatus('Едем до следующей развилки…');
@@ -1795,6 +1826,7 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   updateBus(map, null, null, 0);
   updateCurrentRoad(map, null);
   updateActiveStop(map, null);
+  updateHoverRoad(map, null);
   showJunction(null);
   showStop(null);
   updateDraft(map, []);
@@ -2472,29 +2504,14 @@ function bindUi(): void {
 
   map.on('click', (event) => {
     if (driving && drive?.hasJunction()) {
-      const clickPoint: [number, number] = [event.lngLat.lng, event.lngLat.lat];
-      type Candidate = { id: string; parent?: string; coords: number[][] };
-      const candidates: Candidate[] = [];
-      for (const option of drive.junctionOptions()) {
-        candidates.push({ id: option.edge.id, coords: option.edge.coords });
-        for (const next of option.edge.to.edges) {
-          if (next.to.id === option.edge.from.id) continue; // разворот не предлагаем
-          candidates.push({ id: next.id, parent: option.edge.id, coords: next.coords });
-        }
-      }
-      let best: { candidate: Candidate; distance: number } | null = null;
-      for (const candidate of candidates) {
-        for (const coord of candidate.coords) {
-          const distance = distanceMeters(clickPoint, coord as [number, number]);
-          if (!best || distance < best.distance) best = { candidate, distance };
-        }
-      }
-      if (best && best.distance < 60) {
-        const target = best.candidate;
+      const pick = nearestJunctionCandidate([event.lngLat.lng, event.lngLat.lat]);
+      if (pick && pick.distance < 60) {
+        const target = pick.candidate;
         const ok = target.parent
           ? drive.chooseEdge(target.parent, target.id)
           : drive.chooseEdge(target.id);
         if (ok) {
+          updateHoverRoad(map, null);
           setDriveStatus(target.parent ? 'Едем через узел к выбранной улице' : 'Едем по выбранной улице');
           return;
         }
@@ -2843,6 +2860,12 @@ function bindUi(): void {
     if (!pickingStart) map.getCanvas().style.cursor = '';
   };
   map.on('mousemove', (event) => {
+    if (driving && drive?.hasJunction()) {
+      const pick = nearestJunctionCandidate([event.lngLat.lng, event.lngLat.lat]);
+      updateHoverRoad(map, pick && pick.distance < 60 ? pick.candidate.coords : null);
+      map.getCanvas().style.cursor = pick && pick.distance < 60 ? 'pointer' : '';
+      return;
+    }
     if (pickingStart) {
       const candidate = nearestStop(stopCandidates, event.lngLat.lng, event.lngLat.lat, 45);
       const platformPt = candidate?.platform ? platformPoint(data, candidate.platform) : null;

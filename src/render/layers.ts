@@ -50,7 +50,7 @@ function cleanStreetName(value: string): string {
 }
 
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road']) addSource(map, id);
 
   map.addLayer({
     id: 'buildings-fill',
@@ -334,6 +334,13 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
 
+  map.addLayer({
+    id: 'hover-road',
+    type: 'line',
+    source: 'hover-road',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#8cf5bd', 'line-width': 9, 'line-opacity': 0.85 },
+  });
   map.addLayer({
     id: 'draft-route-casing',
     type: 'line',
@@ -971,5 +978,17 @@ export function updateDraftStops(map: MapLibreMap, points: [number, number][]): 
       properties: {},
     };
   });
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
+/** Подсветка дороги, на которую наведён курсор на развилке. */
+export function updateHoverRoad(map: MapLibreMap, coords: number[][] | null): void {
+  const source = map.getSource('hover-road');
+  if (!source) return;
+  const features: Feature[] = coords && coords.length > 1 ? [{
+    type: 'Feature',
+    geometry: { type: 'LineString', coordinates: coords },
+    properties: {},
+  }] : [];
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
