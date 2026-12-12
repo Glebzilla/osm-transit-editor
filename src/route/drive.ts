@@ -21,10 +21,13 @@ export interface CreatedStop {
 }
 
 export type StopRole = 'stop' | 'platform';
+/** Только вход / только выход: роль stop_entry_only и т. п. */
+export type StopAccess = 'entry' | 'exit';
 
 export interface RouteStop {
   stopId: number;
   role?: StopRole;
+  access?: StopAccess;
   platform?: PlatformRef;
   label: string;
   created?: CreatedStop;
@@ -54,6 +57,15 @@ function memberKey(member: RouteStop): string {
     return platformKey(member.platform ?? { type: 'node', id: member.stopId });
   }
   return stopKey(member.stopId);
+}
+
+/** Член отношения для остановки или платформы. */
+export function routeMemberFor(near: NearStop): RouteStop {
+  if (near.kind === 'platform') {
+    const ref = near.ref ?? { type: 'node' as const, id: 0 };
+    return { stopId: ref.id, role: 'platform', platform: ref, label: near.label };
+  }
+  return { stopId: near.node?.id ?? 0, role: 'stop', label: near.label };
 }
 
 function nearKey(near: NearStop): string {
@@ -464,6 +476,21 @@ export class DriveController {
     this.callbacks.onDraft(this.snapshot());
   }
 
+  /** Ручное добавление члена отношения (кнопка «+ член»). */
+  insertMember(index: number, member: RouteStop): void {
+    const at = Math.max(0, Math.min(this.draft.stops.length, index));
+    this.draft.stops.splice(at, 0, { ...member });
+    this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Роль члена маршрута: обычная, только вход или только выход. */
+  setMemberAccess(index: number, access?: StopAccess): void {
+    const member = this.draft.stops[index];
+    if (!member) return;
+    member.access = access;
+    this.callbacks.onDraft(this.snapshot());
+  }
+
   /** Space на остановке или платформе: включить или убрать её из маршрута. */
   toggleStop(): void {
     if (!this.near) return;
@@ -679,11 +706,7 @@ export class DriveController {
   }
 
   private memberFor(near: NearStop): RouteStop {
-    if (near.kind === 'platform') {
-      const ref = near.ref ?? { type: 'node' as const, id: 0 };
-      return { stopId: ref.id, role: 'platform', platform: ref, label: near.label };
-    }
-    return { stopId: near.node?.id ?? 0, role: 'stop', label: near.label };
+    return routeMemberFor(near);
   }
 
   /** Ближайшая остановка или платформа в радиусе стоянки. */

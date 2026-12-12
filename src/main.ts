@@ -8,7 +8,7 @@ import { fetchBBox, fetchRelationFull } from './osm/api';
 import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
-import { DriveController, type CreatedStop, type NearStop, type RouteDraft, type RouteStop } from './route/drive';
+import { DriveController, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
 import { buildRouteOsm, buildStopsOsm, defaultRouteName, downloadOsm, type RouteMeta, type StopAreaDraft } from './route/export';
 import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode } from './osm/geo';
@@ -87,6 +87,9 @@ let outlineCache: OutlineGroup[] = [];
 let lastPick: { x: number; y: number; index: number; time: number } | null = null;
 let draftSnapshot: { ways: number; stops: number } | null = null;
 let doubleStep = false;
+let addMemberMode = false;
+/** Ручная правка состава через контроллер — историю пишет вызывающий код. */
+let manualMemberEdit = false;
 let activeStopPoint: [number, number] | null = null;
 let activeNear: NearStop | null = null;
 
@@ -286,7 +289,10 @@ function setMode(mode: UiMode): void {
     if (isMoving()) endMoveMode();
     renderStopEdit();
   }
-  if (mode !== 'route' && driving) stopDrive();
+  if (mode !== 'route') {
+    if (addMemberMode) setAddMemberMode(false);
+    if (driving) stopDrive();
+  }
   renderDraftMembers();
   try { localStorage.setItem('otc.mode', mode); } catch { /* ignore */ }
 }
@@ -629,15 +635,7 @@ function updateRoutePanel(): void {
       remove.className = 'stop-remove';
       remove.textContent = '×';
       remove.title = 'Убрать из маршрута';
-      remove.addEventListener('click', () => {
-        if (drive) {
-          drive.removeStop(i);
-        } else if (draft) {
-          draft.stops.splice(i, 1);
-          updateRoutePanel();
-          updateDriveStatus();
-        }
-      });
+      remove.addEventListener('click', () => removeDraftMember(i));
       row.append(label, remove);
       changes.appendChild(row);
     }
@@ -1609,6 +1607,12 @@ function memberRole(member: RouteStop): string {
   return (member.role ?? 'stop') === 'platform' ? 'платформа' : 'остановка';
 }
 
+function memberAccessLabel(access?: StopAccess): string {
+  if (access === 'entry') return 'только вход';
+  if (access === 'exit') return 'только выход';
+  return 'обычная роль';
+}
+
 function refreshDraftStops(): void {
   const points: [number, number][] = [];
   for (const stop of draft?.stops ?? []) {
@@ -1660,8 +1664,21 @@ function renderDraftMembers(): void {
   box.appendChild(stopsHeading);
   draft.stops.forEach((stop, index) => {
     const row = document.createElement('div');
-    row.className = 'row';
-    row.textContent = (index + 1) + '. ' + memberRole(stop) + ': ' + stop.label;
+    row.className = 'row member-row';
+    const num = document.createElement('span');
+    num.className = 'member-num';
+    num.textContent = (index + 1) + '.';
+    const label = document.createElement('span');
+    label.className = 'member-label';
+    label.textContent = stop.label;
+    label.title = memberRole(stop) + ': ' + stop.label;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'member-remove';
+    remove.textContent = '×';
+    remove.title = 'Убрать из отношения маршрута';
+    remove.addEventListener('click', () => removeDraftMember(index));
+    row.append(num, label, memberAccessSelect(stop, index), remove);
     box.appendChild(row);
   });
 
@@ -1679,6 +1696,149 @@ function renderDraftMembers(): void {
     box.appendChild(row);
   });
 
+}
+
+/** Роль члена в select: '' — обычная, entry/exit — только вход/выход. */
+function memberAccessSelect(member: RouteStop, index: number): HTMLSelectElement {
+  const select = document.createElement('select');
+  select.className = 'member-role';
+  select.title = 'Роль в отношении';
+  const isPlatform = (member.role ?? 'stop') === 'platform';
+  const options: Array<[string, StopAccess | undefined]> = [
+    [isPlatform ? 'платформа' : 'остановка', undefined],
+    ['только вход', 'entry'],
+    ['только выход', 'exit'],
+  ];
+  for (const [text, access] of options) {
+    const option = document.createElement('option');
+    option.textContent = text;
+    option.value = access ?? '';
+    option.selected = (member.access ?? undefined) === access;
+    select.appendChild(option);
+  }
+  select.addEventListener('change', () => {
+    setMemberAccess(index, select.value === 'entry' ? 'entry' : select.value === 'exit' ? 'exit' : undefined);
+  });
+  return select;
+}
+
+/** Всё, что нужно обновить после правки состава, когда контроллера уже нет. */
+function refreshAfterDraftStops(): void {
+  if (!draft) return;
+  updateDraft(map, draft.path);
+  refreshDraftStops();
+  renderDraftMembers();
+  updateRoutePanel();
+  updateAutoRouteTags();
+}
+
+function insertMemberAt(index: number, member: RouteStop): void {
+  if (drive) {
+    manualMemberEdit = true;
+    try { drive.insertMember(index, member); } finally { manualMemberEdit = false; }
+    return;
+  }
+  if (!draft) return;
+  draft.stops.splice(Math.max(0, Math.min(index, draft.stops.length)), 0, { ...member });
+  refreshAfterDraftStops();
+}
+
+function removeMemberAt(index: number): void {
+  if (drive) {
+    manualMemberEdit = true;
+    try { drive.removeStop(index); } finally { manualMemberEdit = false; }
+    return;
+  }
+  if (!draft || index < 0 || index >= draft.stops.length) return;
+  draft.stops.splice(index, 1);
+  refreshAfterDraftStops();
+}
+
+/** Ручное добавление члена отношения в конец списка. */
+function addDraftMember(member: RouteStop): void {
+  if (!draft) {
+    setDriveStatus('Сначала начните маршрут');
+    return;
+  }
+  const index = draft.stops.length;
+  const copy: RouteStop = { ...member };
+  insertMemberAt(index, copy);
+  pushHistory('добавлена ' + memberRole(copy) + ' «' + copy.label + '»',
+    () => removeMemberAt(index),
+    () => insertMemberAt(index, copy));
+  setDriveStatus('Добавлена ' + memberRole(copy) + ' «' + copy.label + '»');
+}
+
+/** Убрать члена из отношения: остановка в OSM остаётся. */
+function removeDraftMember(index: number): void {
+  const member = draft?.stops[index];
+  if (!member) return;
+  const copy: RouteStop = { ...member };
+  removeMemberAt(index);
+  pushHistory('убрана ' + memberRole(copy) + ' «' + copy.label + '»',
+    () => insertMemberAt(index, copy),
+    () => removeMemberAt(index));
+  setDriveStatus('Убрана ' + memberRole(copy) + ' «' + copy.label + '»');
+}
+
+function applyMemberAccess(index: number, access?: StopAccess): void {
+  const member = draft?.stops[index];
+  if (!member || member.access === access) return;
+  if (drive) {
+    manualMemberEdit = true;
+    try { drive.setMemberAccess(index, access); } finally { manualMemberEdit = false; }
+    return;
+  }
+  member.access = access;
+  refreshAfterDraftStops();
+}
+
+/** Смена роли члена: обычная, только вход, только выход. */
+function setMemberAccess(index: number, access?: StopAccess): void {
+  const member = draft?.stops[index];
+  if (!member || member.access === access) return;
+  const prev = member.access;
+  const label = member.label;
+  applyMemberAccess(index, access);
+  pushHistory('роль «' + label + '»: ' + memberAccessLabel(access),
+    () => applyMemberAccess(index, prev),
+    () => applyMemberAccess(index, access));
+  setDriveStatus('Роль «' + label + '»: ' + memberAccessLabel(access));
+}
+
+const MEMBER_PICK_RADIUS = 40;
+
+/** Ближайшая к клику остановка или платформа для «+ член». */
+function memberAtClick(lon: number, lat: number): RouteStop | null {
+  const point: [number, number] = [lon, lat];
+  let best: RouteStop | null = null;
+  let bestDistance = MEMBER_PICK_RADIUS;
+  for (const stop of stopCandidates) {
+    const d = distanceMeters(point, [stop.lon, stop.lat]);
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = routeMemberFor({
+        kind: 'stop', label: stop.label, lon: stop.lon, lat: stop.lat, node: stop.node,
+      });
+    }
+  }
+  for (const platform of platformCandidates) {
+    const d = distanceMeters(point, [platform.lon, platform.lat]);
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = routeMemberFor({
+        kind: 'platform', label: platform.label, lon: platform.lon, lat: platform.lat, ref: platform.ref,
+      });
+    }
+  }
+  return best;
+}
+
+function setAddMemberMode(on: boolean): void {
+  addMemberMode = on;
+  document.getElementById('member-add')?.classList.toggle('active', on);
+  map.getCanvas().style.cursor = on ? 'crosshair' : '';
+  if (on) setDriveStatus('Кликните по остановке или платформе на карте · Esc — отмена');
 }
 
 function updateDriveStatus(): void {
@@ -1922,6 +2082,9 @@ async function startDrive(): Promise<void> {
 
   try {
     const driveMode = driveModeForSelection();
+    // новая запись: from/to снова следуют за составом маршрута
+    autoFromTag = true;
+    autoToTag = true;
     prepareRouteTags(driveMode);
     drive = new DriveController(graph, stopCandidates, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
@@ -1947,6 +2110,11 @@ async function startDrive(): Promise<void> {
         refreshDraftStops();
         updateDriveStatus();
         updateRoutePanel();
+        updateAutoRouteTags();
+        if (manualMemberEdit) {
+          draftSnapshot = { ways: next.ways.length, stops: next.stops.length };
+          return;
+        }
         if (!draftSnapshot) {
           draftSnapshot = { ways: next.ways.length, stops: next.stops.length };
         } else {
@@ -2034,6 +2202,9 @@ const routeTags: RouteTagRow[] = ROUTE_TAG_DEFAULTS.map((row) => ({ ...row }));
 const tagInputs = new Map<RouteTagRow, { key: HTMLInputElement; value: HTMLInputElement }>();
 /** route следует за режимом записи, пока тег не поправили руками. */
 let routeTagAuto = true;
+/** from/to следуют за первым и последним членом маршрута, пока их не поправили руками. */
+let autoFromTag = true;
+let autoToTag = true;
 
 const ROUTE_FIELD_IDS: Record<string, string> = { ref: 'route-ref', from: 'route-from', to: 'route-to' };
 
@@ -2140,8 +2311,11 @@ function renderRouteTags(): void {
     value.addEventListener('input', () => {
       row.value = value.value;
       value.title = value.value;
-      if (row.key.trim() === 'route') routeTagAuto = false;
-      const field = routeFieldInput(row.key.trim());
+      const tagKey = row.key.trim();
+      if (tagKey === 'route') routeTagAuto = false;
+      if (tagKey === 'from') autoFromTag = false;
+      if (tagKey === 'to') autoToTag = false;
+      const field = routeFieldInput(tagKey);
       if (field && field.value !== row.value) field.value = row.value;
       refreshRouteTagPlaceholders();
     });
@@ -2177,6 +2351,20 @@ function prepareRouteTags(mode: GraphMode): void {
   setRouteTagValue('to', routeFieldValue('to'));
   if (routeTagAuto) setRouteTagValue('route', mode === 'rail' ? 'tram' : 'bus');
   refreshRouteTagPlaceholders();
+}
+
+/** Подставляет значение в поле «Вождение» и в тег, не включая ручной ввод. */
+function applyAutoRouteField(key: 'from' | 'to', value: string): void {
+  const field = routeFieldInput(key);
+  if (field && field.value !== value) field.value = value;
+  setRouteTagValue(key, value);
+}
+
+/** from/to по первому и последнему члену маршрута, если их не вводили руками. */
+function updateAutoRouteTags(): void {
+  if (!draft || draft.stops.length === 0) return;
+  if (autoFromTag) applyAutoRouteField('from', draft.stops[0].label);
+  if (autoToTag) applyAutoRouteField('to', draft.stops[draft.stops.length - 1].label);
 }
 
 function routeExportMeta(mode: GraphMode): RouteMeta {
@@ -2725,10 +2913,17 @@ function bindUi(): void {
     .addEventListener('click', () => exportAll());
   (document.getElementById('route-tag-add') as HTMLButtonElement)
     .addEventListener('click', () => addRouteTag());
+  (document.getElementById('member-add') as HTMLButtonElement)
+    .addEventListener('click', () => setAddMemberMode(!addMemberMode));
   for (const key of Object.keys(ROUTE_FIELD_IDS)) {
     const field = routeFieldInput(key);
     if (!field) continue;
-    field.addEventListener('input', () => setRouteTagValue(key, field.value));
+    field.addEventListener('input', () => {
+      // ручной ввод отключает автозаполнение from/to по составу маршрута
+      if (key === 'from') autoFromTag = false;
+      if (key === 'to') autoToTag = false;
+      setRouteTagValue(key, field.value);
+    });
   }
   renderRouteTags();
   (document.getElementById('turn-w') as HTMLButtonElement)
@@ -2857,6 +3052,16 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (addMemberMode) {
+      const member = memberAtClick(event.lngLat.lng, event.lngLat.lat);
+      setAddMemberMode(false);
+      if (!member) {
+        setDriveStatus('Рядом нет остановки или платформы · кликните ближе к точке');
+        return;
+      }
+      addDraftMember(member);
+      return;
+    }
     if (driving && drive?.hasJunction()) {
       const pick = nearestJunctionCandidate([event.lngLat.lng, event.lngLat.lat]);
       if (pick && pick.distance < 60) {
@@ -3270,6 +3475,12 @@ function bindUi(): void {
   window.addEventListener('keydown', (event) => {
     if (event.target instanceof HTMLInputElement) return;
     if (event.code === 'Escape' || event.key === 'Escape') {
+      if (addMemberMode) {
+        setAddMemberMode(false);
+        setDriveStatus('Выбор члена отменён');
+        event.preventDefault();
+        return;
+      }
       if (routeRun) {
         stopRouteRun();
         event.preventDefault();

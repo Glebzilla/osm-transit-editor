@@ -1,5 +1,5 @@
 import type { OsmData } from '../osm/types';
-import type { CreatedStop, RouteDraft } from './drive';
+import type { CreatedStop, RouteDraft, RouteStop } from './drive';
 
 export interface RouteMeta {
   ref: string;
@@ -25,6 +25,12 @@ export function defaultRouteName(meta: RouteMeta): string {
   return (meta.route === 'tram' ? 'Трамвай' : meta.route === 'trolleybus' ? 'Троллейбус' : 'Автобус')
     + (meta.ref ? ' ' + meta.ref : '')
     + (meta.from || meta.to ? ': ' + meta.from + ' → ' + meta.to : '');
+}
+
+/** Роль члена отношения: stop / platform плюс «_только вход/выход». */
+function relationRole(member: RouteStop, base: 'stop' | 'platform'): string {
+  const access = member.access;
+  return base + (access === 'entry' ? '_entry_only' : access === 'exit' ? '_exit_only' : '');
 }
 
 function stopTags(stop: CreatedStop): Record<string, string> {
@@ -121,13 +127,15 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
   for (const member of draft.stops) {
     if ((member.role ?? 'stop') === 'platform') {
       const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
-      xml += '    <member type="' + ref.type + '" ref="' + ref.id + '" role="platform"/>\n';
+      xml += '    <member type="' + ref.type + '" ref="' + ref.id + '" role="'
+        + relationRole(member, 'platform') + '"/>\n';
       continue;
     }
     const stopRef = member.created ? member.created.tempId : member.stopId;
-    xml += '    <member type="node" ref="' + stopRef + '" role="stop"/>\n';
+    xml += '    <member type="node" ref="' + stopRef + '" role="' + relationRole(member, 'stop') + '"/>\n';
     if (member.platform) {
-      xml += '    <member type="' + member.platform.type + '" ref="' + member.platform.id + '" role="platform"/>\n';
+      xml += '    <member type="' + member.platform.type + '" ref="' + member.platform.id
+        + '" role="' + relationRole(member, 'platform') + '"/>\n';
     }
   }
   for (const wayId of draft.ways) {

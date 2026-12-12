@@ -681,6 +681,52 @@ footer {
 .draft-members .row:first-child { color: var(--muted); }
 .draft-members .empty { font-size: 11px; color: var(--muted); }
 .draft-members .row.muted { color: var(--muted); margin-top: 6px; }
+.member-add {
+  position: absolute;
+  top: 0;
+  right: 28px;
+  z-index: 2;
+  padding: 1px 7px;
+  font-size: 10px;
+  line-height: 16px;
+  border-radius: 6px;
+}
+.member-add.active { background: #23385f; border-color: #365487; color: #fff; }
+.draft-members .member-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 2px;
+}
+.draft-members .member-num { color: var(--muted); }
+.draft-members .member-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-members .member-role {
+  flex: 0 0 auto;
+  max-width: 92px;
+  padding: 1px 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: #151922;
+  color: var(--text);
+  font: inherit;
+  font-size: 10px;
+}
+.draft-members .member-remove {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.draft-members .member-remove:hover { color: var(--danger); border-color: var(--border); }
 .route-tags-list { display: grid; gap: 4px; }
 .tag-row {
   display: grid;
