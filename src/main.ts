@@ -372,7 +372,26 @@ function updateRoutePanel(): void {
   const count = document.getElementById('route-count') as HTMLSpanElement;
   count.textContent = String(groups.length);
   list.textContent = '';
-  if (groups.length === 0) {
+  if (draft && (draft.ways.length > 0 || draft.stops.length > 0)) {
+    const draftRow = document.createElement('div');
+    draftRow.className = 'route-item draft';
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.setProperty('--dot', '#ffd166');
+    const ref = document.createElement('span');
+    ref.className = 'ref';
+    ref.textContent = 'Черновик';
+    const info = document.createElement('span');
+    info.className = 'name';
+    info.textContent = 'way ' + draft.ways.length + ' · остановок ' + draft.stops.length;
+    const dir = document.createElement('div');
+    dir.className = 'dir';
+    dir.textContent = driving ? 'запись идёт' : 'запись остановлена';
+    info.appendChild(dir);
+    draftRow.append(dot, ref, info);
+    list.appendChild(draftRow);
+  }
+  if (groups.length === 0 && !draft) {
     const empty = document.createElement('div');
     empty.className = 'list-item muted';
     empty.textContent = 'Нет видимых маршрутов';
@@ -1463,17 +1482,6 @@ function updateDriveControls(): void {
   (document.getElementById('stop-include') as HTMLButtonElement).disabled = !on;
 }
 
-function resetDraft(): void {
-  if (driving) stopDrive();
-  drive = null;
-  draft = null;
-  startStopCandidate = null;
-  updateDraft(map, []);
-  updateRoutePanel();
-  updateDriveStatus();
-  setDriveStatus('Черновик очищен');
-}
-
 function renderDraftMembers(): void {
   const box = document.getElementById('draft-members');
   if (!box) return;
@@ -1515,11 +1523,6 @@ function renderDraftMembers(): void {
     box.appendChild(row);
   });
 
-  const reset = document.createElement('button');
-  reset.className = 'draft-reset';
-  reset.textContent = 'Сбросить черновик';
-  reset.addEventListener('click', () => resetDraft());
-  box.appendChild(reset);
 }
 
 function updateDriveStatus(): void {
@@ -1725,6 +1728,8 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   updateDraft(map, []);
   updateStart(map, startPoint, startLabel);
   updateDriveControls();
+  updateDriveStatus();
+  updateRoutePanel();
   if (savedCamera) {
     suppressFollowUntil = Date.now() + 1200;
     map.easeTo({ ...savedCamera, duration: 600 });

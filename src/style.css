@@ -718,3 +718,8 @@ footer {
 #info-panel .chips button,
 #info-panel .mode-chips button { font-size: 10px; padding: 3px 7px; }
 #info-panel .outline-legend { font-size: 9px; }
+.route-item.draft {
+  border-color: #6b5a2a;
+  background: #211d13;
+}
+.route-item.draft .ref { color: #ffd166; }
