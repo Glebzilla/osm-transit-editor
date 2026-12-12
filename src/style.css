@@ -733,3 +733,6 @@ footer {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* универсальное скрытие */
+.hidden { display: none !important; }
