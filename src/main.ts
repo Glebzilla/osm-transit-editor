@@ -2667,11 +2667,14 @@ function bindUi(): void {
       }
     }
 
-    const route = routeAt({ x: event.point.x, y: event.point.y });
-    if (route) {
-      selectRoute(route.key);
-      void ensureFullRelation(route.key);
-      return;
+    // выбор маршрута кликом по линии — только в режиме просмотра
+    if (uiMode === 'view') {
+      const route = routeAt({ x: event.point.x, y: event.point.y });
+      if (route) {
+        selectRoute(route.key);
+        void ensureFullRelation(route.key);
+        return;
+      }
     }
     selectStop(null);
   });
