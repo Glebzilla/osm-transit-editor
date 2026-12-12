@@ -2127,8 +2127,11 @@ function renderRouteTags(): void {
     value.placeholder = routeTagPlaceholder(row.key.trim());
     value.spellcheck = false;
 
+    key.title = row.key;
+    value.title = row.value;
     key.addEventListener('input', () => {
       row.key = key.value;
+      key.title = key.value;
       value.placeholder = routeTagPlaceholder(row.key.trim());
       if (row.key.trim() === 'route') routeTagAuto = false;
       const field = routeFieldInput(row.key.trim());
@@ -2136,6 +2139,7 @@ function renderRouteTags(): void {
     });
     value.addEventListener('input', () => {
       row.value = value.value;
+      value.title = value.value;
       if (row.key.trim() === 'route') routeTagAuto = false;
       const field = routeFieldInput(row.key.trim());
       if (field && field.value !== row.value) field.value = row.value;

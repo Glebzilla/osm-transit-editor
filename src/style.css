@@ -684,11 +684,12 @@ footer {
 .route-tags-list { display: grid; gap: 4px; }
 .tag-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto;
   gap: 4px;
   align-items: center;
 }
-.tag-row input { font-size: 11px; padding: 5px 6px; }
+.tag-row input { font-size: 10.5px; padding: 5px 6px; }
+.tag-row .tag-key { min-width: 0; }
 .tag-row .stop-remove { padding: 0 4px; font-size: 14px; }
 #info-panel {
   position: absolute;
