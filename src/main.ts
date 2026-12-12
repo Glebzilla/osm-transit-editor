@@ -1696,7 +1696,7 @@ function updateDriveStatus(): void {
 }
 
 function showJunction(options: TurnOption[] | null): void {
-  showJunctionArrows(map, options);
+  showJunctionArrows(map, null);
   updateDriveControls();
   if (!options || options.length === 0) {
     updateHoverRoad(map, null);
