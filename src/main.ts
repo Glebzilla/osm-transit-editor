@@ -1995,7 +1995,7 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   updateHoverRoad(map, null);
   showJunction(null);
   showStop(null);
-  updateDraft(map, []);
+  updateDraft(map, draft?.path ?? []);
   updateStart(map, startPoint, startLabel);
   updateDriveControls();
   document.getElementById('wrong-way')?.classList.add('hidden');
