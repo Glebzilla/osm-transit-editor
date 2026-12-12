@@ -738,3 +738,4 @@ footer {
 .hidden { display: none !important; }
 .history-actions { display: flex; gap: 6px; }
 .history-actions button { flex: 1; }
+#route-panel.minimized #route-filter { display: none; }
