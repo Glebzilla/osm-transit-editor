@@ -1525,7 +1525,7 @@ function renderDraftMembers(): void {
 function updateDriveStatus(): void {
   renderDraftMembers();
   if (drive?.awaitingStart()) {
-    setDriveStatus('Направление: W — вперёд · S — назад');
+    setDriveStatus('Куда едем: кликните по дороге в нужную сторону');
     return;
   }
   if (!draft) {
@@ -1640,33 +1640,8 @@ function prefetchDriveArea(position: [number, number], heading: number): void {
 
 function showStartChoice(): void {
   junctionEl.classList.remove('hidden');
-  junctionEl.textContent = '';
-
-  const title = document.createElement('div');
-  title.textContent = 'Куда едем от старта?';
-
-  const row = document.createElement('div');
-  row.className = 'start-choices';
-
-  const back = document.createElement('button');
-  back.textContent = '◀ назад';
-  back.addEventListener('click', () => {
-    if (!drive?.flipStart()) return;
-    setDriveStatus('Развернулись. Нажмите «вперёд ▶»');
-  });
-
-  const forward = document.createElement('button');
-  forward.textContent = 'вперёд ▶';
-  forward.addEventListener('click', () => {
-    if (!drive) return;
-    drive.beginMove();
-    junctionEl.classList.add('hidden');
-    setDriveStatus('Едем до первой развилки…');
-  });
-
-  row.append(back, forward);
-  junctionEl.append(title, row);
-  setDriveStatus('Выберите направление: назад или вперёд');
+  junctionEl.textContent = 'Кликните по дороге в ту сторону, куда ехать · Esc — отмена';
+  setDriveStatus('Куда едем: кликните по дороге в нужную сторону');
 }
 
 async function startDrive(): Promise<void> {
@@ -2339,6 +2314,20 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (driving && drive?.awaitingStart()) {
+      const ends = drive.startEnds();
+      if (ends) {
+        const clickPoint: [number, number] = [event.lngLat.lng, event.lngLat.lat];
+        if (distanceMeters(clickPoint, ends.a) < distanceMeters(clickPoint, ends.b)) {
+          drive.flipStart();
+        }
+        drive.beginMove();
+        junctionEl.classList.add('hidden');
+        setDriveStatus('Едем до первой развилки…');
+      }
+      return;
+    }
+
     if (moveTargetExistingPlatform) {
       const platform = moveTargetExistingPlatform;
       const id = platform.id;

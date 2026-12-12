@@ -133,6 +133,14 @@ export class DriveController {
     return this.state === 'start';
   }
 
+  /** Два конца стартового ребра — по ним выбираем, куда ехать. */
+  startEnds(): { a: LonLat; b: LonLat } | null {
+    if (this.state !== 'start') return null;
+    const coords = this.edge.coords;
+    if (coords.length < 2) return null;
+    return { a: coords[0], b: coords[coords.length - 1] };
+  }
+
   beginMove(): void {
     if (this.state === 'start') this.state = 'moving';
   }
