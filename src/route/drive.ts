@@ -470,6 +470,15 @@ export class DriveController {
     this.callbacks.onDraft(this.snapshot());
   }
 
+  /** Поменять порядок членов маршрута. */
+  moveMember(from: number, to: number): void {
+    const list = this.draft.stops;
+    if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return;
+    const [item] = list.splice(from, 1);
+    list.splice(to, 0, item);
+    this.callbacks.onDraft(this.snapshot());
+  }
+
   removeStop(index: number): void {
     if (index < 0 || index >= this.draft.stops.length) return;
     this.draft.stops.splice(index, 1);

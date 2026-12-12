@@ -839,3 +839,22 @@ footer {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 .junction-actions button:hover { background: #2a3349; border-color: #8cf5bd; color: #8cf5bd; }
+
+.draft-members .member-move {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 1px;
+}
+.draft-members .member-move button {
+  width: 15px;
+  height: 12px;
+  padding: 0;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.draft-members .member-move button:hover:not(:disabled) { color: var(--text); border-color: var(--border); }
+.draft-members .member-move button:disabled { opacity: 0.25; }

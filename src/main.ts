@@ -1671,14 +1671,34 @@ function renderDraftMembers(): void {
     const label = document.createElement('span');
     label.className = 'member-label';
     label.textContent = stop.label;
-    label.title = memberRole(stop) + ': ' + stop.label;
+    const ref = stop.created
+      ? { type: 'node' as const, id: stop.created.tempId }
+      : ((stop.role ?? 'stop') === 'platform'
+        ? (stop.platform ?? { type: 'node' as const, id: stop.stopId })
+        : { type: 'node' as const, id: stop.stopId });
+    label.title = memberRole(stop) + ': ' + stop.label + ' · ' + ref.type + '/' + ref.id;
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'member-remove';
     remove.textContent = '×';
     remove.title = 'Убрать из отношения маршрута';
     remove.addEventListener('click', () => removeDraftMember(index));
-    row.append(num, label, memberAccessSelect(stop, index), remove);
+    const move = document.createElement('span');
+    move.className = 'member-move';
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.textContent = '↑';
+    up.title = 'Раньше по маршруту';
+    up.disabled = index === 0;
+    up.addEventListener('click', () => moveDraftMember(index, -1));
+    const down = document.createElement('button');
+    down.type = 'button';
+    down.textContent = '↓';
+    down.title = 'Позже по маршруту';
+    down.disabled = index === (draft?.stops.length ?? 1) - 1;
+    down.addEventListener('click', () => moveDraftMember(index, 1));
+    move.append(up, down);
+    row.append(num, label, move, memberAccessSelect(stop, index), remove);
     box.appendChild(row);
   });
 
@@ -1754,13 +1774,75 @@ function removeMemberAt(index: number): void {
   refreshAfterDraftStops();
 }
 
-/** Ручное добавление члена отношения в конец списка. */
+/** Точка члена маршрута на карте. */
+function memberPoint(member: RouteStop): [number, number] | null {
+  if (member.created) return [member.created.lon, member.created.lat];
+  if ((member.role ?? 'stop') === 'platform') {
+    const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
+    return platformPoint(data, ref);
+  }
+  const node = data.nodes.get(member.stopId);
+  return node ? [node.lon, node.lat] : null;
+}
+
+/** Расстояние вдоль записанного пути и удаление от него до ближайшей точки. */
+function pathProjection(path: [number, number][], point: [number, number]): { s: number; distance: number } | null {
+  if (path.length < 2) return null;
+  const latRad = (point[1] * Math.PI) / 180;
+  const mx = (lon: number): number => lon * 111320 * Math.cos(latRad);
+  const my = (lat: number): number => lat * 110540;
+  const px = mx(point[0]);
+  const py = my(point[1]);
+  let best = Infinity;
+  let bestS = 0;
+  let s = 0;
+  for (let i = 1; i < path.length; i++) {
+    const ax = mx(path[i - 1][0]);
+    const ay = my(path[i - 1][1]);
+    const bx = mx(path[i][0]);
+    const by = my(path[i][1]);
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const len = Math.sqrt(len2);
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+    const dist = Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+    if (dist < best) {
+      best = dist;
+      bestS = s + len * t;
+    }
+    s += len;
+  }
+  return { s: bestS, distance: best };
+}
+
+/** Куда вставить члена: по порядку вдоль записанного маршрута, а не в конец. */
+function memberInsertIndex(member: RouteStop): number {
+  if (!draft) return 0;
+  const point = memberPoint(member);
+  if (!point) return draft.stops.length;
+  const target = pathProjection(draft.path, point);
+  if (!target) return draft.stops.length;
+  // Остановка далеко от записанного маршрута — ставим в конец.
+  if (target.distance > 80) return draft.stops.length;
+  let index = 0;
+  for (const other of draft.stops) {
+    const otherPoint = memberPoint(other);
+    if (!otherPoint) break;
+    const projection = pathProjection(draft.path, otherPoint);
+    if (!projection || projection.s > target.s) break;
+    index++;
+  }
+  return index;
+}
+
+/** Ручное добавление члена отношения в место по ходу маршрута. */
 function addDraftMember(member: RouteStop): void {
   if (!draft) {
     setDriveStatus('Сначала начните маршрут');
     return;
   }
-  const index = draft.stops.length;
+  const index = memberInsertIndex(member);
   const copy: RouteStop = { ...member };
   insertMemberAt(index, copy);
   pushHistory('добавлена ' + memberRole(copy) + ' «' + copy.label + '»',
@@ -1779,6 +1861,32 @@ function removeDraftMember(index: number): void {
     () => insertMemberAt(index, copy),
     () => removeMemberAt(index));
   setDriveStatus('Убрана ' + memberRole(copy) + ' «' + copy.label + '»');
+}
+
+function moveMemberAt(from: number, to: number): void {
+  if (!drive) {
+    const list = draft?.stops;
+    if (!list || to < 0 || to >= list.length || from < 0 || from >= list.length || from === to) return;
+    const [item] = list.splice(from, 1);
+    list.splice(to, 0, item);
+    refreshAfterDraftStops();
+    return;
+  }
+  manualMemberEdit = true;
+  try { drive.moveMember(from, to); } finally { manualMemberEdit = false; }
+}
+
+function moveDraftMember(index: number, delta: number): void {
+  const list = draft?.stops;
+  if (!list) return;
+  const to = index + delta;
+  if (to < 0 || to >= list.length) return;
+  const label = list[index].label;
+  moveMemberAt(index, to);
+  pushHistory('порядок: «' + label + '» ' + (delta < 0 ? 'раньше' : 'позже'),
+    () => moveMemberAt(to, index),
+    () => moveMemberAt(index, to));
+  setDriveStatus('Порядок членов обновлён');
 }
 
 function applyMemberAccess(index: number, access?: StopAccess): void {
