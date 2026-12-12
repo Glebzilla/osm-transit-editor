@@ -1,5 +1,6 @@
 import type { LonLat, OsmNode } from '../osm/types';
 import { distanceMeters } from '../osm/types';
+import { angleDelta } from './graph';
 import type { GraphEdge, GraphMode, GraphNode, RoadGraph, TurnOption } from './graph';
 import type { PlatformCandidate, PlatformRef, StopCandidate, StopSnapMode } from './stops';
 
@@ -101,6 +102,18 @@ function segmentDuration(length: number, factor: number): number {
   return Math.max(0.35, Math.min(2.5, length / (SEGMENT_SPEED * factor)));
 }
 
+function pointAlongCoords(coords: LonLat[], meters: number): LonLat {
+  let acc = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const d = distanceMeters(coords[i - 1], coords[i]);
+    if (acc + d >= meters) {
+      return interpolate(coords[i - 1], coords[i], (meters - acc) / (d || 1));
+    }
+    acc += d;
+  }
+  return coords[coords.length - 1];
+}
+
 function projectOnEndpoints(a: LonLat, b: LonLat, point: LonLat): number {
   const latRad = (point[1] * Math.PI) / 180;
   const mx = (lon: number): number => lon * 111320 * Math.cos(latRad);
@@ -155,6 +168,7 @@ export class DriveController {
   private doubleStep = false;
   private pendingDouble = false;
   private pendingTarget: string | null = null;
+  private pendingEdge: GraphEdge | null = null;
   private direction: 1 | -1 = 1;
   private rollbackTarget = 0;
   private readonly passed = new Set<string>();
@@ -215,6 +229,55 @@ export class DriveController {
 
   startPosition(): LonLat {
     return this.position();
+  }
+
+  /** Точки на дороге в ~45 м в обе стороны от старта — куда можно поехать. */
+  startTargets(): { point: LonLat; reverse: boolean }[] {
+    if (this.state !== 'start') return [];
+    const start = this.position();
+    return [
+      { point: this.walkTarget(start, 1, 45), reverse: false },
+      { point: this.walkTarget(start, -1, 45), reverse: true },
+    ];
+  }
+
+  /** Идёт по дороге от старта в выбранную сторону, пока не наберёт нужное расстояние. */
+  private walkTarget(start: LonLat, dir: 1 | -1, meters: number): LonLat {
+    const coords = this.edge.coords;
+    const end = dir === 1 ? coords[coords.length - 1] : coords[0];
+    let left = meters - distanceMeters(start, end);
+    if (left <= 0) {
+      const ray = dir === 1 ? [start, ...coords.slice(1)] : [start, ...coords.slice(0, -1).reverse()];
+      return pointAlongCoords(ray, meters);
+    }
+    let node = dir === 1 ? this.edge.to : this.edge.from;
+    let heading = dir === 1 ? this.edge.heading : (this.edge.heading + 180) % 360;
+    let wayId = this.edge.wayId;
+    let last = end;
+    const seen = new Set<string>([this.edge.id]);
+    while (left > 0) {
+      const candidates = node.edges
+        .filter((edge) => !seen.has(edge.id) && edge.mode === this.edge.mode)
+        .map((edge) => ({
+          edge,
+          delta: Math.abs(angleDelta(heading, edge.heading)),
+          other: edge.wayId === wayId ? 0 : 1,
+        }))
+        .filter((item) => item.delta < 70)
+        .sort((a, b) => a.other - b.other || a.delta - b.delta);
+      if (candidates.length === 0) break;
+      const next = candidates[0].edge;
+      seen.add(next.id);
+      if (left <= next.length) {
+        return interpolate(next.coords[0], next.coords[1], left / Math.max(1, next.length));
+      }
+      left -= next.length;
+      node = next.to;
+      heading = next.heading;
+      wayId = next.wayId;
+      last = next.coords[next.coords.length - 1];
+    }
+    return last;
   }
 
   startEnds(): { a: LonLat; b: LonLat } | null {
@@ -320,6 +383,7 @@ export class DriveController {
     this.state = 'rollback';
     // при возврате назад пройденные остановки снова доступны
     this.passed.clear();
+    this.pendingEdge = null;
     this.junction = null;
     this.callbacks.onJunction(null);
     this.callbacks.onStop(null);
@@ -341,9 +405,20 @@ export class DriveController {
     return this.state === 'waiting';
   }
 
+  /** Стоим на стыке way: следующая дорога ждёт команды «ехать». */
+  atWayBoundary(): boolean {
+    return this.state === 'waiting' && !!this.pendingEdge;
+  }
+
   /** Продолжить движение со стоянки. */
   resume(): boolean {
     if (this.state !== 'waiting') return false;
+    const next = this.pendingEdge;
+    if (next) {
+      this.pendingEdge = null;
+      this.enter(next);
+      return true;
+    }
     this.state = 'moving';
     return true;
   }
@@ -351,6 +426,7 @@ export class DriveController {
   /** Кружок «ехать» — точка на дороге чуть впереди автобуса. */
   resumePoint(): LonLat | null {
     if (this.state !== 'waiting') return null;
+    if (this.pendingEdge) return pointAlongCoords(this.pendingEdge.coords, 28);
     const coords = this.edge.coords;
     const a = coords[0];
     const b = coords[coords.length - 1];
@@ -363,6 +439,10 @@ export class DriveController {
 
   /** Участок текущего ребра от автобуса до узла впереди — для клика «ехать». */
   roadAhead(): LonLat[] {
+    if (this.pendingEdge) {
+      const next = this.pendingEdge.coords;
+      return [next[0], pointAlongCoords(next, 30)];
+    }
     const coords = this.edge.coords;
     const a = coords[0];
     const b = coords[coords.length - 1];
@@ -507,9 +587,17 @@ export class DriveController {
         this.checkStops(this.position());
         return;
       }
-      // Единственный вариант — продолжение дороги, а не выбор: едем дальше сами.
+      // Один вариант: если это тот же way — продолжаем сами; если way
+      // закончился и начался другой, встаём и ждём «ехать».
       if (refreshed.length === 1) {
-        this.enter(refreshed[0].edge);
+        const next = refreshed[0].edge;
+        if (next.wayId !== this.edge.wayId) {
+          this.pendingEdge = next;
+          this.state = 'waiting';
+          this.callbacks.onPose(this.position(), this.heading(), 0);
+          return;
+        }
+        this.enter(next);
         return;
       }
       this.active = false;

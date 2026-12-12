@@ -1783,6 +1783,16 @@ function driveLoop(time: number): void {
   const dt = Math.min(0.05, Math.max(0, (time - lastFrame) / 1000));
   lastFrame = time;
   drive.update(dt);
+  // Контроллер сам встал на стыке way — показываем кружок «ехать».
+  if (drive.expectingGo()) {
+    const actions = document.getElementById('junction-actions');
+    if (actions && actions.classList.contains('hidden')) {
+      showResume();
+      setDriveStatus(drive.atWayBoundary()
+        ? 'Way закончился · W или клик по дороге — ехать дальше'
+        : 'Стоим · W или клик по дороге — ехать');
+    }
+  }
   const badge = document.getElementById('wrong-way');
   if (badge) badge.classList.toggle('hidden', !drive!.isWrongWay());
   frameId = requestAnimationFrame(driveLoop);
@@ -1860,27 +1870,15 @@ function showStartChoice(): void {
   setDriveStatus('Куда едем: кликните по дороге или нажмите стрелку');
 
   const actions = document.getElementById('junction-actions') as HTMLDivElement | null;
-  const ends = drive?.startEnds();
-  if (!actions || !ends) return;
+  const targets = drive?.startTargets() ?? [];
+  if (!actions || targets.length === 0) return;
   actions.textContent = '';
 
-  const start = drive!.startPosition();
-  const arrows = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
-  const mapBearing = map.getBearing();
-  const targets: { point: [number, number]; reverse: boolean }[] = [
-    { point: ends.b, reverse: false },
-    { point: ends.a, reverse: true },
-  ];
-
   for (const target of targets) {
-    const dx = (target.point[0] - start[0]) * Math.cos((start[1] * Math.PI) / 180);
-    const dy = target.point[1] - start[1];
-    const bearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
-    const screen = (bearing - mapBearing + 360) % 360;
     const button = document.createElement('button');
     button.textContent = target.reverse ? 'S' : 'W';
-    button.dataset.lng = String(start[0] + (target.point[0] - start[0]) * 0.2);
-    button.dataset.lat = String(start[1] + (target.point[1] - start[1]) * 0.2);
+    button.dataset.lng = String(target.point[0]);
+    button.dataset.lat = String(target.point[1]);
     button.title = 'ехать в эту сторону';
     button.addEventListener('click', () => {
       if (!drive) return;
@@ -1921,7 +1919,6 @@ async function startDrive(): Promise<void> {
   driving = true;
   draftSnapshot = null;
   followEl.checked = false;
-  showStartChoice();
 
   try {
     const driveMode = driveModeForSelection();
@@ -1975,6 +1972,9 @@ async function startDrive(): Promise<void> {
     lastPrefetchCenter = start;
     lastPrefetchAt = Date.now();
     map.jumpTo({ pitch: 65, zoom: 18.8 });
+    // Кружки выбора направления — после создания контроллера: до него
+    // startEnds() ещё пуст и кнопки не появлялись.
+    showStartChoice();
     lastFrame = performance.now();
     frameId = requestAnimationFrame(driveLoop);
   } catch (error) {
@@ -2890,6 +2890,7 @@ function bindUi(): void {
         }
         drive.beginMove();
         junctionEl.classList.add('hidden');
+        document.getElementById('junction-actions')?.classList.add('hidden');
         setDriveStatus('Едем до первой развилки…');
       }
       return;
@@ -3322,6 +3323,7 @@ function bindUi(): void {
       if (forward) {
         drive.beginMove();
         junctionEl.classList.add('hidden');
+        document.getElementById('junction-actions')?.classList.add('hidden');
         setDriveStatus('Едем до первой развилки…');
       } else if (back) {
         if (drive.flipStart()) setDriveStatus('Развернулись. W — ехать в эту сторону');
