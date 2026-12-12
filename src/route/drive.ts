@@ -118,6 +118,8 @@ export class DriveController {
   private junction: TurnOption[] | null = null;
   private near: StopCandidate | null = null;
   private wrongWay = false;
+  private doubleStep = false;
+  private pendingDouble = false;
   private direction: 1 | -1 = 1;
   private rollbackTarget = 0;
   private readonly passed = new Set<number>();
@@ -199,6 +201,11 @@ export class DriveController {
     return this.state === 'junction' && !!this.junction;
   }
 
+  setDoubleStep(on: boolean): void {
+    this.doubleStep = on;
+    this.pendingDouble = false;
+  }
+
   junctionOptions(): TurnOption[] {
     return this.junction ?? [];
   }
@@ -210,6 +217,7 @@ export class DriveController {
     if (!option) return false;
     this.junction = null;
     this.callbacks.onJunction(null);
+    this.pendingDouble = this.doubleStep;
     this.enter(option.edge);
     return true;
   }
@@ -241,6 +249,7 @@ export class DriveController {
     }
     this.junction = null;
     this.callbacks.onJunction(null);
+    this.pendingDouble = this.doubleStep;
     this.enter(selected);
   }
 
@@ -367,6 +376,13 @@ export class DriveController {
   private arrive(): void {
     const node = this.direction === 1 ? this.edge.to : this.edge.from;
     const options = this.graph.options(node, this.edge);
+    if (this.pendingDouble && options.length > 0) {
+      this.pendingDouble = false;
+      const straight = options.reduce((best, option) =>
+        Math.abs(option.delta) < Math.abs(best.delta) ? option : best);
+      this.enter(straight.edge);
+      return;
+    }
     if (options.length > 1) {
       this.state = 'junction';
       this.junction = options;

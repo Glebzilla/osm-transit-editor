@@ -85,6 +85,7 @@ let selectedArea: { id: number; name: string; points: [number, number][]; kind: 
 let outlineCache: OutlineGroup[] = [];
 let lastPick: { x: number; y: number; index: number; time: number } | null = null;
 let draftSnapshot: { ways: number; stops: number } | null = null;
+let doubleStep = false;
 type UiMode = 'view' | 'route' | 'stops';
 let uiMode: UiMode = 'view';
 let routeFilterAll = false;
@@ -1597,7 +1598,21 @@ function showJunction(options: TurnOption[] | null): void {
     return;
   }
   junctionEl.classList.remove('hidden');
-  junctionEl.textContent = 'Развилка: W — прямо · A — налево · D — направо · S — откатиться назад';
+  junctionEl.textContent = '';
+  const text = document.createElement('div');
+  text.textContent = 'Развилка: W — прямо · A — налево · D — направо · S — откатиться назад';
+  const row = document.createElement('div');
+  row.className = 'start-choices';
+  const toggle = document.createElement('button');
+  toggle.textContent = 'проехать 2 узла';
+  toggle.classList.toggle('active', doubleStep);
+  toggle.addEventListener('click', () => {
+    doubleStep = !doubleStep;
+    drive?.setDoubleStep(doubleStep);
+    toggle.classList.toggle('active', doubleStep);
+  });
+  row.appendChild(toggle);
+  junctionEl.append(text, row);
   setDriveStatus('Развилка · выберите направление W/A/D');
 }
 
