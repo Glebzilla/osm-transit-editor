@@ -430,10 +430,10 @@ export function initLayers(map: MapLibreMap): void {
     type: 'circle',
     source: 'start',
     paint: {
-      'circle-radius': 7,
+      'circle-radius': 9,
       'circle-color': '#7aa7ff',
       'circle-stroke-color': '#ffffff',
-      'circle-stroke-width': 2,
+      'circle-stroke-width': 3,
     },
   });
   map.addLayer({

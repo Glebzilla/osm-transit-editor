@@ -1502,6 +1502,10 @@ function renderDraftMembers(): void {
 
 function updateDriveStatus(): void {
   renderDraftMembers();
+  if (drive?.awaitingStart()) {
+    setDriveStatus('Направление: W — вперёд · S — назад');
+    return;
+  }
   if (!draft) {
     setDriveStatus(driving ? 'Маршрут записывается…' : 'Маршрут не начат');
     return;
@@ -1636,7 +1640,9 @@ async function startDrive(): Promise<void> {
   updateStart(map, null);
   driving = true;
   followEl.checked = false;
-  setDriveStatus('Едем. Если направление не то — S развернёт в начале');
+  setDriveStatus('Направление: W — вперёд · S — назад');
+  junctionEl.classList.remove('hidden');
+  junctionEl.textContent = 'Куда едем? W — вперёд · S — назад';
 
   try {
     const driveMode = driveModeForSelection();
@@ -2556,6 +2562,7 @@ function bindUi(): void {
       if (stop) setStart([stop.lon, stop.lat], stop.label);
       else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
       pickingStart = false;
+      updateActiveStop(map, null);
       map.getCanvas().style.cursor = '';
       if (pendingStart) {
         pendingStart = false;
@@ -2590,7 +2597,17 @@ function bindUi(): void {
     if (!pickingStart) map.getCanvas().style.cursor = '';
   };
   map.on('mousemove', (event) => {
-    if (pickingStart) return;
+    if (pickingStart) {
+      const candidate = nearestStop(stopCandidates, event.lngLat.lng, event.lngLat.lat, 45);
+      const platformPt = candidate?.platform ? platformPoint(data, candidate.platform) : null;
+      updateActiveStop(
+        map,
+        candidate ? [candidate.lon, candidate.lat] : null,
+        platformPt,
+      );
+      map.getCanvas().style.cursor = candidate ? 'pointer' : 'crosshair';
+      return;
+    }
     const route = routeAt({ x: event.point.x, y: event.point.y });
     if (!route) {
       hideTooltip();
@@ -2669,6 +2686,16 @@ function bindUi(): void {
     const right = code === 'KeyD' || key === 'd';
     const space = code === 'Space' || key === ' ';
     const enter = code === 'Enter' || key === 'enter';
+    if (drive.awaitingStart()) {
+      if (forward) {
+        drive.beginMove();
+        junctionEl.classList.add('hidden');
+        setDriveStatus('Едем до первой развилки…');
+      } else if (back) {
+        if (drive.flipStart()) setDriveStatus('Развернулись. W — ехать в эту сторону');
+      }
+      return;
+    }
     if (drive.hasJunction()) {
       if (forward) drive.choose('straight');
       else if (left) drive.choose('left');

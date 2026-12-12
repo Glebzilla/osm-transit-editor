@@ -95,7 +95,7 @@ export class DriveController {
   private edge: GraphEdge;
   private progress = 0;
   private duration = 1;
-  private state: 'moving' | 'junction' | 'stop' | 'checking' | 'rollback' | 'idle' = 'moving';
+  private state: 'start' | 'moving' | 'junction' | 'stop' | 'checking' | 'rollback' | 'idle' = 'start';
   private speedFactor = 10;
   private junction: TurnOption[] | null = null;
   private near: StopCandidate | null = null;
@@ -127,6 +127,14 @@ export class DriveController {
 
   setSpeedFactor(factor: number): void {
     this.speedFactor = Math.max(0.5, Math.min(20, factor));
+  }
+
+  awaitingStart(): boolean {
+    return this.state === 'start';
+  }
+
+  beginMove(): void {
+    if (this.state === 'start') this.state = 'moving';
   }
 
   hasJunction(): boolean {
@@ -165,7 +173,8 @@ export class DriveController {
 
   /** В самом начале маршрута разворачивает автобус в обратную сторону. */
   flipStart(): boolean {
-    if (this.history.length !== 1 || this.progress > 0.02 || this.state !== 'moving') return false;
+    if (this.history.length !== 1 || this.progress > 0.02) return false;
+    if (this.state !== 'moving' && this.state !== 'start') return false;
     const first = this.edge;
     const reversed: GraphEdge = {
       ...first,
@@ -261,8 +270,8 @@ export class DriveController {
   }
 
   update(dt: number): void {
-    if (!this.active || this.state === 'idle' || this.state === 'junction'
-        || this.state === 'stop' || this.state === 'checking') return;
+    if (!this.active || this.state === 'start' || this.state === 'idle'
+        || this.state === 'junction' || this.state === 'stop' || this.state === 'checking') return;
 
     if (this.state === 'moving') {
       this.progress += dt / this.duration;
