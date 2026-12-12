@@ -176,6 +176,7 @@ function setMode(mode: UiMode): void {
     renderStopEdit();
   }
   if (mode !== 'route' && driving) stopDrive();
+  renderDraftMembers();
   try { localStorage.setItem('otc.mode', mode); } catch { /* ignore */ }
 }
 
@@ -1456,7 +1457,37 @@ function updateDriveControls(): void {
   (document.getElementById('stop-include') as HTMLButtonElement).disabled = !on;
 }
 
+function renderDraftMembers(): void {
+  const box = document.getElementById('draft-members');
+  if (!box) return;
+  box.textContent = '';
+  if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'Пока пусто: выберите старт и проедьте маршрут.';
+    box.appendChild(empty);
+    return;
+  }
+  const ways = document.createElement('div');
+  ways.className = 'row';
+  ways.textContent = 'way: ' + draft.ways.length;
+  box.appendChild(ways);
+  if (draft.stops.length > 0) {
+    const heading = document.createElement('div');
+    heading.className = 'row';
+    heading.textContent = 'остановки по порядку:';
+    box.appendChild(heading);
+    draft.stops.forEach((stop, index) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.textContent = (index + 1) + '. ' + stop.label;
+      box.appendChild(row);
+    });
+  }
+}
+
 function updateDriveStatus(): void {
+  renderDraftMembers();
   if (!draft) {
     setDriveStatus(driving ? 'Маршрут записывается…' : 'Маршрут не начат');
     return;
@@ -1751,14 +1782,16 @@ function setupCollapse(): void {
     const header = left.querySelector('header');
     if (header) makePanelCollapsible(left, header as HTMLElement, 'panel.left');
     left.querySelectorAll<HTMLElement>(':scope > section').forEach((section, index) => {
-      makeSectionCollapsible(section, 'left.' + (section.id || String(index)), 'Раздел');
+      const key = 'left.' + (section.id || section.className.split(' ')[0] || String(index));
+      makeSectionCollapsible(section, key, 'Раздел');
     });
   }
   if (right) {
     const header = right.querySelector('header');
     if (header) makePanelCollapsible(right, header as HTMLElement, 'panel.right');
     right.querySelectorAll<HTMLElement>(':scope > section, :scope > .route-list').forEach((section, index) => {
-      makeSectionCollapsible(section, 'right.' + (section.id || String(index)), 'Список маршрутов');
+      const key = 'right.' + (section.id || section.className.split(' ')[0] || String(index));
+      makeSectionCollapsible(section, key, 'Список маршрутов');
     });
   }
 }

@@ -17,7 +17,7 @@
 
       <div class="mode-switch">
         <button class="mode-btn active" data-mode="view">Просмотр</button>
-        <button class="mode-btn" data-mode="route">Новый маршрут</button>
+        <button class="mode-btn" data-mode="route">Редактирование</button>
         <button class="mode-btn" data-mode="stops">Остановки</button>
       </div>
 
@@ -97,6 +97,11 @@
         <div class="drive-hint">«Старт» → клик по дороге, затем «Поехали». Автобус едет сам до развилки. На развилке: W — прямо · A — налево · D — направо · S — откатиться назад · Space — включить/убрать остановку · W — ехать дальше · Esc — стоп</div>
         <div id="junction" class="drive-overlay hidden"></div>
         <div id="stop-prompt" class="drive-overlay stop hidden"></div>
+      </section>
+
+      <section class="draft-members" data-modes="route">
+        <label>Члены маршрута</label>
+        <div id="draft-members"></div>
       </section>
 
       <section class="layers">

@@ -677,3 +677,6 @@ footer {
 .icon-btn:hover { color: var(--text); border-color: #465066; }
 .icon-btn.active { background: #23385f; border-color: #365487; color: #fff; }
 .bbox-holder { display: none; }
+.draft-members .row { font-size: 11px; margin-bottom: 1px; }
+.draft-members .row:first-child { color: var(--muted); }
+.draft-members .empty { font-size: 11px; color: var(--muted); }
