@@ -50,7 +50,7 @@ function cleanStreetName(value: string): string {
 }
 
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline']) addSource(map, id);
+  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings']) addSource(map, id);
 
   map.addLayer({
     id: 'buildings-fill',
@@ -335,14 +335,46 @@ export function initLayers(map: MapLibreMap): void {
   });
 
   map.addLayer({
+    id: 'draft-route-casing',
+    type: 'line',
+    source: 'draft',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': '#141414',
+      'line-width': 12,
+      'line-opacity': 0.95,
+    },
+  });
+  map.addLayer({
     id: 'draft-route',
     type: 'line',
     source: 'draft',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       'line-color': '#ffd166',
       'line-width': 7,
-      'line-dasharray': [2, 1],
+      'line-dasharray': [2, 1.5],
+      'line-opacity': 1,
+    },
+  });
+  map.addLayer({
+    id: 'draft-stop-ring-black',
+    type: 'line',
+    source: 'draft-stop-rings',
+    paint: {
+      'line-color': '#111111',
+      'line-width': 5,
       'line-opacity': 0.95,
+    },
+  });
+  map.addLayer({
+    id: 'draft-stop-ring-white',
+    type: 'line',
+    source: 'draft-stop-rings',
+    paint: {
+      'line-color': '#ffffff',
+      'line-width': 3,
+      'line-dasharray': [2, 1.5],
     },
   });
 
@@ -917,5 +949,27 @@ export function updateStopAreas(map: MapLibreMap, groups: StopAreaOutline[]): vo
       },
     });
   }
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
+/** Пунктирные чёрно-белые обводки вокруг остановок черновика. */
+export function updateDraftStops(map: MapLibreMap, points: [number, number][]): void {
+  const source = map.getSource('draft-stop-rings');
+  if (!source) return;
+  const features: Feature[] = points.map(([lon, lat]) => {
+    const latRad = (lat * Math.PI) / 180;
+    const dLat = 12 / 110540;
+    const dLon = 12 / (111320 * Math.cos(latRad));
+    const ring: [number, number][] = [];
+    for (let i = 0; i <= 24; i++) {
+      const angle = (i / 24) * Math.PI * 2;
+      ring.push([lon + Math.cos(angle) * dLon, lat + Math.sin(angle) * dLat]);
+    }
+    return {
+      type: 'Feature' as const,
+      geometry: { type: 'Polygon' as const, coordinates: [ring] },
+      properties: {},
+    };
+  });
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }

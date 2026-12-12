@@ -7,8 +7,8 @@ import type { OsmData } from '../osm/types';
 import { routeLines, type RouteGroup } from '../osm/geo';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
-const BASE_ALTITUDE = 2.5;
-const STEP_ALTITUDE = 1.2;
+const BASE_ALTITUDE = 0.5;
+const STEP_ALTITUDE = 0.3;
 
 interface RouteLine {
   key: string;

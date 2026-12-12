@@ -5,7 +5,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, type CreatedStop, type RouteDraft } from './route/drive';
@@ -282,7 +282,7 @@ function routeAt(point: { x: number; y: number }): RouteGroup | null {
   let best: RouteGroup | null = null;
   let bestDistance = 14;
   for (const group of visibleGroups()) {
-    const altitude = 2.5 + group.slot * 1.2;
+    const altitude = 0.5 + group.slot * 0.3;
     for (const line of routeLines(group.relation, data)) {
       let previous: { x: number; y: number } | null = null;
       for (const coord of line) {
@@ -541,6 +541,7 @@ function render(): void {
       .filter((member) => member.type === 'node')
       .map((member) => member.ref))
     : null;
+  refreshDraftStops();
   updateData(map, data, {
     hidden: deletedStops,
     moved: movedStops,
@@ -1482,6 +1483,15 @@ function updateDriveControls(): void {
   (document.getElementById('stop-include') as HTMLButtonElement).disabled = !on;
 }
 
+function refreshDraftStops(): void {
+  const points: [number, number][] = [];
+  for (const stop of draft?.stops ?? []) {
+    const node = data.nodes.get(stop.stopId);
+    if (node) points.push([node.lon, node.lat]);
+  }
+  updateDraftStops(map, points);
+}
+
 function renderDraftMembers(): void {
   const box = document.getElementById('draft-members');
   if (!box) return;
@@ -1694,6 +1704,7 @@ async function startDrive(): Promise<void> {
       onDraft: (next) => {
         draft = next;
         updateDraft(map, next.path);
+        refreshDraftStops();
         updateDriveStatus();
         updateRoutePanel();
       },
