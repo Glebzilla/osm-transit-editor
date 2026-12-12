@@ -1683,6 +1683,8 @@ function renderDraftMembers(): void {
     remove.textContent = '×';
     remove.title = 'Убрать из отношения маршрута';
     remove.addEventListener('click', () => removeDraftMember(index));
+    row.title = 'Двойной щелчок — приблизить';
+    row.addEventListener('dblclick', () => focusMember(stop));
     const move = document.createElement('span');
     move.className = 'member-move';
     const up = document.createElement('button');
@@ -1713,6 +1715,9 @@ function renderDraftMembers(): void {
     const row = document.createElement('div');
     row.className = 'row';
     row.textContent = (index + 1) + '. ' + name + (kind ? ' (' + kind + ')' : '');
+    row.title = 'Двойной щелчок — приблизить';
+    row.style.cursor = 'pointer';
+    row.addEventListener('dblclick', () => focusWay(id));
     box.appendChild(row);
   });
 
@@ -1834,6 +1839,34 @@ function memberInsertIndex(member: RouteStop): number {
     index++;
   }
   return index;
+}
+
+/** Двойной щелчок по члену — приблизить к нему карту. */
+function focusMember(member: RouteStop): void {
+  const point = memberPoint(member);
+  if (!point) return;
+  updateActiveStop(map, point, null);
+  map.flyTo({ center: point, zoom: Math.max(map.getZoom(), 18.5), duration: 600 });
+}
+
+/** Двойной щелчок по дороге — показать её целиком и подсветить. */
+function focusWay(id: number): void {
+  const way = data.ways.get(id);
+  if (!way) return;
+  const coords = wayCoords(way, data);
+  if (coords.length === 0) return;
+  updateHoverRoad(map, coords);
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  for (const [lon, lat] of coords) {
+    if (lon < west) west = lon;
+    if (lon > east) east = lon;
+    if (lat < south) south = lat;
+    if (lat > north) north = lat;
+  }
+  map.fitBounds([[west, south], [east, north]], { padding: 90, maxZoom: 18.5, duration: 600 });
 }
 
 /** Ручное добавление члена отношения в место по ходу маршрута. */
