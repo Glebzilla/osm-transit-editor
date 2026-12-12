@@ -212,6 +212,7 @@ export class DriveController {
     start: LonLat,
     mode: GraphMode,
     callbacks: DriveCallbacks,
+    initialDraft?: RouteDraft,
   ) {
     this.graph = graph;
     this.stops = stops;
@@ -226,12 +227,14 @@ export class DriveController {
       start,
     );
     this.duration = segmentDuration(first.length, this.speedFactor);
-    this.draft = {
-      mode,
-      ways: [],
-      stops: [],
-      path: [],
-    };
+    this.draft = initialDraft
+      ? {
+        mode: initialDraft.mode,
+        ways: [...initialDraft.ways],
+        stops: initialDraft.stops.map((stop) => ({ ...stop })),
+        path: initialDraft.path.map((coord) => [coord[0], coord[1]] as LonLat),
+      }
+      : { mode, ways: [], stops: [], path: [] };
     this.callbacks.onEdge(first);
     this.callbacks.onPose(this.position(), first.heading, 0);
     this.callbacks.onDraft(this.snapshot());

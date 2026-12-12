@@ -2275,7 +2275,15 @@ async function startDrive(): Promise<void> {
     beginPickStart(true);
     return;
   }
-  const start = startPoint;
+  const canContinue = !driving && !!draft && draft.ways.length > 0 && draft.path.length > 0;
+  const continueDraft = canContinue
+    && window.confirm('Продолжить маршрут с последней точки? OK — продолжить, Отмена — начать новый (черновик будет удалён).');
+  let initialDraft: RouteDraft | undefined;
+  let start = startPoint;
+  if (continueDraft && draft && draft.path.length > 0) {
+    initialDraft = draft;
+    start = draft.path[draft.path.length - 1];
+  }
   const center = map.getCenter();
   savedCamera = {
     center: [center.lng, center.lat],
@@ -2283,8 +2291,10 @@ async function startDrive(): Promise<void> {
     pitch: map.getPitch(),
     zoom: map.getZoom(),
   };
-  draft = null;
-  updateDraft(map, []);
+  if (!continueDraft) {
+    draft = null;
+    updateDraft(map, []);
+  }
   updateStart(map, null);
   driving = true;
   draftSnapshot = null;
@@ -2339,9 +2349,9 @@ async function startDrive(): Promise<void> {
         }
       },
       onFinished: () => stopDrive('Маршрут завершён'),
-    });
+    }, initialDraft);
     drive.setDoubleStep(doubleStep);
-    if (startStopCandidate) {
+    if (!continueDraft && startStopCandidate) {
       const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
       drive.addInitialStop(startStopCandidate, createdRef);
     }
