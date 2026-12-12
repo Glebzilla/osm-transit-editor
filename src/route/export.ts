@@ -46,14 +46,28 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
     for (const nodeId of way.nodes) nodeIds.add(nodeId);
   }
   const createdStops: CreatedStop[] = [];
-  for (const stop of draft.stops) {
-    if (stop.created) createdStops.push(stop.created);
-    else nodeIds.add(stop.stopId);
-    if (stop.platform) {
-      if (stop.platform.type === 'node') nodeIds.add(stop.platform.id);
+  for (const member of draft.stops) {
+    if (member.created) {
+      createdStops.push(member.created);
+      continue;
+    }
+    const isPlatformMember = (member.role ?? 'stop') === 'platform';
+    if (isPlatformMember) {
+      const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
+      if (ref.type === 'node') nodeIds.add(ref.id);
       else {
-        wayIds.add(stop.platform.id);
-        const way = data.ways.get(stop.platform.id);
+        wayIds.add(ref.id);
+        const way = data.ways.get(ref.id);
+        if (way) for (const nodeId of way.nodes) nodeIds.add(nodeId);
+      }
+      continue;
+    }
+    nodeIds.add(member.stopId);
+    if (member.platform) {
+      if (member.platform.type === 'node') nodeIds.add(member.platform.id);
+      else {
+        wayIds.add(member.platform.id);
+        const way = data.ways.get(member.platform.id);
         if (way) for (const nodeId of way.nodes) nodeIds.add(nodeId);
       }
     }
@@ -95,11 +109,16 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
   }
 
   xml += '  <relation id="-1" version="0">\n';
-  for (const stop of draft.stops) {
-    const stopRef = stop.created ? stop.created.tempId : stop.stopId;
+  for (const member of draft.stops) {
+    if ((member.role ?? 'stop') === 'platform') {
+      const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
+      xml += '    <member type="' + ref.type + '" ref="' + ref.id + '" role="platform"/>\n';
+      continue;
+    }
+    const stopRef = member.created ? member.created.tempId : member.stopId;
     xml += '    <member type="node" ref="' + stopRef + '" role="stop"/>\n';
-    if (stop.platform) {
-      xml += '    <member type="' + stop.platform.type + '" ref="' + stop.platform.id + '" role="platform"/>\n';
+    if (member.platform) {
+      xml += '    <member type="' + member.platform.type + '" ref="' + member.platform.id + '" role="platform"/>\n';
     }
   }
   for (const wayId of draft.ways) {

@@ -8,8 +8,8 @@ import { fetchBBox, fetchRelationFull } from './osm/api';
 import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
-import { DriveController, type CreatedStop, type RouteDraft } from './route/drive';
-import { collectStops, nearestStop, platformPoint, snapToWay, type StopCandidate } from './route/stops';
+import { DriveController, type CreatedStop, type NearStop, type RouteDraft, type RouteStop } from './route/drive';
+import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
 import { buildRouteOsm, buildStopsOsm, downloadOsm, type RouteMeta, type StopAreaDraft } from './route/export';
 import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode } from './osm/geo';
 
@@ -61,6 +61,7 @@ const fullRelations = new Set<number>();
 const loadedAreas: BBox[] = [];
 let graph: RoadGraph | null = null;
 let stopCandidates: StopCandidate[] = [];
+let platformCandidates: PlatformCandidate[] = [];
 let drive: DriveController | null = null;
 let driving = false;
 let draft: RouteDraft | null = null;
@@ -87,6 +88,7 @@ let lastPick: { x: number; y: number; index: number; time: number } | null = nul
 let draftSnapshot: { ways: number; stops: number } | null = null;
 let doubleStep = false;
 let activeStopPoint: [number, number] | null = null;
+let activeNear: NearStop | null = null;
 
 function positionStopActions(): void {
   const el = document.getElementById('stop-actions');
@@ -291,12 +293,19 @@ function writeBBoxFromMap(): void {
   });
 }
 
+function refreshStopCandidates(): void {
+  const freshStops = collectStops(data);
+  stopCandidates.length = 0;
+  stopCandidates.push(...freshStops);
+  const freshPlatforms = collectPlatforms(data);
+  platformCandidates.length = 0;
+  platformCandidates.push(...freshPlatforms);
+}
+
 function refreshGraph(reset = false): void {
   if (!graph || reset) graph = RoadGraph.build(data);
   else graph.addData(data);
-  const fresh = collectStops(data);
-  stopCandidates.length = 0;
-  stopCandidates.push(...fresh);
+  refreshStopCandidates();
 }
 
 function routeRelations(): OsmRelation[] {
@@ -462,7 +471,7 @@ function updateRoutePanel(): void {
     ref.textContent = 'Черновик';
     const info = document.createElement('span');
     info.className = 'name';
-    info.textContent = 'way ' + draft.ways.length + ' · остановок ' + draft.stops.length;
+    info.textContent = 'way ' + draft.ways.length + ' · членов ' + draft.stops.length;
     const dir = document.createElement('div');
     dir.className = 'dir';
     dir.textContent = driving ? 'запись идёт' : 'запись остановлена';
@@ -579,18 +588,18 @@ function updateRoutePanel(): void {
     changes.textContent = 'Записанного маршрута пока нет.';
   } else {
     const summary = document.createElement('div');
-    summary.textContent = 'way: ' + draft.ways.length + ' · остановок: ' + draft.stops.length;
+    summary.textContent = 'way: ' + draft.ways.length + ' · членов: ' + draft.stops.length;
     changes.appendChild(summary);
     for (let i = 0; i < draft.stops.length; i++) {
       const stop = draft.stops[i];
       const row = document.createElement('div');
       row.className = 'row stop-row';
       const label = document.createElement('span');
-      label.textContent = '• ' + stop.label;
+      label.textContent = '• ' + memberRole(stop) + ': ' + stop.label;
       const remove = document.createElement('button');
       remove.className = 'stop-remove';
       remove.textContent = '×';
-      remove.title = 'Убрать остановку из маршрута';
+      remove.title = 'Убрать из маршрута';
       remove.addEventListener('click', () => {
         if (drive) {
           drive.removeStop(i);
@@ -1567,9 +1576,18 @@ function updateDriveControls(): void {
   (document.getElementById('stop-include') as HTMLButtonElement).disabled = !on;
 }
 
+function memberRole(member: RouteStop): string {
+  return (member.role ?? 'stop') === 'platform' ? 'платформа' : 'остановка';
+}
+
 function refreshDraftStops(): void {
   const points: [number, number][] = [];
   for (const stop of draft?.stops ?? []) {
+    if ((stop.role ?? 'stop') === 'platform') {
+      const platformPt = platformPoint(data, stop.platform ?? { type: 'node', id: stop.stopId });
+      if (platformPt) points.push(platformPt);
+      continue;
+    }
     const node = data.nodes.get(stop.stopId);
     if (node) points.push([node.lon, node.lat]);
     if (stop.platform) {
@@ -1588,8 +1606,7 @@ function renderDraftMembers(): void {
     if (startStopCandidate) {
       const row = document.createElement('div');
       row.className = 'row';
-      row.textContent = 'Старт: ' + startStopCandidate.label
-        + (startStopCandidate.platform ? ' + платформа' : '');
+      row.textContent = 'Старт: ' + startStopCandidate.label;
       box.appendChild(row);
       const hint = document.createElement('div');
       hint.className = 'row muted';
@@ -1610,12 +1627,12 @@ function renderDraftMembers(): void {
 
   const stopsHeading = document.createElement('div');
   stopsHeading.className = 'row muted';
-  stopsHeading.textContent = 'Остановки: ' + draft.stops.length;
+  stopsHeading.textContent = 'Члены маршрута: ' + draft.stops.length;
   box.appendChild(stopsHeading);
   draft.stops.forEach((stop, index) => {
     const row = document.createElement('div');
     row.className = 'row';
-    row.textContent = (index + 1) + '. ' + stop.label + (stop.platform ? ' + платформа' : '');
+    row.textContent = (index + 1) + '. ' + memberRole(stop) + ': ' + stop.label;
     box.appendChild(row);
   });
 
@@ -1645,7 +1662,7 @@ function updateDriveStatus(): void {
     setDriveStatus(driving ? 'Маршрут записывается…' : 'Маршрут не начат');
     return;
   }
-  setDriveStatus('Маршрут: way ' + draft.ways.length + ' · остановок ' + draft.stops.length
+  setDriveStatus('Маршрут: way ' + draft.ways.length + ' · членов ' + draft.stops.length
     + (driving ? ' · в пути' : ''));
 }
 
@@ -1667,18 +1684,21 @@ function showJunction(options: TurnOption[] | null): void {
   setDriveStatus('Развилка · выберите направление W/A/D');
 }
 
-function showStop(stop: StopCandidate | null): void {
+function showStop(near: NearStop | null): void {
   const actions = document.getElementById('stop-actions');
   stopPromptEl.classList.add('hidden');
   stopPromptEl.textContent = '';
-  if (!stop || !actions) {
+  activeNear = near;
+  if (!near || !actions) {
     actions?.classList.add('hidden');
     activeStopPoint = null;
     return;
   }
-  activeStopPoint = [stop.lon, stop.lat];
+  activeStopPoint = [near.lon, near.lat];
   positionStopActions();
   actions.classList.remove('hidden');
+  setDriveStatus((near.kind === 'platform' ? 'Платформа «' : 'Остановка «') + near.label
+    + '»: ✔ включить · ✖ пропустить');
 }
 
 function driveLoop(time: number): void {
@@ -1712,9 +1732,7 @@ async function ensureNodeRoads(node: GraphNode): Promise<void> {
     mergeData(data, loaded);
     graph?.addData(loaded);
     loadedAreas.push(bbox);
-    const fresh = collectStops(data);
-    stopCandidates.length = 0;
-    stopCandidates.push(...fresh);
+    refreshStopCandidates();
     render();
   } catch (error) {
     console.warn('junction area load failed', error);
@@ -1750,9 +1768,7 @@ function prefetchDriveArea(position: [number, number], heading: number): void {
     graph?.addData(loaded);
     loadedAreas.push(bbox);
     drive?.refreshJunction();
-    const fresh = collectStops(data);
-    stopCandidates.length = 0;
-    stopCandidates.push(...fresh);
+    refreshStopCandidates();
     render();
   }).catch((error) => {
     console.warn('drive prefetch failed', error);
@@ -1796,7 +1812,7 @@ async function startDrive(): Promise<void> {
 
   try {
     const driveMode = driveModeForSelection();
-    drive = new DriveController(graph, stopCandidates, start, driveMode, {
+    drive = new DriveController(graph, stopCandidates, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
         updateBus(map, position[0], position[1], heading);
         prefetchDriveArea([position[0], position[1]], heading);
@@ -1805,10 +1821,12 @@ async function startDrive(): Promise<void> {
         }
       },
       onJunction: (options) => showJunction(options),
-      onStop: (stop) => {
-        showStop(stop);
-        const platformPt = stop?.platform ? platformPoint(data, stop.platform) : null;
-        updateActiveStop(map, stop ? [stop.lon, stop.lat] : null, platformPt);
+      onStop: (near) => {
+        showStop(near);
+        const isPlatform = near?.kind === 'platform';
+        const platformRef = near?.ref ?? near?.platform ?? null;
+        const platformPt = platformRef ? platformPoint(data, platformRef) : null;
+        updateActiveStop(map, near && !isPlatform ? [near.lon, near.lat] : null, platformPt);
       },
       onEdge: (edge) => updateCurrentRoad(map, edge ? edge.coords : null),
       ensureRoads: (node) => ensureNodeRoads(node),
@@ -1823,7 +1841,7 @@ async function startDrive(): Promise<void> {
         } else {
           if (next.stops.length > draftSnapshot.stops) {
             const added = next.stops[next.stops.length - 1];
-            pushHistory('в маршрут: остановка «' + added.label + '»', () => { drive?.rollback(); });
+            pushHistory('в маршрут: ' + memberRole(added) + ' «' + added.label + '»', () => { drive?.rollback(); });
           } else if (next.ways.length > draftSnapshot.ways) {
             pushHistory('в маршрут: way ' + next.ways[next.ways.length - 1], () => { drive?.rollback(); });
           }
@@ -2478,16 +2496,18 @@ function bindUi(): void {
   (document.getElementById('make-stop') as HTMLButtonElement)
     .addEventListener('click', () => beginStopForPlatform());
   (document.getElementById('stop-yes') as HTMLButtonElement).addEventListener('click', () => {
+    const kind = activeNear?.kind;
     drive?.includeStop();
     updateActiveStop(map, null);
     showStop(null);
-    setDriveStatus('Остановка включена в маршрут');
+    setDriveStatus(kind === 'platform' ? 'Платформа включена в маршрут' : 'Остановка включена в маршрут');
   });
   (document.getElementById('stop-no') as HTMLButtonElement).addEventListener('click', () => {
+    const kind = activeNear?.kind;
     drive?.skipStop();
     updateActiveStop(map, null);
     showStop(null);
-    setDriveStatus('Остановка пропущена');
+    setDriveStatus(kind === 'platform' ? 'Платформа пропущена' : 'Остановка пропущена');
   });
   map.on('move', positionStopActions);
   (document.getElementById('history-undo') as HTMLButtonElement)

@@ -14,6 +14,13 @@ export interface StopCandidate {
   lat: number;
 }
 
+export interface PlatformCandidate {
+  ref: PlatformRef;
+  label: string;
+  lon: number;
+  lat: number;
+}
+
 function platformFor(node: OsmNode, data: OsmData): PlatformRef | undefined {
   let best: PlatformRef | undefined;
   let bestDistance = 80;
@@ -59,6 +66,34 @@ export function collectStops(data: OsmData): StopCandidate[] {
       label: node.tags.name || node.tags.ref || ('Остановка ' + node.id),
       lon: node.lon,
       lat: node.lat,
+    });
+  }
+  return out;
+}
+
+/** Все платформы области: узлы и линии (для линии — центр). */
+export function collectPlatforms(data: OsmData): PlatformCandidate[] {
+  const out: PlatformCandidate[] = [];
+  for (const node of data.nodes.values()) {
+    if (node.tags['public_transport'] !== 'platform' && node.tags.railway !== 'platform') continue;
+    out.push({
+      ref: { type: 'node', id: node.id },
+      label: node.tags.name || node.tags.ref || ('Платформа ' + node.id),
+      lon: node.lon,
+      lat: node.lat,
+    });
+  }
+  for (const way of data.ways.values()) {
+    if (way.tags['public_transport'] !== 'platform' && way.tags.railway !== 'platform') continue;
+    const coords = wayCoords(way, data);
+    if (coords.length === 0) continue;
+    let lon = 0; let lat = 0;
+    for (const c of coords) { lon += c[0]; lat += c[1]; }
+    out.push({
+      ref: { type: 'way', id: way.id },
+      label: way.tags.name || way.tags.ref || ('Платформа ' + way.id),
+      lon: lon / coords.length,
+      lat: lat / coords.length,
     });
   }
   return out;

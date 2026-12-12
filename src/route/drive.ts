@@ -1,8 +1,7 @@
-import type { LonLat } from '../osm/types';
+import type { LonLat, OsmNode } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import type { GraphEdge, GraphMode, GraphNode, RoadGraph, TurnOption } from './graph';
-import type { PlatformRef, StopCandidate, StopSnapMode } from './stops';
-import { nearestStop } from './stops';
+import type { PlatformCandidate, PlatformRef, StopCandidate, StopSnapMode } from './stops';
 
 export interface CreatedPlatform {
   tempId: number;
@@ -20,11 +19,45 @@ export interface CreatedStop {
   areaId?: number;
 }
 
+export type StopRole = 'stop' | 'platform';
+
 export interface RouteStop {
   stopId: number;
+  role?: StopRole;
   platform?: PlatformRef;
   label: string;
   created?: CreatedStop;
+}
+
+/** Ближайший объект у автобуса: остановка или платформа. */
+export interface NearStop {
+  kind: StopRole;
+  label: string;
+  lon: number;
+  lat: number;
+  platform?: PlatformRef;
+  node?: OsmNode;
+  ref?: PlatformRef;
+}
+
+function stopKey(id: number): string {
+  return 'stop:node:' + id;
+}
+
+function platformKey(ref: PlatformRef): string {
+  return 'platform:' + ref.type + ':' + ref.id;
+}
+
+function memberKey(member: RouteStop): string {
+  if ((member.role ?? 'stop') === 'platform') {
+    return platformKey(member.platform ?? { type: 'node', id: member.stopId });
+  }
+  return stopKey(member.stopId);
+}
+
+function nearKey(near: NearStop): string {
+  if (near.kind === 'platform' && near.ref) return platformKey(near.ref);
+  return stopKey(near.node?.id ?? 0);
 }
 
 export interface RouteDraft {
@@ -37,7 +70,7 @@ export interface RouteDraft {
 export interface DriveCallbacks {
   onPose(position: LonLat, heading: number, speed: number): void;
   onJunction(options: TurnOption[] | null): void;
-  onStop(stop: StopCandidate | null): void;
+  onStop(stop: NearStop | null): void;
   onDraft(draft: RouteDraft): void;
   onEdge(edge: GraphEdge | null): void;
   ensureRoads(node: GraphNode): Promise<void>;
@@ -108,6 +141,7 @@ function nearestEdge(graph: RoadGraph, point: LonLat, mode: GraphMode): GraphEdg
 export class DriveController {
   private readonly graph: RoadGraph;
   private readonly stops: StopCandidate[];
+  private readonly platforms: PlatformCandidate[];
   private readonly callbacks: DriveCallbacks;
 
   private edge: GraphEdge;
@@ -116,22 +150,30 @@ export class DriveController {
   private state: 'start' | 'moving' | 'junction' | 'stop' | 'checking' | 'rollback' | 'idle' = 'start';
   private speedFactor = 10;
   private junction: TurnOption[] | null = null;
-  private near: StopCandidate | null = null;
+  private near: NearStop | null = null;
   private wrongWay = false;
   private doubleStep = false;
   private pendingDouble = false;
   private pendingTarget: string | null = null;
   private direction: 1 | -1 = 1;
   private rollbackTarget = 0;
-  private readonly passed = new Set<number>();
+  private readonly passed = new Set<string>();
   private readonly draft: RouteDraft;
   private readonly history: SegmentRecord[] = [];
 
   active = true;
 
-  constructor(graph: RoadGraph, stops: StopCandidate[], start: LonLat, mode: GraphMode, callbacks: DriveCallbacks) {
+  constructor(
+    graph: RoadGraph,
+    stops: StopCandidate[],
+    platforms: PlatformCandidate[],
+    start: LonLat,
+    mode: GraphMode,
+    callbacks: DriveCallbacks,
+  ) {
     this.graph = graph;
     this.stops = stops;
+    this.platforms = platforms;
     this.callbacks = callbacks;
     const first = nearestEdge(graph, start, mode);
     if (!first) throw new Error('Нет подходящей дороги для старта');
@@ -286,7 +328,7 @@ export class DriveController {
   /** Уехать со стоянки, не меняя состав остановок. */
   skipStop(): void {
     if (!this.near) return;
-    this.passed.add(this.near.node.id);
+    this.passed.add(nearKey(this.near));
     this.near = null;
     this.state = 'moving';
     this.callbacks.onStop(null);
@@ -299,42 +341,38 @@ export class DriveController {
     this.callbacks.onDraft(this.snapshot());
   }
 
-  /** Space на остановке: включить или убрать её из маршрута. */
+  /** Space на остановке или платформе: включить или убрать её из маршрута. */
   toggleStop(): void {
     if (!this.near) return;
-    const index = this.draft.stops.findIndex((stop) => stop.stopId === this.near!.node.id);
+    const key = nearKey(this.near);
+    const index = this.draft.stops.findIndex((stop) => memberKey(stop) === key);
     if (index >= 0) this.draft.stops.splice(index, 1);
-    else this.draft.stops.push({
-      stopId: this.near.node.id,
-      platform: this.near.platform,
-      label: this.near.label,
-    });
+    else this.draft.stops.push(this.memberFor(this.near));
     this.callbacks.onDraft(this.snapshot());
   }
 
-  /** Старт выбран на остановке — сразу включаем её (и платформу) в маршрут. */
+  /** Старт выбран на остановке — сразу включаем её в маршрут. */
   addInitialStop(stop: StopCandidate, created?: CreatedStop): void {
-    if (this.draft.stops.some((item) => item.stopId === stop.node.id)) return;
+    const key = stopKey(stop.node.id);
+    if (this.draft.stops.some((item) => memberKey(item) === key)) return;
     this.draft.stops.push({
       stopId: stop.node.id,
-      platform: stop.platform,
+      role: 'stop',
       label: stop.label,
       created,
     });
-    this.passed.add(stop.node.id);
+    this.passed.add(key);
     this.callbacks.onDraft(this.snapshot());
   }
 
   includeStop(): void {
     if (!this.near) return;
-    if (!this.draft.stops.some((stop) => stop.stopId === this.near!.node.id)) {
-      this.draft.stops.push({
-        stopId: this.near.node.id,
-        platform: this.near.platform,
-        label: this.near.label,
-      });
+    const near = this.near;
+    const key = nearKey(near);
+    if (!this.draft.stops.some((stop) => memberKey(stop) === key)) {
+      this.draft.stops.push(this.memberFor(near));
     }
-    this.passed.add(this.near.node.id);
+    this.passed.add(key);
     this.near = null;
     this.state = 'moving';
     this.callbacks.onStop(null);
@@ -492,11 +530,59 @@ export class DriveController {
     return interpolate(a, b, Math.min(1, Math.max(0, t)));
   }
 
+  private memberFor(near: NearStop): RouteStop {
+    if (near.kind === 'platform') {
+      const ref = near.ref ?? { type: 'node' as const, id: 0 };
+      return { stopId: ref.id, role: 'platform', platform: ref, label: near.label };
+    }
+    return { stopId: near.node?.id ?? 0, role: 'stop', label: near.label };
+  }
+
+  /** Ближайшая остановка или платформа в радиусе стоянки. */
+  private nearestNear(position: LonLat): NearStop | null {
+    let best: NearStop | null = null;
+    let bestDistance = STOP_RADIUS;
+    for (const stop of this.stops) {
+      if (this.passed.has(stopKey(stop.node.id))) continue;
+      const d = distanceMeters(position, [stop.lon, stop.lat]);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = {
+          kind: 'stop',
+          label: stop.label,
+          lon: stop.lon,
+          lat: stop.lat,
+          node: stop.node,
+          platform: stop.platform,
+        };
+      }
+    }
+    for (const platform of this.platforms) {
+      if (this.passed.has(platformKey(platform.ref))) continue;
+      const d = distanceMeters(position, [platform.lon, platform.lat]);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = {
+          kind: 'platform',
+          label: platform.label,
+          lon: platform.lon,
+          lat: platform.lat,
+          ref: platform.ref,
+        };
+      }
+    }
+    return best;
+  }
+
   private checkStops(position: LonLat): void {
-    const candidates = this.stops.filter((stop) => !this.passed.has(stop.node.id));
-    const found = nearestStop(candidates, position[0], position[1], STOP_RADIUS);
-    if (found === this.near) return;
-    if (this.near) this.passed.add(this.near.node.id);
+    const found = this.nearestNear(position);
+    const foundKey = found ? nearKey(found) : null;
+    const currentKey = this.near ? nearKey(this.near) : null;
+    if (foundKey === currentKey) {
+      this.near = found;
+      return;
+    }
+    if (currentKey) this.passed.add(currentKey);
     this.near = found;
     if (found && this.state === 'moving') {
       this.state = 'stop';
