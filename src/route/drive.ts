@@ -118,6 +118,8 @@ export class DriveController {
   private junction: TurnOption[] | null = null;
   private near: StopCandidate | null = null;
   private wrongWay = false;
+  private direction: 1 | -1 = 1;
+  private rollbackTarget = 0;
   private readonly passed = new Set<number>();
   private readonly draft: RouteDraft;
   private readonly history: SegmentRecord[] = [];
@@ -173,7 +175,12 @@ export class DriveController {
     this.state = 'moving';
     if (this.draft.ways.length === 0) {
       this.draft.ways = [this.edge.wayId];
-      this.draft.path = [...this.edge.coords];
+      const coords = this.edge.coords;
+      const index = Math.max(0, Math.min(coords.length - 1, Math.round(this.progress * (coords.length - 1))));
+      const tail = this.direction === 1
+        ? coords.slice(index)
+        : coords.slice(0, index + 1).reverse();
+      this.draft.path = [this.position(), ...tail];
       this.history.push({ edge: this.edge, wayAdded: true, pathStart: 0, stopsStart: 0 });
     }
     this.callbacks.onDraft(this.snapshot());
@@ -216,19 +223,12 @@ export class DriveController {
   /** В самом начале маршрута разворачивает автобус в обратную сторону. */
   flipStart(): boolean {
     if (this.state !== 'start') return false;
-    const first = this.edge;
-    this.edge = {
-      ...first,
-      id: first.id + ':rev',
-      from: first.to,
-      to: first.from,
-      coords: [...first.coords].reverse(),
-      heading: (first.heading + 180) % 360,
-    };
-    this.progress = 0;
-    this.wrongWay = first.tags.oneway === 'yes' || first.tags.oneway === '1' || first.tags.oneway === '-1';
-    this.callbacks.onEdge(this.edge);
-    this.callbacks.onPose(this.position(), this.edge.heading, 0);
+    this.direction = this.direction === 1 ? -1 : 1;
+    const oneway = this.edge.tags.oneway === 'yes'
+      || this.edge.tags.oneway === '1'
+      || this.edge.tags.oneway === '-1';
+    this.wrongWay = oneway && this.direction === -1;
+    this.callbacks.onPose(this.position(), this.heading(), 0);
     return true;
   }
 
@@ -242,7 +242,9 @@ export class DriveController {
     this.callbacks.onJunction(null);
     this.callbacks.onStop(null);
     this.near = null;
-    this.duration = Math.max(0.25, Math.min(1.5, (this.edge.length * this.progress) / (SEGMENT_SPEED * this.speedFactor)));
+    this.rollbackTarget = this.direction === 1 ? 0 : 1;
+    this.duration = Math.max(0.25, Math.min(1.5,
+      (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
   }
 
   /** Уехать со стоянки, не меняя состав остановок. */
@@ -314,9 +316,9 @@ export class DriveController {
         || this.state === 'junction' || this.state === 'stop' || this.state === 'checking') return;
 
     if (this.state === 'moving') {
-      this.progress += dt / this.duration;
-      if (this.progress >= 1) {
-        this.progress = 1;
+      this.progress += (dt / this.duration) * this.direction;
+      if (this.progress >= 1 || this.progress <= 0) {
+        this.progress = this.progress >= 1 ? 1 : 0;
         this.pose();
         this.arrive();
         return;
@@ -326,24 +328,24 @@ export class DriveController {
       return;
     }
 
-    this.progress -= dt / this.duration;
-    if (this.progress <= 0) {
-      this.progress = 0;
-      this.pose();
-      this.finishRollback();
-      return;
+    const step = dt / this.duration;
+    if (this.progress < this.rollbackTarget) {
+      this.progress = Math.min(this.rollbackTarget, this.progress + step);
+    } else {
+      this.progress = Math.max(this.rollbackTarget, this.progress - step);
     }
     this.pose();
+    if (Math.abs(this.progress - this.rollbackTarget) < 1e-6) this.finishRollback();
   }
 
   private arrive(): void {
-    const node = this.edge.to;
+    const node = this.direction === 1 ? this.edge.to : this.edge.from;
     const options = this.graph.options(node, this.edge);
     if (options.length > 1) {
       this.state = 'junction';
       this.junction = options;
       this.callbacks.onJunction(options);
-      this.callbacks.onPose(this.position(), this.edge.heading, 0);
+      this.callbacks.onPose(this.position(), this.heading(), 0);
       this.checkStops(this.position());
       return;
     }
@@ -359,7 +361,7 @@ export class DriveController {
         this.state = 'junction';
         this.junction = refreshed;
         this.callbacks.onJunction(refreshed);
-        this.callbacks.onPose(this.position(), this.edge.heading, 0);
+        this.callbacks.onPose(this.position(), this.heading(), 0);
         this.checkStops(this.position());
         return;
       }
@@ -375,6 +377,7 @@ export class DriveController {
 
   private enter(edge: GraphEdge): void {
     this.wrongWay = false;
+    this.direction = 1;
     this.edge = edge;
     this.progress = 0;
     this.duration = segmentDuration(edge.length, this.speedFactor);
@@ -411,6 +414,7 @@ export class DriveController {
 
     const previous = this.history[this.history.length - 1];
     this.edge = previous.edge;
+    this.direction = 1;
     this.progress = 1;
     this.state = 'junction';
     this.junction = this.graph.options(previous.edge.to, previous.edge);
@@ -420,9 +424,12 @@ export class DriveController {
     this.callbacks.onDraft(this.snapshot());
   }
 
+  private heading(): number {
+    return this.direction === 1 ? this.edge.heading : (this.edge.heading + 180) % 360;
+  }
+
   private pose(): void {
-    // При откате камера и коробка не разворачиваются: автобус едет назад.
-    this.callbacks.onPose(this.position(), this.edge.heading, 0);
+    this.callbacks.onPose(this.position(), this.heading(), 0);
   }
 
   private position(): LonLat {
