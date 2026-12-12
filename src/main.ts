@@ -639,6 +639,10 @@ function setDriveStatus(text: string): void {
 
 function rollbackDrive(): void {
   if (!drive || !driving) return;
+  if (drive.flipStart()) {
+    setDriveStatus('Развернулись в обратную сторону');
+    return;
+  }
   drive.rollback();
   setDriveStatus('Откат назад…');
 }
@@ -1632,7 +1636,7 @@ async function startDrive(): Promise<void> {
   updateStart(map, null);
   driving = true;
   followEl.checked = false;
-  setDriveStatus('Едем до первой развилки…');
+  setDriveStatus('Едем. Если направление не то — S развернёт в начале');
 
   try {
     const driveMode = driveModeForSelection();

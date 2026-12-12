@@ -163,6 +163,28 @@ export class DriveController {
     this.enter(selected);
   }
 
+  /** В самом начале маршрута разворачивает автобус в обратную сторону. */
+  flipStart(): boolean {
+    if (this.history.length !== 1 || this.progress > 0.02 || this.state !== 'moving') return false;
+    const first = this.edge;
+    const reversed: GraphEdge = {
+      ...first,
+      id: first.id + ':rev',
+      from: first.to,
+      to: first.from,
+      coords: [...first.coords].reverse(),
+      heading: (first.heading + 180) % 360,
+    };
+    this.edge = reversed;
+    this.draft.ways = [reversed.wayId];
+    this.draft.path = [...reversed.coords];
+    this.history[0] = { edge: reversed, wayAdded: true, pathStart: 0, stopsStart: 0 };
+    this.callbacks.onEdge(reversed);
+    this.callbacks.onPose(this.position(), reversed.heading, 0);
+    this.callbacks.onDraft(this.snapshot());
+    return true;
+  }
+
   /** Отменить текущую линию и уехать назад к предыдущей развилке. */
   rollback(): void {
     if (this.state === 'rollback') return;
