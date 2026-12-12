@@ -1489,6 +1489,10 @@ function refreshDraftStops(): void {
   for (const stop of draft?.stops ?? []) {
     const node = data.nodes.get(stop.stopId);
     if (node) points.push([node.lon, node.lat]);
+    if (stop.platform) {
+      const platformPt = platformPoint(data, stop.platform);
+      if (platformPt) points.push(platformPt);
+    }
   }
   updateDraftStops(map, points);
 }
