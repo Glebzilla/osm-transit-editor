@@ -1792,6 +1792,71 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   setDriveStatus(message);
 }
 
+function mergeOsm(parts: string[]): string {
+  const strip = (xml: string): string => xml
+    .replace(/^<\?xml[^>]*>\s*/, '')
+    .replace(/^<osm[^>]*>\s*/, '')
+    .replace(/<\/osm>\s*$/, '');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<osm version="0.6" generator="osm-transit-editor">\n'
+    + parts.map(strip).join('')
+    + '</osm>\n';
+}
+
+function exportAll(): void {
+  const parts: string[] = [];
+  const hasStopChanges = createdStops.length + createdPlatforms.length
+    + movedStops.size + deletedStops.size + newAreas.length > 0;
+  if (hasStopChanges) {
+    const areas: StopAreaDraft[] = newAreas.slice();
+    for (const stop of createdStops) {
+      if (stop.platform && stop.areaId) {
+        areas.push({
+          id: stop.areaId,
+          name: stop.name,
+          stopId: stop.tempId,
+          platformType: 'node',
+          platformId: stop.platform.tempId,
+        });
+      }
+    }
+    const moved = [...movedStops].map(([id, point]) => ({ id, lat: point.lat, lon: point.lon }));
+    parts.push(buildStopsOsm({
+      created: createdStops,
+      platforms: createdPlatforms.map((platform) => ({
+        tempId: platform.tempId,
+        lon: platform.lon,
+        lat: platform.lat,
+        name: platform.name,
+      })),
+      areas,
+      moved,
+      deleted: [...deletedStops],
+    }, data));
+  }
+  if (draft && draft.ways.length > 0) {
+    const ref = (document.getElementById('route-ref') as HTMLInputElement).value.trim();
+    const from = (document.getElementById('route-from') as HTMLInputElement).value.trim();
+    const to = (document.getElementById('route-to') as HTMLInputElement).value.trim();
+    const selected = selectedGroup();
+    parts.push(buildRouteOsm(draft, data, {
+      ref: ref || '—',
+      name: '',
+      from,
+      to,
+      route: selected?.relation.tags.route ?? (draft.mode === 'rail' ? 'tram' : 'bus'),
+      operator: '',
+      network: '',
+    }));
+  }
+  if (parts.length === 0) {
+    setDriveStatus('Нечего экспортировать');
+    return;
+  }
+  downloadOsm(mergeOsm(parts), 'changes.osm');
+  setDriveStatus('Экспортировано: changes.osm');
+}
+
 function exportDraft(): void {
   if (!draft || draft.ways.length === 0) {
     setDriveStatus('Сначала проедьте маршрут');
@@ -2281,7 +2346,7 @@ function bindUi(): void {
   (document.getElementById('drive-stop') as HTMLButtonElement)
     .addEventListener('click', () => stopDrive());
   (document.getElementById('export-route') as HTMLButtonElement)
-    .addEventListener('click', () => exportDraft());
+    .addEventListener('click', () => exportAll());
   (document.getElementById('turn-w') as HTMLButtonElement)
     .addEventListener('click', () => drive?.choose('straight'));
   (document.getElementById('turn-a') as HTMLButtonElement)
