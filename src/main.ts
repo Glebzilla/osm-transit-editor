@@ -84,6 +84,7 @@ let selectedExistingPlatform: ExistingPlatformSel | null = null;
 let selectedArea: { id: number; name: string; points: [number, number][]; kind: string } | null = null;
 let outlineCache: OutlineGroup[] = [];
 let lastPick: { x: number; y: number; index: number; time: number } | null = null;
+let draftSnapshot: { ways: number; stops: number } | null = null;
 type UiMode = 'view' | 'route' | 'stops';
 let uiMode: UiMode = 'view';
 let routeFilterAll = false;
@@ -1719,6 +1720,7 @@ async function startDrive(): Promise<void> {
   updateDraft(map, []);
   updateStart(map, null);
   driving = true;
+  draftSnapshot = null;
   followEl.checked = false;
   showStartChoice();
 
@@ -1746,6 +1748,17 @@ async function startDrive(): Promise<void> {
         refreshDraftStops();
         updateDriveStatus();
         updateRoutePanel();
+        if (!draftSnapshot) {
+          draftSnapshot = { ways: next.ways.length, stops: next.stops.length };
+        } else {
+          if (next.stops.length > draftSnapshot.stops) {
+            const added = next.stops[next.stops.length - 1];
+            pushHistory('в маршрут: остановка «' + added.label + '»', () => { drive?.rollback(); });
+          } else if (next.ways.length > draftSnapshot.ways) {
+            pushHistory('в маршрут: way ' + next.ways[next.ways.length - 1], () => { drive?.rollback(); });
+          }
+          draftSnapshot = { ways: next.ways.length, stops: next.stops.length };
+        }
       },
       onFinished: () => stopDrive('Маршрут завершён'),
     });
