@@ -86,6 +86,15 @@ let outlineCache: OutlineGroup[] = [];
 let lastPick: { x: number; y: number; index: number; time: number } | null = null;
 let draftSnapshot: { ways: number; stops: number } | null = null;
 let doubleStep = false;
+let activeStopPoint: [number, number] | null = null;
+
+function positionStopActions(): void {
+  const el = document.getElementById('stop-actions');
+  if (!el || !activeStopPoint) return;
+  const pt = map.project(activeStopPoint);
+  el.style.left = pt.x + 'px';
+  el.style.top = (pt.y + 24) + 'px';
+}
 type UiMode = 'view' | 'route' | 'stops';
 let uiMode: UiMode = 'view';
 let routeFilterAll = false;
@@ -1659,38 +1668,17 @@ function showJunction(options: TurnOption[] | null): void {
 }
 
 function showStop(stop: StopCandidate | null): void {
-  if (!stop) {
-    stopPromptEl.classList.add('hidden');
-    stopPromptEl.textContent = '';
+  const actions = document.getElementById('stop-actions');
+  stopPromptEl.classList.add('hidden');
+  stopPromptEl.textContent = '';
+  if (!stop || !actions) {
+    actions?.classList.add('hidden');
+    activeStopPoint = null;
     return;
   }
-  stopPromptEl.classList.remove('hidden');
-  stopPromptEl.textContent = '';
-
-  const title = document.createElement('div');
-  title.textContent = 'Остановка «' + stop.label + '»';
-
-  const row = document.createElement('div');
-  row.className = 'start-choices';
-
-  const include = document.createElement('button');
-  include.textContent = '✔ включить';
-  include.addEventListener('click', () => {
-    drive?.includeStop();
-    updateActiveStop(map, null);
-    setDriveStatus('Остановка включена в маршрут');
-  });
-
-  const skip = document.createElement('button');
-  skip.textContent = '✖ пропустить';
-  skip.addEventListener('click', () => {
-    drive?.skipStop();
-    updateActiveStop(map, null);
-    setDriveStatus('Остановка пропущена');
-  });
-
-  row.append(include, skip);
-  stopPromptEl.append(title, row);
+  activeStopPoint = [stop.lon, stop.lat];
+  positionStopActions();
+  actions.classList.remove('hidden');
 }
 
 function driveLoop(time: number): void {
@@ -2489,6 +2477,19 @@ function bindUi(): void {
     .addEventListener('click', () => beginPlatformForStop());
   (document.getElementById('make-stop') as HTMLButtonElement)
     .addEventListener('click', () => beginStopForPlatform());
+  (document.getElementById('stop-yes') as HTMLButtonElement).addEventListener('click', () => {
+    drive?.includeStop();
+    updateActiveStop(map, null);
+    showStop(null);
+    setDriveStatus('Остановка включена в маршрут');
+  });
+  (document.getElementById('stop-no') as HTMLButtonElement).addEventListener('click', () => {
+    drive?.skipStop();
+    updateActiveStop(map, null);
+    showStop(null);
+    setDriveStatus('Остановка пропущена');
+  });
+  map.on('move', positionStopActions);
   (document.getElementById('history-undo') as HTMLButtonElement)
     .addEventListener('click', () => undoLast());
   (document.getElementById('history-redo') as HTMLButtonElement)

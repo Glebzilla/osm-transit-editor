@@ -739,3 +739,25 @@ footer {
 .history-actions { display: flex; gap: 6px; }
 .history-actions button { flex: 1; }
 #route-panel.minimized #route-filter { display: none; }
+.stop-actions {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  gap: 6px;
+  transform: translate(-50%, 0);
+}
+.stop-actions button {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 15px;
+  line-height: 1;
+  background: #1b2030;
+  border: 1px solid #3a4358;
+  color: #e8ecf5;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+#stop-yes { color: #8cf5bd; border-color: #2f6b4f; }
+#stop-no { color: #ff9aa6; border-color: #7a3a45; }
+.stop-actions button:hover { background: #2a3349; }
