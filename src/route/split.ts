@@ -405,18 +405,32 @@ function pointToSegmentMeters(p: LonLat, a: LonLat, b: LonLat): number {
   return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
-/** Есть ли у куска участок, по которому реально прошёл маршрут. */
-function pieceOnPath(pieceId: number, data: OsmData, path: LonLat[], tolerance = 2.5): boolean {
+/** Сколько метров куска реально покрыто записанным путём (шаг 4 м, допуск 3 м). */
+function pieceCovered(pieceId: number, data: OsmData, path: LonLat[]): { covered: number; length: number } {
   const way = data.ways.get(pieceId);
-  if (!way) return false;
+  if (!way) return { covered: 0, length: 0 };
   const coords = wayCoords(way, data);
-  if (coords.length < 2) return false;
-  for (const point of path) {
-    for (let i = 1; i < coords.length; i++) {
-      if (pointToSegmentMeters(point, coords[i - 1], coords[i]) <= tolerance) return true;
+  let covered = 0;
+  let length = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1];
+    const b = coords[i];
+    const segLen = distanceMeters(a, b);
+    length += segLen;
+    const steps = Math.max(1, Math.ceil(segLen / 4));
+    for (let k = 0; k < steps; k++) {
+      const t = (k + 0.5) / steps;
+      const point: LonLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      let near = false;
+      for (const p of path) {
+        let dx = (p[0] - point[0]) * 111320 * Math.cos((point[1] * Math.PI) / 180);
+        let dy = (p[1] - point[1]) * 110540;
+        if (Math.hypot(dx, dy) <= 3) { near = true; break; }
+      }
+      if (near) covered += segLen / steps;
     }
   }
-  return false;
+  return { covered, length };
 }
 
 /** Подменить way в черновике на куски резки: исходный → A, B (только те, по которым ехали). */
@@ -428,7 +442,11 @@ export function replaceDraftWays<T extends { ways: number[]; path: LonLat[] }>(d
       ways.push(id);
       continue;
     }
-    const used = parts.filter((piece) => pieceOnPath(piece, plan.data, draft.path));
+    const used = parts.filter((piece) => {
+      const { covered, length } = pieceCovered(piece, plan.data, draft.path);
+      // обрезок у точки разреза тоже «касается» пути — требуем заметного покрытия
+      return covered >= Math.max(10, length * 0.2);
+    });
     // если путь не задел ни один кусок — не теряем дорогу
     ways.push(...(used.length > 0 ? used : parts));
   }
