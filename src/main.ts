@@ -672,6 +672,7 @@ function setStart(point: [number, number] | null, label = 'старт'): void {
   startPoint = point;
   startLabel = label;
   updateStart(map, point, label);
+  renderDraftMembers();
   if (point) setDriveStatus('Старт: ' + label + ' · нажмите «Поехали»');
 }
 
