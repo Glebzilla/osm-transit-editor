@@ -199,6 +199,21 @@ export class DriveController {
     return this.state === 'junction' && !!this.junction;
   }
 
+  junctionOptions(): TurnOption[] {
+    return this.junction ?? [];
+  }
+
+  /** Выбрать ветку по клику на карте. */
+  chooseEdge(edgeId: string): boolean {
+    if (this.state !== 'junction' || !this.junction) return false;
+    const option = this.junction.find((item) => item.edge.id === edgeId);
+    if (!option) return false;
+    this.junction = null;
+    this.callbacks.onJunction(null);
+    this.enter(option.edge);
+    return true;
+  }
+
   stoppedAtStop(): boolean {
     return this.state === 'stop' && !!this.near;
   }

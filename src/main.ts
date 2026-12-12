@@ -2466,6 +2466,21 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (driving && drive?.hasJunction()) {
+      const clickPoint: [number, number] = [event.lngLat.lng, event.lngLat.lat];
+      let best: { id: string; distance: number } | null = null;
+      for (const option of drive.junctionOptions()) {
+        for (const coord of option.edge.coords) {
+          const distance = distanceMeters(clickPoint, coord);
+          if (!best || distance < best.distance) best = { id: option.edge.id, distance };
+        }
+      }
+      if (best && best.distance < 60 && drive.chooseEdge(best.id)) {
+        setDriveStatus('Едем по выбранной улице');
+        return;
+      }
+    }
+
     if (driving && drive?.awaitingStart()) {
       const ends = drive.startEnds();
       if (ends) {
