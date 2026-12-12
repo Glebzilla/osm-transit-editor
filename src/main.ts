@@ -1777,6 +1777,7 @@ async function startDrive(): Promise<void> {
       },
       onFinished: () => stopDrive('Маршрут завершён'),
     });
+    drive.setDoubleStep(doubleStep);
     if (startStopCandidate) {
       const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
       drive.addInitialStop(startStopCandidate, createdRef);
