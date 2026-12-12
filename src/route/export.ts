@@ -76,6 +76,13 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
       + stop.lat.toFixed(7) + '" lon="' + stop.lon.toFixed(7) + '">\n';
     xml += tagsXml(stopTags(stop));
     xml += '  </node>\n';
+    if (stop.platform) {
+      xml += nodeXml(stop.platform.tempId, 0, stop.platform.lat, stop.platform.lon, {
+        public_transport: 'platform',
+        name: stop.name,
+        [MODE_TAG[stop.mode] ?? 'bus']: 'yes',
+      });
+    }
   }
 
   for (const id of wayIds) {

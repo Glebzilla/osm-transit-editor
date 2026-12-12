@@ -287,12 +287,13 @@ export class DriveController {
   }
 
   /** Старт выбран на остановке — сразу включаем её (и платформу) в маршрут. */
-  addInitialStop(stop: StopCandidate): void {
+  addInitialStop(stop: StopCandidate, created?: CreatedStop): void {
     if (this.draft.stops.some((item) => item.stopId === stop.node.id)) return;
     this.draft.stops.push({
       stopId: stop.node.id,
       platform: stop.platform,
       label: stop.label,
+      created,
     });
     this.passed.add(stop.node.id);
     this.callbacks.onDraft(this.snapshot());

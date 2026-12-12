@@ -1749,7 +1749,10 @@ async function startDrive(): Promise<void> {
       },
       onFinished: () => stopDrive('Маршрут завершён'),
     });
-    if (startStopCandidate) drive.addInitialStop(startStopCandidate);
+    if (startStopCandidate) {
+      const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
+      drive.addInitialStop(startStopCandidate, createdRef);
+    }
     document.getElementById('split-warning')?.classList.toggle('hidden', !drive.startInsideWay());
     drive.setSpeedFactor(driveSpeed);
     updateDriveControls();
@@ -2738,7 +2741,16 @@ function bindUi(): void {
       return;
     }
     if (pickingStart) {
-      const stop = nearestStop(stopCandidates, event.lngLat.lng, event.lngLat.lat, 45);
+      const createdCandidates: StopCandidate[] = createdStops.map((created) => ({
+        node: {
+          type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: {},
+        },
+        platform: created.platform ? { type: 'node', id: created.platform.tempId } : undefined,
+        label: created.name,
+        lon: created.lon,
+        lat: created.lat,
+      }));
+      const stop = nearestStop([...stopCandidates, ...createdCandidates], event.lngLat.lng, event.lngLat.lat, 45);
       startStopCandidate = stop;
       if (stop) setStart([stop.lon, stop.lat], stop.label);
       else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
