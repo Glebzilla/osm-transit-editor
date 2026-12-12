@@ -1665,7 +1665,32 @@ function showStop(stop: StopCandidate | null): void {
     return;
   }
   stopPromptEl.classList.remove('hidden');
-  stopPromptEl.textContent = 'Остановка «' + stop.label + '» — Space — включить/убрать · W/«Продолжить» — ехать дальше · S — назад';
+  stopPromptEl.textContent = '';
+
+  const title = document.createElement('div');
+  title.textContent = 'Остановка «' + stop.label + '»';
+
+  const row = document.createElement('div');
+  row.className = 'start-choices';
+
+  const include = document.createElement('button');
+  include.textContent = '✔ включить';
+  include.addEventListener('click', () => {
+    drive?.includeStop();
+    updateActiveStop(map, null);
+    setDriveStatus('Остановка включена в маршрут');
+  });
+
+  const skip = document.createElement('button');
+  skip.textContent = '✖ пропустить';
+  skip.addEventListener('click', () => {
+    drive?.skipStop();
+    updateActiveStop(map, null);
+    setDriveStatus('Остановка пропущена');
+  });
+
+  row.append(include, skip);
+  stopPromptEl.append(title, row);
 }
 
 function driveLoop(time: number): void {
