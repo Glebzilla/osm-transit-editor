@@ -681,6 +681,15 @@ footer {
 .draft-members .row:first-child { color: var(--muted); }
 .draft-members .empty { font-size: 11px; color: var(--muted); }
 .draft-members .row.muted { color: var(--muted); margin-top: 6px; }
+.route-tags-list { display: grid; gap: 4px; }
+.tag-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  gap: 4px;
+  align-items: center;
+}
+.tag-row input { font-size: 11px; padding: 5px 6px; }
+.tag-row .stop-remove { padding: 0 4px; font-size: 14px; }
 #info-panel {
   position: absolute;
   z-index: 10;

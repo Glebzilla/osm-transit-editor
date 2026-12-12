@@ -50,6 +50,11 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - zoom is adjustable while driving, the camera follows the bus;
 - the same actions are available as panel buttons: W/A/D/S/Space;
 - animation speed is ×1 / ×4 / ×10 (default ×10).
+- route relation tags are edited in the «Теги маршрута» section: the standard
+  ones (`type`, `route`, `ref`, `name`, `from`, `to`, `operator`, `network`,
+  `public_transport:version`) are prefilled, others are added with «+ добавить тег»;
+  `ref`/`from`/`to` stay in sync with the «Вождение» fields, empty values are
+  not written to `.osm`;
 - `.osm` export of the route draft for checking in JOSM.
 
 ## Run

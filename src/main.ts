@@ -10,7 +10,7 @@ import { Routes3DLayer } from './render/routes3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, type CreatedStop, type NearStop, type RouteDraft, type RouteStop } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
-import { buildRouteOsm, buildStopsOsm, downloadOsm, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildRouteOsm, buildStopsOsm, defaultRouteName, downloadOsm, type RouteMeta, type StopAreaDraft } from './route/export';
 import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode } from './osm/geo';
 
 setWorkerUrl(workerUrl);
@@ -1925,6 +1925,7 @@ async function startDrive(): Promise<void> {
 
   try {
     const driveMode = driveModeForSelection();
+    prepareRouteTags(driveMode);
     drive = new DriveController(graph, stopCandidates, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
         updateBus(map, position[0], position[1], heading);
@@ -2011,6 +2012,182 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   setDriveStatus(message);
 }
 
+interface RouteTagRow {
+  key: string;
+  value: string;
+}
+
+const ROUTE_TAG_DEFAULTS: RouteTagRow[] = [
+  { key: 'type', value: 'route' },
+  { key: 'route', value: 'bus' },
+  { key: 'ref', value: '' },
+  { key: 'name', value: '' },
+  { key: 'from', value: '' },
+  { key: 'to', value: '' },
+  { key: 'operator', value: '' },
+  { key: 'network', value: '' },
+  { key: 'public_transport:version', value: '2' },
+];
+
+/** Порядок строк — порядок в списке; пустые ключи и значения в XML не пишутся. */
+const routeTags: RouteTagRow[] = ROUTE_TAG_DEFAULTS.map((row) => ({ ...row }));
+const tagInputs = new Map<RouteTagRow, { key: HTMLInputElement; value: HTMLInputElement }>();
+/** route следует за режимом записи, пока тег не поправили руками. */
+let routeTagAuto = true;
+
+const ROUTE_FIELD_IDS: Record<string, string> = { ref: 'route-ref', from: 'route-from', to: 'route-to' };
+
+function routeFieldInput(key: string): HTMLInputElement | null {
+  const id = ROUTE_FIELD_IDS[key];
+  return id ? (document.getElementById(id) as HTMLInputElement | null) : null;
+}
+
+function routeFieldValue(key: string): string {
+  return routeFieldInput(key)?.value.trim() ?? '';
+}
+
+function routeTagRow(key: string): RouteTagRow | undefined {
+  return routeTags.find((row) => row.key.trim() === key);
+}
+
+function routeTagValue(key: string): string {
+  return routeTagRow(key)?.value.trim() ?? '';
+}
+
+function routeTagDefaultName(): string {
+  return defaultRouteName({
+    ref: routeTagValue('ref') || routeFieldValue('ref'),
+    name: '',
+    from: routeTagValue('from') || routeFieldValue('from'),
+    to: routeTagValue('to') || routeFieldValue('to'),
+    route: routeTagValue('route') || 'bus',
+    operator: '',
+    network: '',
+  });
+}
+
+function routeTagPlaceholder(key: string): string {
+  if (key === 'name') return routeTagDefaultName();
+  if (key === 'operator') return 'МУП «Метроэлектротранс»';
+  if (key === 'network') return 'city';
+  if (key === 'ref') return 'номер маршрута';
+  return '';
+}
+
+/** Теги для экспорта: пустые значения пропускаются, повтор ключа — последним значением. */
+function routeTagsObject(): Record<string, string> {
+  const tags: Record<string, string> = {};
+  for (const row of routeTags) {
+    const key = row.key.trim();
+    const value = row.value.trim();
+    if (!key || !value) continue;
+    tags[key] = value;
+  }
+  return tags;
+}
+
+function setRouteTagValue(key: string, value: string): void {
+  const row = routeTagRow(key);
+  if (!row) {
+    routeTags.push({ key, value });
+    renderRouteTags();
+    return;
+  }
+  row.value = value;
+  const inputs = tagInputs.get(row);
+  if (inputs && inputs.value.value !== value) inputs.value.value = value;
+  refreshRouteTagPlaceholders();
+}
+
+function refreshRouteTagPlaceholders(): void {
+  for (const [row, inputs] of tagInputs) {
+    const placeholder = routeTagPlaceholder(row.key.trim());
+    if (inputs.value.placeholder !== placeholder) inputs.value.placeholder = placeholder;
+  }
+}
+
+function renderRouteTags(): void {
+  const list = document.getElementById('route-tags');
+  if (!list) return;
+  list.textContent = '';
+  tagInputs.clear();
+  for (const row of routeTags) {
+    const line = document.createElement('div');
+    line.className = 'tag-row';
+
+    const key = document.createElement('input');
+    key.className = 'tag-key';
+    key.value = row.key;
+    key.placeholder = 'ключ';
+    key.spellcheck = false;
+
+    const value = document.createElement('input');
+    value.className = 'tag-value';
+    value.value = row.value;
+    value.placeholder = routeTagPlaceholder(row.key.trim());
+    value.spellcheck = false;
+
+    key.addEventListener('input', () => {
+      row.key = key.value;
+      value.placeholder = routeTagPlaceholder(row.key.trim());
+      if (row.key.trim() === 'route') routeTagAuto = false;
+      const field = routeFieldInput(row.key.trim());
+      if (field && row.value.trim() && field.value !== row.value) field.value = row.value;
+    });
+    value.addEventListener('input', () => {
+      row.value = value.value;
+      if (row.key.trim() === 'route') routeTagAuto = false;
+      const field = routeFieldInput(row.key.trim());
+      if (field && field.value !== row.value) field.value = row.value;
+      refreshRouteTagPlaceholders();
+    });
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'stop-remove';
+    remove.textContent = '×';
+    remove.title = 'Удалить тег';
+    remove.addEventListener('click', () => {
+      const index = routeTags.indexOf(row);
+      if (index >= 0) routeTags.splice(index, 1);
+      renderRouteTags();
+    });
+
+    tagInputs.set(row, { key, value });
+    line.append(key, value, remove);
+    list.appendChild(line);
+  }
+}
+
+function addRouteTag(): void {
+  const row: RouteTagRow = { key: '', value: '' };
+  routeTags.push(row);
+  renderRouteTags();
+  tagInputs.get(row)?.key.focus();
+}
+
+/** Перед записью подтягиваем поля «Вождение» и режим, не затирая ручные правки тегов. */
+function prepareRouteTags(mode: GraphMode): void {
+  setRouteTagValue('ref', routeFieldValue('ref'));
+  setRouteTagValue('from', routeFieldValue('from'));
+  setRouteTagValue('to', routeFieldValue('to'));
+  if (routeTagAuto) setRouteTagValue('route', mode === 'rail' ? 'tram' : 'bus');
+  refreshRouteTagPlaceholders();
+}
+
+function routeExportMeta(mode: GraphMode): RouteMeta {
+  return {
+    ref: routeFieldValue('ref'),
+    name: '',
+    from: routeFieldValue('from'),
+    to: routeFieldValue('to'),
+    route: routeTagValue('route') || (mode === 'rail' ? 'tram' : 'bus'),
+    operator: '',
+    network: '',
+    tags: routeTagsObject(),
+  };
+}
+
 function mergeOsm(parts: string[]): string {
   const strip = (xml: string): string => xml
     .replace(/^<\?xml[^>]*>\s*/, '')
@@ -2054,19 +2231,7 @@ function exportAll(): void {
     }, data));
   }
   if (draft && draft.ways.length > 0) {
-    const ref = (document.getElementById('route-ref') as HTMLInputElement).value.trim();
-    const from = (document.getElementById('route-from') as HTMLInputElement).value.trim();
-    const to = (document.getElementById('route-to') as HTMLInputElement).value.trim();
-    const selected = selectedGroup();
-    parts.push(buildRouteOsm(draft, data, {
-      ref,
-      name: '',
-      from,
-      to,
-      route: draft.mode === 'rail' ? 'tram' : 'bus',
-      operator: '',
-      network: '',
-    }));
+    parts.push(buildRouteOsm(draft, data, routeExportMeta(draft.mode)));
   }
   if (parts.length === 0) {
     setDriveStatus('Нечего экспортировать');
@@ -2081,22 +2246,10 @@ function exportDraft(): void {
     setDriveStatus('Сначала проедьте маршрут');
     return;
   }
-  const ref = (document.getElementById('route-ref') as HTMLInputElement).value.trim();
-  const from = (document.getElementById('route-from') as HTMLInputElement).value.trim();
-  const to = (document.getElementById('route-to') as HTMLInputElement).value.trim();
-  const selected = selectedGroup();
-  const meta: RouteMeta = {
-    ref: ref || '—',
-    name: '',
-    from,
-    to,
-    route: selected?.relation.tags.route ?? (draft.mode === 'rail' ? 'tram' : 'bus'),
-    operator: '',
-    network: '',
-  };
+  const meta = routeExportMeta(draft.mode);
   const xml = buildRouteOsm(draft, data, meta);
-  downloadOsm(xml, 'route-' + (ref || 'draft') + '.osm');
-  setDriveStatus('Экспортировано: route-' + (ref || 'draft') + '.osm');
+  downloadOsm(xml, 'route-' + (meta.ref || 'draft') + '.osm');
+  setDriveStatus('Экспортировано: route-' + (meta.ref || 'draft') + '.osm');
 }
 
 const COLLAPSED_KEY = 'otc.collapsed';
@@ -2566,6 +2719,14 @@ function bindUi(): void {
     .addEventListener('click', () => stopDrive());
   (document.getElementById('export-route') as HTMLButtonElement)
     .addEventListener('click', () => exportAll());
+  (document.getElementById('route-tag-add') as HTMLButtonElement)
+    .addEventListener('click', () => addRouteTag());
+  for (const key of Object.keys(ROUTE_FIELD_IDS)) {
+    const field = routeFieldInput(key);
+    if (!field) continue;
+    field.addEventListener('input', () => setRouteTagValue(key, field.value));
+  }
+  renderRouteTags();
   (document.getElementById('turn-w') as HTMLButtonElement)
     .addEventListener('click', () => drive?.choose('straight'));
   (document.getElementById('turn-a') as HTMLButtonElement)

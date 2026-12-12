@@ -9,6 +9,8 @@ export interface RouteMeta {
   route: string;
   operator: string;
   network: string;
+  /** Дополнительные теги из редактора: дополняют стандартные и переопределяют их. */
+  tags?: Record<string, string>;
 }
 
 function esc(value: string): string {
@@ -17,6 +19,13 @@ function esc(value: string): string {
 }
 
 const MODE_TAG: Record<string, string> = { bus: 'bus', tram: 'tram', trolleybus: 'trolleybus', rail: 'rail' };
+
+/** Название по умолчанию: «Трамвай 5: откуда → куда». */
+export function defaultRouteName(meta: RouteMeta): string {
+  return (meta.route === 'tram' ? 'Трамвай' : meta.route === 'trolleybus' ? 'Троллейбус' : 'Автобус')
+    + (meta.ref ? ' ' + meta.ref : '')
+    + (meta.from || meta.to ? ': ' + meta.from + ' → ' + meta.to : '');
+}
 
 function stopTags(stop: CreatedStop): Record<string, string> {
   return {
@@ -128,17 +137,19 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
     type: 'route',
     route: meta.route || 'bus',
     ref: meta.ref,
-    name: meta.name || (
-      (meta.route === 'tram' ? 'Трамвай' : meta.route === 'trolleybus' ? 'Троллейбус' : 'Автобус')
-      + (meta.ref ? ' ' + meta.ref : '')
-      + (meta.from || meta.to ? ': ' + meta.from + ' → ' + meta.to : '')
-    ),
+    name: meta.name || defaultRouteName(meta),
     from: meta.from,
     to: meta.to,
     operator: meta.operator,
     network: meta.network,
     'public_transport:version': '2',
   };
+  // пользовательские теги идут после стандартных; существующие ключи меняют значение на месте
+  for (const [key, value] of Object.entries(meta.tags ?? {})) {
+    const name = key.trim();
+    if (!name || !value || !value.trim()) continue;
+    tags[name] = value;
+  }
   xml += tagsXml(tags, '    ');
   xml += '  </relation>\n</osm>\n';
   return xml;
