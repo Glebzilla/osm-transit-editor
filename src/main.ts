@@ -1805,7 +1805,41 @@ function prefetchDriveArea(position: [number, number], heading: number): void {
 function showStartChoice(): void {
   junctionEl.classList.remove('hidden');
   junctionEl.textContent = 'Кликните по дороге в ту сторону, куда ехать · Esc — отмена';
-  setDriveStatus('Куда едем: кликните по дороге в нужную сторону');
+  setDriveStatus('Куда едем: кликните по дороге или нажмите стрелку');
+
+  const actions = document.getElementById('junction-actions') as HTMLDivElement | null;
+  const ends = drive?.startEnds();
+  if (!actions || !ends) return;
+  actions.textContent = '';
+
+  const start = drive!.startPosition();
+  const arrows = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
+  const mapBearing = map.getBearing();
+  const targets: { point: [number, number]; reverse: boolean }[] = [
+    { point: ends.b, reverse: false },
+    { point: ends.a, reverse: true },
+  ];
+
+  for (const target of targets) {
+    const dx = (target.point[0] - start[0]) * Math.cos((start[1] * Math.PI) / 180);
+    const dy = target.point[1] - start[1];
+    const bearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+    const screen = (bearing - mapBearing + 360) % 360;
+    const button = document.createElement('button');
+    button.textContent = arrows[Math.round(screen / 45) % 8];
+    button.title = 'ехать в эту сторону';
+    button.addEventListener('click', () => {
+      if (!drive) return;
+      if (target.reverse) drive.flipStart();
+      drive.beginMove();
+      actions.classList.add('hidden');
+      junctionEl.classList.add('hidden');
+      setDriveStatus('Едем до первой развилки…');
+    });
+    actions.appendChild(button);
+  }
+  actions.classList.remove('hidden');
+  positionJunctionActions();
 }
 
 async function startDrive(): Promise<void> {

@@ -213,6 +213,10 @@ export class DriveController {
     return this.progress > 0.02 && this.progress < 0.98;
   }
 
+  startPosition(): LonLat {
+    return this.position();
+  }
+
   startEnds(): { a: LonLat; b: LonLat } | null {
     if (this.state !== 'start') return null;
     const coords = this.edge.coords;
