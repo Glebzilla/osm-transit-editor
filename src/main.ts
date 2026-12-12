@@ -1714,7 +1714,7 @@ function showJunction(options: TurnOption[] | null): void {
   const sorted = options.slice().sort((left, right) => left.delta - right.delta);
   for (const option of sorted) {
     const button = document.createElement('button');
-    button.textContent = '';
+    button.textContent = Math.abs(option.delta) < 25 ? 'W' : option.delta < 0 ? 'A' : 'D';
     const point = pointAlong(option.edge.coords, 28);
     button.dataset.lng = String(point[0]);
     button.dataset.lat = String(point[1]);
@@ -1849,7 +1849,7 @@ function showStartChoice(): void {
     const bearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
     const screen = (bearing - mapBearing + 360) % 360;
     const button = document.createElement('button');
-    button.textContent = '';
+    button.textContent = target.reverse ? 'S' : 'W';
     button.dataset.lng = String(start[0] + (target.point[0] - start[0]) * 0.2);
     button.dataset.lat = String(start[1] + (target.point[1] - start[1]) * 0.2);
     button.title = 'ехать в эту сторону';
