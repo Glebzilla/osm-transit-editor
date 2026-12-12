@@ -144,12 +144,26 @@ function projectOnEndpoints(a: LonLat, b: LonLat, point: LonLat): number {
   return Math.max(0, Math.min(1, t));
 }
 
+function distanceToSegment(point: LonLat, a: LonLat, b: LonLat): number {
+  const latRad = (point[1] * Math.PI) / 180;
+  const mx = (lon: number): number => lon * 111320 * Math.cos(latRad);
+  const my = (lat: number): number => lat * 110540;
+  const ax = mx(a[0]); const ay = my(a[1]);
+  const bx = mx(b[0]); const by = my(b[1]);
+  const px = mx(point[0]); const py = my(point[1]);
+  const dx = bx - ax; const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+}
+
 function nearestEdge(graph: RoadGraph, point: LonLat, mode: GraphMode): GraphEdge | null {
   let best: GraphEdge | null = null;
   let bestDistance = Infinity;
   for (const edge of graph.edges) {
     if (edge.mode !== mode) continue;
-    const d = distanceMeters(point, edge.coords[0]);
+    // расстояние до линии, а не до первой вершины: иначе старт цепляется за соседнюю дорогу
+    const d = distanceToSegment(point, edge.coords[0], edge.coords[edge.coords.length - 1]);
     if (d < bestDistance) {
       bestDistance = d;
       best = edge;

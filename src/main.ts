@@ -1795,6 +1795,10 @@ function memberPoint(member: RouteStop): [number, number] | null {
   if (member.created) return [member.created.lon, member.created.lat];
   if ((member.role ?? 'stop') === 'platform') {
     const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
+    if (ref.id < 0) {
+      const created = createdPlatforms.find((item) => item.tempId === ref.id);
+      return created ? [created.lon, created.lat] : null;
+    }
     return platformPoint(data, ref);
   }
   const node = data.nodes.get(member.stopId);
@@ -1981,6 +1985,23 @@ function memberAtClick(lon: number, lat: number): RouteStop | null {
       best = routeMemberFor({
         kind: 'platform', label: platform.label, lon: platform.lon, lat: platform.lat, ref: platform.ref,
       });
+    }
+  }
+  for (const created of createdStops) {
+    const d = distanceMeters(point, [created.lon, created.lat]);
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = { stopId: created.tempId, role: 'stop', label: created.name, created };
+    }
+  }
+  for (const platform of createdPlatforms) {
+    const d = distanceMeters(point, [platform.lon, platform.lat]);
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = {
+        stopId: platform.tempId, role: 'platform', label: platform.name,
+        platform: { type: 'node', id: platform.tempId },
+      };
     }
   }
   return best;
