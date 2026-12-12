@@ -676,3 +676,4 @@ footer {
 }
 .icon-btn:hover { color: var(--text); border-color: #465066; }
 .icon-btn.active { background: #23385f; border-color: #365487; color: #fff; }
+.bbox-holder { display: none; }

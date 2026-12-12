@@ -86,6 +86,8 @@ let lastPick: { x: number; y: number; index: number; time: number } | null = nul
 type UiMode = 'view' | 'route' | 'stops';
 let uiMode: UiMode = 'view';
 let routeFilterAll = false;
+let routeQuery = '';
+const routeCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 let pendingPlatformForStop: StopCandidate | null = null;
 let pendingStopForPlatform: ExistingPlatformSel | null = null;
 let moveTargetExistingPlatform: ExistingPlatformSel | null = null;
@@ -346,11 +348,18 @@ function updateRoutePanel(): void {
   const allGroups = visibleGroups();
   const inView = groupsInView();
   const selectedInView = selectedRouteKey;
-  const groups = (routeFilterAll ? allGroups : inView).slice();
+  const query = routeQuery.trim().toLowerCase();
+  const base = (routeFilterAll ? allGroups : inView).filter((group) => {
+    if (!query) return true;
+    return [group.label, group.name, group.ref, group.relation.tags.from, group.relation.tags.to]
+      .some((value) => (value ?? '').toLowerCase().includes(query));
+  });
+  base.sort((left, right) => routeCollator.compare(left.label || left.name, right.label || right.name));
+  const groups = base.slice();
   const selectedGroupItem = selectedRouteKey
     ? allGroups.find((group) => group.key === selectedRouteKey) ?? null
     : null;
-  if (selectedGroupItem && !groups.some((group) => group.key === selectedGroupItem.key)) {
+  if (!query && selectedGroupItem && !groups.some((group) => group.key === selectedGroupItem.key)) {
     groups.unshift(selectedGroupItem);
   }
   if (selectedInView && !allGroups.some((group) => group.key === selectedRouteKey)) {
@@ -2042,13 +2051,39 @@ function bindUi(): void {
     }
   });
 
-  routeButton.addEventListener('click', () => {
-    const id = Number(inputs.route.value);
-    if (!Number.isInteger(id) || id <= 0) {
-      setStatus('relation id: нужно целое число', 'error');
+  const findRoute = (): void => {
+    const raw = inputs.route.value.trim();
+    if (!raw) {
+      routeQuery = '';
+      updateRoutePanel();
       return;
     }
-    void loadRoute(id);
+    if (/^\d{5,}$/.test(raw)) {
+      void loadRoute(Number(raw));
+      return;
+    }
+    const needle = raw.toLowerCase();
+    const groups = visibleGroups();
+    const exact = groups.find((group) => group.label.toLowerCase() === needle
+      || group.ref.toLowerCase() === needle);
+    const partial = groups.find((group) => group.label.toLowerCase().includes(needle)
+      || group.ref.toLowerCase().includes(needle)
+      || group.name.toLowerCase().includes(needle));
+    const match = exact ?? partial;
+    if (!match) {
+      setStatus('Маршрут «' + raw + '» не найден среди загруженных', 'error');
+      return;
+    }
+    selectRoute(match.key, true);
+  };
+
+  routeButton.addEventListener('click', findRoute);
+  inputs.route.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') findRoute();
+  });
+  inputs.route.addEventListener('input', () => {
+    routeQuery = inputs.route.value;
+    updateRoutePanel();
   });
 
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {

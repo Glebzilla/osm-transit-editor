@@ -21,8 +21,9 @@
         <button class="mode-btn" data-mode="stops">Остановки</button>
       </div>
 
-      <section data-modes="view">
-        <label>Область, bbox</label>
+      <label class="follow"><input type="checkbox" id="follow" checked /> Следить за картой</label>
+
+      <section class="bbox-holder" aria-hidden="true">
         <div class="bbox">
           <input id="west" value="49.100" aria-label="west" />
           <input id="south" value="55.770" aria-label="south" />
@@ -30,10 +31,9 @@
           <input id="north" value="55.778" aria-label="north" />
         </div>
         <div class="actions">
-          <button id="load" class="primary">Загрузить область</button>
+          <button id="load">Загрузить область</button>
           <button id="kazan">Казань</button>
         </div>
-        <label class="follow"><input type="checkbox" id="follow" checked /> Следить за картой</label>
       </section>
 
       <section class="stops-new" data-modes="stops">
@@ -139,7 +139,7 @@
         </div>
       </header>
       <div class="route-find">
-        <input id="route-id" placeholder="relation id" value="1276545" inputmode="numeric" />
+        <input id="route-id" placeholder="номер, ref или relation id" value="1276545" />
         <button id="load-route">Найти</button>
       </div>
       <div id="route-list" class="route-list"></div>
