@@ -128,7 +128,15 @@
     <aside id="route-panel">
       <header>
         <h2>Маршруты</h2>
-        <span id="route-count" class="count"></span>
+        <div class="head-right">
+          <span id="route-count" class="count"></span>
+          <button id="route-filter" class="icon-btn" title="Показывать только видимые маршруты" aria-pressed="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M1.8 2.2h12.4L9.6 7.9v4.8l-3.2 1.5V7.9L1.8 2.2z"
+                    fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
       </header>
       <div class="route-find">
         <input id="route-id" placeholder="relation id" value="1276545" inputmode="numeric" />

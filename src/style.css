@@ -661,3 +661,18 @@ footer {
   border-color: #365487;
 }
 .stop-run:hover { background: #2b4a86; }
+.head-right { display: flex; align-items: center; gap: 6px; }
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: #1a1e26;
+  color: var(--muted);
+}
+.icon-btn:hover { color: var(--text); border-color: #465066; }
+.icon-btn.active { background: #23385f; border-color: #365487; color: #fff; }

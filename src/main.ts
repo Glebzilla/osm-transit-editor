@@ -85,6 +85,7 @@ let outlineCache: OutlineGroup[] = [];
 let lastPick: { x: number; y: number; index: number; time: number } | null = null;
 type UiMode = 'view' | 'route' | 'stops';
 let uiMode: UiMode = 'view';
+let routeFilterAll = false;
 let pendingPlatformForStop: StopCandidate | null = null;
 let pendingStopForPlatform: ExistingPlatformSel | null = null;
 let moveTargetExistingPlatform: ExistingPlatformSel | null = null;
@@ -345,7 +346,7 @@ function updateRoutePanel(): void {
   const allGroups = visibleGroups();
   const inView = groupsInView();
   const selectedInView = selectedRouteKey;
-  const groups = inView.slice();
+  const groups = (routeFilterAll ? allGroups : inView).slice();
   const selectedGroupItem = selectedRouteKey
     ? allGroups.find((group) => group.key === selectedRouteKey) ?? null
     : null;
@@ -358,7 +359,7 @@ function updateRoutePanel(): void {
   }
   const list = document.getElementById('route-list') as HTMLDivElement;
   const count = document.getElementById('route-count') as HTMLSpanElement;
-  count.textContent = String(inView.length);
+  count.textContent = String(groups.length);
   list.textContent = '';
   if (groups.length === 0) {
     const empty = document.createElement('div');
@@ -382,7 +383,8 @@ function updateRoutePanel(): void {
     dir.className = 'dir';
     const from = group.relation.tags.from ?? '';
     const to = group.relation.tags.to ?? '';
-    info.textContent = group.name + (inView.some((item) => item.key === group.key) ? '' : ' · вне экрана');
+    info.textContent = group.name
+      + (!routeFilterAll && !inView.some((item) => item.key === group.key) ? ' · вне экрана' : '');
     dir.textContent = from || to ? from + ' → ' + to : '';
     info.appendChild(dir);
     row.append(dot, ref, info);
@@ -2135,6 +2137,19 @@ function bindUi(): void {
   (document.getElementById('route-reset') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
   (document.getElementById('route-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedRoute());
   (document.getElementById('route-disable') as HTMLButtonElement).addEventListener('click', () => toggleDisableSelectedRoute());
+  const filterButton = document.getElementById('route-filter') as HTMLButtonElement;
+  const applyFilter = (all: boolean): void => {
+    routeFilterAll = all;
+    // подсвечен, когда включён фильтр «только видимые»
+    filterButton.classList.toggle('active', !all);
+    filterButton.setAttribute('aria-pressed', String(!all));
+    filterButton.title = all ? 'Показать только видимые' : 'Показать все загруженные';
+    try { localStorage.setItem('otc.routeFilter', all ? 'all' : 'visible'); } catch { /* ignore */ }
+    updateRoutePanel();
+  };
+  filterButton.addEventListener('click', () => applyFilter(!routeFilterAll));
+  try { applyFilter(localStorage.getItem('otc.routeFilter') === 'all'); } catch { applyFilter(false); }
+
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
     button.addEventListener('click', () => setMode((button.dataset.mode ?? 'view') as UiMode));
   }
