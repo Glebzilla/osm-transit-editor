@@ -1497,6 +1497,18 @@ function renderDraftMembers(): void {
   if (!box) return;
   box.textContent = '';
   if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) {
+    if (startStopCandidate) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.textContent = 'Старт: ' + startStopCandidate.label
+        + (startStopCandidate.platform ? ' + платформа' : '');
+      box.appendChild(row);
+      const hint = document.createElement('div');
+      hint.className = 'row muted';
+      hint.textContent = 'нажмите «Поехали», чтобы начать';
+      box.appendChild(hint);
+      return;
+    }
     const empty = document.createElement('div');
     empty.className = 'empty';
     empty.textContent = 'Пока пусто: выберите старт и проедьте маршрут.';
@@ -1578,6 +1590,8 @@ function driveLoop(time: number): void {
   const dt = Math.min(0.05, Math.max(0, (time - lastFrame) / 1000));
   lastFrame = time;
   drive.update(dt);
+  const badge = document.getElementById('wrong-way');
+  if (badge) badge.classList.toggle('hidden', !drive!.isWrongWay());
   frameId = requestAnimationFrame(driveLoop);
 }
 
@@ -1739,6 +1753,7 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   updateDraft(map, []);
   updateStart(map, startPoint, startLabel);
   updateDriveControls();
+  document.getElementById('wrong-way')?.classList.add('hidden');
   updateDriveStatus();
   updateRoutePanel();
   if (savedCamera) {

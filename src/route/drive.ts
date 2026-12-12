@@ -117,6 +117,7 @@ export class DriveController {
   private speedFactor = 10;
   private junction: TurnOption[] | null = null;
   private near: StopCandidate | null = null;
+  private wrongWay = false;
   private readonly passed = new Set<number>();
   private readonly draft: RouteDraft;
   private readonly history: SegmentRecord[] = [];
@@ -156,6 +157,10 @@ export class DriveController {
   }
 
   /** Два конца стартового ребра — по ним выбираем, куда ехать. */
+  isWrongWay(): boolean {
+    return this.wrongWay;
+  }
+
   startEnds(): { a: LonLat; b: LonLat } | null {
     if (this.state !== 'start') return null;
     const coords = this.edge.coords;
@@ -220,7 +225,8 @@ export class DriveController {
       coords: [...first.coords].reverse(),
       heading: (first.heading + 180) % 360,
     };
-    this.progress = 1 - this.progress;
+    this.progress = 0;
+    this.wrongWay = first.tags.oneway === 'yes' || first.tags.oneway === '1' || first.tags.oneway === '-1';
     this.callbacks.onEdge(this.edge);
     this.callbacks.onPose(this.position(), this.edge.heading, 0);
     return true;
@@ -366,6 +372,7 @@ export class DriveController {
   }
 
   private enter(edge: GraphEdge): void {
+    this.wrongWay = false;
     this.edge = edge;
     this.progress = 0;
     this.duration = segmentDuration(edge.length, this.speedFactor);

@@ -723,3 +723,13 @@ footer {
   background: #211d13;
 }
 .route-item.draft .ref { color: #ffd166; }
+.wrong-way {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #4a2230;
+  border: 1px solid #a2404f;
+  color: #ffd7de;
+  font-size: 12px;
+  font-weight: 600;
+}
