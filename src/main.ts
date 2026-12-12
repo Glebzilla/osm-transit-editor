@@ -233,19 +233,30 @@ function driveModeForSelection(): GraphMode {
 }
 
 
+const relationLoads = new Map<number, Promise<void>>();
+
 async function ensureFullRelation(key: string): Promise<void> {
   const group = visibleGroups().find((entry) => entry.key === key);
-  if (!group || fullRelations.has(group.relation.id)) return;
-  fullRelations.add(group.relation.id);
-  try {
-    const loaded = await fetchRelationFull(group.relation.id);
-    mergeData(data, loaded);
-    refreshGraph(false);
-    render();
-  } catch (error) {
-    fullRelations.delete(group.relation.id);
-    console.warn('relation load failed', error);
-  }
+  if (!group) return;
+  const id = group.relation.id;
+  const inFlight = relationLoads.get(id);
+  if (inFlight) return inFlight;
+  if (fullRelations.has(id)) return;
+  const task = (async () => {
+    try {
+      const loaded = await fetchRelationFull(id);
+      mergeData(data, loaded);
+      refreshGraph(false);
+      fullRelations.add(id);
+      render();
+    } catch (error) {
+      console.warn('relation load failed', error);
+    } finally {
+      relationLoads.delete(id);
+    }
+  })();
+  relationLoads.set(id, task);
+  return task;
 }
 
 
@@ -1860,14 +1871,17 @@ function stopRouteRun(message = true): void {
   updateRunButtons();
 }
 
-function startRouteRun(fromDistance = 0): void {
+async function startRouteRun(fromDistance = 0): Promise<void> {
   const group = selectedGroup();
   if (!group) {
     setDriveStatus('Сначала выберите маршрут');
     return;
   }
   stopRouteRun(false);
-  const run = buildRun(group);
+  setDriveStatus('Загружаем линию маршрута…');
+  await ensureFullRelation(group.key);
+  const fresh = selectedGroup() ?? group;
+  const run = buildRun(fresh);
   if (!run) {
     setDriveStatus('Не удалось построить линию маршрута');
     return;
@@ -1877,7 +1891,7 @@ function startRouteRun(fromDistance = 0): void {
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
   routeRun = run;
   updateRunButtons();
-  setDriveStatus('Едем по маршруту «' + group.label + '» · Стоп/Esc — выйти');
+  setDriveStatus('Едем по маршруту «' + fresh.label + '» · Стоп/Esc — выйти');
   run.raf = requestAnimationFrame(runFrame);
 }
 
@@ -1911,13 +1925,15 @@ function runBack(): void {
   setDriveStatus('Назад');
 }
 
-function startRunFromStop(nodeId: number): void {
+async function startRunFromStop(nodeId: number): Promise<void> {
   const group = selectedGroup();
   if (!group) return;
-  const run = buildRun(group);
+  await ensureFullRelation(group.key);
+  const fresh = selectedGroup() ?? group;
+  const run = buildRun(fresh);
   if (!run) return;
   const stop = run.stops.find((item) => item.nodeId === nodeId);
-  startRouteRun(stop ? stop.distance : 0);
+  void startRouteRun(stop ? stop.distance : 0);
 }
 
 function updateRunButtons(): void {
@@ -2087,7 +2103,7 @@ function bindUi(): void {
     .addEventListener('click', () => beginStopForPlatform());
   (document.getElementById('history-undo') as HTMLButtonElement)
     .addEventListener('click', () => undoLast());
-  (document.getElementById('route-run') as HTMLButtonElement).addEventListener('click', () => startRouteRun(0));
+  (document.getElementById('route-run') as HTMLButtonElement).addEventListener('click', () => void startRouteRun(0));
   (document.getElementById('route-back') as HTMLButtonElement).addEventListener('click', () => runBack());
   (document.getElementById('route-forward') as HTMLButtonElement).addEventListener('click', () => runForward());
   (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => stopRouteRun());
@@ -2480,6 +2496,20 @@ function bindUi(): void {
       }
       if (selectedRouteKey) {
         clearRouteSelection();
+        event.preventDefault();
+        return;
+      }
+    }
+    if (routeRun) {
+      const runCode = event.code;
+      const runKey = event.key.toLowerCase();
+      if (runCode === 'KeyW' || runKey === 'w' || runCode === 'ArrowRight') {
+        runForward();
+        event.preventDefault();
+        return;
+      }
+      if (runCode === 'KeyS' || runKey === 's' || runCode === 'ArrowLeft') {
+        runBack();
         event.preventDefault();
         return;
       }
