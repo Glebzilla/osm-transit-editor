@@ -1463,6 +1463,17 @@ function updateDriveControls(): void {
   (document.getElementById('stop-include') as HTMLButtonElement).disabled = !on;
 }
 
+function resetDraft(): void {
+  if (driving) stopDrive();
+  drive = null;
+  draft = null;
+  startStopCandidate = null;
+  updateDraft(map, []);
+  updateRoutePanel();
+  updateDriveStatus();
+  setDriveStatus('Черновик очищен');
+}
+
 function renderDraftMembers(): void {
   const box = document.getElementById('draft-members');
   if (!box) return;
@@ -1474,6 +1485,11 @@ function renderDraftMembers(): void {
     box.appendChild(empty);
     return;
   }
+  const state = document.createElement('div');
+  state.className = 'row muted';
+  state.textContent = driving ? 'черновик, запись идёт' : 'черновик, запись остановлена';
+  box.appendChild(state);
+
   const stopsHeading = document.createElement('div');
   stopsHeading.className = 'row muted';
   stopsHeading.textContent = 'Остановки: ' + draft.stops.length;
@@ -1498,6 +1514,12 @@ function renderDraftMembers(): void {
     row.textContent = (index + 1) + '. ' + name + (kind ? ' (' + kind + ')' : '');
     box.appendChild(row);
   });
+
+  const reset = document.createElement('button');
+  reset.className = 'draft-reset';
+  reset.textContent = 'Сбросить черновик';
+  reset.addEventListener('click', () => resetDraft());
+  box.appendChild(reset);
 }
 
 function updateDriveStatus(): void {
@@ -1616,6 +1638,37 @@ function prefetchDriveArea(position: [number, number], heading: number): void {
   });
 }
 
+function showStartChoice(): void {
+  junctionEl.classList.remove('hidden');
+  junctionEl.textContent = '';
+
+  const title = document.createElement('div');
+  title.textContent = 'Куда едем от старта?';
+
+  const row = document.createElement('div');
+  row.className = 'start-choices';
+
+  const back = document.createElement('button');
+  back.textContent = '◀ назад';
+  back.addEventListener('click', () => {
+    if (!drive?.flipStart()) return;
+    setDriveStatus('Развернулись. Нажмите «вперёд ▶»');
+  });
+
+  const forward = document.createElement('button');
+  forward.textContent = 'вперёд ▶';
+  forward.addEventListener('click', () => {
+    if (!drive) return;
+    drive.beginMove();
+    junctionEl.classList.add('hidden');
+    setDriveStatus('Едем до первой развилки…');
+  });
+
+  row.append(back, forward);
+  junctionEl.append(title, row);
+  setDriveStatus('Выберите направление: назад или вперёд');
+}
+
 async function startDrive(): Promise<void> {
   if (driving) return;
   if (!graph) refreshGraph();
@@ -1640,9 +1693,7 @@ async function startDrive(): Promise<void> {
   updateStart(map, null);
   driving = true;
   followEl.checked = false;
-  setDriveStatus('Направление: W — вперёд · S — назад');
-  junctionEl.classList.remove('hidden');
-  junctionEl.textContent = 'Куда едем? W — вперёд · S — назад';
+  showStartChoice();
 
   try {
     const driveMode = driveModeForSelection();

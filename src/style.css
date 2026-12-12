@@ -710,3 +710,6 @@ footer {
 #info-panel.collapsed > :not(header) { display: none; }
 #info-panel header .sec-toggle { position: static; }
 #info-panel.collapsed { padding-bottom: 8px; }
+.start-choices { display: flex; gap: 8px; margin-top: 6px; }
+.start-choices button { flex: 1; padding: 8px 6px; }
+.draft-reset { margin-top: 8px; width: 100%; font-size: 11px; }
