@@ -1,5 +1,5 @@
 import type { LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from '../osm/types';
-import { distanceMeters } from '../osm/types';
+import { distanceMeters, wayCoords } from '../osm/types';
 
 /**
  * Резка OSM way на старте и финише маршрута.
@@ -392,13 +392,45 @@ export async function buildSplitPlan(
   };
 }
 
-/** Подменить way в черновике на куски резки: исходный → A, B (по порядку узлов). */
-export function replaceDraftWays<T extends { ways: number[] }>(draft: T, plan: SplitPlan): T {
+function pointToSegmentMeters(p: LonLat, a: LonLat, b: LonLat): number {
+  const latRad = (p[1] * Math.PI) / 180;
+  const mx = (lon: number): number => lon * 111320 * Math.cos(latRad);
+  const my = (lat: number): number => lat * 110540;
+  const ax = mx(a[0]); const ay = my(a[1]);
+  const bx = mx(b[0]); const by = my(b[1]);
+  const px = mx(p[0]); const py = my(p[1]);
+  const dx = bx - ax; const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+}
+
+/** Есть ли у куска участок, по которому реально прошёл маршрут. */
+function pieceOnPath(pieceId: number, data: OsmData, path: LonLat[], tolerance = 2.5): boolean {
+  const way = data.ways.get(pieceId);
+  if (!way) return false;
+  const coords = wayCoords(way, data);
+  if (coords.length < 2) return false;
+  for (const point of path) {
+    for (let i = 1; i < coords.length; i++) {
+      if (pointToSegmentMeters(point, coords[i - 1], coords[i]) <= tolerance) return true;
+    }
+  }
+  return false;
+}
+
+/** Подменить way в черновике на куски резки: исходный → A, B (только те, по которым ехали). */
+export function replaceDraftWays<T extends { ways: number[]; path: LonLat[] }>(draft: T, plan: SplitPlan): T {
   const ways: number[] = [];
   for (const id of draft.ways) {
     const parts = plan.replacements.get(id);
-    if (parts) ways.push(...parts);
-    else ways.push(id);
+    if (!parts) {
+      ways.push(id);
+      continue;
+    }
+    const used = parts.filter((piece) => pieceOnPath(piece, plan.data, draft.path));
+    // если путь не задел ни один кусок — не теряем дорогу
+    ways.push(...(used.length > 0 ? used : parts));
   }
   return { ...draft, ways } as T;
 }
