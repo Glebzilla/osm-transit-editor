@@ -1726,6 +1726,7 @@ async function startDrive(): Promise<void> {
       onFinished: () => stopDrive('Маршрут завершён'),
     });
     if (startStopCandidate) drive.addInitialStop(startStopCandidate);
+    document.getElementById('split-warning')?.classList.toggle('hidden', !drive.startInsideWay());
     drive.setSpeedFactor(driveSpeed);
     updateDriveControls();
     lastPrefetchCenter = start;
@@ -1755,6 +1756,7 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   updateStart(map, startPoint, startLabel);
   updateDriveControls();
   document.getElementById('wrong-way')?.classList.add('hidden');
+  document.getElementById('split-warning')?.classList.add('hidden');
   updateDriveStatus();
   updateRoutePanel();
   if (savedCamera) {
