@@ -1,4 +1,4 @@
-import type { OsmData } from '../osm/types';
+import type { OsmData, OsmMember } from '../osm/types';
 import type { CreatedStop, RouteDraft, RouteStop } from './drive';
 
 export interface RouteMeta {
@@ -33,12 +33,27 @@ function relationRole(member: RouteStop, base: 'stop' | 'platform'): string {
   return base + (access === 'entry' ? '_entry_only' : access === 'exit' ? '_exit_only' : '');
 }
 
-function stopTags(stop: CreatedStop): Record<string, string> {
+/** Теги новой остановки по умолчанию; правка в редакторе кладёт полный набор в stop.tags. */
+export function defaultStopTags(stop: CreatedStop): Record<string, string> {
   return {
     public_transport: 'stop_position',
     name: stop.name,
     [MODE_TAG[stop.mode] ?? 'bus']: 'yes',
   };
+}
+
+/** Теги новой платформы-узла по умолчанию. */
+export function defaultPlatformTags(name: string, mode?: string): Record<string, string> {
+  return {
+    public_transport: 'platform',
+    name,
+    [MODE_TAG[mode ?? 'bus'] ?? 'bus']: 'yes',
+  };
+}
+
+/** Теги нового отношения stop_area по умолчанию. */
+export function defaultAreaTags(name: string): Record<string, string> {
+  return { type: 'public_transport', public_transport: 'stop_area', name };
 }
 
 function tagsXml(tags: Record<string, string>, indent = '   '): string {
@@ -103,14 +118,11 @@ export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta)
   for (const stop of createdStops) {
     xml += '  <node id="' + stop.tempId + '" version="0" lat="'
       + stop.lat.toFixed(7) + '" lon="' + stop.lon.toFixed(7) + '">\n';
-    xml += tagsXml(stopTags(stop));
+    xml += tagsXml(stop.tags ?? defaultStopTags(stop));
     xml += '  </node>\n';
     if (stop.platform) {
-      xml += nodeXml(stop.platform.tempId, 0, stop.platform.lat, stop.platform.lon, {
-        public_transport: 'platform',
-        name: stop.name,
-        [MODE_TAG[stop.mode] ?? 'bus']: 'yes',
-      });
+      xml += nodeXml(stop.platform.tempId, 0, stop.platform.lat, stop.platform.lon,
+        stop.platform.tags ?? defaultPlatformTags(stop.name, stop.mode));
     }
   }
 
@@ -205,6 +217,8 @@ export interface StopAreaDraft {
   stopId: number;
   platformType: 'node' | 'way';
   platformId: number;
+  /** Правленые теги нового отношения: полный набор вместо defaultAreaTags. */
+  tags?: Record<string, string>;
 }
 
 export interface CreatedPlatformNode {
@@ -212,6 +226,8 @@ export interface CreatedPlatformNode {
   lon: number;
   lat: number;
   name: string;
+  /** Правленые теги новой платформы: полный набор вместо defaultPlatformTags. */
+  tags?: Record<string, string>;
 }
 
 export interface StopChanges {
@@ -220,6 +236,14 @@ export interface StopChanges {
   areas: StopAreaDraft[];
   moved: { id: number; lat: number; lon: number }[];
   deleted: number[];
+  /**
+   * Правленые теги существующих объектов (полный набор, id → теги).
+   * Удалённый из набора ключ = удалённый в OSM тег, поэтому объект пишется
+   * целиком, с прежними id и version.
+   */
+  editedNodes?: Map<number, Record<string, string>>;
+  editedWays?: Map<number, Record<string, string>>;
+  editedRelations?: Map<number, Record<string, string>>;
 }
 
 function nodeXml(
@@ -236,11 +260,51 @@ function nodeXml(
   return xml;
 }
 
+/** Отношение целиком: полный список членов и тегов (для stop_area и правленых отношений). */
+function relationXml(
+  id: number,
+  version: number,
+  members: OsmMember[],
+  tags: Record<string, string>,
+): string {
+  let xml = '  <relation id="' + id + '" version="' + version + '">\n';
+  for (const member of members) {
+    xml += '    <member type="' + member.type + '" ref="' + member.ref
+      + '" role="' + esc(member.role) + '"/>\n';
+  }
+  xml += tagsXml(tags, '    ');
+  xml += '  </relation>\n';
+  return xml;
+}
+
 export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
 
   const deleted = new Set(changes.deleted);
+  const editedNodes = changes.editedNodes ?? new Map<number, Record<string, string>>();
+  const editedWays = changes.editedWays ?? new Map<number, Record<string, string>>();
+  const editedRelations = changes.editedRelations ?? new Map<number, Record<string, string>>();
+
+  // существующие узлы: перенос и/или правка тегов; один id — один элемент
+  const nodes = new Map<number, { lat: number; lon: number; tags: Record<string, string> }>();
+  for (const move of changes.moved) {
+    if (deleted.has(move.id) || nodes.has(move.id)) continue;
+    const node = data.nodes.get(move.id);
+    if (!node) continue;
+    nodes.set(move.id, {
+      lat: move.lat,
+      lon: move.lon,
+      tags: editedNodes.get(move.id) ?? node.tags,
+    });
+  }
+  for (const [id, tags] of editedNodes) {
+    if (deleted.has(id) || nodes.has(id)) continue;
+    const node = data.nodes.get(id);
+    if (!node) continue;
+    nodes.set(id, { lat: node.lat, lon: node.lon, tags });
+  }
+
   for (const id of changes.deleted) {
     const node = data.nodes.get(id);
     if (!node) continue;
@@ -248,41 +312,50 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
   }
 
   for (const stop of changes.created) {
-    xml += nodeXml(stop.tempId, 0, stop.lat, stop.lon, stopTags(stop));
+    xml += nodeXml(stop.tempId, 0, stop.lat, stop.lon, stop.tags ?? defaultStopTags(stop));
     if (stop.platform) {
-      xml += nodeXml(stop.platform.tempId, 0, stop.platform.lat, stop.platform.lon, {
-        public_transport: 'platform',
-        name: stop.name,
-        [MODE_TAG[stop.mode] ?? 'bus']: 'yes',
-      });
+      xml += nodeXml(stop.platform.tempId, 0, stop.platform.lat, stop.platform.lon,
+        stop.platform.tags ?? defaultPlatformTags(stop.name, stop.mode));
     }
   }
 
   for (const platform of changes.platforms) {
-    xml += nodeXml(platform.tempId, 0, platform.lat, platform.lon, {
-      public_transport: 'platform',
-      name: platform.name,
-      bus: 'yes',
-    });
+    xml += nodeXml(platform.tempId, 0, platform.lat, platform.lon,
+      platform.tags ?? defaultPlatformTags(platform.name));
   }
 
-  for (const move of changes.moved) {
-    if (deleted.has(move.id)) continue;
-    const node = data.nodes.get(move.id);
+  for (const [id, out] of nodes) {
+    const node = data.nodes.get(id);
     if (!node) continue;
-    xml += nodeXml(node.id, node.version, move.lat, move.lon, node.tags);
+    xml += nodeXml(id, node.version, out.lat, out.lon, out.tags);
   }
 
+  // существующие way: только с правлеными тегами, полный набор, без повторов
+  for (const [id, tags] of editedWays) {
+    const way = data.ways.get(id);
+    if (!way) continue;
+    xml += '  <way id="' + id + '" version="' + way.version + '">\n';
+    for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
+    xml += tagsXml(tags);
+    xml += '  </way>\n';
+  }
+
+  // отношения: новые stop_area и правленые существующие; id не повторяется
+  const emittedRelations = new Set<number>();
   for (const area of changes.areas) {
-    xml += '  <relation id="' + area.id + '" version="0">\n';
-    xml += '    <member type="node" ref="' + area.stopId + '" role="stop"/>\n';
-    xml += '    <member type="' + area.platformType + '" ref="' + area.platformId + '" role="platform"/>\n';
-    xml += tagsXml({
-      type: 'public_transport',
-      public_transport: 'stop_area',
-      name: area.name,
-    }, '    ');
-    xml += '  </relation>\n';
+    if (emittedRelations.has(area.id)) continue;
+    emittedRelations.add(area.id);
+    xml += relationXml(area.id, data.relations.get(area.id)?.version ?? 0, [
+      { type: 'node', ref: area.stopId, role: 'stop' },
+      { type: area.platformType, ref: area.platformId, role: 'platform' },
+    ], area.tags ?? defaultAreaTags(area.name));
+  }
+  for (const [id, tags] of editedRelations) {
+    if (emittedRelations.has(id)) continue;
+    const relation = data.relations.get(id);
+    if (!relation) continue;
+    emittedRelations.add(id);
+    xml += relationXml(id, relation.version, relation.members, tags);
   }
 
   xml += '</osm>\n';

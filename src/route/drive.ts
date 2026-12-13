@@ -8,6 +8,8 @@ export interface CreatedPlatform {
   tempId: number;
   lon: number;
   lat: number;
+  /** Правленые теги в редакторе: полный набор вместо значений по умолчанию. */
+  tags?: Record<string, string>;
 }
 
 export interface CreatedStop {
@@ -18,6 +20,8 @@ export interface CreatedStop {
   mode: StopSnapMode;
   platform?: CreatedPlatform;
   areaId?: number;
+  /** Правленые теги в редакторе: полный набор вместо значений по умолчанию. */
+  tags?: Record<string, string>;
 }
 
 export type StopRole = 'stop' | 'platform';

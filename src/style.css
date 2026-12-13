@@ -484,6 +484,26 @@ footer {
 .stop-edit-title { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
 .stop-edit-meta { font-size: 11px; color: var(--muted); margin-bottom: 6px; line-height: 1.4; }
 .stop-edit-meta .warn { color: #ffb86b; }
+/* Теги выбранного объекта в режиме «Остановки» */
+.stop-tags {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.stop-tags.hidden { display: none; }
+.stop-tags-title {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.stop-tags-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.stop-tags-actions button { white-space: nowrap; }
 .history-list { display: grid; gap: 2px; margin-bottom: 6px; }
 .history-list .row { font-size: 11px; color: var(--muted); }
 .history-list .row.undone { text-decoration: line-through; opacity: 0.5; }
