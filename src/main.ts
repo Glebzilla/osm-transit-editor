@@ -2463,12 +2463,38 @@ function routeTagDefaultName(): string {
   });
 }
 
+const ROUTE_TAG_HINTS: Record<string, string> = {
+  name: '',
+  ref: 'номер маршрута',
+  operator: 'МУП «Метроэлектротранс»',
+  network: 'city',
+  service: 'city',
+  interval: '10',
+  colour: 'red',
+  'colour:route_bulb': 'blue|yellow',
+  wikidata: 'Q110315656',
+  website: 'https://transport.mos.ru/…',
+  source: 'Реестр маршрутов города Москвы',
+  note: 'примечание',
+  check_date: '2026-04-12',
+  wheelchair: 'yes',
+  air_conditioning: 'yes',
+  bicycle: 'yes',
+  fee: 'yes',
+  covered: 'yes',
+  'tram_class:length': '4;5',
+  'charge:all-in-one': '90 RUB',
+  'charge:troika': '75 RUB',
+  'fine:ticketless': '5000 RUB',
+  'payment:cash': 'no',
+  'payment:cards': 'yes',
+  'payment:troika': 'yes',
+  'public_transport:version': '2',
+};
+
 function routeTagPlaceholder(key: string): string {
   if (key === 'name') return routeTagDefaultName();
-  if (key === 'operator') return 'МУП «Метроэлектротранс»';
-  if (key === 'network') return 'city';
-  if (key === 'ref') return 'номер маршрута';
-  return '';
+  return ROUTE_TAG_HINTS[key] ?? '';
 }
 
 /** Теги для экспорта: пустые значения пропускаются, повтор ключа — последним значением. */
@@ -2517,6 +2543,7 @@ function renderRouteTags(): void {
     key.value = row.key;
     key.placeholder = 'ключ';
     key.spellcheck = false;
+    key.setAttribute('list', 'route-tag-keys');
 
     const value = document.createElement('input');
     value.className = 'tag-value';
