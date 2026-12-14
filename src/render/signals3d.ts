@@ -1,5 +1,5 @@
-import * as THREE from 'three';
-import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
+import type { Feature, FeatureCollection } from 'geojson';
+import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import type { OsmData, OsmNode } from '../osm/types';
 import { ROAD_CLASSES } from './layers';
 
@@ -7,8 +7,9 @@ import { ROAD_CLASSES } from './layers';
  * Дорожная инфраструктура из OSM: светофоры (highway=traffic_signals,
  * пешеходные переходы со светофором), знаки «Уступите дорогу» / STOP и
  * железнодорожные/трамвайные светофоры (railway=signal) с белыми стоп-линиями.
- * Один статичный custom layer поверх карты: всё собирается в InstancedMesh
- * и пересобирается только при смене данных (по сигнатуре).
+ * Светофоры и знаки — плоские canvas-иконки в symbol-слое MapLibre (всегда
+ * развёрнуты к экрану), стоп-линии — плоские полигоны на земле.
+ * Геометрия пересобирается только при смене данных (по сигнатуре).
  */
 
 const ORIGIN: [number, number] = [49.105, 55.774];
@@ -26,7 +27,8 @@ const EDGE_OFFSET = 0.85;
 /** Насколько стоп-линия ближе к водителю, чем светофор, м. */
 const STOP_LINE_BEFORE = 1.8;
 const STOP_LINE_THICK = 0.45;
-const STOP_LINE_Y = 0.07;
+/** Если нода уже сбоку справа, доверяем ей в пределах этого запаса от края, м. */
+const NODE_SIDE_MARGIN = 15;
 
 const KX = 111320 * Math.cos((ORIGIN[1] * Math.PI) / 180);
 const KY = 110540;
@@ -78,8 +80,9 @@ type FixtureKind = 'light' | 'rail' | 'stop' | 'give';
 interface StopLine {
   x: number;
   z: number;
-  /** Поворот вокруг Y: локальный X (длина полосы) смотрит поперёк дороги. */
-  angle: number;
+  /** Единичный вектор поперёк дороги (вдоль стоп-линии): X — восток, Z — север. */
+  ux: number;
+  uz: number;
   length: number;
   thick: number;
 }
@@ -88,8 +91,6 @@ interface Fixture {
   kind: FixtureKind;
   x: number;
   z: number;
-  /** Поворот вокруг Y: локальная +Z — лицевая сторона (в лицо водителю). */
-  facing: number;
   doubleSided: boolean;
   stopLine?: StopLine;
 }
@@ -136,6 +137,10 @@ interface WayHit {
 
 function toLocal(lon: number, lat: number): [number, number] {
   return [(lon - ORIGIN[0]) * KX, (lat - ORIGIN[1]) * KY];
+}
+
+function toGeo(x: number, z: number): [number, number] {
+  return [ORIGIN[0] + x / KX, ORIGIN[1] + z / KY];
 }
 
 function parseOneway(tags: Record<string, string>): number {
@@ -338,33 +343,49 @@ function isJunction(hits: WayHit[], incident: IndexedWay[]): boolean {
   return hasCrossing(hits);
 }
 
-/** Раскладка «по направлению»: столб справа от оси, лицом к водителю. */
+/** Раскладка «по направлению»: столб справа от оси (с учётом уже смещённой ноды). */
 function makeDirectional(
   kind: FixtureKind,
   hit: WayHit,
+  px: number,
+  pz: number,
   dir: number,
   fullWidthLane: boolean,
   withStopLine: boolean,
 ): Fixture {
   const tx = hit.tx * dir;
   const tz = hit.tz * dir;
-  // Правый край по ходу движения (X — восток, Z — север).
+  // Правый вектор по ходу движения (X — восток, Z — север).
   const rx = tz;
   const rz = -tx;
-  const lateral = hit.way.width / 2 + (kind === 'rail' ? 0.7 : EDGE_OFFSET);
-  const x = hit.qx + rx * lateral;
-  const z = hit.qz + rz * lateral;
-  // Локальная +Z смотрит навстречу водителю.
-  const facing = Math.atan2(-tx, -tz);
-  const fixture: Fixture = { kind, x, z, facing, doubleSided: false };
+  const width = hit.way.width;
+  const defaultLateral = width / 2 + (kind === 'rail' ? 0.7 : EDGE_OFFSET);
+  const side = (px - hit.qx) * rx + (pz - hit.qz) * rz;
+  const onRightSide = side >= width / 2 && side <= width / 2 + NODE_SIDE_MARGIN;
+  let x: number;
+  let z: number;
+  if (onRightSide) {
+    // Нода уже стоит справа от оси (у реального столба/на обочине): не сдвигаем
+    // её ещё раз, лишь при необходимости чуть отодвигаем от края проезжей части.
+    const lateral = Math.max(side, defaultLateral);
+    x = px + rx * (lateral - side);
+    z = pz + rz * (lateral - side);
+  } else {
+    // Нода на оси или слева/неточно: ставим справа от оси на стандартный отступ.
+    x = hit.qx + rx * defaultLateral;
+    z = hit.qz + rz * defaultLateral;
+  }
+  const fixture: Fixture = { kind, x, z, doubleSided: false };
   if (withStopLine) {
-    const width = hit.way.width;
     const length = fullWidthLane ? width : width / 2;
     const latCenter = fullWidthLane ? 0 : width / 4;
+    const along = (x - hit.qx) * tx + (z - hit.qz) * tz;
+    const lineAlong = along - STOP_LINE_BEFORE;
     fixture.stopLine = {
-      x: hit.qx - tx * STOP_LINE_BEFORE + rx * latCenter,
-      z: hit.qz - tz * STOP_LINE_BEFORE + rz * latCenter,
-      angle: Math.atan2(-rz, rx),
+      x: hit.qx + tx * lineAlong + rx * latCenter,
+      z: hit.qz + tz * lineAlong + rz * latCenter,
+      ux: rx,
+      uz: rz,
       length,
       thick: STOP_LINE_THICK,
     };
@@ -373,12 +394,11 @@ function makeDirectional(
 }
 
 /** Центральный светофор/знак на перекрёстке или без привязки к дороге. */
-function makeCentered(kind: FixtureKind, px: number, pz: number, faceAlong?: WayHit): Fixture {
+function makeCentered(kind: FixtureKind, px: number, pz: number): Fixture {
   return {
     kind,
     x: px,
     z: pz,
-    facing: faceAlong ? Math.atan2(-faceAlong.tx, -faceAlong.tz) : 0,
     doubleSided: true,
   };
 }
@@ -414,23 +434,23 @@ function resolveRoadNode(
   const withStopLine = kind === 'light';
 
   if (junction) {
-    if (explicitDir === 0) return [makeCentered(kind, px, pz, primary)];
+    if (explicitDir === 0) return [makeCentered(kind, px, pz)];
     const base = sortByRank(pool)[0];
     const full = base.way.oneway !== 0;
-    return [makeDirectional(kind, base, explicitDir, full, withStopLine)];
+    return [makeDirectional(kind, base, px, pz, explicitDir, full, withStopLine)];
   }
 
   const way = primary.way;
   if (way.oneway !== 0) {
     // Односторонняя дорога: один светофор/знак, теги направления самого объекта игнорируются.
-    return [makeDirectional(kind, primary, way.oneway, true, withStopLine)];
+    return [makeDirectional(kind, primary, px, pz, way.oneway, true, withStopLine)];
   }
   if (explicitDir !== 0) {
-    return [makeDirectional(kind, primary, explicitDir, false, withStopLine)];
+    return [makeDirectional(kind, primary, px, pz, explicitDir, false, withStopLine)];
   }
   return [
-    makeDirectional(kind, primary, 1, false, withStopLine),
-    makeDirectional(kind, primary, -1, false, withStopLine),
+    makeDirectional(kind, primary, px, pz, 1, false, withStopLine),
+    makeDirectional(kind, primary, px, pz, -1, false, withStopLine),
   ];
 }
 
@@ -447,15 +467,15 @@ function resolveRailNode(node: OsmNode, grid: WayGrid): Fixture[] {
 
   if (explicitDir !== 0) {
     const base = junction ? sortByRank(pool)[0] : primary;
-    return [makeDirectional('rail', base, explicitDir, true, false)];
+    return [makeDirectional('rail', base, px, pz, explicitDir, true, false)];
   }
-  if (junction) return [makeCentered('rail', px, pz, primary)];
+  if (junction) return [makeCentered('rail', px, pz)];
   const way = primary.way;
-  if (way.oneway !== 0) return [makeDirectional('rail', primary, way.oneway, true, false)];
+  if (way.oneway !== 0) return [makeDirectional('rail', primary, px, pz, way.oneway, true, false)];
   // Двусторонний путь без тега направления: по светофору на каждое направление.
   return [
-    makeDirectional('rail', primary, 1, true, false),
-    makeDirectional('rail', primary, -1, true, false),
+    makeDirectional('rail', primary, px, pz, 1, true, false),
+    makeDirectional('rail', primary, px, pz, -1, true, false),
   ];
 }
 
@@ -616,234 +636,239 @@ function fixtureSignature(fixtures: Fixture[]): string {
       f.kind,
       f.x.toFixed(2),
       f.z.toFixed(2),
-      f.facing.toFixed(3),
       f.doubleSided ? 'd' : 's',
       f.stopLine
-        ? [f.stopLine.x.toFixed(2), f.stopLine.z.toFixed(2), f.stopLine.angle.toFixed(3), f.stopLine.length.toFixed(2)].join(',')
+        ? [f.stopLine.x.toFixed(2), f.stopLine.z.toFixed(2), f.stopLine.ux.toFixed(3), f.stopLine.uz.toFixed(3), f.stopLine.length.toFixed(2)].join(',')
         : '',
     ].join(':'));
   }
   return parts.join('|');
 }
 
-const UP = new THREE.Vector3(0, 1, 0);
+const EMPTY_COLLECTION: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
-function matrixAt(x: number, y: number, z: number, ry: number, sx: number, sy: number, sz: number): THREE.Matrix4 {
-  return new THREE.Matrix4().compose(
-    new THREE.Vector3(x, y, z),
-    new THREE.Quaternion().setFromAxisAngle(UP, ry),
-    new THREE.Vector3(sx, sy, sz),
-  );
-}
+/** Пиксельное соотношение canvas-иконок (2x для чёткости на HiDPI). */
+const ICON_SCALE = 2;
 
-interface LightSpec {
-  poleH: number;
-  poleR: number;
-  headY: number;
-  headW: number;
-  headH: number;
-  headD: number;
-  lensR: number;
-  lensGap: number;
-  backW: number;
-  backH: number;
-}
-
-const LIGHT_SPEC: LightSpec = {
-  poleH: 3.55,
-  poleR: 0.095,
-  headY: 3.2,
-  headW: 0.5,
-  headH: 1.25,
-  headD: 0.28,
-  lensR: 0.155,
-  lensGap: 0.385,
-  backW: 0.66,
-  backH: 1.42,
+const ICON_BY_KIND: Record<FixtureKind, string> = {
+  light: 'signals-car',
+  rail: 'signals-rail',
+  stop: 'signals-stop',
+  give: 'signals-give',
 };
 
-const RAIL_SPEC: LightSpec = {
-  poleH: 3.4,
-  poleR: 0.09,
-  headY: 3.08,
-  headW: 0.46,
-  headH: 1.12,
-  headD: 0.24,
-  lensR: 0.135,
-  lensGap: 0.345,
-  backW: 0.6,
-  backH: 1.28,
-};
+function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
 
-const SIGN_POLE_H = 2.4;
-const SIGN_POLE_R = 0.048;
-const SIGN_CARD_Y = 2.02;
-const SIGN_CARD_Z = 0.066;
-
-function drawStopCanvas(): HTMLCanvasElement {
+function makeIcon(
+  logicalW: number,
+  logicalH: number,
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+): ImageData {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = logicalW * ICON_SCALE;
+  canvas.height = logicalH * ICON_SCALE;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-  // Локальная система слоя (X восток, Y вверх, Z север) левовинтовая,
-  // поэтому текстуры знаков с надписями готовим зеркально по горизонтали.
-  ctx.translate(canvas.width, 0);
-  ctx.scale(-1, 1);
-  // Красный восьмиугольник с белой каймой и надписью STOP.
-  const cx = 128;
-  const cy = 128;
-  const outer = 124;
-  const inner = 103;
-  const octagon = (radius: number): void => {
+  if (!ctx) return new ImageData(canvas.width, canvas.height);
+  ctx.scale(ICON_SCALE, ICON_SCALE);
+  draw(ctx, logicalW, logicalH);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+/** Столб с тонким светлым контуром, чтобы читался на тёмном снимке. */
+function drawIconPole(ctx: CanvasRenderingContext2D, cx: number, topY: number, bottomY: number, width: number): void {
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(245, 248, 252, 0.9)';
+  ctx.lineWidth = width + 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cx, topY);
+  ctx.lineTo(cx, bottomY);
+  ctx.stroke();
+  ctx.strokeStyle = '#202734';
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(cx, topY);
+  ctx.lineTo(cx, bottomY);
+  ctx.stroke();
+}
+
+function drawLens(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 0.9, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.32, cy - r * 0.34, r * 0.3, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.fill();
+}
+
+function drawCarSignalIcon(): ImageData {
+  return makeIcon(34, 58, (ctx) => {
+    drawIconPole(ctx, 17, 34, 56, 3.6);
+    roundedRect(ctx, 6, 2, 22, 41, 5.5);
+    ctx.fillStyle = '#10141b';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(245, 248, 252, 0.95)';
+    ctx.stroke();
+    drawLens(ctx, 17, 11.5, 5, '#ff3b4a');
+    drawLens(ctx, 17, 22.5, 5, '#ffd12e');
+    drawLens(ctx, 17, 33.5, 5, '#35e97a');
+  });
+}
+
+function drawRailSignalIcon(): ImageData {
+  return makeIcon(34, 54, (ctx) => {
+    drawIconPole(ctx, 17, 30, 52, 3.4);
+    roundedRect(ctx, 6.5, 2.5, 21, 31, 5);
+    ctx.fillStyle = '#131a24';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(226, 236, 248, 0.95)';
+    ctx.stroke();
+    drawLens(ctx, 17, 11.5, 5, '#ff3b4a');
+    drawLens(ctx, 17, 24.5, 5, '#35e97a');
+    // Небольшая жёлтая полоска снизу отличает ж/д головку от автомобильной.
+    roundedRect(ctx, 11, 31.5, 12, 3.2, 1.2);
+    ctx.fillStyle = '#ffd12e';
+    ctx.fill();
+  });
+}
+
+function drawStopSignIcon(): ImageData {
+  return makeIcon(44, 64, (ctx) => {
+    drawIconPole(ctx, 22, 34, 61, 3.8);
+    const cx = 22;
+    const cy = 23;
+    const outer = 19.8;
+    const octagon = (r: number): void => {
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = Math.PI / 8 + (i * Math.PI) / 4;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    };
+    octagon(outer);
+    ctx.fillStyle = '#d21f2b';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.stroke();
+    octagon(outer - 3.2);
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 12px Arial, Helvetica, sans-serif';
+    ctx.fillText('STOP', cx, cy + 0.8, 30.5);
+  });
+}
+
+function drawGiveWayIcon(): ImageData {
+  return makeIcon(44, 64, (ctx) => {
+    drawIconPole(ctx, 22, 32, 61, 3.8);
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const a = Math.PI / 8 + (i * Math.PI) / 4;
-      const x = cx + Math.cos(a) * radius;
-      const y = cy + Math.sin(a) * radius;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
+    ctx.moveTo(6, 5);
+    ctx.lineTo(38, 5);
+    ctx.lineTo(22, 38);
     ctx.closePath();
-  };
-  octagon(outer);
-  ctx.fillStyle = '#d21f2b';
-  ctx.fill();
-  octagon(inner);
-  ctx.lineWidth = 9;
-  ctx.strokeStyle = '#ffffff';
-  ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 64px Arial, Helvetica, sans-serif';
-  ctx.fillText('STOP', cx, cy + 4, 168);
-  return canvas;
-}
-
-function drawGiveWayCanvas(): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-  // Перевёрнутый треугольник: белое поле, красная кайма (знак 2.4).
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 14;
-  ctx.strokeStyle = '#d21f2b';
-  ctx.fillStyle = '#d21f2b';
-  ctx.beginPath();
-  ctx.moveTo(128, 36);
-  ctx.lineTo(234, 216);
-  ctx.lineTo(22, 216);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#fbfaf2';
-  ctx.beginPath();
-  ctx.moveTo(128, 76);
-  ctx.lineTo(208, 203);
-  ctx.lineTo(48, 203);
-  ctx.closePath();
-  ctx.fill();
-  return canvas;
-}
-
-/** Серая изнанка знака «Уступите дорогу» (тот же силуэт треугольника). */
-function drawGiveWayBackCanvas(): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 14;
-  ctx.strokeStyle = '#7c848f';
-  ctx.fillStyle = '#7c848f';
-  ctx.beginPath();
-  ctx.moveTo(128, 34);
-  ctx.lineTo(236, 217);
-  ctx.lineTo(20, 217);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.lineWidth = 6;
-  ctx.strokeStyle = '#6a727d';
-  ctx.beginPath();
-  ctx.moveTo(128, 68);
-  ctx.lineTo(212, 206);
-  ctx.lineTo(44, 206);
-  ctx.closePath();
-  ctx.stroke();
-  return canvas;
-}
-
-/** Серая изнанка STOP (восьмиугольник). */
-function drawStopBackCanvas(): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-  const cx = 128;
-  const cy = 128;
-  const octagon = (radius: number): void => {
+    ctx.fillStyle = '#fbfaf2';
+    ctx.fill();
+    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = '#d21f2b';
+    ctx.stroke();
+    // Тонкий тёмный контур снаружи, чтобы белое поле не сливалось со снимком.
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
     ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      const a = Math.PI / 8 + (i * Math.PI) / 4;
-      const x = cx + Math.cos(a) * radius;
-      const y = cy + Math.sin(a) * radius;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
+    ctx.moveTo(3, 3);
+    ctx.lineTo(41, 3);
+    ctx.lineTo(22, 41);
     ctx.closePath();
+    ctx.stroke();
+  });
+}
+
+function stopLineRing(sl: StopLine): [number, number][] {
+  const ux = sl.ux;
+  const uz = sl.uz;
+  const vx = -uz;
+  const vz = ux;
+  const hl = sl.length / 2;
+  const ht = sl.thick / 2;
+  const corners: Array<[number, number]> = [
+    [sl.x - ux * hl - vx * ht, sl.z - uz * hl - vz * ht],
+    [sl.x + ux * hl - vx * ht, sl.z + uz * hl - vz * ht],
+    [sl.x + ux * hl + vx * ht, sl.z + uz * hl + vz * ht],
+    [sl.x - ux * hl + vx * ht, sl.z - uz * hl + vz * ht],
+  ];
+  const ring = corners.map(([x, z]) => toGeo(x, z));
+  ring.push([ring[0][0], ring[0][1]]);
+  return ring;
+}
+
+function buildCollections(fixtures: Fixture[]): { points: FeatureCollection; stopLines: FeatureCollection } {
+  const points: Feature[] = [];
+  const stopLines: Feature[] = [];
+  for (const f of fixtures) {
+    const [lon, lat] = toGeo(f.x, f.z);
+    points.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [lon, lat] },
+      properties: { icon: ICON_BY_KIND[f.kind] },
+    });
+    if (f.stopLine) {
+      stopLines.push({
+        type: 'Feature',
+        geometry: { type: 'Polygon', coordinates: [stopLineRing(f.stopLine)] },
+        properties: {},
+      });
+    }
+  }
+  return {
+    points: { type: 'FeatureCollection', features: points },
+    stopLines: { type: 'FeatureCollection', features: stopLines },
   };
-  octagon(126);
-  ctx.fillStyle = '#7c848f';
-  ctx.fill();
-  octagon(108);
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = '#6a727d';
-  ctx.stroke();
-  return canvas;
 }
 
-function drawGlowCanvas(): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-  const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 32);
-  gradient.addColorStop(0, 'rgba(255,255,255,0.95)');
-  gradient.addColorStop(0.32, 'rgba(255,255,255,0.55)');
-  gradient.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 64, 64);
-  return canvas;
-}
-
-function canvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
-
-export class Signals3DLayer implements CustomLayerInterface {
+/** Плоские иконки светофоров/знаков и стоп-линии в стиле MapLibre. */
+export class Signals3DLayer {
   readonly id = 'signals-3d';
-  readonly type = 'custom' as const;
-  readonly renderingMode = '3d' as const;
+  readonly iconLayerId = 'signals-3d-icons';
+  readonly stopLineLayerId = 'signals-3d-stop-lines';
+  private readonly sourceId = 'signals-3d';
+  private readonly stopLineSourceId = 'signals-3d-stop-lines';
 
   private map?: MapLibreMap;
-  private camera = new THREE.Camera();
-  private scene = new THREE.Scene();
-  private root = new THREE.Group();
-  private renderer?: THREE.WebGLRenderer;
-  private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
+  private attached = false;
   private signature: string | null = null;
   private visible = true;
-  private dynamic: THREE.InstancedMesh[] = [];
+  private points: FeatureCollection = EMPTY_COLLECTION;
+  private stopLines: FeatureCollection = EMPTY_COLLECTION;
   private statsValue: SignalsStats = {
     sourceLightNodes: 0,
     sourceStopNodes: 0,
@@ -860,85 +885,81 @@ export class Signals3DLayer implements CustomLayerInterface {
     fixtures: 0,
   };
 
-  private readonly geos: Record<string, THREE.BufferGeometry>;
-  private readonly mats: Record<string, THREE.MeshBasicMaterial>;
-  private readonly textures: THREE.CanvasTexture[];
-
-  constructor() {
-    const unit = this.origin.meterInMercatorCoordinateUnits();
-    // Локально внутри root: X — восток, Y — вверх, Z — север (в метрах).
-    this.root.rotation.x = Math.PI / 2;
-    this.root.scale.setScalar(unit);
-    this.scene.add(this.root);
-
-    this.geos = {
-      cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
-      box: new THREE.BoxGeometry(1, 1, 1),
-      circle: new THREE.CircleGeometry(1, 24),
-      plane: new THREE.PlaneGeometry(1, 1),
-      ground: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-    };
-
-    const stopTex = canvasTexture(drawStopCanvas());
-    const giveTex = canvasTexture(drawGiveWayCanvas());
-    const stopBackTex = canvasTexture(drawStopBackCanvas());
-    const giveBackTex = canvasTexture(drawGiveWayBackCanvas());
-    const glowTex = canvasTexture(drawGlowCanvas());
-    this.textures = [stopTex, giveTex, stopBackTex, giveBackTex, glowTex];
-
-    // Проекция MapLibre переворачивает обход вершин, поэтому все материалы двусторонние:
-    // так грани и плоскости видны с той стороны, куда смотрит водитель.
-    const basic = (params: THREE.MeshBasicMaterialParameters): THREE.MeshBasicMaterial =>
-      new THREE.MeshBasicMaterial({ toneMapped: false, side: THREE.DoubleSide, ...params });
-    const glow = (color: number): THREE.MeshBasicMaterial => basic({
-      color,
-      map: glowTex,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-
-    this.mats = {
-      pole: basic({ color: 0x0d1014 }),
-      signPole: basic({ color: 0x5c6470 }),
-      backplate: basic({ color: 0x0b0e13 }),
-      head: basic({ color: 0x1b2029 }),
-      visor: basic({ color: 0x05070a }),
-      red: basic({ color: 0xff3545 }),
-      yellow: basic({ color: 0xffd21f }),
-      green: basic({ color: 0x35f07a }),
-      glowRed: glow(0xff3545),
-      glowYellow: glow(0xffd21f),
-      glowGreen: glow(0x35f07a),
-      stopLine: basic({ color: 0xf5f8fb }),
-      stopSign: basic({ map: stopTex, alphaTest: 0.5 }),
-      giveSign: basic({ map: giveTex, alphaTest: 0.5 }),
-      stopBack: basic({ map: stopBackTex, alphaTest: 0.5 }),
-      giveBack: basic({ map: giveBackTex, alphaTest: 0.5 }),
-    };
-  }
-
-  onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
+  /** Добавляет источники, иконки и слои в уже загруженный стиль карты. */
+  attach(map: MapLibreMap): void {
+    if (this.attached && this.map === map) return;
     this.map = map;
-    this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
-    this.renderer.autoClear = false;
+    this.ensureImages(map);
+    if (!map.getSource(this.sourceId)) {
+      map.addSource(this.sourceId, { type: 'geojson', data: this.points });
+    }
+    if (!map.getSource(this.stopLineSourceId)) {
+      map.addSource(this.stopLineSourceId, { type: 'geojson', data: this.stopLines });
+    }
+    const visibility = this.visible ? 'visible' : 'none';
+    if (!map.getLayer(this.stopLineLayerId)) {
+      map.addLayer({
+        id: this.stopLineLayerId,
+        type: 'fill',
+        source: this.stopLineSourceId,
+        layout: { visibility },
+        paint: {
+          'fill-color': '#f5f8fb',
+          'fill-opacity': 0.95,
+        },
+      });
+    }
+    if (!map.getLayer(this.iconLayerId)) {
+      map.addLayer({
+        id: this.iconLayerId,
+        type: 'symbol',
+        source: this.sourceId,
+        layout: {
+          visibility,
+          'icon-image': ['get', 'icon'],
+          'icon-anchor': 'bottom',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.55, 17, 0.7, 19, 0.88, 20, 1, 22, 1.1],
+        },
+      });
+    }
+    this.attached = true;
+    this.applyData();
+    this.applyVisibility();
   }
 
-  onRemove(): void {
-    this.clearDynamic();
-    this.root.clear();
-    if (this.renderer) this.renderer.dispose();
-    for (const geo of Object.values(this.geos)) geo.dispose();
-    for (const mat of Object.values(this.mats)) mat.dispose();
-    for (const tex of this.textures) tex.dispose();
-    this.signature = null;
+  private ensureImages(map: MapLibreMap): void {
+    const images: Record<string, ImageData> = {
+      'signals-car': drawCarSignalIcon(),
+      'signals-rail': drawRailSignalIcon(),
+      'signals-stop': drawStopSignIcon(),
+      'signals-give': drawGiveWayIcon(),
+    };
+    for (const [id, image] of Object.entries(images)) {
+      if (!map.hasImage(id)) map.addImage(id, image, { pixelRatio: ICON_SCALE });
+    }
+  }
+
+  private applyData(): void {
+    if (!this.map) return;
+    const source = this.map.getSource(this.sourceId) as GeoJSONSource | undefined;
+    if (source) source.setData(this.points);
+    const stopSource = this.map.getSource(this.stopLineSourceId) as GeoJSONSource | undefined;
+    if (stopSource) stopSource.setData(this.stopLines);
+  }
+
+  private applyVisibility(): void {
+    if (!this.map) return;
+    const visibility = this.visible ? 'visible' : 'none';
+    for (const id of [this.stopLineLayerId, this.iconLayerId]) {
+      if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', visibility);
+    }
   }
 
   setVisible(visible: boolean): void {
     this.visible = visible;
-    this.scene.visible = visible;
-    this.map?.triggerRepaint();
+    this.applyVisibility();
   }
 
   getStats(): SignalsStats {
@@ -951,141 +972,9 @@ export class Signals3DLayer implements CustomLayerInterface {
     const signature = fixtureSignature(fixtures);
     if (signature === this.signature) return;
     this.signature = signature;
-    this.clearDynamic();
-    this.root.clear();
-    this.build(fixtures);
-    this.map?.triggerRepaint();
-  }
-
-  private clearDynamic(): void {
-    for (const mesh of this.dynamic) {
-      this.root.remove(mesh);
-      mesh.dispose();
-    }
-    this.dynamic = [];
-  }
-
-  private addInstanced(geo: THREE.BufferGeometry, mat: THREE.Material, matrices: THREE.Matrix4[], renderOrder = 0): void {
-    if (matrices.length === 0) return;
-    const mesh = new THREE.InstancedMesh(geo, mat, matrices.length);
-    for (let i = 0; i < matrices.length; i++) mesh.setMatrixAt(i, matrices[i]);
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.frustumCulled = false;
-    mesh.renderOrder = renderOrder;
-    this.dynamic.push(mesh);
-    this.root.add(mesh);
-  }
-
-  private build(fixtures: Fixture[]): void {
-    const poles: THREE.Matrix4[] = [];
-    const signPoles: THREE.Matrix4[] = [];
-    const backplates: THREE.Matrix4[] = [];
-    const heads: THREE.Matrix4[] = [];
-    const visors: THREE.Matrix4[] = [];
-    const red: THREE.Matrix4[] = [];
-    const yellow: THREE.Matrix4[] = [];
-    const green: THREE.Matrix4[] = [];
-    const glowRed: THREE.Matrix4[] = [];
-    const glowYellow: THREE.Matrix4[] = [];
-    const glowGreen: THREE.Matrix4[] = [];
-    const stopFront: THREE.Matrix4[] = [];
-    const stopBackText: THREE.Matrix4[] = [];
-    const giveFront: THREE.Matrix4[] = [];
-    const giveBackText: THREE.Matrix4[] = [];
-    const stopBackGray: THREE.Matrix4[] = [];
-    const giveBackGray: THREE.Matrix4[] = [];
-    const stopLines: THREE.Matrix4[] = [];
-
-    for (const f of fixtures) {
-      const base = matrixAt(f.x, 0, f.z, f.facing, 1, 1, 1);
-      const put = (
-        list: THREE.Matrix4[],
-        lx: number,
-        ly: number,
-        lz: number,
-        ry: number,
-        sx: number,
-        sy: number,
-        sz: number,
-      ): void => {
-        list.push(base.clone().multiply(matrixAt(lx, ly, lz, ry, sx, sy, sz)));
-      };
-
-      if (f.kind === 'light' || f.kind === 'rail') {
-        const spec = f.kind === 'rail' ? RAIL_SPEC : LIGHT_SPEC;
-        put(poles, 0, spec.poleH / 2, 0, 0, spec.poleR, spec.poleH, spec.poleR);
-        put(backplates, 0, spec.headY, 0, 0, spec.backW, spec.backH, 0.04);
-        put(heads, 0, spec.headY, 0, 0, spec.headW, spec.headH, spec.headD);
-        const sides = f.doubleSided ? [1, -1] : [1];
-        const lensLists = [red, yellow, green];
-        const glowLists = [glowRed, glowYellow, glowGreen];
-        const offsets = [spec.lensGap, 0, -spec.lensGap];
-        for (const side of sides) {
-          const ry = side === 1 ? 0 : Math.PI;
-          const lensZ = side * (spec.headD / 2 + 0.014);
-          const glowZ = side * (spec.headD / 2 + 0.006);
-          const visorZ = side * (spec.headD / 2 + 0.1);
-          for (let k = 0; k < 3; k++) {
-            const y = spec.headY + offsets[k];
-            put(lensLists[k], 0, y, lensZ, ry, spec.lensR, spec.lensR, 1);
-            put(glowLists[k], 0, y, glowZ, ry, spec.lensR * 1.8, spec.lensR * 1.8, 1);
-            put(visors, 0, y + spec.lensR + 0.075, visorZ, 0, spec.lensR * 2.6, 0.03, 0.18);
-          }
-        }
-      } else {
-        const give = f.kind === 'give';
-        const size = give ? 1.14 : 1.0;
-        put(signPoles, 0, SIGN_POLE_H / 2, 0, 0, SIGN_POLE_R, SIGN_POLE_H, SIGN_POLE_R);
-        const frontList = give ? giveFront : stopFront;
-        put(frontList, 0, SIGN_CARD_Y, SIGN_CARD_Z, 0, size, size, 1);
-        if (f.doubleSided) {
-          put(give ? giveBackText : stopBackText, 0, SIGN_CARD_Y, -SIGN_CARD_Z, Math.PI, size, size, 1);
-        } else {
-          put(give ? giveBackGray : stopBackGray, 0, SIGN_CARD_Y, -SIGN_CARD_Z, Math.PI, size, size, 1);
-        }
-      }
-      if (f.stopLine) {
-        const sl = f.stopLine;
-        stopLines.push(
-          new THREE.Matrix4().compose(
-            new THREE.Vector3(sl.x, STOP_LINE_Y, sl.z),
-            new THREE.Quaternion().setFromAxisAngle(UP, sl.angle),
-            new THREE.Vector3(sl.length, 1, sl.thick),
-          ),
-        );
-      }
-    }
-
-    this.addInstanced(this.geos.cyl, this.mats.pole, poles);
-    this.addInstanced(this.geos.cyl, this.mats.signPole, signPoles);
-    this.addInstanced(this.geos.box, this.mats.backplate, backplates);
-    this.addInstanced(this.geos.box, this.mats.head, heads);
-    this.addInstanced(this.geos.box, this.mats.visor, visors);
-    this.addInstanced(this.geos.circle, this.mats.red, red);
-    this.addInstanced(this.geos.circle, this.mats.yellow, yellow);
-    this.addInstanced(this.geos.circle, this.mats.green, green);
-    this.addInstanced(this.geos.circle, this.mats.glowRed, glowRed, 2);
-    this.addInstanced(this.geos.circle, this.mats.glowYellow, glowYellow, 2);
-    this.addInstanced(this.geos.circle, this.mats.glowGreen, glowGreen, 2);
-    this.addInstanced(this.geos.plane, this.mats.stopSign, stopFront);
-    this.addInstanced(this.geos.plane, this.mats.stopSign, stopBackText);
-    this.addInstanced(this.geos.plane, this.mats.stopBack, stopBackGray);
-    this.addInstanced(this.geos.plane, this.mats.giveSign, giveFront);
-    this.addInstanced(this.geos.plane, this.mats.giveSign, giveBackText);
-    this.addInstanced(this.geos.plane, this.mats.giveBack, giveBackGray);
-    this.addInstanced(this.geos.ground, this.mats.stopLine, stopLines);
-  }
-
-  render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
-    if (!this.renderer || !this.visible) return;
-    const projection = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix);
-    const translation = new THREE.Matrix4().makeTranslation(this.origin.x, this.origin.y, this.origin.z);
-    const viewProjection = projection.multiply(translation);
-    this.camera.projectionMatrix.copy(viewProjection);
-    this.camera.projectionMatrixInverse.copy(viewProjection).invert();
-    this.camera.matrixWorld.identity();
-    this.camera.matrixWorldInverse.identity();
-    this.renderer.resetState();
-    this.renderer.render(this.scene, this.camera);
+    const { points, stopLines } = buildCollections(fixtures);
+    this.points = points;
+    this.stopLines = stopLines;
+    this.applyData();
   }
 }

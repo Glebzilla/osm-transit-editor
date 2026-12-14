@@ -59,16 +59,9 @@ const xmas3d = new Xmas3DLayer();
 const bus3d = new BusExtrasLayer();
 const signals3d = new Signals3DLayer();
 
-/** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость custom layer). */
+/** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость слоёв signals-3d). */
 function setSignalsVisible(on: boolean): void {
   signals3d.setVisible(on);
-  if (map.getLayer(signals3d.id)) {
-    try {
-      map.setLayoutProperty(signals3d.id, 'visibility', on ? 'visible' : 'none');
-    } catch {
-      // custom layer может не поддерживать layout visibility — остаётся setVisible
-    }
-  }
 }
 
 // Новогодний слой (ёлки, катки, лыжни): включён по умолчанию, кнопка 🎄 в шапке панели.
@@ -5119,7 +5112,7 @@ map.on('load', () => {
   if (map.getLayer('route-labels')) map.moveLayer('route-labels');
   if (map.getLayer('bus-3d')) map.moveLayer('bus-3d');
   map.addLayer(bus3d);
-  map.addLayer(signals3d);
+  signals3d.attach(map);
   const roadsChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="roads"]');
   setSignalsVisible(roadsChip ? roadsChip.classList.contains('active') : true);
   bindUi();
