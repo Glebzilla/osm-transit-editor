@@ -10,6 +10,7 @@ import { Routes3DLayer } from './render/routes3d';
 import { Fleet3DLayer } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, type VehicleKind } from './render/bus3d';
+import { Signals3DLayer } from './render/signals3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
@@ -56,6 +57,19 @@ const routes3d = new Routes3DLayer();
 const fleet3d = new Fleet3DLayer();
 const xmas3d = new Xmas3DLayer();
 const bus3d = new BusExtrasLayer();
+const signals3d = new Signals3DLayer();
+
+/** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость custom layer). */
+function setSignalsVisible(on: boolean): void {
+  signals3d.setVisible(on);
+  if (map.getLayer(signals3d.id)) {
+    try {
+      map.setLayoutProperty(signals3d.id, 'visibility', on ? 'visible' : 'none');
+    } catch {
+      // custom layer может не поддерживать layout visibility — остаётся setVisible
+    }
+  }
+}
 
 // Новогодний слой (ёлки, катки, лыжни): включён по умолчанию, кнопка 🎄 в шапке панели.
 const XMAS_ENABLED_KEY = 'otc.xmas';
@@ -804,6 +818,7 @@ function render(): void {
   updateRouteLabels(map, data, drawGroups);
   updateRouteHit(map, data, drawGroups);
   xmas3d.setData(data);
+  signals3d.setData(data);
   routes3d.setData(data, drawGroups);
   routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null);
   fleet3d.setData(data, drawGroups);
@@ -4037,6 +4052,7 @@ function bindUi(): void {
         setGroupVisibility(map, 'routes', on);
       } else {
         setGroupVisibility(map, group, on);
+        if (group === 'roads') setSignalsVisible(on);
       }
     });
   }
@@ -4896,6 +4912,9 @@ map.on('load', () => {
   if (map.getLayer('route-labels')) map.moveLayer('route-labels');
   if (map.getLayer('bus-3d')) map.moveLayer('bus-3d');
   map.addLayer(bus3d);
+  map.addLayer(signals3d);
+  const roadsChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="roads"]');
+  setSignalsVisible(roadsChip ? roadsChip.classList.contains('active') : true);
   bindUi();
   const hadHash = /^#\d/.test(window.location.hash);
   if (hadHash) {
@@ -4914,6 +4933,7 @@ if (import.meta.env.DEV) {
     map,
     fleet3d,
     routes3d,
+    signals3d,
     get data() { return data; },
     get stops() { return stopCandidates; },
     get viewFleet() { return viewFleet; },

@@ -8,7 +8,7 @@ import { isClosed, platformFeature, pointFeature, routeLines, sampleLine, wayFea
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
-const ROAD_CLASSES = [
+export const ROAD_CLASSES = [
   'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
   'unclassified', 'residential', 'living_street', 'service', 'busway', 'bus_guideway',
   'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',
