@@ -38,6 +38,8 @@ const map = new MapLibreMap({
   pitch: 55,
   bearing: -24,
   attributionControl: false,
+  // координаты, зум и углы вида в адресе: #zoom/lat/lon/bearing/pitch
+  hash: true,
 });
 
 map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
@@ -4570,8 +4572,15 @@ map.on('load', () => {
   if (map.getLayer('route-labels')) map.moveLayer('route-labels');
   if (map.getLayer('bus-3d')) map.moveLayer('bus-3d');
   bindUi();
-  writeBBox(KAZAN);
-  void loadArea(KAZAN);
+  const hadHash = /^#\d/.test(window.location.hash);
+  if (hadHash) {
+    // вид задан ссылкой — грузим то, что видно, а не Казань по умолчанию
+    writeBBoxFromMap();
+    scheduleAutoLoad();
+  } else {
+    writeBBox(KAZAN);
+    void loadArea(KAZAN);
+  }
 });
 
 // Отладочный доступ только в dev-сборке.
