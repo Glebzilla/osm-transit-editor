@@ -2645,12 +2645,27 @@ function movePoint(point: [number, number], heading: number, meters: number): [n
   return [point[0] + dLon, point[1] + dLat];
 }
 
-/** Подгружает кусок OSM впереди автобуса и добавляет новые way в граф. */
+function applyDrivePrefetch(loaded: OsmData, bbox: BBox): void {
+  mergeData(data, loaded);
+  graph?.addData(loaded);
+  loadedAreas.push(bbox);
+  drive?.refreshJunction();
+  refreshStopCandidates();
+  render();
+}
+
+/**
+ * Подгружает кусок OSM вокруг автобуса (впереди по курсу) и добавляет новые way в граф.
+ * Когда включена галочка «Следить за картой» — чаще и мельче, чтобы дома и дороги
+ * не отставали от автобуса; если на кусок жалуется API (слишком много объектов),
+ * пробуем кусок поменьше прямо вокруг автобуса.
+ */
 function prefetchDriveArea(position: [number, number], heading: number): void {
   if (!driving || !graph || prefetchBusy) return;
-  if (lastPrefetchCenter && distanceMeters(lastPrefetchCenter, position) < 280) return;
+  const follow = followEl.checked;
+  if (lastPrefetchCenter && distanceMeters(lastPrefetchCenter, position) < (follow ? 120 : 280)) return;
   const now = Date.now();
-  if (now - lastPrefetchAt < 2000) return;
+  if (now - lastPrefetchAt < (follow ? 900 : 2000)) return;
   lastPrefetchAt = now;
   lastPrefetchCenter = position;
   const ahead = movePoint(position, heading, 350);
@@ -2663,14 +2678,21 @@ function prefetchDriveArea(position: [number, number], heading: number): void {
   };
   prefetchBusy = true;
   void fetchBBox(bbox).then((loaded) => {
-    mergeData(data, loaded);
-    graph?.addData(loaded);
-    loadedAreas.push(bbox);
-    drive?.refreshJunction();
-    refreshStopCandidates();
-    render();
+    applyDrivePrefetch(loaded, bbox);
   }).catch((error) => {
     console.warn('drive prefetch failed', error);
+    const small = 0.002;
+    const fallback: BBox = {
+      west: position[0] - small,
+      south: position[1] - small,
+      east: position[0] + small,
+      north: position[1] + small,
+    };
+    return fetchBBox(fallback).then((loaded) => {
+      applyDrivePrefetch(loaded, fallback);
+    }).catch((error2) => {
+      console.warn('drive prefetch fallback failed', error2);
+    });
   }).finally(() => {
     prefetchBusy = false;
   });
@@ -2745,7 +2767,6 @@ async function startDrive(): Promise<void> {
   updateStart(map, null);
   driving = true;
   draftSnapshot = null;
-  followEl.checked = false;
 
   try {
     const driveMode = driveModeForSelection();
@@ -2810,8 +2831,9 @@ async function startDrive(): Promise<void> {
     }
     drive.setSpeedFactor(driveSpeed);
     updateDriveControls();
-    lastPrefetchCenter = start;
-    lastPrefetchAt = Date.now();
+    // первый кусок впереди подгружаем сразу, не дожидаясь 280 м пути
+    lastPrefetchCenter = null;
+    lastPrefetchAt = 0;
     map.jumpTo({ pitch: 65, zoom: 18.8 });
     // Кружки выбора направления — после создания контроллера: до него
     // startEnds() ещё пуст и кнопки не появлялись.
@@ -2847,7 +2869,6 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   if (savedCamera) {
     suppressFollowUntil = Date.now() + 1200;
     map.easeTo({ ...savedCamera, duration: 600 });
-    followEl.checked = true;
     savedCamera = null;
   }
   setDriveStatus(message);
