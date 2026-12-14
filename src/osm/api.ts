@@ -3,15 +3,30 @@ import type { BBox, OsmData } from './types';
 
 const API = 'https://api.openstreetmap.org/api/0.6';
 
+/** Сколько ждать ответа OSM API, прежде чем сдаться (медленный интернет). */
+const REQUEST_TIMEOUT_MS = 60000;
+
 async function getXml(url: string): Promise<string> {
-  const response = await fetch(url, {
-    headers: { Accept: 'application/xml' },
-  });
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error('OSM API ' + response.status + ': ' + text.slice(0, 200));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/xml' },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error('OSM API ' + response.status + ': ' + text.slice(0, 200));
+    }
+    return await response.text();
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('OSM API не ответил за ' + Math.round(REQUEST_TIMEOUT_MS / 1000) + ' с — попробуйте ещё раз');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  return response.text();
 }
 
 export async function fetchBBox(bbox: BBox): Promise<OsmData> {

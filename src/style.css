@@ -701,6 +701,33 @@ footer {
   border-color: #365487;
   color: #fff;
 }
+.view-fleet-switch {
+  display: flex;
+  gap: 4px;
+}
+.view-fleet-btn {
+  flex: 1;
+  padding: 7px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+  background: #1a1e26;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  cursor: pointer;
+}
+.view-fleet-btn:hover { color: var(--text); border-color: #465066; }
+.view-fleet-btn.active {
+  background: #23385f;
+  border-color: #365487;
+  color: #fff;
+}
+.view-fleet-hint {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
 [data-modes].hidden { display: none; }
 .route-find {
   display: flex;

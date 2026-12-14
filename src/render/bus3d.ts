@@ -100,15 +100,16 @@ export class BusExtrasLayer implements CustomLayerInterface {
     }
 
     // Трамвай: токоприёмник-«бабочка» на крыше с контактной штангой поперёк.
+    // Развёрнут назад: основание ближе к передней части крыши, бугель уходит к задней.
     for (const side of [-1, 1]) {
       const x = side * 0.42;
-      this.tram.add(rod(new THREE.Vector3(x, 3.04, -0.9), new THREE.Vector3(x, 4.35, 0.15), 0.055, metal));
-      this.tram.add(rod(new THREE.Vector3(x, 4.35, 0.15), new THREE.Vector3(x, 5.3, 1.05), 0.055, metal));
+      this.tram.add(rod(new THREE.Vector3(x, 3.04, 0.9), new THREE.Vector3(x, 4.35, -0.15), 0.055, metal));
+      this.tram.add(rod(new THREE.Vector3(x, 4.35, -0.15), new THREE.Vector3(x, 5.3, -1.05), 0.055, metal));
     }
-    this.tram.add(rod(new THREE.Vector3(-0.62, 3.05, -0.9), new THREE.Vector3(0.62, 3.05, -0.9), 0.07, dark));
-    this.tram.add(rod(new THREE.Vector3(-1.02, 5.32, 1.05), new THREE.Vector3(1.02, 5.32, 1.05), 0.09, dark));
-    this.tram.add(rod(new THREE.Vector3(-1.02, 5.32, 1.05), new THREE.Vector3(-0.9, 5.05, 1.32), 0.07, shoe));
-    this.tram.add(rod(new THREE.Vector3(1.02, 5.32, 1.05), new THREE.Vector3(0.9, 5.05, 1.32), 0.07, shoe));
+    this.tram.add(rod(new THREE.Vector3(-0.62, 3.05, 0.9), new THREE.Vector3(0.62, 3.05, 0.9), 0.07, dark));
+    this.tram.add(rod(new THREE.Vector3(-1.02, 5.32, -1.05), new THREE.Vector3(1.02, 5.32, -1.05), 0.09, dark));
+    this.tram.add(rod(new THREE.Vector3(-1.02, 5.32, -1.05), new THREE.Vector3(-0.9, 5.05, -1.32), 0.07, shoe));
+    this.tram.add(rod(new THREE.Vector3(1.02, 5.32, -1.05), new THREE.Vector3(0.9, 5.05, -1.32), 0.07, shoe));
 
     this.trolley.visible = false;
     this.tram.visible = false;

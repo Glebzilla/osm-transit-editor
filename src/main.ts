@@ -7,6 +7,7 @@ import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
 import { baseStyle, initEsriImageryProtocol, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
+import { Fleet3DLayer } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, type VehicleKind } from './render/bus3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
@@ -52,6 +53,7 @@ map.on('error', (event) => {
 });
 
 const routes3d = new Routes3DLayer();
+const fleet3d = new Fleet3DLayer();
 const xmas3d = new Xmas3DLayer();
 const bus3d = new BusExtrasLayer();
 
@@ -88,6 +90,7 @@ let routeIds: number[] = [];
 let loading = false;
 let loadSeq = 0;
 let autoTimer: number | undefined;
+let pendingAutoLoad = false;
 let suppressFollowUntil = 0;
 let lastLoadedBBox: BBox | null = null;
 const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus']);
@@ -349,7 +352,50 @@ function setMode(mode: UiMode): void {
     if (driving) stopDrive();
   }
   renderDraftMembers();
+  if (map.getLayer(routes3d.id)) applyViewLayers();
   try { localStorage.setItem('otc.mode', mode); } catch { /* ignore */ }
+}
+
+// Вид в режиме «Просмотр»: цветные линии всех маршрутов или модели транспорта.
+const VIEW_FLEET_KEY = 'otc.viewFleet';
+type ViewFleet = 'lines' | 'fleet';
+let viewFleet: ViewFleet = 'lines';
+try { viewFleet = localStorage.getItem(VIEW_FLEET_KEY) === 'fleet' ? 'fleet' : 'lines'; } catch { /* приватный режим */ }
+/** Чип слоя «Маршруты» в панели «Данные»: выключен — не показываем ни линии, ни транспорт. */
+let routesLayerOn = true;
+
+function syncViewFleetButtons(): void {
+  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.view-fleet-btn'))) {
+    const on = button.dataset.viewFleet === viewFleet;
+    button.classList.toggle('active', on);
+    button.setAttribute('aria-pressed', String(on));
+  }
+}
+
+function fleetActive(): boolean {
+  return uiMode === 'view' && viewFleet === 'fleet' && routesLayerOn;
+}
+
+/** В «Просмотре» показывает либо линии, либо транспорт; в остальных режимах — всегда линии. */
+function applyViewLayers(): void {
+  const fleetOn = fleetActive();
+  fleet3d.setVisible(fleetOn);
+  routes3d.setVisible(routesLayerOn && !fleetOn);
+  map.triggerRepaint();
+}
+
+function setViewFleet(mode: ViewFleet): void {
+  if (viewFleet === mode) {
+    syncViewFleetButtons();
+    return;
+  }
+  viewFleet = mode;
+  try { localStorage.setItem(VIEW_FLEET_KEY, mode); } catch { /* не критично */ }
+  syncViewFleetButtons();
+  if (map.getLayer(routes3d.id)) {
+    render();
+    map.triggerRepaint();
+  }
 }
 
 function setStatus(text: string, kind: 'info' | 'loading' | 'error' = 'info'): void {
@@ -760,6 +806,8 @@ function render(): void {
   xmas3d.setData(data);
   routes3d.setData(data, drawGroups);
   routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null);
+  fleet3d.setData(data, drawGroups);
+  applyViewLayers();
   const roads = [...data.ways.values()].filter((w) => !!w.tags.highway).length;
   const rails = [...data.ways.values()].filter((w) =>
     ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(w.tags.railway ?? '')).length;
@@ -799,7 +847,13 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
       ? 'Область слишком большая для OSM API — приблизьте карту'
       : 'Ошибка загрузки: ' + message, 'error');
   } finally {
-    if (seq === loadSeq) loading = false;
+    if (seq === loadSeq) {
+      loading = false;
+      if (pendingAutoLoad) {
+        pendingAutoLoad = false;
+        scheduleAutoLoad();
+      }
+    }
   }
 }
 
@@ -841,7 +895,13 @@ function sameBBox(a: BBox, b: BBox): boolean {
 }
 
 function scheduleAutoLoad(): void {
-  if (!followEl.checked || loading) return;
+  if (!followEl.checked) return;
+  // пока идёт загрузка (на медленном интернете это долго) — не теряем запрос,
+  // а повторим его сразу после завершения текущего
+  if (loading) {
+    pendingAutoLoad = true;
+    return;
+  }
   if (autoTimer !== undefined) window.clearTimeout(autoTimer);
   autoTimer = window.setTimeout(() => {
     autoTimer = undefined;
@@ -3767,6 +3827,8 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
     return;
   }
   stopRouteRun(false);
+  // Одиночный автобус-просмотр не смешиваем с общим слоем транспорта.
+  if (viewFleet !== 'lines') setViewFleet('lines');
   setDriveStatus('Загружаем линию маршрута…');
   await ensureFullRelation(group.key);
   const fresh = selectedGroup() ?? group;
@@ -3970,7 +4032,8 @@ function bindUi(): void {
       const group = chip.dataset.layer;
       if (!group) return;
       if (group === 'routes') {
-        routes3d.setVisible(on);
+        routesLayerOn = on;
+        applyViewLayers();
         setGroupVisibility(map, 'routes', on);
       } else {
         setGroupVisibility(map, group, on);
@@ -4129,6 +4192,10 @@ function bindUi(): void {
   window.addEventListener('resize', layoutPanels);
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
     button.addEventListener('click', () => setMode((button.dataset.mode ?? 'view') as UiMode));
+  }
+  syncViewFleetButtons();
+  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.view-fleet-btn'))) {
+    button.addEventListener('click', () => setViewFleet(button.dataset.viewFleet === 'fleet' ? 'fleet' : 'lines'));
   }
   try {
     const saved = localStorage.getItem('otc.mode');
@@ -4806,7 +4873,11 @@ map.on('moveend', () => {
   if (driving) return;
   if (!followEl.checked) return;
   writeBBoxFromMap();
-  if (Date.now() < suppressFollowUntil) return;
+  if (Date.now() < suppressFollowUntil) {
+    // пауза после программного перелёта камеры: догрузим, когда она закончится
+    window.setTimeout(scheduleAutoLoad, suppressFollowUntil - Date.now() + 50);
+    return;
+  }
   scheduleAutoLoad();
 });
 
@@ -4815,6 +4886,7 @@ map.on('load', () => {
   map.addLayer(xmas3d);
   setXmasEnabled(xmasEnabled);
   map.addLayer(routes3d);
+  map.addLayer(fleet3d);
   if (map.getLayer('platform-points')) map.moveLayer('platform-points');
   if (map.getLayer('platform-labels')) map.moveLayer('platform-labels');
   if (map.getLayer('new-stops-dot')) map.moveLayer('new-stops-dot');
@@ -4840,8 +4912,11 @@ map.on('load', () => {
 if (import.meta.env.DEV) {
   (window as unknown as Record<string, unknown>).__editor = {
     map,
+    fleet3d,
+    routes3d,
     get data() { return data; },
     get stops() { return stopCandidates; },
+    get viewFleet() { return viewFleet; },
     selectStop,
     selectExistingPlatform,
     stopCoords,

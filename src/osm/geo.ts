@@ -181,6 +181,8 @@ export interface RouteGroup {
   color: string;
   /** Цвета из OSM: colour + colour:route_bulb (если заданы), иначе один цвет из палитры. */
   colors: string[];
+  /** Только реальные цвета из тегов colour / colour:route_bulb; пусто, если тегов нет. */
+  osmColors: string[];
   slot: number;
   label: string;
 }
@@ -266,6 +268,7 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
       relation,
       color: colors[0],
       colors,
+      osmColors,
       slot: groups.size,
       label: routeModeLabel(mode) + ' ' + (ref || name),
     });
