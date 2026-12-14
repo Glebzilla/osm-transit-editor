@@ -902,6 +902,7 @@ export class Signals3DLayer {
         id: this.stopLineLayerId,
         type: 'fill',
         source: this.stopLineSourceId,
+        minzoom: 17,
         layout: { visibility },
         paint: {
           'fill-color': '#f5f8fb',
@@ -914,13 +915,15 @@ export class Signals3DLayer {
         id: this.iconLayerId,
         type: 'symbol',
         source: this.sourceId,
+        // На отдалении светофоры и знаки не показываем: иначе они размером с автобус.
+        minzoom: 17,
         layout: {
           visibility,
           'icon-image': ['get', 'icon'],
           'icon-anchor': 'bottom',
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.55, 17, 0.7, 19, 0.88, 20, 1, 22, 1.1],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 17, 0.42, 18, 0.48, 19, 0.56, 20, 0.66, 22, 0.78],
         },
       });
     }
