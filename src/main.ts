@@ -3317,6 +3317,14 @@ function layoutPanels(): void {
   if (!info || !panel) return;
   const height = info.getBoundingClientRect().height;
   panel.style.maxHeight = Math.max(180, window.innerHeight - height - 36) + 'px';
+  // На телефоне поднимаем кнопки карты (зум, атрибуция) над нижней панелью «Данные»,
+  // чтобы они не перекрывались с её кнопкой сворачивания.
+  const controls = document.querySelector('.maplibregl-ctrl-bottom-right') as HTMLElement | null;
+  if (controls) {
+    controls.style.bottom = window.innerWidth <= 700
+      ? Math.max(0, Math.round(height) + 18) + 'px'
+      : '';
+  }
 }
 
 function attachToggle(
