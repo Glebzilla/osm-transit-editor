@@ -982,3 +982,27 @@ footer {
 }
 .draft-members .member-move button:hover:not(:disabled) { color: var(--text); border-color: var(--border); }
 .draft-members .member-move button:disabled { opacity: 0.25; }
+
+/* Телефон: нижняя панель — компактная плашка, а не полоса во всю ширину */
+@media (max-width: 700px) {
+  #info-panel {
+    padding: 5px 10px;
+    font-size: 10px;
+    bottom: 10px;
+  }
+  #info-panel .info-title {
+    font-size: 9px;
+    letter-spacing: 0.05em;
+  }
+  #info-panel header .sec-toggle {
+    width: 28px;
+    height: 26px;
+    font-size: 15px;
+  }
+  #info-panel.collapsed {
+    width: fit-content;
+    max-width: calc(100vw - 110px);
+    padding: 3px 10px;
+  }
+  #info-panel.collapsed header { gap: 10px; }
+}
