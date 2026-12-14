@@ -610,6 +610,7 @@ function updateRoutePanel(): void {
   meta.textContent = '';
   routeStopsEl.textContent = '';
   const selected = groups.find((group) => group.key === selectedRouteKey);
+  document.getElementById('route-clear')?.classList.toggle('hidden', !selected);
   if (!selected) {
     title.textContent = 'Маршрут не выбран';
     const hint = document.createElement('div');
@@ -3909,6 +3910,7 @@ function bindUi(): void {
   setRouteAuto(routeAuto);
   (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => stopRouteRun());
   (document.getElementById('route-reset') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
+  (document.getElementById('route-clear') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
   (document.getElementById('route-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedRoute());
   (document.getElementById('route-disable') as HTMLButtonElement).addEventListener('click', () => toggleDisableSelectedRoute());
   const filterButton = document.getElementById('route-filter') as HTMLButtonElement;
@@ -4367,6 +4369,8 @@ function bindUi(): void {
       }
     }
     selectStop(null);
+    // клик по пустому месту снимает выделение маршрута (но не во время просмотра-запуска)
+    if (canSelectRoute && selectedRouteKey && !routeRun) selectRoute(null);
   });
 
   const tooltip = document.getElementById('route-tooltip') as HTMLDivElement;

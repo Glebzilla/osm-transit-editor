@@ -1006,3 +1006,22 @@ footer {
   }
   #info-panel.collapsed header { gap: 10px; }
 }
+
+.route-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 28px;
+}
+.route-title-row h3 { flex: 1; min-width: 0; }
+.route-clear {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--muted);
+}
+.route-clear:hover { color: var(--danger); border-color: var(--border); }
