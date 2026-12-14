@@ -124,6 +124,83 @@ interface RinkItem {
   circle: { rx: number; rz: number } | null;
 }
 
+type LiftStyle =
+  | 'chair_lift'
+  | 'drag_lift'
+  | 'platter'
+  | 't-bar'
+  | 'j-bar'
+  | 'rope_tow'
+  | 'magic_carpet'
+  | 'gondola'
+  | 'cable_car'
+  | 'mixed_lift'
+  | 'goods';
+
+const LIFT_STYLES: Record<string, LiftStyle> = {
+  chair_lift: 'chair_lift',
+  drag_lift: 'drag_lift',
+  platter: 'platter',
+  't-bar': 't-bar',
+  'j-bar': 'j-bar',
+  rope_tow: 'rope_tow',
+  magic_carpet: 'magic_carpet',
+  gondola: 'gondola',
+  cable_car: 'cable_car',
+  mixed_lift: 'mixed_lift',
+  goods: 'goods',
+};
+
+interface LiftItem {
+  key: string;
+  kind: 'way' | 'relation';
+  style: LiftStyle;
+  name: string;
+  location: string;
+  seed: number;
+  /** Полилинии линии подъёмника (lon/lat); замкнутая содержит первую точку в конце. */
+  paths: LonLat[][];
+  /** Ноды aerialway=pylon / aerialway=station рядом с линией. */
+  pylons: LonLat[];
+  stations: LonLat[];
+}
+
+interface IceItem {
+  key: string;
+  kind: 'way' | 'relation';
+  name: string;
+  location: string;
+  seed: number;
+  paths: LonLat[][];
+}
+
+type ParkStyle = 'snow_park' | 'playground' | 'tubing';
+
+interface ParkItem {
+  key: string;
+  kind: 'way' | 'relation';
+  style: ParkStyle;
+  name: string;
+  location: string;
+  seed: number;
+  paths: LonLat[][];
+}
+
+interface JumpItem {
+  key: string;
+  kind: 'way' | 'relation' | 'node';
+  name: string;
+  location: string;
+  seed: number;
+  paths: LonLat[][];
+}
+
+interface LiftNode {
+  lon: number;
+  lat: number;
+  station: boolean;
+}
+
 export interface XmasPick {
   icon: string;
   label: string;
@@ -469,7 +546,10 @@ function skiStyleFor(tags: Record<string, string>): { style: SkiStyle; difficult
   const raw = tags['piste:type'];
   if (!raw) return null;
   const pt = (raw.split(';')[0] ?? '').trim().toLowerCase();
-  if (!pt || pt === 'no' || pt === 'none' || pt === 'hike' || pt === 'playground' || pt === 'ice_skate') return null;
+  if (
+    !pt || pt === 'no' || pt === 'none' || pt === 'hike' || pt === 'playground' || pt === 'ice_skate'
+    || pt === 'snow_park' || pt === 'tubing' || pt === 'ski_jump' || pt === 'ski_jump_landing'
+  ) return null;
   if (pt === 'nordic') {
     const g = (tags['piste:grooming'] ?? '').toLowerCase();
     const hasSkating = g.includes('skating');
@@ -532,17 +612,101 @@ function skiTitle(style: SkiStyle): string {
   }
 }
 
-function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; skis: SkiItem[]; signature: string } {
+function liftStyleFor(tags: Record<string, string>): LiftStyle | null {
+  const raw = tags.aerialway;
+  if (!raw) return null;
+  const first = (raw.split(';')[0] ?? '').trim().toLowerCase();
+  return LIFT_STYLES[first] ?? null;
+}
+
+function liftTitle(style: LiftStyle): string {
+  switch (style) {
+    case 'gondola':
+    case 'cable_car':
+    case 'goods':
+      return '🚠 Гондола';
+    case 'drag_lift':
+    case 'platter':
+    case 't-bar':
+    case 'j-bar':
+    case 'rope_tow':
+      return '🎿 Бугельный подъёмник';
+    case 'magic_carpet':
+      return '🛞 Траволатор';
+    default:
+      return '🚡 Подъёмник';
+  }
+}
+
+function extraPisteKind(tags: Record<string, string>): 'ice' | 'park' | 'jump' | null {
+  const raw = tags['piste:type'];
+  if (!raw) return null;
+  const pt = (raw.split(';')[0] ?? '').trim().toLowerCase();
+  if (pt === 'ice_skate') return 'ice';
+  if (pt === 'snow_park' || pt === 'playground' || pt === 'tubing') return 'park';
+  if (pt === 'ski_jump' || pt === 'ski_jump_landing') return 'jump';
+  return null;
+}
+
+function parkStyleFor(tags: Record<string, string>): ParkStyle | null {
+  const raw = tags['piste:type'];
+  if (!raw) return null;
+  const pt = (raw.split(';')[0] ?? '').trim().toLowerCase();
+  if (pt === 'snow_park' || pt === 'playground' || pt === 'tubing') return pt;
+  return null;
+}
+
+const JUMP_PRIORITY = 6;
+const LIFT_PRIORITY = 6;
+const ICE_PRIORITY = 7;
+const PARK_PRIORITY = 7;
+
+function collectXmas(data: OsmData): {
+  items: XmasItem[];
+  rinks: RinkItem[];
+  skis: SkiItem[];
+  lifts: LiftItem[];
+  iceTrails: IceItem[];
+  parks: ParkItem[];
+  jumps: JumpItem[];
+  signature: string;
+} {
   const items: XmasItem[] = [];
   const rinks: RinkItem[] = [];
   const skis: SkiItem[] = [];
+  const lifts: LiftItem[] = [];
+  const iceTrails: IceItem[] = [];
+  const parks: ParkItem[] = [];
+  const jumps: JumpItem[] = [];
   const relationItems: XmasItem[] = [];
   const relationWays = new Set<number>();
   const skiRelationWays = new Set<number>();
+  const liftRelationWays = new Set<number>();
+  const liftNodes: LiftNode[] = [];
+
+  const relationPistePaths = (rel: OsmRelation): LonLat[][] => {
+    const isAreaRel = rel.tags.type === 'multipolygon' || rel.tags.type === 'boundary';
+    if (isAreaRel) return collectOuterRings(rel, data);
+    const chains: LonLat[][] = [];
+    for (const member of rel.members) {
+      if (member.type !== 'way' || member.role === 'inner' || member.role === 'platform') continue;
+      const way = data.ways.get(member.ref);
+      if (!way) continue;
+      skiRelationWays.add(member.ref);
+      const coords = wayCoords(way, data);
+      if (coords.length >= 2) chains.push(coords);
+    }
+    return stitchChains(chains);
+  };
 
   for (const rel of data.relations.values()) {
     const ski = skiStyleFor(rel.tags);
     if (ski) {
+      const paths = relationPistePaths(rel).filter((path) => path.length >= 2 && lonLatPathLength(path) >= 20);
+      if (paths.length > 0) skis.push(makeSki('r' + rel.id, 'relation', rel.tags, ski.style, ski.difficulty, paths));
+    }
+    const liftStyle = liftStyleFor(rel.tags);
+    if (liftStyle) {
       const isAreaRel = rel.tags.type === 'multipolygon' || rel.tags.type === 'boundary';
       let paths: LonLat[][];
       if (isAreaRel) {
@@ -550,17 +714,47 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; ski
       } else {
         const chains: LonLat[][] = [];
         for (const member of rel.members) {
-          if (member.type !== 'way' || member.role === 'inner' || member.role === 'platform') continue;
+          if (member.type !== 'way' || member.role === 'platform') continue;
           const way = data.ways.get(member.ref);
           if (!way) continue;
-          skiRelationWays.add(member.ref);
+          liftRelationWays.add(member.ref);
           const coords = wayCoords(way, data);
           if (coords.length >= 2) chains.push(coords);
         }
         paths = stitchChains(chains);
       }
       paths = paths.filter((path) => path.length >= 2 && lonLatPathLength(path) >= 20);
-      if (paths.length > 0) skis.push(makeSki('r' + rel.id, 'relation', rel.tags, ski.style, ski.difficulty, paths));
+      if (paths.length > 0) {
+        lifts.push({
+          key: 'r' + rel.id,
+          kind: 'relation',
+          style: liftStyle,
+          name: (rel.tags.name ?? '').trim(),
+          location: (rel.tags['xmas:location'] ?? '').trim(),
+          seed: hashString('r' + rel.id),
+          paths,
+          pylons: [],
+          stations: [],
+        });
+      }
+    }
+    const extra = extraPisteKind(rel.tags);
+    if (extra) {
+      const paths = relationPistePaths(rel).filter((path) => path.length >= 2 && lonLatPathLength(path) >= 20);
+      if (paths.length > 0) {
+        const key = 'r' + rel.id;
+        const name = (rel.tags['piste:name'] ?? rel.tags.name ?? '').trim();
+        const location = (rel.tags['xmas:location'] ?? '').trim();
+        if (extra === 'ice') {
+          iceTrails.push({ key, kind: 'relation', name, location, seed: hashString(key), paths });
+        } else if (extra === 'park') {
+          parks.push({
+            key, kind: 'relation', style: parkStyleFor(rel.tags) ?? 'snow_park', name, location, seed: hashString(key), paths,
+          });
+        } else {
+          jumps.push({ key, kind: 'relation', name, location, seed: hashString(key), paths });
+        }
+      }
     }
   }
 
@@ -606,6 +800,33 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; ski
   for (const node of data.nodes.values()) {
     const tags = node.tags;
     const feature = canonicalFeature(tags['xmas:feature']);
+    const aw = (tags.aerialway ?? '').trim().toLowerCase();
+    if (aw === 'pylon' || aw === 'station') {
+      liftNodes.push({ lon: node.lon, lat: node.lat, station: aw === 'station' });
+    }
+    if (!feature && tags.man_made === 'ski_jump' && aw !== 'station' && aw !== 'pylon') {
+      const key = 'n' + node.id;
+      const seed = hashString(key);
+      const ang = ((seed % 360) * Math.PI) / 180;
+      const kx = 111320 * Math.cos((node.lat * Math.PI) / 180);
+      const ky = 110540;
+      const pts: LonLat[] = [];
+      for (const [d, bend] of [[0, 0], [30, 2.5], [62, 0], [88, -4]] as Array<[number, number]>) {
+        pts.push([
+          node.lon + (Math.cos(ang) * d - Math.sin(ang) * bend) / kx,
+          node.lat + (Math.sin(ang) * d + Math.cos(ang) * bend) / ky,
+        ]);
+      }
+      jumps.push({
+        key,
+        kind: 'node',
+        name: (tags.name ?? '').trim(),
+        location: (tags['xmas:location'] ?? '').trim(),
+        seed,
+        paths: [pts],
+      });
+      continue;
+    }
     if (feature === 'ice_rink' || tags.leisure === 'ice_rink') {
       const seed = hashString('n' + node.id);
       const rx = 12 + (seed % 4); // 12–15 м
@@ -618,13 +839,49 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; ski
   }
 
   for (const way of data.ways.values()) {
-    if (skiRelationWays.has(way.id)) continue;
+    if (skiRelationWays.has(way.id) || liftRelationWays.has(way.id)) continue;
     if (!relationWays.has(way.id)) {
+      const lift = liftStyleFor(way.tags);
+      if (lift) {
+        const coords = wayCoords(way, data);
+        if (coords.length >= 2 && lonLatPathLength(coords) >= 20) {
+          lifts.push({
+            key: 'w' + way.id,
+            kind: 'way',
+            style: lift,
+            name: (way.tags.name ?? '').trim(),
+            location: (way.tags['xmas:location'] ?? '').trim(),
+            seed: hashString('w' + way.id),
+            paths: [coords],
+            pylons: [],
+            stations: [],
+          });
+        }
+      }
       const ski = skiStyleFor(way.tags);
       if (ski) {
         const coords = wayCoords(way, data);
         if (coords.length >= 2 && lonLatPathLength(coords) >= 20) {
           skis.push(makeSki('w' + way.id, 'way', way.tags, ski.style, ski.difficulty, [coords]));
+        }
+      } else {
+        const extra = extraPisteKind(way.tags);
+        if (extra) {
+          const coords = wayCoords(way, data);
+          if (coords.length >= 2 && lonLatPathLength(coords) >= 20) {
+            const key = 'w' + way.id;
+            const name = (way.tags['piste:name'] ?? way.tags.name ?? '').trim();
+            const location = (way.tags['xmas:location'] ?? '').trim();
+            if (extra === 'ice') {
+              iceTrails.push({ key, kind: 'way', name, location, seed: hashString(key), paths: [coords] });
+            } else if (extra === 'park') {
+              parks.push({
+                key, kind: 'way', style: parkStyleFor(way.tags) ?? 'snow_park', name, location, seed: hashString(key), paths: [coords],
+              });
+            } else {
+              jumps.push({ key, kind: 'way', name, location, seed: hashString(key), paths: [coords] });
+            }
+          }
         }
       }
     }
@@ -658,22 +915,63 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; ski
 
   for (const item of relationItems) items.push(item);
 
-  // Общий лимит объектов слоя: катки и лыжные трассы приоритетнее билбордов, но ниже ёлок/рынков.
-  type Entry = { prio: number; key: string; xmas?: XmasItem; rink?: RinkItem; ski?: SkiItem };
+  // Привязка размеченных нод aerialway=pylon / station к ближайшим линиям подъёмников.
+  if (liftNodes.length > 0) {
+    for (const lift of lifts) {
+      for (const n of liftNodes) {
+        let best = Infinity;
+        for (const path of lift.paths) best = Math.min(best, distToLonLatLine(n.lon, n.lat, path));
+        if (n.station) {
+          if (best <= 110) lift.stations.push([n.lon, n.lat]);
+        } else if (best <= 55) {
+          lift.pylons.push([n.lon, n.lat]);
+        }
+      }
+    }
+  }
+
+  // Общий лимит объектов слоя: катки, лыжни, подъёмники и трамплины приоритетнее дорожек/парков и билбордов,
+  // но ниже ёлок/рынков.
+  type Entry = {
+    prio: number;
+    key: string;
+    xmas?: XmasItem;
+    rink?: RinkItem;
+    ski?: SkiItem;
+    lift?: LiftItem;
+    ice?: IceItem;
+    park?: ParkItem;
+    jump?: JumpItem;
+  };
   const entries: Entry[] = [];
   for (const item of items) entries.push({ prio: PRIORITY[item.feature] ?? 10, key: item.key, xmas: item });
   for (const rink of rinks) entries.push({ prio: RINK_PRIORITY, key: rink.key, rink });
   for (const ski of skis) entries.push({ prio: SKI_PRIORITY, key: ski.key, ski });
+  for (const lift of lifts) entries.push({ prio: LIFT_PRIORITY, key: lift.key, lift });
+  for (const jump of jumps) entries.push({ prio: JUMP_PRIORITY, key: jump.key, jump });
+  for (const ice of iceTrails) entries.push({ prio: ICE_PRIORITY, key: ice.key, ice });
+  for (const park of parks) entries.push({ prio: PARK_PRIORITY, key: park.key, park });
   entries.sort((a, b) => (a.prio !== b.prio ? a.prio - b.prio : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   if (entries.length > MAX_OBJECTS) entries.length = MAX_OBJECTS;
   const keptItems: XmasItem[] = [];
   const keptRinks: RinkItem[] = [];
   const keptSkis: SkiItem[] = [];
+  const keptLifts: LiftItem[] = [];
+  const keptIce: IceItem[] = [];
+  const keptParks: ParkItem[] = [];
+  const keptJumps: JumpItem[] = [];
   for (const entry of entries) {
     if (entry.xmas) keptItems.push(entry.xmas);
     else if (entry.rink) keptRinks.push(entry.rink);
     else if (entry.ski) keptSkis.push(entry.ski);
+    else if (entry.lift) keptLifts.push(entry.lift);
+    else if (entry.ice) keptIce.push(entry.ice);
+    else if (entry.park) keptParks.push(entry.park);
+    else if (entry.jump) keptJumps.push(entry.jump);
   }
+  const pathSig = (paths: LonLat[][]): string => paths
+    .map((path) => path.map((pt) => pt[0].toFixed(6) + ',' + pt[1].toFixed(6)).join(';'))
+    .join('|');
 
   const sigParts = keptItems.map((i) =>
     [i.key, i.feature, i.lon.toFixed(7), i.lat.toFixed(7), i.height ?? '', i.shop, i.name, i.location].join('\u0001'),
@@ -687,14 +985,35 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; ski
     ].join('\u0001'));
   }
   for (const sk of keptSkis) {
-    const pathSig = sk.paths
-      .map((path) => path.map((pt) => pt[0].toFixed(6) + ',' + pt[1].toFixed(6)).join(';'))
-      .join('|');
     sigParts.push([
-      sk.key, 'piste', sk.style, sk.difficulty, sk.name, sk.location, pathSig,
+      sk.key, 'piste', sk.style, sk.difficulty, sk.name, sk.location, pathSig(sk.paths),
     ].join('\u0001'));
   }
-  return { items: keptItems, rinks: keptRinks, skis: keptSkis, signature: sigParts.join('\u0002') };
+  for (const lf of keptLifts) {
+    const nodeSig = (list: LonLat[]): string => list.map((p) => p[0].toFixed(6) + ',' + p[1].toFixed(6)).join(';');
+    sigParts.push([
+      lf.key, 'aerialway', lf.style, lf.name, lf.location, pathSig(lf.paths), nodeSig(lf.pylons), nodeSig(lf.stations),
+    ].join('\u0001'));
+  }
+  for (const ic of keptIce) {
+    sigParts.push([ic.key, 'ice_skate', ic.name, ic.location, pathSig(ic.paths)].join('\u0001'));
+  }
+  for (const pk of keptParks) {
+    sigParts.push([pk.key, 'park', pk.style, pk.name, pk.location, pathSig(pk.paths)].join('\u0001'));
+  }
+  for (const jp of keptJumps) {
+    sigParts.push([jp.key, 'ski_jump', jp.kind, jp.name, jp.location, pathSig(jp.paths)].join('\u0001'));
+  }
+  return {
+    items: keptItems,
+    rinks: keptRinks,
+    skis: keptSkis,
+    lifts: keptLifts,
+    iceTrails: keptIce,
+    parks: keptParks,
+    jumps: keptJumps,
+    signature: sigParts.join('\u0002'),
+  };
 }
 
 function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -1233,7 +1552,10 @@ type FigureKind =
   | 'snowshoe'
   | 'sled'
   | 'snowmobile'
-  | `ski-downhill-${string}`;
+  | `ski-downhill-${string}`
+  | `tubing-${string}`
+  | 'freestyle'
+  | 'ski-jumper';
 
 interface FigureSpec {
   cw: number;
@@ -1258,6 +1580,11 @@ const FIGURE_SPEC: Record<string, FigureSpec> = {
   snowshoe: { cw: 170, ch: 200, height: 1.74, foot: 188 },
   sled: { cw: 200, ch: 200, height: 1.55, foot: 192 },
   snowmobile: { cw: 270, ch: 200, height: 1.95, foot: 196 },
+  'tubing-red': { cw: 220, ch: 200, height: 1.32, foot: 192 },
+  'tubing-orange': { cw: 220, ch: 200, height: 1.32, foot: 192 },
+  'tubing-blue': { cw: 220, ch: 200, height: 1.32, foot: 192 },
+  freestyle: { cw: 220, ch: 200, height: 1.78, foot: 192 },
+  'ski-jumper': { cw: 230, ch: 200, height: 1.82, foot: 192 },
 };
 
 function figureSpec(kind: FigureKind): FigureSpec {
@@ -2780,6 +3107,344 @@ function drawSnowmobileFigure(ctx: CanvasRenderingContext2D): void {
   ctx.stroke();
 }
 
+const TUBING_PALETTES: Record<string, { ring: string; dark: string; light: string; hole: string; coat: string; coatDark: string; hat: string }> = {
+  red: { ring: '#e53935', dark: '#8f1424', light: '#ff8a80', hole: '#4d0f1a', coat: '#1f6feb', coatDark: '#12428f', hat: '#ffd23f' },
+  orange: { ring: '#ff8f1f', dark: '#a8540c', light: '#ffc266', hole: '#5c2c05', coat: '#2e7d32', coatDark: '#1b5220', hat: '#ffffff' },
+  blue: { ring: '#1f6feb', dark: '#12428f', light: '#7fb0ff', hole: '#0b2249', coat: '#e53935', coatDark: '#9c1c1c', hat: '#ffd23f' },
+};
+
+/** Человек (ребёнок) в надувной ватрушке: яркий круг с ручками, ноги вперёд. */
+function drawTubingFigure(ctx: CanvasRenderingContext2D, pal: (typeof TUBING_PALETTES)[string]): void {
+  const skin = '#f2c9a5';
+  const cx = 108;
+  const cy = 166;
+  const rx = 88;
+  const ry = 27;
+
+  // Тень на снегу.
+  ctx.fillStyle = 'rgba(48, 82, 130, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 2, cy + 14, rx * 1.02, ry * 0.7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Задняя часть надувного круга.
+  ctx.lineWidth = 28;
+  ctx.strokeStyle = pal.dark;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = 24;
+  ctx.strokeStyle = pal.ring;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Отверстие ватрушки (тёмное нутро).
+  ctx.fillStyle = pal.hole;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 2, rx - 26, ry - 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ноги вперёд (вправо), ботинки.
+  strokeLimb(ctx, [[104, 148], [136, 143], [160, 150]], 14, '#22304a', 'rgba(8,18,36,0.5)');
+  strokeLimb(ctx, [[100, 154], [130, 156], [152, 164]], 14, '#1b2840', 'rgba(8,18,36,0.5)');
+  ctx.fillStyle = '#263244';
+  roundRectPath(ctx, 152, 144, 25, 15, 6);
+  ctx.fill();
+  roundRectPath(ctx, 142, 158, 25, 15, 6);
+  ctx.fill();
+  ctx.fillStyle = '#90a4ae';
+  ctx.fillRect(152, 157, 25, 2.5);
+  ctx.fillRect(142, 171, 25, 2.5);
+
+  // Корпус в тёплой куртке.
+  ctx.fillStyle = pal.coat;
+  ctx.strokeStyle = pal.coatDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(84, 104);
+  ctx.quadraticCurveTo(102, 98, 118, 106);
+  ctx.quadraticCurveTo(126, 130, 120, 156);
+  ctx.lineTo(88, 156);
+  ctx.quadraticCurveTo(80, 130, 84, 104);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(102, 108);
+  ctx.lineTo(104, 152);
+  ctx.stroke();
+
+  // Руки держатся за ручки ватрушки.
+  ctx.strokeStyle = pal.coatDark;
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(60, 150);
+  ctx.lineTo(94, 128);
+  ctx.moveTo(156, 148);
+  ctx.lineTo(118, 126);
+  ctx.stroke();
+  ctx.strokeStyle = pal.coat;
+  ctx.lineWidth = 9;
+  ctx.beginPath();
+  ctx.moveTo(62, 150);
+  ctx.lineTo(94, 129);
+  ctx.moveTo(154, 148);
+  ctx.lineTo(118, 127);
+  ctx.stroke();
+  ctx.fillStyle = '#263244';
+  ctx.beginPath();
+  ctx.arc(60, 151, 6.5, 0, 6.3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(156, 149, 6.5, 0, 6.3);
+  ctx.fill();
+
+  // Шарф.
+  ctx.fillStyle = '#26c6da';
+  roundRectPath(ctx, 86, 94, 32, 11, 5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(90, 100);
+  ctx.lineTo(62, 108);
+  ctx.lineTo(64, 116);
+  ctx.lineTo(94, 108);
+  ctx.closePath();
+  ctx.fill();
+
+  // Голова, шапка с помпоном, лицо.
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(102, 78, 15, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,55,35,0.35)';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.fillStyle = pal.hat;
+  ctx.beginPath();
+  ctx.arc(102, 72, 16, Math.PI, Math.PI * 2);
+  ctx.lineTo(118, 77);
+  ctx.lineTo(86, 77);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#ff7043';
+  roundRectPath(ctx, 86, 73, 32, 6, 3);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(102, 52, 6.5, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = '#2b2b2b';
+  ctx.beginPath();
+  ctx.arc(109, 82, 1.9, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = '#b71c1c';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(107, 87, 4.5, 0.1, Math.PI * 0.85);
+  ctx.stroke();
+
+  // Передняя (ближняя) дуга круга поверх ног + блики и ручки.
+  ctx.lineWidth = 26;
+  ctx.strokeStyle = pal.ring;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0.08, Math.PI - 0.08);
+  ctx.stroke();
+  ctx.lineWidth = 18;
+  ctx.strokeStyle = pal.dark;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 1, rx, ry, 0, 0.55, Math.PI - 0.55);
+  ctx.stroke();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = pal.light;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 1, rx - 10, ry - 6, 0, 0.35, 1.15);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 1, rx - 10, ry - 6, 0, Math.PI - 1.05, Math.PI - 0.3);
+  ctx.stroke();
+  // Ручки.
+  ctx.strokeStyle = '#232936';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(44, 160);
+  ctx.quadraticCurveTo(56, 152, 68, 158);
+  ctx.moveTo(148, 158);
+  ctx.quadraticCurveTo(160, 152, 172, 160);
+  ctx.stroke();
+  ctx.strokeStyle = '#ffd23f';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(46, 159);
+  ctx.quadraticCurveTo(56, 153, 66, 157);
+  ctx.moveTo(150, 157);
+  ctx.quadraticCurveTo(160, 153, 170, 159);
+  ctx.stroke();
+}
+
+/** Фристайлер-лыжник в прыжке над снежным парком: лыжи врозь, палки отведены назад. */
+function drawFreestyleFigure(ctx: CanvasRenderingContext2D): void {
+  const jacket = '#7c3aed';
+  const jacketDark = '#4c1d95';
+  const pants = '#1f2937';
+  const helmet = '#22d3ee';
+  const skin = '#f2c9a5';
+
+  // Задняя лыжа и дальняя нога.
+  drawSkiBar(ctx, 24, 150, 156, 172, '#ffb300', '#8a5a00', 10);
+  strokeLimb(ctx, [[96, 104], [80, 128], [72, 152]], 13, pants, 'rgba(8,12,22,0.55)');
+  ctx.save();
+  ctx.translate(74, 158);
+  ctx.rotate(-0.22);
+  drawBoot(ctx, 0, 0, '#1a1f2b', 24);
+  ctx.restore();
+
+  // Корпус в наклоне, с широкой курткой.
+  ctx.fillStyle = jacket;
+  ctx.strokeStyle = jacketDark;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(128, 46);
+  ctx.quadraticCurveTo(150, 54, 150, 74);
+  ctx.quadraticCurveTo(128, 94, 104, 112);
+  ctx.lineTo(84, 98);
+  ctx.quadraticCurveTo(102, 66, 128, 46);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#f0abfc';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(112, 68);
+  ctx.lineTo(134, 84);
+  ctx.stroke();
+
+  // Передняя нога.
+  strokeLimb(ctx, [[92, 102], [138, 118], [142, 150]], 14, pants, 'rgba(8,12,22,0.55)');
+  // Передняя лыжа (нос задран).
+  drawSkiBar(ctx, 66, 180, 190, 158, '#ff7043', '#9c3a1c', 12);
+  ctx.save();
+  ctx.translate(148, 156);
+  ctx.rotate(0.14);
+  drawBoot(ctx, 0, 0, '#1a1f2b', 26);
+  ctx.restore();
+
+  // Рука с палкой, отведённой назад.
+  drawPole(ctx, 142, 78, 196, 96, '#262c38', '#ffffff');
+  strokeLimb(ctx, [[134, 64], [150, 74], [160, 86]], 11, jacket, 'rgba(8,12,22,0.5)');
+  ctx.fillStyle = '#1e2430';
+  ctx.beginPath();
+  ctx.arc(160, 87, 6.5, 0, 6.3);
+  ctx.fill();
+
+  // Голова в шлеме и очки.
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(148, 42, 13, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = helmet;
+  ctx.beginPath();
+  ctx.arc(148, 39, 15, Math.PI * 0.82, Math.PI * 2.1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#1f2937';
+  roundRectPath(ctx, 148, 37, 22, 11, 5);
+  ctx.fill();
+  ctx.fillStyle = '#fde047';
+  roundRectPath(ctx, 153, 39, 16, 7, 3);
+  ctx.fill();
+}
+
+/** Лыжник-прыгун в полёте: наклон вперёд, лыжи «домиком» (V), палки вдоль тела. */
+function drawSkiJumperFigure(ctx: CanvasRenderingContext2D): void {
+  const suit = '#e53935';
+  const suitDark = '#8f1424';
+  const pants = '#1e293b';
+  const helmet = '#ffd23f';
+  const skin = '#f2c9a5';
+  const ski = '#ffb300';
+  const skiEdge = '#8a5a00';
+
+  // Палки, прижатые вдоль корпуса и отведённые назад.
+  drawPole(ctx, 136, 80, 194, 104, '#263244', '#ffffff');
+  drawPole(ctx, 130, 92, 188, 118, '#263244', '#ffffff');
+
+  // Лыжи «домиком»: расходятся веером от ботинок.
+  drawSkiBar(ctx, 118, 150, 26, 178, ski, skiEdge, 14);
+  drawSkiBar(ctx, 126, 150, 212, 168, ski, skiEdge, 14);
+  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(110, 156);
+  ctx.lineTo(38, 178);
+  ctx.moveTo(134, 156);
+  ctx.lineTo(198, 169);
+  ctx.stroke();
+
+  // Ноги и ботинки.
+  strokeLimb(ctx, [[118, 112], [108, 132], [112, 148]], 12, pants, 'rgba(8,12,22,0.55)');
+  strokeLimb(ctx, [[124, 114], [128, 132], [128, 148]], 12, pants, 'rgba(8,12,22,0.55)');
+  ctx.save();
+  ctx.translate(112, 152);
+  ctx.rotate(0.16);
+  drawBoot(ctx, 0, 0, '#1a1f2b', 24);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(130, 152);
+  ctx.rotate(-0.1);
+  drawBoot(ctx, 0, 0, '#1a1f2b', 24);
+  ctx.restore();
+
+  // Корпус, наклонённый вперёд (почти параллельно земле).
+  ctx.fillStyle = suit;
+  ctx.strokeStyle = suitDark;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(132, 70);
+  ctx.quadraticCurveTo(146, 84, 136, 104);
+  ctx.lineTo(114, 120);
+  ctx.lineTo(96, 106);
+  ctx.quadraticCurveTo(108, 84, 132, 70);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(114, 92);
+  ctx.lineTo(128, 102);
+  ctx.stroke();
+
+  // Рука вдоль тела.
+  strokeLimb(ctx, [[128, 80], [134, 94], [140, 104]], 10, suit, 'rgba(8,12,22,0.5)');
+  ctx.fillStyle = '#1e2430';
+  ctx.beginPath();
+  ctx.arc(141, 105, 6, 0, 6.3);
+  ctx.fill();
+
+  // Голова в шлеме с очками.
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(144, 60, 13, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = helmet;
+  ctx.beginPath();
+  ctx.arc(144, 57, 15, Math.PI * 0.8, Math.PI * 2.08);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(8,12,22,0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = '#263244';
+  roundRectPath(ctx, 142, 55, 22, 11, 5);
+  ctx.fill();
+  ctx.fillStyle = '#7dd3fc';
+  roundRectPath(ctx, 147, 57, 16, 7, 3);
+  ctx.fill();
+}
+
 function drawFigureCanvas(kind: FigureKind): HTMLCanvasElement {
   const hockeyMatch = /^hockey-(\d+)$/.exec(kind);
   const spec = figureSpec(kind);
@@ -2814,6 +3479,12 @@ function drawFigureCanvas(kind: FigureKind): HTMLCanvasElement {
     drawSnowmobileFigure(ctx);
   } else if (kind.startsWith('ski-downhill-')) {
     drawSkiDownhillFigure(ctx, DOWNHILL_PALETTES[kind.slice('ski-downhill-'.length)] ?? DOWNHILL_PALETTES.blue);
+  } else if (kind.startsWith('tubing-')) {
+    drawTubingFigure(ctx, TUBING_PALETTES[kind.slice('tubing-'.length)] ?? TUBING_PALETTES.red);
+  } else if (kind === 'freestyle') {
+    drawFreestyleFigure(ctx);
+  } else if (kind === 'ski-jumper') {
+    drawSkiJumperFigure(ctx);
   } else {
     drawSnowmanFigure(ctx);
   }
@@ -2987,6 +3658,45 @@ function buildFootprintGeometry(path: SkiPath, y: number): THREE.BufferGeometry 
   return geo;
 }
 
+/** Лента вдоль участка пути [s0..s1] с высотой, заданной функцией от дуговой длины. */
+function buildPathRibbonRange(
+  path: SkiPath,
+  s0: number,
+  s1: number,
+  width: number,
+  offset: number,
+  yFn: (s: number) => number,
+): THREE.BufferGeometry {
+  const span = Math.max(0.01, s1 - s0);
+  const steps = Math.max(2, Math.ceil(span / 2));
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const offL = offset + width / 2;
+  const offR = offset - width / 2;
+  for (let i = 0; i <= steps; i++) {
+    const s = s0 + (span * i) / steps;
+    const [px, pz, tx, tz] = sampleSkiPath(path, s);
+    const nx = -tz;
+    const nz = tx;
+    const y = yFn(s);
+    pos.push(px + nx * offL, y, pz + nz * offL);
+    pos.push(px + nx * offR, y, pz + nz * offR);
+  }
+  for (let i = 0; i < steps; i++) {
+    const a = i * 2;
+    const b = a + 2;
+    idx.push(a, a + 1, b, a + 1, b + 1, b);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  return geo;
+}
+
+function modValue(a: number, n: number): number {
+  return n > 0 ? ((a % n) + n) % n : 0;
+}
+
 function skiDifficultyColor(difficulty: string): number {
   switch (difficulty) {
     case 'green':
@@ -3027,6 +3737,8 @@ export class Xmas3DLayer implements CustomLayerInterface {
   private lastRepaint = 0;
   private rinkAnims: Array<(time: number) => void> = [];
   private skiAnims: Array<(time: number) => void> = [];
+  /** Анимации подъёмников, ледяных дорожек, снежных парков и трамплинов. */
+  private extraAnims: Array<(time: number) => void> = [];
   private rinkGeometries: THREE.BufferGeometry[] = [];
   private trailGeometries: THREE.BufferGeometry[] = [];
   private frameRight = new THREE.Vector3(1, 0, 0);
@@ -3058,6 +3770,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
     this.stopAnimation();
     this.rinkAnims = [];
     this.skiAnims = [];
+    this.extraAnims = [];
     this.map?.off('resize', this.resize);
     this.clearDynamic();
     this.root.clear();
@@ -3083,7 +3796,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
   }
 
   setData(data: OsmData): void {
-    const { items, rinks, skis, signature } = collectXmas(data);
+    const { items, rinks, skis, lifts, iceTrails, parks, jumps, signature } = collectXmas(data);
     if (signature === this.signature) return;
     this.signature = signature;
     this.clearDynamic();
@@ -3092,6 +3805,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
     this.pickEntries = [];
     this.rinkAnims = [];
     this.skiAnims = [];
+    this.extraAnims = [];
 
     for (const item of items) {
       const m = MercatorCoordinate.fromLngLat([item.lon, item.lat], 0);
@@ -3147,7 +3861,11 @@ export class Xmas3DLayer implements CustomLayerInterface {
       });
     }
     for (const ski of skis) this.buildSkiTrail(ski);
-    if (this.rinkAnims.length === 0 && this.skiAnims.length === 0) this.stopAnimation();
+    for (const lift of lifts) this.buildLift(lift);
+    for (const ice of iceTrails) this.buildIceTrail(ice);
+    for (const park of parks) this.buildSnowPark(park);
+    for (const jump of jumps) this.buildJump(jump);
+    if (!this.hasAnims()) this.stopAnimation();
     else this.syncAnimation();
     this.map?.triggerRepaint();
   }
@@ -3219,11 +3937,12 @@ export class Xmas3DLayer implements CustomLayerInterface {
     const facing = new THREE.Quaternion().setFromRotationMatrix(basis);
     this.frameRight.copy(right);
 
-    // Анимация фигурок на катках и лыжных трассах — чистая функция времени.
-    if (this.rinkAnims.length > 0 || this.skiAnims.length > 0) {
+    // Анимация фигурок, кабинок и прыгунов — чистая функция времени.
+    if (this.hasAnims()) {
       const time = performance.now() / 1000;
       for (const update of this.rinkAnims) update(time);
       for (const update of this.skiAnims) update(time);
+      for (const update of this.extraAnims) update(time);
     }
     for (const quad of this.bbRoot.children) quad.quaternion.copy(facing);
 
@@ -3246,12 +3965,16 @@ export class Xmas3DLayer implements CustomLayerInterface {
     this.trailGeometries = [];
   }
 
+  private hasAnims(): boolean {
+    return this.rinkAnims.length > 0 || this.skiAnims.length > 0 || this.extraAnims.length > 0;
+  }
+
   private syncAnimation(): void {
-    const need = this.active && (this.rinkAnims.length > 0 || this.skiAnims.length > 0);
+    const need = this.active && this.hasAnims();
     if (need && this.rafId === null) {
       this.lastRepaint = 0;
       const tick = (): void => {
-        if (!this.active || (this.rinkAnims.length === 0 && this.skiAnims.length === 0)) {
+        if (!this.active || !this.hasAnims()) {
           this.rafId = null;
           return;
         }
@@ -3961,6 +4684,1151 @@ export class Xmas3DLayer implements CustomLayerInterface {
         update(0);
         this.skiAnims.push(update);
       }
+    }
+  }
+
+  /** Балка-цилиндр между двумя точками локальной группы (для ферм, траверс и подвесов). */
+  private beam(
+    parent: THREE.Object3D,
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    radius: number,
+    material: THREE.Material,
+  ): THREE.Mesh {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const len = Math.hypot(dx, dy, dz) || 0.001;
+    const mesh = new THREE.Mesh(GEO.cyl, material);
+    mesh.position.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+    mesh.scale.set(radius, len, radius);
+    mesh.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(dx / len, dy / len, dz / len),
+    );
+    parent.add(mesh);
+    return mesh;
+  }
+
+  /** Опора подъёмника: простая решётчатая башня с траверсой и каретками. */
+  private addPylonMesh(
+    parent: THREE.Object3D,
+    x: number,
+    z: number,
+    tx: number,
+    tz: number,
+    h: number,
+    armHalf: number,
+    steel: THREE.Material,
+    dark: THREE.Material,
+    snow: THREE.Material,
+  ): void {
+    const baseHalf = Math.max(0.42, h * 0.06);
+    const topHalf = 0.2;
+    const corners: Array<[number, number]> = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (const [sx, sz] of corners) {
+      this.beam(parent, x + sx * baseHalf, 0, z + sz * baseHalf, x + sx * topHalf, h, z + sz * topHalf, 0.075, steel);
+    }
+    for (const f of [0.3, 0.6, 0.86]) {
+      const half = baseHalf + (topHalf - baseHalf) * f;
+      const y = h * f;
+      for (let i = 0; i < 4; i++) {
+        const c0 = corners[i];
+        const c1 = corners[(i + 1) % 4];
+        this.beam(parent, x + c0[0] * half, y, z + c0[1] * half, x + c1[0] * half, y, z + c1[1] * half, 0.045, dark);
+      }
+    }
+    const px = -tz;
+    const pz = tx;
+    const arm = Math.max(0.45, armHalf) + 0.55;
+    this.beam(parent, x - px * arm, h, z - pz * arm, x + px * arm, h, z + pz * arm, 0.13, dark);
+    for (const side of [-1, 1]) {
+      const sheave = new THREE.Mesh(GEO.box, dark);
+      sheave.position.set(x + px * armHalf * side, h - 0.1, z + pz * armHalf * side);
+      sheave.scale.set(0.5, 0.24, 0.5);
+      parent.add(sheave);
+    }
+    const cap = new THREE.Mesh(GEO.box, snow);
+    cap.position.set(x, h + 0.05, z);
+    cap.scale.set(0.46, 0.12, 0.46);
+    parent.add(cap);
+    const lamp = new THREE.Mesh(GEO.sphere, this.solid(0xff4040));
+    lamp.position.set(x, h + 0.26, z);
+    lamp.scale.setScalar(0.12);
+    parent.add(lamp);
+  }
+
+  /** Подъёмники (aerialway=*): опоры, трос, станции и движущиеся кресла/кабинки/бугели/траволатор. */
+  private buildLift(lift: LiftItem): void {
+    const first = lift.paths[0]?.[0];
+    if (!first) return;
+    const originLon = first[0];
+    const originLat = first[1];
+    const kx = 111320 * Math.cos((originLat * Math.PI) / 180);
+    const ky = 110540;
+    const m = MercatorCoordinate.fromLngLat([originLon, originLat], 0);
+    const unit = m.meterInMercatorCoordinateUnits();
+    const group = new THREE.Group();
+    group.position.set(m.x - this.origin.x, m.y - this.origin.y, 0);
+    group.scale.setScalar(unit);
+    group.rotation.x = Math.PI / 2;
+    this.root.add(group);
+
+    const style = lift.style;
+    const low = style === 'drag_lift' || style === 'platter' || style === 't-bar' || style === 'j-bar' || style === 'rope_tow';
+    const steel = this.solid(0x7b8ba0);
+    const steelDark = this.solid(0x46566b);
+    const snowMat = this.solid(0xf2f9ff);
+    const roofRed = this.solid(0xd64545);
+    const roofBlue = this.solid(0x2f5d9e);
+    const baseMat = this.solid(0xb8c4d2);
+    const gripMat = this.solid(0x334155);
+    const glassMat = this.solid(0xbfe6ff);
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0x263242,
+      transparent: true,
+      opacity: 0.92,
+      toneMapped: false,
+    });
+    this.dynamicMaterials.push(lineMat);
+    const cabinPalette = [0xd64545, 0xf2b134, 0x2f7dd1, 0x2f9e6e, 0xe56a9a];
+
+    // Локальные координаты размеченных нод.
+    const pylonLocal: Pt2[] = lift.pylons.map(([lon, lat]) => [(lon - originLon) * kx, (lat - originLat) * ky] as Pt2);
+    const stationLocal: Pt2[] = lift.stations.map(([lon, lat]) => [(lon - originLon) * kx, (lat - originLat) * ky] as Pt2);
+
+    const built: SkiPath[] = [];
+    for (const raw of lift.paths) {
+      const closed = raw.length >= 4 && samePoint(raw[0], raw[raw.length - 1]);
+      const src = closed ? raw.slice(0, -1) : raw;
+      const local: Pt2[] = src.map(([lon, lat]) => [(lon - originLon) * kx, (lat - originLat) * ky]);
+      const b = buildSkiPath(local, closed);
+      if (b) built.push(b);
+    }
+    if (built.length === 0) {
+      this.root.remove(group);
+      return;
+    }
+
+    group.updateMatrixWorld(true);
+    const groundMatrix = group.matrixWorld.clone();
+    const unitG = unit;
+    const tmp = new THREE.Vector3();
+    const makeBillboard = (kind: FigureKind): THREE.Mesh => {
+      const mesh = new THREE.Mesh(GEO.plane, this.figureMaterial(kind));
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 8;
+      this.bbRoot.add(mesh);
+      return mesh;
+    };
+    const placeBillboard = (mesh: THREE.Mesh, kind: FigureKind, x: number, y: number, z: number, dx: number, dz: number): void => {
+      const spec = figureSpec(kind);
+      const h = spec.height;
+      const w = h * (spec.cw / spec.ch);
+      const footFrac = (spec.ch - spec.foot) / spec.ch;
+      const mirror = dx * this.frameRight.x - dz * this.frameRight.y >= 0 ? 1 : -1;
+      tmp.set(x, y + h * (0.5 - footFrac), z).applyMatrix4(groundMatrix);
+      mesh.position.copy(tmp);
+      mesh.scale.set(w * unitG * mirror, h * unitG, 1);
+      mesh.visible = true;
+    };
+
+    // --- Модели движущихся объектов ---
+    const makeChair = (colorIdx: number): THREE.Group => {
+      const cg = new THREE.Group();
+      const seatMat = this.solid(cabinPalette[colorIdx % cabinPalette.length]);
+      const rod = new THREE.Mesh(GEO.box, gripMat);
+      rod.position.set(0, -1.3, 0);
+      rod.scale.set(0.1, 2.6, 0.1);
+      cg.add(rod);
+      const grip = new THREE.Mesh(GEO.box, gripMat);
+      grip.position.set(0, -0.05, 0);
+      grip.scale.set(0.42, 0.16, 0.22);
+      cg.add(grip);
+      const seatY = -2.68;
+      const seat = new THREE.Mesh(GEO.box, seatMat);
+      seat.position.set(0, seatY, 0.16);
+      seat.scale.set(1.9, 0.14, 0.62);
+      cg.add(seat);
+      const back = new THREE.Mesh(GEO.box, seatMat);
+      back.position.set(0, seatY + 0.44, -0.14);
+      back.scale.set(1.9, 0.62, 0.12);
+      cg.add(back);
+      for (const sx of [-0.93, 0.93]) {
+        const arm = new THREE.Mesh(GEO.box, gripMat);
+        arm.position.set(sx, seatY + 0.12, 0.02);
+        arm.scale.set(0.08, 0.32, 0.82);
+        cg.add(arm);
+      }
+      const foot = new THREE.Mesh(GEO.box, gripMat);
+      foot.position.set(0, seatY - 0.4, 0.42);
+      foot.scale.set(1.5, 0.08, 0.08);
+      cg.add(foot);
+      return cg;
+    };
+
+    const makeCabin = (colorIdx: number, scale: number): THREE.Group => {
+      const cg = new THREE.Group();
+      const bodyMat = this.solid(cabinPalette[colorIdx % cabinPalette.length]);
+      const rod = new THREE.Mesh(GEO.box, gripMat);
+      rod.position.set(0, -0.45, 0);
+      rod.scale.set(0.12, 0.9, 0.12);
+      cg.add(rod);
+      const grip = new THREE.Mesh(GEO.box, gripMat);
+      grip.position.set(0, -0.05, 0);
+      grip.scale.set(0.5, 0.2, 0.26);
+      cg.add(grip);
+      const w = 1.7 * scale;
+      const h = 1.9 * scale;
+      const d = 1.7 * scale;
+      const top = -0.9;
+      const body = new THREE.Mesh(GEO.box, bodyMat);
+      body.position.set(0, top - h / 2, 0);
+      body.scale.set(w, h, d);
+      cg.add(body);
+      const win = new THREE.Mesh(GEO.box, glassMat);
+      win.position.set(0, top - h / 2, 0);
+      win.scale.set(w + 0.05, 0.62 * scale, d + 0.05);
+      cg.add(win);
+      const roof = new THREE.Mesh(GEO.box, bodyMat);
+      roof.position.set(0, top + 0.08 * scale, 0);
+      roof.scale.set(w + 0.16, 0.18 * scale, d + 0.16);
+      cg.add(roof);
+      const snowCap = new THREE.Mesh(GEO.box, snowMat);
+      snowCap.position.set(0, top + 0.22 * scale, 0);
+      snowCap.scale.set(w * 0.9, 0.12 * scale, d * 0.9);
+      cg.add(snowCap);
+      return cg;
+    };
+
+    const makeGoods = (colorIdx: number): THREE.Group => {
+      const cg = new THREE.Group();
+      const rod = new THREE.Mesh(GEO.box, gripMat);
+      rod.position.set(0, -0.55, 0);
+      rod.scale.set(0.09, 1.1, 0.09);
+      cg.add(rod);
+      const load = new THREE.Mesh(GEO.box, this.solid(colorIdx % 2 === 0 ? 0xb5651d : 0x5d7a99));
+      load.position.set(0, -1.5, 0);
+      load.scale.set(0.85, 0.8, 0.85);
+      cg.add(load);
+      const lid = new THREE.Mesh(GEO.box, snowMat);
+      lid.position.set(0, -1.06, 0);
+      lid.scale.set(0.92, 0.14, 0.92);
+      cg.add(lid);
+      return cg;
+    };
+
+    const buildPath = (path: SkiPath, closed: boolean, pSeed: number): void => {
+      const L = path.length;
+      const rng = makeRng(pSeed || 1);
+      const isCarpet = style === 'magic_carpet';
+      const highLift = !low;
+      const stationCableH = highLift ? 4.6 : 2.55;
+      const pylonMin = highLift ? 7.0 : 3.8;
+      const pylonRange = highLift ? 2.5 : 1.3;
+      const pathAnims: Array<(time: number) => void> = [];
+
+      let cableAt: (sRaw: number, dir: 1 | -1) => [number, number, number, number, number] = () => [0, 0, 0, 1, 0];
+      let branches: Array<{ offset: number; dir: 1 | -1 }> = [];
+
+      if (!isCarpet) {
+        const projectToPath = (lx: number, lz: number): { s: number; dist: number } => {
+          let best = Infinity;
+          let bestS = 0;
+          for (let i = 0; i < path.segCount; i++) {
+            const a = path.pts[i];
+            const b = path.pts[(i + 1) % path.pts.length];
+            const dx = b[0] - a[0];
+            const dz = b[1] - a[1];
+            const len2 = dx * dx + dz * dz;
+            if (len2 < 1e-9) continue;
+            let t = ((lx - a[0]) * dx + (lz - a[1]) * dz) / len2;
+            t = Math.max(0, Math.min(1, t));
+            const px = a[0] + dx * t;
+            const pz = a[1] + dz * t;
+            const d = Math.hypot(lx - px, lz - pz);
+            if (d < best) {
+              best = d;
+              bestS = path.cum[i] + Math.sqrt(len2) * t;
+            }
+          }
+          return { s: bestS, dist: best };
+        };
+
+        type Support = { s: number; x: number; z: number; tx: number; tz: number; station: boolean; height: number };
+        const supports: Support[] = [];
+        const addSupport = (sRaw: number, station: boolean): void => {
+          const s = closed ? modValue(sRaw, L) : Math.max(0, Math.min(L, sRaw));
+          const near = supports.some((sp) => (closed ? Math.min(Math.abs(sp.s - s), L - Math.abs(sp.s - s)) : Math.abs(sp.s - s)) < 5);
+          if (near) return;
+          const [x, z, tx, tz] = sampleSkiPath(path, s);
+          supports.push({ s, x, z, tx, tz, station, height: station ? stationCableH : pylonMin + rng.next() * pylonRange });
+        };
+
+        // Концы линии — станции; сюда же попадают размеченные станции/пилоны.
+        addSupport(0, true);
+        if (!closed) addSupport(L, true);
+        const anchors: Array<{ s: number; station: boolean }> = [];
+        for (const [lx, lz] of stationLocal) {
+          const p = projectToPath(lx, lz);
+          if (p.dist <= 70) anchors.push({ s: p.s, station: true });
+        }
+        for (const [lx, lz] of pylonLocal) {
+          const p = projectToPath(lx, lz);
+          if (p.dist <= 35) anchors.push({ s: p.s, station: false });
+        }
+        anchors.sort((a, b) => a.s - b.s);
+        for (const a of anchors) addSupport(a.s, a.station);
+        supports.sort((a, b) => a.s - b.s);
+
+        // Автопилоны: шаг ~70–115 м между существующими опорами/станциями.
+        const generated: Support[] = [];
+        const gaps: Array<[number, number]> = [];
+        for (let i = 0; i < supports.length; i++) {
+          if (i + 1 < supports.length) gaps.push([supports[i].s, supports[i + 1].s]);
+          else if (closed) gaps.push([supports[i].s, supports[i].s + (L - supports[i].s)]);
+        }
+        for (const [s0, s1] of gaps) {
+          const gap = s1 - s0;
+          if (gap <= 125) continue;
+          const n = Math.ceil(gap / 100);
+          for (let k = 1; k < n; k++) {
+            const s = closed ? modValue(s0 + (gap * k) / n, L) : s0 + (gap * k) / n;
+            if (supports.some((sp) => Math.min(Math.abs(sp.s - s), closed ? L - Math.abs(sp.s - s) : Infinity) < 12)) continue;
+            const [x, z, tx, tz] = sampleSkiPath(path, s);
+            generated.push({ s, x, z, tx, tz, station: false, height: pylonMin + rng.next() * pylonRange });
+          }
+        }
+        for (const g of generated) supports.push(g);
+        supports.sort((a, b) => a.s - b.s);
+
+        const spans: Array<{ a: Support; b: Support; gap: number }> = [];
+        for (let i = 0; i < supports.length; i++) {
+          if (i + 1 < supports.length) {
+            spans.push({ a: supports[i], b: supports[i + 1], gap: supports[i + 1].s - supports[i].s });
+          } else if (closed) {
+            spans.push({ a: supports[i], b: supports[0], gap: L - supports[i].s });
+          }
+        }
+        const spanSag = (a: Support, b: Support, gap: number): number =>
+          Math.max(0.3, Math.min(0.06 * gap, 0.28 * Math.min(a.height, b.height)));
+
+        branches = closed
+          ? [{ offset: 0, dir: 1 }]
+          : !low
+            ? [{ offset: 0.9, dir: 1 }, { offset: -0.9, dir: -1 }]
+            : [{ offset: 0.55, dir: 1 }, { offset: -0.55, dir: -1 }];
+
+        // Трос: провисающие параболы между опорами.
+        for (const br of branches) {
+          const pts: number[] = [];
+          for (const sp of spans) {
+            const sag = spanSag(sp.a, sp.b, sp.gap);
+            const steps = Math.max(6, Math.ceil(sp.gap / 10));
+            for (let i = 0; i <= steps; i++) {
+              if (pts.length > 0 && i === 0) continue;
+              const u = i / steps;
+              const [px, pz, tx, tz] = sampleSkiPath(path, sp.a.s + sp.gap * u);
+              const y = sp.a.height + (sp.b.height - sp.a.height) * u - sag * 4 * u * (1 - u);
+              pts.push(px - tz * br.offset, y, pz + tx * br.offset);
+            }
+          }
+          if (pts.length >= 6) {
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+            this.trailGeometries.push(geo);
+            const line = new THREE.Line(geo, lineMat);
+            line.frustumCulled = false;
+            group.add(line);
+          }
+        }
+
+        cableAt = (sRaw: number, dir: 1 | -1): [number, number, number, number, number] => {
+          const s = closed ? modValue(sRaw, L) : Math.max(0, Math.min(L, sRaw));
+          let sp = spans[spans.length - 1];
+          for (const cand of spans) {
+            if (s >= cand.a.s - 1e-6 && s <= cand.a.s + cand.gap + 1e-6) {
+              sp = cand;
+              break;
+            }
+          }
+          const u = sp.gap > 1e-6 ? Math.max(0, Math.min(1, (s - sp.a.s) / sp.gap)) : 0;
+          const sag = spanSag(sp.a, sp.b, sp.gap);
+          const [px, pz, tx, tz] = sampleSkiPath(path, sp.a.s + sp.gap * u);
+          const y = sp.a.height + (sp.b.height - sp.a.height) * u - sag * 4 * u * (1 - u);
+          return [px, pz, y, tx * dir, tz * dir];
+        };
+
+        // Опоры и станционные навесы.
+        const armHalf = closed ? 0.3 : Math.abs(branches[0].offset);
+        for (const sp of supports) {
+          if (sp.station) {
+            const sg = new THREE.Group();
+            sg.position.set(sp.x, 0, sp.z);
+            sg.rotation.y = Math.atan2(-sp.tz, sp.tx);
+            group.add(sg);
+            const plat = new THREE.Mesh(GEO.box, baseMat);
+            plat.position.y = 0.22;
+            plat.scale.set(6.0, 0.44, 4.0);
+            sg.add(plat);
+            const snowPlat = new THREE.Mesh(GEO.box, snowMat);
+            snowPlat.position.y = 0.48;
+            snowPlat.scale.set(6.2, 0.1, 4.2);
+            sg.add(snowPlat);
+            const roofY = sp.height + 0.4;
+            for (const sx of [-2.6, 2.6]) {
+              for (const sz of [-1.75, 1.75]) {
+                const post = new THREE.Mesh(GEO.box, steelDark);
+                post.position.set(sx, 0.5 + (roofY - 0.5) / 2, sz);
+                post.scale.set(0.22, roofY - 0.5, 0.22);
+                sg.add(post);
+              }
+            }
+            const roof = new THREE.Mesh(GEO.box, pSeed % 2 === 0 ? roofRed : roofBlue);
+            roof.position.y = roofY + 0.1;
+            roof.scale.set(6.8, 0.3, 4.8);
+            sg.add(roof);
+            const snowRoof = new THREE.Mesh(GEO.box, snowMat);
+            snowRoof.position.y = roofY + 0.33;
+            snowRoof.scale.set(6.6, 0.16, 4.6);
+            sg.add(snowRoof);
+            const cross = new THREE.Mesh(GEO.box, steelDark);
+            cross.position.y = sp.height;
+            cross.scale.set(0.32, 0.32, armHalf * 2 + 0.7);
+            sg.add(cross);
+          } else {
+            this.addPylonMesh(group, sp.x, sp.z, sp.tx, sp.tz, sp.height, armHalf, steel, steelDark, snowMat);
+          }
+        }
+      }
+
+      // --- Движущиеся объекты ---
+      if (isCarpet) {
+        const beltMat = this.solid(0x2b3442);
+        const railMat = this.solid(0xffc233);
+        const belt = buildPathRibbonRange(path, 0, L, 1.5, 0, () => 0.12);
+        this.trailGeometries.push(belt);
+        const beltMesh = new THREE.Mesh(belt, beltMat);
+        beltMesh.renderOrder = 3;
+        group.add(beltMesh);
+        for (const side of [-1, 1]) {
+          const rail = buildPathRibbonRange(path, 0, L, 0.16, side * 0.86, () => 0.78);
+          this.trailGeometries.push(rail);
+          const railMesh = new THREE.Mesh(rail, railMat);
+          railMesh.renderOrder = 4;
+          group.add(railMesh);
+        }
+        const postCount = Math.max(2, Math.ceil(L / 7));
+        for (let i = 0; i <= postCount; i++) {
+          const s = closed ? modValue((i / postCount) * L, L) : (i / postCount) * L;
+          const [px, pz, tx, tz] = sampleSkiPath(path, s);
+          const nx = -tz;
+          const nz = tx;
+          for (const side of [-1, 1]) {
+            this.beam(
+              group,
+              px + nx * side * 0.86, 0.1, pz + nz * side * 0.86,
+              px + nx * side * 0.86, 0.84, pz + nz * side * 0.86,
+              0.045, railMat,
+            );
+          }
+        }
+        const stripeMat = this.solid(0x8ea3bd);
+        const stepSpacing = 3.0;
+        const stepCount = Math.max(2, Math.floor(L / stepSpacing));
+        const stepSpeed = 1.5;
+        const steps: THREE.Mesh[] = [];
+        for (let i = 0; i < stepCount; i++) {
+          const st = new THREE.Mesh(GEO.box, stripeMat);
+          st.scale.set(0.24, 0.05, 1.2);
+          st.renderOrder = 4;
+          group.add(st);
+          steps.push(st);
+        }
+        const people: Array<{ mesh: THREE.Mesh; kind: FigureKind; phase: number; off: number }> = [];
+        const pCount = Math.min(3, Math.max(1, Math.round(L / 24)));
+        for (let i = 0; i < pCount; i++) {
+          const kind: FigureKind = i % 2 === 0 ? 'ski-classic' : 'ski-skating';
+          people.push({
+            mesh: makeBillboard(kind),
+            kind,
+            phase: (i / pCount) * L + rng.next() * 3,
+            off: i % 2 === 0 ? -0.28 : 0.28,
+          });
+        }
+        pathAnims.push((t) => {
+          for (let i = 0; i < stepCount; i++) {
+            const s = modValue((i / stepCount) * L + stepSpeed * t, L);
+            const [px, pz, tx, tz] = sampleSkiPath(path, closed ? s : Math.min(L, s));
+            const st = steps[i];
+            st.position.set(px, 0.155, pz);
+            st.rotation.y = Math.atan2(-tz, tx);
+            st.visible = true;
+          }
+          for (const p of people) {
+            const s = modValue(p.phase + stepSpeed * t, L);
+            const [px, pz, tx, tz] = sampleSkiPath(path, closed ? s : Math.min(L, s));
+            const nx = -tz;
+            const nz = tx;
+            placeBillboard(p.mesh, p.kind, px + nx * p.off, 0.18, pz + nz * p.off, tx, tz);
+          }
+        });
+      } else if (style === 'drag_lift' || style === 'platter' || style === 't-bar' || style === 'j-bar' || style === 'rope_tow') {
+        const spacing = style === 'rope_tow' ? 10 : style === 't-bar' ? 15 : 12;
+        const speed = style === 'rope_tow' ? 2.3 : 3.0 + rng.next() * 0.5;
+        const hangerLen = style === 'rope_tow' ? 1.0 : 2.0;
+        const makeHanger = (): THREE.Group => {
+          const hg = new THREE.Group();
+          const grip = new THREE.Mesh(GEO.box, gripMat);
+          grip.position.set(0, -0.04, 0);
+          grip.scale.set(0.32, 0.14, 0.18);
+          hg.add(grip);
+          const rod = new THREE.Mesh(GEO.cyl, steelDark);
+          rod.position.set(0, -hangerLen / 2, 0);
+          rod.scale.set(0.045, hangerLen, 0.045);
+          hg.add(rod);
+          if (style === 'platter') {
+            const disc = new THREE.Mesh(GEO.cyl, this.solid(0xd62839));
+            disc.position.set(0, -hangerLen, 0);
+            disc.scale.set(0.34, 0.12, 0.34);
+            hg.add(disc);
+          } else if (style === 'j-bar') {
+            const bar = new THREE.Mesh(GEO.box, this.solid(0xd62839));
+            bar.position.set(0, -hangerLen - 0.3, 0.3);
+            bar.rotation.x = 0.7;
+            bar.scale.set(0.08, 1.1, 0.12);
+            hg.add(bar);
+          } else {
+            const barW = style === 'rope_tow' ? 0.62 : 1.35;
+            const bar = new THREE.Mesh(GEO.box, style === 'rope_tow' ? this.solid(0xffb300) : this.solid(0x2b3442));
+            bar.position.set(0, -hangerLen, 0);
+            bar.scale.set(barW, 0.09, 0.09);
+            hg.add(bar);
+          }
+          return hg;
+        };
+        const upCount = Math.max(1, Math.floor(L / spacing));
+        const upPhase = rng.next() * spacing;
+        const carrySkier = style !== 'rope_tow';
+        const upOff = branches[0].offset;
+        for (let i = 0; i < upCount; i++) {
+          const phase = (i / upCount) * L + upPhase;
+          const hanger = makeHanger();
+          group.add(hanger);
+          if (carrySkier) {
+            const kind: FigureKind = i % 2 === 0 ? 'ski-classic' : 'ski-skating';
+            const skier = makeBillboard(kind);
+            pathAnims.push((t) => {
+              const s = modValue(phase + speed * t, L);
+              const [px, pz, y, tx, tz] = cableAt(s, 1);
+              const nx = -tz;
+              const nz = tx;
+              const hx = px + nx * upOff;
+              const hz = pz + nz * upOff;
+              hanger.position.set(hx, y, hz);
+              hanger.rotation.y = Math.atan2(tx, tz);
+              placeBillboard(skier, kind, hx, 0.06, hz, tx, tz);
+            });
+          } else {
+            pathAnims.push((t) => {
+              const s = modValue(phase + speed * t, L);
+              const [px, pz, y, tx, tz] = cableAt(s, 1);
+              const nx = -tz;
+              const nz = tx;
+              hanger.position.set(px + nx * upOff, y, pz + nz * upOff);
+              hanger.rotation.y = Math.atan2(tx, tz);
+            });
+          }
+        }
+        if (!closed) {
+          const dnCount = Math.max(1, Math.floor(L / spacing));
+          const dnPhase = rng.next() * spacing;
+          const dnOff = branches[1].offset;
+          for (let i = 0; i < dnCount; i++) {
+            const phase = (i / dnCount) * L + dnPhase;
+            const hanger = makeHanger();
+            group.add(hanger);
+            pathAnims.push((t) => {
+              const s = modValue(phase + speed * t, L);
+              const [px, pz, y, tx, tz] = cableAt(s, -1);
+              const nx = -tz;
+              const nz = tx;
+              hanger.position.set(px + nx * dnOff, y, pz + nz * dnOff);
+              hanger.rotation.y = Math.atan2(tx, tz);
+            });
+          }
+        }
+      } else if (closed) {
+        // Кольцевой подъёмник: кресла/кабинки едут по кругу.
+        const spacing = style === 'gondola' || style === 'mixed_lift' ? 22 : style === 'cable_car' ? 40 : 18;
+        const speed = style === 'cable_car' ? 4.2 : 4.0 + rng.next() * 0.6;
+        const count = Math.max(2, Math.round(L / spacing));
+        for (let i = 0; i < count; i++) {
+          const obj = style === 'chair_lift' || (style === 'mixed_lift' && i % 2 === 0)
+            ? makeChair(i)
+            : style === 'goods'
+              ? makeGoods(i)
+              : makeCabin(i, style === 'cable_car' ? 1.4 : 1);
+          group.add(obj);
+          const phase = (i / count) * L + rng.next() * 2;
+          pathAnims.push((t) => {
+            const s = modValue(phase + speed * t, L);
+            const [px, pz, y, tx, tz] = cableAt(s, 1);
+            obj.position.set(px, y, pz);
+            obj.rotation.y = Math.atan2(tx, tz);
+          });
+        }
+      } else if (style === 'cable_car') {
+        // Две большие кабины: одна вверх, другая вниз, с остановкой на станциях.
+        const speed = 4.2;
+        const travel = L / speed;
+        const pause = 2.0;
+        const half = travel + pause;
+        const cycle = half * 2;
+        branches.forEach((br, idx) => {
+          const obj = makeCabin(idx, 1.45);
+          group.add(obj);
+          pathAnims.push((t) => {
+            const tau = modValue(t, cycle);
+            const forward = tau <= half;
+            const tt = forward ? tau : cycle - tau;
+            const u = Math.max(0, Math.min(1, (tt - pause) / travel));
+            const sign = forward ? 1 : -1;
+            const s = br.dir === 1 ? u * L : (1 - u) * L;
+            const [px, pz, y, tx, tz] = cableAt(s, 1);
+            obj.position.set(px, y, pz);
+            const d = br.dir === 1 ? sign : -sign;
+            obj.rotation.y = Math.atan2(tx * d, tz * d);
+          });
+        });
+      } else {
+        // Кресла/гондолы на двух ветвях: вверх по одной, вниз по другой.
+        const spacing = style === 'goods' ? 17 : style === 'mixed_lift' ? 22 : style === 'gondola' ? 22 : 18;
+        const speed = style === 'gondola' || style === 'mixed_lift' ? 4.4 + rng.next() * 0.5 : 3.8 + rng.next() * 0.7;
+        for (const br of branches) {
+          const count = Math.max(1, Math.floor(L / spacing));
+          const offsetPhase = rng.next() * spacing;
+          for (let i = 0; i < count; i++) {
+            const idx = i + (br.dir < 0 ? 2 : 0);
+            const obj = style === 'chair_lift'
+              ? makeChair(idx)
+              : style === 'gondola'
+                ? makeCabin(idx, 1)
+                : style === 'mixed_lift'
+                  ? (idx % 2 === 0 ? makeChair(idx) : makeCabin(idx, 1))
+                  : makeGoods(idx);
+            group.add(obj);
+            const phase = (i / count) * L + offsetPhase;
+            pathAnims.push((t) => {
+              const s = modValue(phase + br.dir * speed * t, L);
+              const [px, pz, y, tx, tz] = cableAt(s, br.dir);
+              obj.position.set(px, y, pz);
+              obj.rotation.y = Math.atan2(tx, tz);
+            });
+          }
+        }
+      }
+
+      for (const update of pathAnims) this.extraAnims.push(update);
+    };
+
+    for (let i = 0; i < built.length; i++) {
+      const pSeed = (lift.seed ^ Math.imul(i + 11, 0x9e3779b1)) >>> 0;
+      buildPath(built[i], built[i].closed, pSeed);
+    }
+
+    this.pickEntries.push({
+      lon: originLon,
+      lat: originLat,
+      radius: low ? 11 : 14,
+      title: liftTitle(style),
+      name: lift.name,
+      location: lift.location,
+      lines: lift.paths,
+    });
+  }
+
+  /** Ледяные дорожки (piste:type=ice_skate): светлая лента льда с конькобежцами. */
+  private buildIceTrail(ice: IceItem): void {
+    const first = ice.paths[0]?.[0];
+    if (!first) return;
+    const originLon = first[0];
+    const originLat = first[1];
+    const kx = 111320 * Math.cos((originLat * Math.PI) / 180);
+    const ky = 110540;
+    const m = MercatorCoordinate.fromLngLat([originLon, originLat], 0);
+    const unit = m.meterInMercatorCoordinateUnits();
+    const group = new THREE.Group();
+    group.position.set(m.x - this.origin.x, m.y - this.origin.y, 0);
+    group.scale.setScalar(unit);
+    group.rotation.x = Math.PI / 2;
+    this.root.add(group);
+
+    const built: SkiPath[] = [];
+    for (const raw of ice.paths) {
+      const closed = raw.length >= 4 && samePoint(raw[0], raw[raw.length - 1]);
+      const src = closed ? raw.slice(0, -1) : raw;
+      const local: Pt2[] = src.map(([lon, lat]) => [(lon - originLon) * kx, (lat - originLat) * ky]);
+      const p = buildSkiPath(local, closed);
+      if (p) built.push(p);
+    }
+    if (built.length === 0) {
+      this.root.remove(group);
+      return;
+    }
+
+    const addRibbon = (path: SkiPath, width: number, offset: number, y: number, color: number, opacity: number): void => {
+      const geo = buildTrailRibbon(path, width, offset, y);
+      this.trailGeometries.push(geo);
+      const mesh = new THREE.Mesh(geo, this.solid(color, { transparent: true, opacity, depthWrite: false }));
+      mesh.renderOrder = 2;
+      group.add(mesh);
+    };
+    for (const path of built) {
+      addRibbon(path, 3.2, 0, 0.05, 0xcfeafc, 0.55);
+      addRibbon(path, 2.7, 0, 0.062, 0xdff4ff, 0.72);
+      addRibbon(path, 0.16, -1.52, 0.075, 0xffffff, 0.92);
+      addRibbon(path, 0.16, 1.52, 0.075, 0xffffff, 0.92);
+      // Следы коньков.
+      addRibbon(path, 0.08, -0.55, 0.08, 0xffffff, 0.5);
+      addRibbon(path, 0.07, 0.45, 0.08, 0xa9d8f5, 0.6);
+    }
+
+    this.pickEntries.push({
+      lon: originLon,
+      lat: originLat,
+      radius: 10,
+      title: '⛸️ Ледяная дорожка',
+      name: ice.name,
+      location: ice.location,
+      lines: ice.paths,
+    });
+
+    group.updateMatrixWorld(true);
+    const groundMatrix = group.matrixWorld.clone();
+    const unitG = unit;
+    const tmp = new THREE.Vector3();
+    const kinds: FigureKind[] = ['skater', 'figureSkater', 'ballerina'];
+    let totalLen = 0;
+    for (const p of built) totalLen += p.length;
+    const totalFigures = totalLen < 90 ? 1 : totalLen < 230 ? 2 : 3;
+    let figIndex = 0;
+    for (let pi = 0; pi < built.length; pi++) {
+      const path = built[pi];
+      const share = path.length / totalLen;
+      const count = Math.max(1, Math.min(3, Math.round(totalFigures * share)));
+      const rngPath = makeRng((ice.seed ^ Math.imul(pi + 3, 0x9e3779b1)) >>> 0);
+      for (let i = 0; i < count; i++, figIndex++) {
+        const kind = kinds[(figIndex + ice.seed) % kinds.length];
+        const spec = figureSpec(kind);
+        const h = spec.height;
+        const w = h * (spec.cw / spec.ch);
+        const footFrac = (spec.ch - spec.foot) / spec.ch;
+        const mesh = new THREE.Mesh(GEO.plane, this.figureMaterial(kind));
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 8;
+        this.bbRoot.add(mesh);
+        const rng = makeRng((rngPath.next() * 4294967296) >>> 0 || 1);
+        const speed = 3.2 + rng.next() * 2.4;
+        const L = path.length;
+        const closed = path.closed;
+        const cycle = closed ? L : 2 * L;
+        const phase = ((i + 0.15 + rng.next() * 0.2) / count) * cycle;
+        const lateral = count > 1 ? (i % 2 === 0 ? -0.55 : 0.55) : 0;
+        const update = (t: number): void => {
+          let s: number;
+          let dirSign = 1;
+          const raw = t * speed + phase;
+          if (closed) {
+            s = modValue(raw, L);
+          } else {
+            const u = modValue(raw, 2 * L);
+            if (u <= L) {
+              s = u;
+              dirSign = 1;
+            } else {
+              s = 2 * L - u;
+              dirSign = -1;
+            }
+          }
+          const [px, pz, tx, tz] = sampleSkiPath(path, s);
+          const x = px - tz * lateral;
+          const z = pz + tx * lateral;
+          const dx = tx * dirSign;
+          const dz = tz * dirSign;
+          const mirror = dx * this.frameRight.x - dz * this.frameRight.y >= 0 ? 1 : -1;
+          tmp.set(x, ICE_Y + h * (0.5 - footFrac), z).applyMatrix4(groundMatrix);
+          mesh.position.copy(tmp);
+          mesh.scale.set(w * unitG * mirror, h * unitG, 1);
+          mesh.visible = true;
+        };
+        update(0);
+        this.extraAnims.push(update);
+      }
+    }
+  }
+
+  /** Снежные парки, детские горки и ватрушки (piste:type=snow_park|playground|tubing). */
+  private buildSnowPark(park: ParkItem): void {
+    const first = park.paths[0]?.[0];
+    if (!first) return;
+    const originLon = first[0];
+    const originLat = first[1];
+    const kx = 111320 * Math.cos((originLat * Math.PI) / 180);
+    const ky = 110540;
+    const m = MercatorCoordinate.fromLngLat([originLon, originLat], 0);
+    const unit = m.meterInMercatorCoordinateUnits();
+    const group = new THREE.Group();
+    group.position.set(m.x - this.origin.x, m.y - this.origin.y, 0);
+    group.scale.setScalar(unit);
+    group.rotation.x = Math.PI / 2;
+    this.root.add(group);
+
+    const built: SkiPath[] = [];
+    for (const raw of park.paths) {
+      const closed = raw.length >= 4 && samePoint(raw[0], raw[raw.length - 1]);
+      const src = closed ? raw.slice(0, -1) : raw;
+      const local: Pt2[] = src.map(([lon, lat]) => [(lon - originLon) * kx, (lat - originLat) * ky]);
+      const p = buildSkiPath(local, closed);
+      if (p) built.push(p);
+    }
+    if (built.length === 0) {
+      this.root.remove(group);
+      return;
+    }
+
+    const addRibbon = (path: SkiPath, width: number, offset: number, y: number, color: number, opacity: number): void => {
+      const geo = buildTrailRibbon(path, width, offset, y);
+      this.trailGeometries.push(geo);
+      const mesh = new THREE.Mesh(geo, this.solid(color, { transparent: true, opacity, depthWrite: false }));
+      mesh.renderOrder = 2;
+      group.add(mesh);
+    };
+    const railMats = [this.solid(0xe53935), this.solid(0x1f6feb), this.solid(0xffb300)];
+    for (let pi = 0; pi < built.length; pi++) {
+      const path = built[pi];
+      addRibbon(path, 4.2, 0, 0.05, 0xeaf4ff, 0.6);
+      addRibbon(path, 3.7, 0, 0.062, 0xf4faff, 0.8);
+      addRibbon(path, 0.18, -2.0, 0.075, 0xa9d4ff, 0.88);
+      addRibbon(path, 0.18, 2.0, 0.075, 0xa9d4ff, 0.88);
+      if (park.style === 'snow_park') {
+        // Снежные перила/фигуры для трюков вдоль трассы.
+        for (let k = 0; k < 3; k++) {
+          const s = path.length * (0.32 + k * 0.17);
+          if (s > path.length - 2) continue;
+          const [px, pz, tx, tz] = sampleSkiPath(path, s);
+          const lateral = k % 2 === 0 ? -0.75 : 0.75;
+          const rail = new THREE.Mesh(GEO.box, railMats[(k + park.seed) % railMats.length]);
+          rail.position.set(px - tz * lateral, 0.24, pz + tx * lateral);
+          rail.rotation.y = Math.atan2(-tz, tx);
+          rail.scale.set(4.0, 0.24, 0.32);
+          group.add(rail);
+          const snowRail = new THREE.Mesh(GEO.box, this.solid(0xffffff));
+          snowRail.position.set(0, 0.17, 0);
+          snowRail.scale.set(1.0, 0.12, 0.9);
+          rail.add(snowRail);
+        }
+      }
+    }
+
+    this.pickEntries.push({
+      lon: originLon,
+      lat: originLat,
+      radius: 12,
+      title: '🛷 Ватрушки/снежный парк',
+      name: park.name,
+      location: park.location,
+      lines: park.paths,
+    });
+
+    group.updateMatrixWorld(true);
+    const groundMatrix = group.matrixWorld.clone();
+    const unitG = unit;
+    const tmp = new THREE.Vector3();
+    const kinds: FigureKind[] = park.style === 'snow_park'
+      ? ['tubing-red', 'freestyle', 'tubing-blue']
+      : park.style === 'playground'
+        ? ['tubing-orange', 'sled', 'tubing-blue']
+        : ['tubing-red', 'tubing-orange', 'tubing-blue'];
+    let totalLen = 0;
+    for (const p of built) totalLen += p.length;
+    const totalFigures = totalLen < 90 ? 2 : 3;
+    let figIndex = 0;
+    for (let pi = 0; pi < built.length; pi++) {
+      const path = built[pi];
+      const share = path.length / totalLen;
+      const count = Math.max(1, Math.min(3, Math.round(totalFigures * share)));
+      const rngPath = makeRng((park.seed ^ Math.imul(pi + 5, 0x9e3779b1)) >>> 0);
+      for (let i = 0; i < count; i++, figIndex++) {
+        const kind = kinds[(figIndex + park.seed) % kinds.length];
+        const spec = figureSpec(kind);
+        const h = spec.height;
+        const w = h * (spec.cw / spec.ch);
+        const footFrac = (spec.ch - spec.foot) / spec.ch;
+        const mesh = new THREE.Mesh(GEO.plane, this.figureMaterial(kind));
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 8;
+        this.bbRoot.add(mesh);
+        const rng = makeRng((rngPath.next() * 4294967296) >>> 0 || 1);
+        const isTuber = kind.startsWith('tubing-');
+        const speed = isTuber ? 6.4 + rng.next() * 3.0 : kind === 'freestyle' ? 8.0 + rng.next() * 2.0 : 6.2 + rng.next() * 1.8;
+        const hopH = kind === 'freestyle' ? 2.2 + rng.next() * 1.0 : 0;
+        const L = path.length;
+        const closed = path.closed;
+        const pauseDist = closed ? 0 : Math.min(2.6 * speed, L * 0.4);
+        const cycle = L + pauseDist;
+        const phase = ((i + 0.12 + rng.next() * 0.22) / count) * cycle;
+        const lateral = isTuber ? (count > 1 ? (i % 2 === 0 ? -0.7 : 0.7) : 0) : 0;
+        const update = (t: number): void => {
+          const raw = t * speed + phase;
+          const u = modValue(raw, closed ? L : cycle);
+          if (!closed && u > L) {
+            mesh.visible = false;
+            return;
+          }
+          const s = u;
+          const [px, pz, tx, tz] = sampleSkiPath(path, s);
+          let extraY = 0;
+          if (hopH > 0) {
+            const hopPhase = (s / L) * 2 + 0.15;
+            const frac = hopPhase - Math.floor(hopPhase);
+            extraY = hopH * Math.pow(Math.sin(Math.PI * frac), 1.25);
+          }
+          const x = px - tz * lateral;
+          const z = pz + tx * lateral;
+          const mirror = tx * this.frameRight.x - tz * this.frameRight.y >= 0 ? 1 : -1;
+          tmp.set(x, 0.075 + extraY + h * (0.5 - footFrac), z).applyMatrix4(groundMatrix);
+          mesh.position.copy(tmp);
+          mesh.scale.set(w * unitG * mirror, h * unitG, 1);
+          mesh.visible = true;
+        };
+        update(0);
+        this.extraAnims.push(update);
+      }
+    }
+  }
+
+  /** Трамплины (piste:type=ski_jump / ski_jump_landing, man_made=ski_jump): башня, эстакада, склон и прыгун. */
+  private buildJump(jump: JumpItem): void {
+    const first = jump.paths[0]?.[0];
+    if (!first) return;
+    const originLon = first[0];
+    const originLat = first[1];
+    const kx = 111320 * Math.cos((originLat * Math.PI) / 180);
+    const ky = 110540;
+    const m = MercatorCoordinate.fromLngLat([originLon, originLat], 0);
+    const unit = m.meterInMercatorCoordinateUnits();
+    const group = new THREE.Group();
+    group.position.set(m.x - this.origin.x, m.y - this.origin.y, 0);
+    group.scale.setScalar(unit);
+    group.rotation.x = Math.PI / 2;
+    this.root.add(group);
+
+    const built: SkiPath[] = [];
+    for (const raw of jump.paths) {
+      const local: Pt2[] = raw.map(([lon, lat]) => [(lon - originLon) * kx, (lat - originLat) * ky]);
+      const p = buildSkiPath(local, false);
+      if (p) built.push(p);
+    }
+    if (built.length === 0) {
+      this.root.remove(group);
+      return;
+    }
+
+    this.pickEntries.push({
+      lon: originLon,
+      lat: originLat,
+      radius: 13,
+      title: '⛷️ Трамплин',
+      name: jump.name,
+      location: jump.location,
+      lines: jump.paths,
+    });
+
+    group.updateMatrixWorld(true);
+    const groundMatrix = group.matrixWorld.clone();
+    const unitG = unit;
+    const tmp = new THREE.Vector3();
+    const steel = this.solid(0x7b8ba0);
+    const dark = this.solid(0x46566b);
+    const snow = this.solid(0xf2f9ff);
+    const roof = this.solid(0xd64545);
+    const blue = this.solid(0x2f7dd1);
+    const corners: Array<[number, number]> = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    const yG = 0.07;
+    const yTake = 2.2;
+
+    for (let pi = 0; pi < built.length; pi++) {
+      const path = built[pi];
+      const L = path.length;
+      const rng = makeRng((jump.seed ^ Math.imul(pi + 7, 0x9e3779b1)) >>> 0);
+      const H = 15 + rng.next() * 6; // 15–21 м
+      let takeoffS = Math.min(L * 0.32, 26);
+      takeoffS = Math.max(6, takeoffS);
+      if (takeoffS > L - 6) takeoffS = Math.max(3, L * 0.4);
+      const [x0, z0, tx0, tz0] = sampleSkiPath(path, 0);
+
+      // Башня в начале way: 4 наклонные ноги, связи, площадка с перилами и снегом.
+      const baseHalf = 1.9;
+      const topHalf = 1.05;
+      for (const [sx, sz] of corners) {
+        this.beam(group, x0 + sx * baseHalf, 0, z0 + sz * baseHalf, x0 + sx * topHalf, H, z0 + sz * topHalf, 0.16, steel);
+      }
+      for (const f of [0.28, 0.54, 0.8]) {
+        const half = baseHalf + (topHalf - baseHalf) * f;
+        const y = H * f;
+        for (let i = 0; i < 4; i++) {
+          const c0 = corners[i];
+          const c1 = corners[(i + 1) % 4];
+          this.beam(group, x0 + c0[0] * half, y, z0 + c0[1] * half, x0 + c1[0] * half, y, z0 + c1[1] * half, 0.07, dark);
+        }
+      }
+      // Диагональные связи по двум сторонам.
+      for (const side of [-1, 1]) {
+        this.beam(group, x0 + side * baseHalf, 0, z0 - baseHalf, x0 + side * topHalf, H, z0 - topHalf, 0.06, dark);
+        this.beam(group, x0 - baseHalf, 0, z0 + side * baseHalf, x0 - topHalf, H, z0 + side * topHalf, 0.06, dark);
+      }
+      const platform = new THREE.Mesh(GEO.box, roof);
+      platform.position.set(x0, H + 0.12, z0);
+      platform.scale.set(2.9, 0.28, 2.9);
+      group.add(platform);
+      const snowPlat = new THREE.Mesh(GEO.box, snow);
+      snowPlat.position.set(x0, H + 0.32, z0);
+      snowPlat.scale.set(2.7, 0.12, 2.7);
+      group.add(snowPlat);
+      // Домик судьи у подножия башни (сбоку от эстакады).
+      const hutX = x0 + tz0 * 3.2;
+      const hutZ = z0 - tx0 * 3.2;
+      const hut = new THREE.Mesh(GEO.box, this.solid(0xf0d9b5));
+      hut.position.set(hutX, 1.2, hutZ);
+      hut.scale.set(2.4, 2.4, 2.0);
+      group.add(hut);
+      const hutRoof = new THREE.Mesh(GEO.box, blue);
+      hutRoof.position.set(hutX, 2.6, hutZ);
+      hutRoof.scale.set(2.8, 0.24, 2.4);
+      group.add(hutRoof);
+      const hutSnow = new THREE.Mesh(GEO.box, snow);
+      hutSnow.position.set(hutX, 2.8, hutZ);
+      hutSnow.scale.set(2.7, 0.14, 2.3);
+      group.add(hutSnow);
+
+      // Наклонная эстакада разгона от площадки башни к точке отрыва.
+      const [xT, zT] = sampleSkiPath(path, takeoffS);
+      const ax = x0 + tx0 * 0.7;
+      const ay = H + 0.35;
+      const az = z0 + tz0 * 0.7;
+      const dx = xT - ax;
+      const dy = yTake - ay;
+      const dz = zT - az;
+      const horiz = Math.hypot(dx, dz) || 1;
+      const len = Math.hypot(horiz, dy);
+      const pivot = new THREE.Group();
+      pivot.position.set(ax, ay, az);
+      pivot.rotation.y = Math.atan2(-dz, dx);
+      group.add(pivot);
+      const tilt = new THREE.Group();
+      tilt.rotation.z = Math.atan2(dy, horiz);
+      pivot.add(tilt);
+      const ramp = new THREE.Mesh(GEO.box, snow);
+      ramp.position.set(len / 2, -0.1, 0);
+      ramp.scale.set(len, 0.22, 2.3);
+      tilt.add(ramp);
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(GEO.box, side < 0 ? blue : roof);
+        rail.position.set(len / 2, 0.1, side * 1.2);
+        rail.scale.set(len, 0.18, 0.16);
+        tilt.add(rail);
+      }
+      // Промежуточные опоры эстакады.
+      for (const f of [0.36, 0.68]) {
+        const sx = ax + dx * f;
+        const sz = az + dz * f;
+        const sy = ay + dy * f;
+        const px = -dz / horiz;
+        const pz = dx / horiz;
+        for (const side of [-0.8, 0.8]) {
+          this.beam(group, sx + px * side, 0, sz + pz * side, sx + px * side, sy - 0.15, sz + pz * side, 0.09, steel);
+        }
+        this.beam(group, sx - px * 0.8, sy * 0.5, sz - pz * 0.8, sx + px * 0.8, sy * 0.5, sz + pz * 0.8, 0.06, dark);
+      }
+
+      // Склон приземления: снежная горка от точки отрыва до конца way.
+      const hillY = (s: number): number => {
+        const f = Math.max(0, Math.min(1, (s - takeoffS) / Math.max(1, L - takeoffS)));
+        return yG + (yTake - yG) * Math.pow(1 - f, 1.6);
+      };
+      const base = buildPathRibbonRange(path, takeoffS, L, 6.2, 0, () => 0.05);
+      this.trailGeometries.push(base);
+      const baseMesh = new THREE.Mesh(base, this.solid(0xe6f2ff, { transparent: true, opacity: 0.5, depthWrite: false }));
+      baseMesh.renderOrder = 2;
+      group.add(baseMesh);
+      const hill = buildPathRibbonRange(path, takeoffS, L, 5.2, 0, (s) => hillY(s) + 0.06);
+      this.trailGeometries.push(hill);
+      const hillMesh = new THREE.Mesh(hill, this.solid(0xf4faff, { transparent: true, opacity: 0.86, depthWrite: false }));
+      hillMesh.renderOrder = 3;
+      group.add(hillMesh);
+      for (const side of [-1, 1]) {
+        const edge = buildPathRibbonRange(path, takeoffS, L, 0.22, side * 2.5, (s) => hillY(s) + 0.09);
+        this.trailGeometries.push(edge);
+        const edgeMesh = new THREE.Mesh(edge, this.solid(0x2f7fe0, { transparent: true, opacity: 0.85, depthWrite: false }));
+        edgeMesh.renderOrder = 4;
+        group.add(edgeMesh);
+      }
+
+      // Лыжник-прыгун: разгон по эстакаде, полёт над склоном, приземление и торможение.
+      const kind: FigureKind = 'ski-jumper';
+      const spec = figureSpec(kind);
+      const hFig = spec.height * 1.12;
+      const wFig = hFig * (spec.cw / spec.ch);
+      const footFrac = (spec.ch - spec.foot) / spec.ch;
+      const jumper = new THREE.Mesh(GEO.plane, this.figureMaterial(kind));
+      jumper.frustumCulled = false;
+      jumper.renderOrder = 8;
+      this.bbRoot.add(jumper);
+      const inrunLen = Math.hypot(takeoffS * 0.9, H + 0.35 - yTake);
+      const tIn = inrunLen / 9;
+      const sLand = Math.min(L, takeoffS + Math.max(18, Math.min(36, (L - takeoffS) * 0.55)));
+      const flightLen = Math.max(2, sLand - takeoffS);
+      const tFly = Math.max(1.3, flightLen / 12);
+      const tRide = Math.max(1.2, (L - sLand) / 8);
+      const rest = 1.6;
+      const cycle = tIn + tFly + tRide + rest;
+      const phase = rng.next() * cycle;
+      const update = (t: number): void => {
+        const tau = modValue(t + phase, cycle);
+        let s: number;
+        let y: number;
+        if (tau < tIn) {
+          const u = tau / tIn;
+          s = u * takeoffS;
+          y = ay + (yTake - ay) * u + 0.3;
+        } else if (tau < tIn + tFly) {
+          const v = (tau - tIn) / tFly;
+          s = takeoffS + flightLen * v;
+          const hill = hillY(s);
+          y = Math.max(hill + 1.1, hill + 5.8 * Math.sin(Math.PI * v));
+        } else if (tau < tIn + tFly + tRide) {
+          const w = (tau - tIn - tFly) / tRide;
+          s = sLand + (L - sLand) * w;
+          y = hillY(s) + 0.5;
+        } else {
+          jumper.visible = false;
+          return;
+        }
+        s = Math.max(0, Math.min(L, s));
+        const [px, pz, tx, tz] = sampleSkiPath(path, s);
+        const mirror = tx * this.frameRight.x - tz * this.frameRight.y >= 0 ? 1 : -1;
+        tmp.set(px, y + hFig * (0.5 - footFrac), pz).applyMatrix4(groundMatrix);
+        jumper.position.copy(tmp);
+        jumper.scale.set(wFig * unitG * mirror, hFig * unitG, 1);
+        jumper.visible = true;
+      };
+      update(0);
+      this.extraAnims.push(update);
     }
   }
 
