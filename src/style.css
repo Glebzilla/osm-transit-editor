@@ -1052,3 +1052,34 @@ footer {
   cursor: pointer;
 }
 .map-menu button:hover { background: #2b4a86; color: #fff; }
+
+/* Маленькая кнопка новогоднего слоя в шапке панели */
+.xmas-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid #35503f;
+  background: #17261d;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.45;
+  filter: grayscale(0.7);
+}
+.xmas-toggle.active {
+  opacity: 1;
+  filter: none;
+  border-color: #6b8f5a;
+  background: #223526;
+  box-shadow: 0 0 0 1px rgba(140, 245, 189, 0.25) inset;
+}
+#panel.minimized .xmas-toggle { display: none; }
+@media (max-width: 700px) {
+  .xmas-toggle { width: 34px; height: 32px; font-size: 18px; }
+}

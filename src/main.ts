@@ -50,6 +50,21 @@ map.on('error', (event) => {
 
 const routes3d = new Routes3DLayer();
 const xmas3d = new Xmas3DLayer();
+
+// Новогодний слой (ёлки, катки, лыжни): включён по умолчанию, кнопка 🎄 в шапке панели.
+const XMAS_ENABLED_KEY = 'otc.xmas';
+let xmasEnabled = true;
+try { xmasEnabled = localStorage.getItem(XMAS_ENABLED_KEY) !== '0'; } catch { /* приватный режим */ }
+function setXmasEnabled(on: boolean): void {
+  xmasEnabled = on;
+  try { localStorage.setItem(XMAS_ENABLED_KEY, on ? '1' : '0'); } catch { /* не критично */ }
+  const button = document.getElementById('xmas-toggle');
+  button?.classList.toggle('active', on);
+  button?.setAttribute('aria-pressed', String(on));
+  if (map.getLayer('xmas-3d')) {
+    map.setLayoutProperty('xmas-3d', 'visibility', on ? 'visible' : 'none');
+  }
+}
 const statusEl = document.getElementById('status') as HTMLDivElement;
 const followEl = document.getElementById('follow') as HTMLInputElement;
 const driveStatusEl = document.getElementById('drive-status') as HTMLDivElement;
@@ -3924,6 +3939,7 @@ function bindUi(): void {
   (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => stopRouteRun());
   (document.getElementById('route-reset') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
   (document.getElementById('route-clear') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
+  document.getElementById('xmas-toggle')?.addEventListener('click', () => setXmasEnabled(!xmasEnabled));
   (document.getElementById('route-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedRoute());
   (document.getElementById('route-disable') as HTMLButtonElement).addEventListener('click', () => toggleDisableSelectedRoute());
   const filterButton = document.getElementById('route-filter') as HTMLButtonElement;
@@ -4468,7 +4484,7 @@ function bindUi(): void {
     }
     const route = routeAt({ x: event.point.x, y: event.point.y });
     if (!route) {
-      const xmas = xmas3d.pick(event.lngLat.lng, event.lngLat.lat);
+      const xmas = xmasEnabled ? xmas3d.pick(event.lngLat.lng, event.lngLat.lat) : null;
       if (!xmas) {
         hideTooltip();
         return;
@@ -4627,6 +4643,7 @@ map.on('moveend', () => {
 map.on('load', () => {
   initLayers(map);
   map.addLayer(xmas3d);
+  setXmasEnabled(xmasEnabled);
   map.addLayer(routes3d);
   if (map.getLayer('platform-points')) map.moveLayer('platform-points');
   if (map.getLayer('platform-labels')) map.moveLayer('platform-labels');
