@@ -1144,3 +1144,22 @@ footer {
   border-color: #a2404f;
   color: #ffd7de;
 }
+
+/* Цветные точки цветов маршрута на табло */
+.run-board .rb-dots {
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.run-board .rb-dots i {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-sizing: border-box;
+}
+@media (max-width: 700px) {
+  .run-board .rb-dots i { width: 7px; height: 7px; }
+}

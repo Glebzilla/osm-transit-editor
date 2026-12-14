@@ -3,12 +3,46 @@ import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodI
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import type { OsmData } from '../osm/types';
+import type { LonLat, OsmData } from '../osm/types';
+import { distanceMeters } from '../osm/types';
 import { routeLines, type RouteGroup } from '../osm/geo';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 const BASE_ALTITUDE = 0.5;
 const STEP_ALTITUDE = 0.3;
+/** Длина куска линии одного цвета при чередовании цветов маршрута, м. */
+const COLOR_CHUNK_METERS = 80;
+
+/** Режет линию на куски с чередующимися цветами (соседние куски делят точку стыка). */
+function splitColoredLine(coords: LonLat[], colors: string[]): { coords: LonLat[]; color: string }[] {
+  const out: { coords: LonLat[]; color: string }[] = [];
+  let idx = 0;
+  let current: LonLat[] = [coords[0]];
+  let walked = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1];
+    const b = coords[i];
+    const segLen = distanceMeters(a, b);
+    let pos = 0;
+    if (segLen <= 0) continue;
+    while (segLen - pos > 1e-6) {
+      const take = Math.min(COLOR_CHUNK_METERS - walked, segLen - pos);
+      const t = (pos + take) / segLen;
+      const point: LonLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      current.push(point);
+      walked += take;
+      pos += take;
+      if (walked >= COLOR_CHUNK_METERS - 1e-6) {
+        out.push({ coords: current, color: colors[idx % colors.length] });
+        idx++;
+        current = [point];
+        walked = 0;
+      }
+    }
+  }
+  if (current.length > 1) out.push({ coords: current, color: colors[idx % colors.length] });
+  return out;
+}
 
 interface RouteLine {
   key: string;
@@ -90,30 +124,37 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.clear();
     groups.forEach((group) => {
       const altitude = BASE_ALTITUDE + group.slot * STEP_ALTITUDE;
+      const palette = group.colors && group.colors.length > 0 ? group.colors : [group.color];
       for (const coords of routeLines(group.relation, data)) {
         if (coords.length < 2) continue;
-        const positions: number[] = [];
-        for (const coord of coords) {
-          const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
-          positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
+        const chunks = palette.length > 1
+          ? splitColoredLine(coords, palette)
+          : [{ coords, color: palette[0] }];
+        for (const chunk of chunks) {
+          if (chunk.coords.length < 2) continue;
+          const positions: number[] = [];
+          for (const coord of chunk.coords) {
+            const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
+            positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
+          }
+          const geometry = new LineGeometry();
+          geometry.setPositions(positions);
+          const material = new LineMaterial({
+            color: chunk.color,
+            linewidth: 4,
+            worldUnits: false,
+            depthTest: true,
+            depthWrite: false,
+            transparent: true,
+            opacity: 0.96,
+          });
+          material.resolution.copy(this.resolution);
+          const line = new Line2(geometry, material);
+          line.renderOrder = 100;
+          line.computeLineDistances();
+          this.scene.add(line);
+          this.lines.push({ key: group.key, line, material });
         }
-        const geometry = new LineGeometry();
-        geometry.setPositions(positions);
-        const material = new LineMaterial({
-          color: group.color,
-          linewidth: 4,
-          worldUnits: false,
-          depthTest: true,
-          depthWrite: false,
-          transparent: true,
-          opacity: 0.96,
-        });
-        material.resolution.copy(this.resolution);
-        const line = new Line2(geometry, material);
-        line.renderOrder = 100;
-        line.computeLineDistances();
-        this.scene.add(line);
-        this.lines.push({ key: group.key, line, material });
       }
     });
     this.scene.visible = this.visible;

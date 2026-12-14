@@ -3647,7 +3647,7 @@ function updateRunBoard(): void {
   const cur = run.stops[curIdx] ?? null;
   const next = nextIdx >= 0 ? run.stops[nextIdx] ?? null : null;
   const group = selectedGroup();
-  const key = [group?.key ?? '', group?.label ?? '', group?.color ?? '', cur?.name ?? '', next?.name ?? '', atEnd ? '1' : '0', atStopNow ? 's' : 'm'].join('\u0001');
+  const key = [group?.key ?? '', group?.label ?? '', group?.color ?? '', (group?.colors ?? []).join(','), cur?.name ?? '', next?.name ?? '', atEnd ? '1' : '0', atStopNow ? 's' : 'm'].join('\u0001');
   if (key === runBoardKey) return;
   runBoardKey = key;
   board.textContent = '';
@@ -3666,7 +3666,20 @@ function updateRunBoard(): void {
   if (next) nxt.textContent = next.name;
   else if (atEnd) nxt.textContent = 'конец маршрута';
   box.append(now, nxt);
-  board.append(badge, box);
+  board.append(badge);
+  // Цветные точки цветов маршрута (colour и colour:route_bulb), если их больше одного
+  const palette = group?.colors ?? [];
+  if (palette.length > 1) {
+    const dots = document.createElement('span');
+    dots.className = 'rb-dots';
+    for (const color of palette.slice(0, 6)) {
+      const dot = document.createElement('i');
+      dot.style.background = color;
+      dots.appendChild(dot);
+    }
+    board.append(dots);
+  }
+  board.append(box);
 }
 
 function runFrame(now: number): void {

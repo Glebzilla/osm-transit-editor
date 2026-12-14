@@ -177,6 +177,8 @@ export interface RouteGroup {
   name: string;
   relation: OsmRelation;
   color: string;
+  /** Цвета из OSM: colour + colour:route_bulb (если заданы), иначе один цвет из палитры. */
+  colors: string[];
   slot: number;
   label: string;
 }
@@ -202,6 +204,48 @@ export function routeModeLabel(mode: RouteMode): string {
   }
 }
 
+const OSM_COLOR_NAMES: Record<string, string> = {
+  red: '#e53935', darkred: '#b71c1c', orange: '#fb8c00', yellow: '#fdd835', gold: '#d4af37',
+  green: '#43a047', darkgreen: '#1b5e20', lightgreen: '#7cb342', lime: '#9ccc65',
+  blue: '#1e88e5', darkblue: '#1a3a8f', lightblue: '#4fc3f7', navy: '#1a237e',
+  cyan: '#00bcd4', turquoise: '#26c6da', teal: '#00897b',
+  purple: '#8e24aa', violet: '#7c4dff', magenta: '#d81b60', pink: '#ec407a',
+  brown: '#795548', black: '#212121', white: '#f5f5f5', grey: '#9e9e9e', gray: '#9e9e9e',
+  silver: '#c0c0c0', beige: '#d7c4a3',
+  // русские названия на всякий случай
+  красный: '#e53935', оранжевый: '#fb8c00', жёлтый: '#fdd835', желтый: '#fdd835',
+  зелёный: '#43a047', зеленый: '#43a047', голубой: '#4fc3f7', синий: '#1e88e5',
+  фиолетовый: '#8e24aa', розовый: '#ec407a', коричневый: '#795548',
+  чёрный: '#212121', черный: '#212121', белый: '#f5f5f5', серый: '#9e9e9e',
+};
+
+/** Разбор значения тега colour OSM: имена цветов и hex через ; | , */
+export function parseOsmColors(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  for (const part of raw.split(/[;|,]/)) {
+    const token = part.trim().toLowerCase();
+    if (!token) continue;
+    let hex: string | null = null;
+    if (/^#[0-9a-f]{6}$/.test(token)) hex = token;
+    else if (/^#[0-9a-f]{3}$/.test(token)) {
+      hex = '#' + token[1] + token[1] + token[2] + token[2] + token[3] + token[3];
+    } else if (/^[0-9a-f]{6}$/.test(token)) hex = '#' + token;
+    else if (OSM_COLOR_NAMES[token]) hex = OSM_COLOR_NAMES[token];
+    if (hex && !out.includes(hex)) out.push(hex);
+  }
+  return out;
+}
+
+/** Цвета маршрута из OSM: colour (основной) и цвета фонарей colour:route_bulb. */
+export function routeOsmColors(relation: OsmRelation): string[] {
+  const out = parseOsmColors(relation.tags.colour);
+  for (const hex of parseOsmColors(relation.tags['colour:route_bulb'])) {
+    if (!out.includes(hex)) out.push(hex);
+  }
+  return out;
+}
+
 export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
   const groups = new Map<string, RouteGroup>();
   for (const relation of relations) {
@@ -210,13 +254,16 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
     const name = relation.tags.name ?? ('Маршрут ' + (ref || relation.id));
     const key = mode + ':' + (ref || name || relation.id);
     if (groups.has(key)) continue;
+    const osmColors = routeOsmColors(relation);
+    const colors = osmColors.length > 0 ? osmColors : [routeColor(key)];
     groups.set(key, {
       key,
       mode,
       ref,
       name,
       relation,
-      color: routeColor(key),
+      color: colors[0],
+      colors,
       slot: groups.size,
       label: routeModeLabel(mode) + ' ' + (ref || name),
     });
