@@ -1,4 +1,5 @@
 import type { Feature, FeatureCollection } from 'geojson';
+import { addProtocol } from 'maplibre-gl';
 import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { OsmData, LonLat } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
@@ -13,6 +14,140 @@ const ROAD_CLASSES = [
   'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',
 ];
 
+/**
+ * Снимки Esri: на больших зумах в части мест сервер отдаёт серую заглушку
+ * «Map data not yet available». Тогда берём родительскую плитку с меньшего зума
+ * и вырезаем из неё нужный кусок.
+ */
+const ESRI_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile';
+
+interface EsriTile {
+  buf: ArrayBuffer;
+  placeholder: boolean;
+  bitmap?: ImageBitmap;
+}
+const esriTileCache = new Map<string, Promise<EsriTile | null>>();
+
+function makeCanvas(w: number, h: number): { ctx: CanvasRenderingContext2D; blob: (type: string) => Promise<ArrayBuffer> } {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const c = new OffscreenCanvas(w, h);
+    const ctx = c.getContext('2d') as OffscreenCanvasRenderingContext2D;
+    return {
+      ctx: ctx as unknown as CanvasRenderingContext2D,
+      blob: async (type: string) => (await c.convertToBlob({ type, quality: 0.92 })).arrayBuffer(),
+    };
+  }
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d') as CanvasRenderingContext2D;
+  return {
+    ctx,
+    blob: (type: string) => new Promise((resolve) => c.toBlob((b) => resolve(b ? b.arrayBuffer() : new ArrayBuffer(0)), type, 0.92)),
+  };
+}
+
+async function looksLikePlaceholder(bitmap: ImageBitmap): Promise<boolean> {
+  try {
+    const { ctx } = makeCanvas(24, 24);
+    ctx.drawImage(bitmap, 0, 0, 24, 24);
+    const d = ctx.getImageData(0, 0, 24, 24).data;
+    let grey = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      if (mx - mn <= 16 && r >= 180 && r <= 235) grey++;
+    }
+    return grey / (24 * 24) >= 0.62;
+  } catch {
+    return false;
+  }
+}
+
+function esriTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<EsriTile | null> {
+  const key = z + '/' + x + '/' + y;
+  let pending = esriTileCache.get(key);
+  if (!pending) {
+    pending = (async (): Promise<EsriTile | null> => {
+      try {
+        const res = await fetch(ESRI_TILE_URL + '/' + z + '/' + y + '/' + x, { signal });
+        if (!res.ok) return null;
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength === 0) return null;
+        // маленькие ответы могут быть заглушкой — проверяем по цвету
+        if (buf.byteLength <= 6000) {
+          const type = res.headers.get('content-type') || 'image/jpeg';
+          const bitmap = await createImageBitmap(new Blob([buf], { type }));
+          const placeholder = await looksLikePlaceholder(bitmap);
+          if (!placeholder) return { buf, placeholder: false, bitmap };
+          bitmap.close();
+          return { buf, placeholder: true };
+        }
+        return { buf, placeholder: false };
+      } catch {
+        return null;
+      }
+    })();
+    esriTileCache.set(key, pending);
+    if (esriTileCache.size > 600) {
+      const first = esriTileCache.keys().next().value;
+      if (first !== undefined) esriTileCache.delete(first);
+    }
+  }
+  return pending;
+}
+
+async function loadEsriTile(z: number, y: number, x: number, signal?: AbortSignal): Promise<ArrayBuffer> {
+  const own = await esriTile(z, x, y, signal);
+  if (own && !own.placeholder) return own.buf;
+  // заглушка или ошибка — ищем ближайшего предка со снимком (до 4 уровней вверх)
+  for (let dz = 1; dz <= 4 && z - dz >= 0; dz++) {
+    const pz = z - dz;
+    const px = Math.floor(x / (1 << dz));
+    const py = Math.floor(y / (1 << dz));
+    const parent = await esriTile(pz, px, py, signal);
+    if (!parent || parent.placeholder) {
+      parent?.bitmap?.close();
+      continue;
+    }
+    try {
+      const bitmap = parent.bitmap ?? await createImageBitmap(new Blob([parent.buf], { type: 'image/jpeg' }));
+      const crop = 256 / (1 << dz);
+      const sx = (x - px * (1 << dz)) * crop;
+      const sy = (y - py * (1 << dz)) * crop;
+      const { ctx, blob } = makeCanvas(256, 256);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(bitmap, sx, sy, crop, crop, 0, 0, 256, 256);
+      const out = await blob('image/jpeg');
+      if (!parent.bitmap) bitmap.close();
+      return out;
+    } catch {
+      // пробуем уровень выше
+    }
+  }
+  return own ? own.buf : new ArrayBuffer(0);
+}
+
+let esriProtocolReady = false;
+
+/** Регистрирует схему esri-fallback:// для растровых плиток (вызвать до создания карты). */
+export function initEsriImageryProtocol(): void {
+  if (esriProtocolReady) return;
+  esriProtocolReady = true;
+  addProtocol('esri-fallback', async (params, abortController) => {
+    const m = /esri-fallback:\/\/tile\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
+    if (!m) throw new Error('esri-fallback: bad tile url ' + params.url);
+    const z = Number(m[1]);
+    const y = Number(m[2]);
+    const x = Number(m[3]);
+    const data = await loadEsriTile(z, y, x, abortController?.signal);
+    return { data };
+  });
+}
+
 export function baseStyle(): StyleSpecification {
   return {
     version: 8,
@@ -20,7 +155,7 @@ export function baseStyle(): StyleSpecification {
     sources: {
       satellite: {
         type: 'raster',
-        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+        tiles: ['esri-fallback://tile/{z}/{y}/{x}'],
         tileSize: 256,
         maxzoom: 19,
         attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',

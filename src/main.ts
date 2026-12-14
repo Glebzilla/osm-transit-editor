@@ -5,7 +5,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, OsmData, OsmNode, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
-import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { baseStyle, initEsriImageryProtocol, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { Xmas3DLayer } from './render/xmas3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
@@ -29,6 +29,8 @@ setWorkerUrl(workerUrl);
 
 const KAZAN: BBox = { west: 49.100, south: 55.770, east: 49.110, north: 55.778 };
 const MAX_AUTO_AREA = 0.006;
+
+initEsriImageryProtocol();
 
 const map = new MapLibreMap({
   container: 'map',
