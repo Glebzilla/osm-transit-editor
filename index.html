@@ -271,16 +271,16 @@
         <div id="route-meta"></div>
         <div id="route-stops" class="route-stops"></div>
         <div class="route-actions">
-          <button id="route-back">◀ назад</button>
-          <button id="route-forward">вперёд ▶</button>
-          <button id="route-stop">Стоп</button>
-          <button id="route-reset">Сброс</button>
-          <button id="route-auto" title="Ехать без остановок на остановках" aria-pressed="false">авто</button>
+          <button id="route-back" title="Во время просмотра маршрута: вернуться к предыдущей остановке">◀ назад</button>
+          <button id="route-forward" title="Во время просмотра маршрута: ехать дальше после остановки">вперёд ▶</button>
+          <button id="route-stop" title="Остановить просмотр маршрута — автобус убирается с линии">Стоп</button>
+          <button id="route-reset" title="Снять выделение с выбранного маршрута и остановить просмотр">Сброс</button>
+          <button id="route-auto" title="Автопросмотр: автобус едет сам, притормаживая и делая паузу на остановках. Повторное нажатие — выключить" aria-pressed="false">авто</button>
         </div>
         <div class="route-actions">
-          <button id="route-edit" disabled title="Редактирование маршрута — следующий этап">Редактировать</button>
-          <button id="route-disable">Выключить</button>
-          <button id="route-delete">Удалить</button>
+          <button id="route-edit" disabled title="Редактирование существующего маршрута — следующий этап (M4)">Редактировать</button>
+          <button id="route-disable" title="Пометить маршрут как выключенный (disused:*) — уйдёт в экспорт изменений; повторное нажатие вернёт маршрут">Выключить</button>
+          <button id="route-delete" title="Убрать маршрут с карты в этом сеансе (в OSM ничего не удаляется; после перезагрузки появится снова)">Удалить</button>
         </div>
       </section>
       <section class="route-changes">
