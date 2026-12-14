@@ -89,6 +89,22 @@ interface PickEntry {
   title: string;
   name: string;
   location: string;
+  rings?: LonLat[][];
+}
+
+interface RinkItem {
+  key: string;
+  kind: 'node' | 'way' | 'relation';
+  hockey: boolean;
+  name: string;
+  location: string;
+  seed: number;
+  lon: number;
+  lat: number;
+  /** Внешние кольца полигона (lon/lat); пусто для катка-точки. */
+  rings: LonLat[][];
+  /** Овальная площадка для ноды/отношения без контура. */
+  circle: { rx: number; rz: number } | null;
 }
 
 export interface XmasPick {
@@ -320,15 +336,107 @@ function relationFallbackCentroid(rel: OsmRelation, data: OsmData): LonLat | nul
   return averageCoords(coords);
 }
 
-function collectXmas(data: OsmData): { items: XmasItem[]; signature: string } {
+function collectOuterRings(rel: OsmRelation, data: OsmData): LonLat[][] {
+  let outerWays: OsmWay[] = [];
+  for (const member of rel.members) {
+    if (member.type !== 'way' || (member.role !== 'outer' && member.role !== '')) continue;
+    const way = data.ways.get(member.ref);
+    if (way) outerWays.push(way);
+  }
+  if (outerWays.length === 0) {
+    for (const member of rel.members) {
+      if (member.type !== 'way') continue;
+      const way = data.ways.get(member.ref);
+      if (way) outerWays.push(way);
+    }
+  }
+  outerWays = outerWays.filter((w) => w.nodes.length >= 2);
+  return stitchRings(outerWays.map((w) => ringCoords(w, data)));
+}
+
+function ringsCentroid(rings: LonLat[][]): LonLat | null {
+  let weight = 0;
+  let lon = 0;
+  let lat = 0;
+  for (const ring of rings) {
+    const c = ringCentroid(ring);
+    if (!c) continue;
+    weight += c.area;
+    lon += c.centroid[0] * c.area;
+    lat += c.centroid[1] * c.area;
+  }
+  if (weight <= 0) return null;
+  return [lon / weight, lat / weight];
+}
+
+/** Хоккейная коробка: sport=hockey/ice_hockey, hockey=yes или «хоккей»/«коробка» в названии. */
+function isHockeyRink(tags: Record<string, string>): boolean {
+  const sport = (tags.sport ?? '').toLowerCase();
+  if (sport.includes('hockey')) return true;
+  if ((tags.hockey ?? '').trim().toLowerCase() === 'yes') return true;
+  const name = ((tags.name ?? '') + ' ' + (tags['xmas:name'] ?? '')).toLowerCase();
+  return name.includes('хоккей') || name.includes('коробка');
+}
+
+function makeRink(
+  key: string,
+  kind: RinkItem['kind'],
+  lon: number,
+  lat: number,
+  tags: Record<string, string>,
+  rings: LonLat[][],
+  circle: { rx: number; rz: number } | null,
+): RinkItem {
+  return {
+    key,
+    kind,
+    lon,
+    lat,
+    rings,
+    circle,
+    hockey: isHockeyRink(tags),
+    name: (tags['xmas:name'] ?? tags.name ?? '').trim(),
+    location: (tags['xmas:location'] ?? '').trim(),
+    seed: hashString(key),
+  };
+}
+
+const RINK_PRIORITY = 4;
+
+function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; signature: string } {
   const items: XmasItem[] = [];
+  const rinks: RinkItem[] = [];
   const relationItems: XmasItem[] = [];
   const relationWays = new Set<number>();
 
   for (const rel of data.relations.values()) {
-    const feature = canonicalFeature(rel.tags['xmas:feature']);
+    const tags = rel.tags;
+    const feature = canonicalFeature(tags['xmas:feature']);
+    const isAreaRel = tags.type === 'multipolygon' || tags.type === 'boundary';
+    const isRinkRel = feature === 'ice_rink' || (tags.leisure === 'ice_rink' && isAreaRel);
+    if (isRinkRel) {
+      for (const member of rel.members) {
+        if (member.type === 'way') relationWays.add(member.ref);
+      }
+      let rings: LonLat[][] = isAreaRel ? collectOuterRings(rel, data) : [];
+      rings = rings.filter((ring) => {
+        const c = ringCentroid(ring);
+        return !!c && c.area >= 1;
+      });
+      if (rings.length > 0) {
+        const center = ringsCentroid(rings);
+        if (center) {
+          rinks.push(makeRink('r' + rel.id, 'relation', center[0], center[1], tags, rings, null));
+          continue;
+        }
+      }
+      const center = relationFallbackCentroid(rel, data);
+      if (!center) continue;
+      rinks.push(makeRink('r' + rel.id, 'relation', center[0], center[1], tags, [], { rx: 13.5, rz: 10.5 }));
+      continue;
+    }
     if (!feature) continue;
-    const isMultipolygon = rel.tags.type === 'multipolygon';
+    const isMultipolygon = tags.type === 'multipolygon';
     const center = isMultipolygon ? multipolygonCentroid(rel, data) : relationFallbackCentroid(rel, data);
     if (!center) continue;
     if (isMultipolygon) {
@@ -336,38 +444,80 @@ function collectXmas(data: OsmData): { items: XmasItem[]; signature: string } {
         if (member.type === 'way') relationWays.add(member.ref);
       }
     }
-    relationItems.push(makeItem('r' + rel.id, feature, center[0], center[1], rel.tags));
+    relationItems.push(makeItem('r' + rel.id, feature, center[0], center[1], tags));
   }
 
   for (const node of data.nodes.values()) {
-    const feature = canonicalFeature(node.tags['xmas:feature']);
+    const tags = node.tags;
+    const feature = canonicalFeature(tags['xmas:feature']);
+    if (feature === 'ice_rink' || tags.leisure === 'ice_rink') {
+      const seed = hashString('n' + node.id);
+      const rx = 12 + (seed % 4); // 12–15 м
+      const rz = rx * (0.76 + (seed % 3) * 0.04);
+      rinks.push(makeRink('n' + node.id, 'node', node.lon, node.lat, tags, [], { rx, rz }));
+      continue;
+    }
     if (!feature) continue;
-    items.push(makeItem('n' + node.id, feature, node.lon, node.lat, node.tags));
+    items.push(makeItem('n' + node.id, feature, node.lon, node.lat, tags));
   }
 
   for (const way of data.ways.values()) {
     if (relationWays.has(way.id)) continue;
-    const feature = canonicalFeature(way.tags['xmas:feature']);
+    const tags = way.tags;
+    const feature = canonicalFeature(tags['xmas:feature']);
+    const isLeisureRink = tags.leisure === 'ice_rink';
+    if (feature === 'ice_rink' || isLeisureRink) {
+      const coords = wayCoords(way, data);
+      const closed = coords.length >= 4 && samePoint(coords[0], coords[coords.length - 1]);
+      if (closed) {
+        const c = ringCentroid(coords);
+        if (c && c.area >= 1) {
+          rinks.push(makeRink('w' + way.id, 'way', c.centroid[0], c.centroid[1], tags, [coords], null));
+          continue;
+        }
+      }
+      if (feature === 'ice_rink') {
+        const center = coordsCentroid(coords, false);
+        if (center) {
+          rinks.push(makeRink('w' + way.id, 'way', center[0], center[1], tags, [], { rx: 13.5, rz: 10.5 }));
+        }
+      }
+      continue;
+    }
     if (!feature) continue;
     const center = wayCentroid(way, data);
     if (!center) continue;
-    items.push(makeItem('w' + way.id, feature, center[0], center[1], way.tags));
+    items.push(makeItem('w' + way.id, feature, center[0], center[1], tags));
   }
 
   for (const item of relationItems) items.push(item);
 
-  items.sort((a, b) => {
-    const pa = PRIORITY[a.feature] ?? 10;
-    const pb = PRIORITY[b.feature] ?? 10;
-    if (pa !== pb) return pa - pb;
-    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-  });
-  if (items.length > MAX_OBJECTS) items.length = MAX_OBJECTS;
+  // Общий лимит объектов слоя: катки приоритетнее билбордов, но ниже ёлок/рынков.
+  type Entry = { prio: number; key: string; xmas?: XmasItem; rink?: RinkItem };
+  const entries: Entry[] = [];
+  for (const item of items) entries.push({ prio: PRIORITY[item.feature] ?? 10, key: item.key, xmas: item });
+  for (const rink of rinks) entries.push({ prio: RINK_PRIORITY, key: rink.key, rink });
+  entries.sort((a, b) => (a.prio !== b.prio ? a.prio - b.prio : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  if (entries.length > MAX_OBJECTS) entries.length = MAX_OBJECTS;
+  const keptItems: XmasItem[] = [];
+  const keptRinks: RinkItem[] = [];
+  for (const entry of entries) {
+    if (entry.xmas) keptItems.push(entry.xmas);
+    else if (entry.rink) keptRinks.push(entry.rink);
+  }
 
-  const signature = items
-    .map((i) => [i.key, i.feature, i.lon.toFixed(7), i.lat.toFixed(7), i.height ?? '', i.shop, i.name, i.location].join('\u0001'))
-    .join('\u0002');
-  return { items, signature };
+  const sigParts = keptItems.map((i) =>
+    [i.key, i.feature, i.lon.toFixed(7), i.lat.toFixed(7), i.height ?? '', i.shop, i.name, i.location].join('\u0001'),
+  );
+  for (const rk of keptRinks) {
+    const ringSig = rk.rings.length > 0
+      ? rk.rings.map((ring) => ring.map((p) => p[0].toFixed(6) + ',' + p[1].toFixed(6)).join(';')).join('|')
+      : (rk.circle ? rk.circle.rx.toFixed(2) + 'x' + rk.circle.rz.toFixed(2) : '');
+    sigParts.push([
+      rk.key, 'ice_rink', rk.hockey ? 'h' : 's', rk.lon.toFixed(7), rk.lat.toFixed(7), rk.name, rk.location, ringSig,
+    ].join('\u0001'));
+  }
+  return { items: keptItems, rinks: keptRinks, signature: sigParts.join('\u0002') };
 }
 
 function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -478,6 +628,1054 @@ function drawBillboardCanvas(item: XmasItem, meta: FeatureMeta): HTMLCanvasEleme
   return canvas;
 }
 
+type Pt2 = [number, number];
+
+/** Высота льда над землёй (чуть выше снежных пятен, чтобы не мерцать с картой). */
+const ICE_Y = 0.1;
+
+function cleanLocalRing(points: Pt2[]): Pt2[] {
+  const out: Pt2[] = [];
+  for (const p of points) {
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+    const last = out[out.length - 1];
+    if (last && Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.05) continue;
+    out.push(p);
+  }
+  if (out.length >= 2) {
+    const a = out[0];
+    const b = out[out.length - 1];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.05) out.pop();
+  }
+  return out;
+}
+
+function ringAreaLocal(ring: Pt2[]): number {
+  let s = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    s += a[0] * b[1] - b[0] * a[1];
+  }
+  return s / 2;
+}
+
+function pointInLocalRing(x: number, z: number, ring: Pt2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const zi = ring[i][1];
+    const xj = ring[j][0];
+    const zj = ring[j][1];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function distToLocalRing(x: number, z: number, ring: Pt2[]): number {
+  let best = Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const len2 = dx * dx + dz * dz;
+    let t = len2 > 0 ? ((x - a[0]) * dx + (z - a[1]) * dz) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t));
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function pointInLonLatRing(lon: number, lat: number, ring: LonLat[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function distToLonLatRing(lon: number, lat: number, ring: LonLat[]): number {
+  const kx = 111320 * Math.cos((lat * Math.PI) / 180);
+  const ky = 110540;
+  let best = Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const ax = (a[0] - lon) * kx;
+    const az = (a[1] - lat) * ky;
+    const bx = (b[0] - lon) * kx;
+    const bz = (b[1] - lat) * ky;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const len2 = dx * dx + dz * dz;
+    let t = len2 > 0 ? -(ax * dx + az * dz) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(ax + dx * t, az + dz * t);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** Процедурная текстура льда: светлый градиент, царапины коньков, разметка для хоккея. */
+function drawIceCanvas(width: number, height: number, hockey: boolean, seed: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  const rng = makeRng(seed || 1);
+  const W = width;
+  const H = height;
+
+  const base = ctx.createLinearGradient(0, 0, W * 0.3, H);
+  base.addColorStop(0, '#e9f6ff');
+  base.addColorStop(0.5, '#d8eefc');
+  base.addColorStop(1, '#cfebfb');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 14; i++) {
+    const x = rng.next() * W;
+    const y = rng.next() * H;
+    const r = rng.range(0.08, 0.26) * Math.max(W, H);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, i % 2 === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(170,215,245,0.22)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // Царапины от коньков.
+  const scratches = Math.round(26 + (W * H) / 9000);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < scratches; i++) {
+    const x = rng.next() * W;
+    const y = rng.next() * H;
+    const len = rng.range(0.08, 0.42) * Math.max(W, H);
+    const ang = rng.range(0, Math.PI * 2);
+    const bend = rng.range(-0.35, 0.35);
+    const x2 = x + Math.cos(ang) * len;
+    const y2 = y + Math.sin(ang) * len;
+    const mx = (x + x2) / 2 + Math.cos(ang + Math.PI / 2) * len * bend;
+    const my = (y + y2) / 2 + Math.sin(ang + Math.PI / 2) * len * bend;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(mx, my, x2, y2);
+    ctx.strokeStyle = i % 4 === 0 ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,' + (0.3 + rng.next() * 0.45).toFixed(2) + ')';
+    ctx.lineWidth = rng.range(0.7, 2.2);
+    ctx.stroke();
+  }
+  for (let i = 0; i < Math.round(scratches / 4); i++) {
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(130,185,230,0.3)';
+    ctx.lineWidth = rng.range(1, 2);
+    ctx.arc(rng.next() * W, rng.next() * H, rng.range(0.05, 0.2) * Math.max(W, H), rng.range(0, 6.28), rng.range(0, 6.28));
+    ctx.stroke();
+  }
+
+  if (hockey) {
+    const landscape = W >= H;
+    const L = Math.max(W, H);
+    const S = Math.min(W, H);
+    const along = (f: number): number => f * L;
+    const cx = W / 2;
+    const cy = H / 2;
+
+    // Красная центральная линия.
+    ctx.strokeStyle = 'rgba(214, 40, 57, 0.85)';
+    ctx.lineWidth = Math.max(3, S * 0.022);
+    ctx.beginPath();
+    if (landscape) {
+      ctx.moveTo(W / 2, 0);
+      ctx.lineTo(W / 2, H);
+    } else {
+      ctx.moveTo(0, H / 2);
+      ctx.lineTo(W, H / 2);
+    }
+    ctx.stroke();
+
+    // Синие линии.
+    ctx.strokeStyle = 'rgba(31, 95, 191, 0.85)';
+    ctx.lineWidth = Math.max(4, S * 0.034);
+    for (const f of [0.27, 0.73]) {
+      ctx.beginPath();
+      if (landscape) {
+        ctx.moveTo(along(f), 0);
+        ctx.lineTo(along(f), H);
+      } else {
+        ctx.moveTo(0, along(f));
+        ctx.lineTo(W, along(f));
+      }
+      ctx.stroke();
+    }
+
+    // Центральный круг и точка.
+    ctx.beginPath();
+    ctx.arc(cx, cy, S * 0.17, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(31, 95, 191, 0.85)';
+    ctx.lineWidth = Math.max(3, S * 0.02);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(2.5, S * 0.018), 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(214, 40, 57, 0.9)';
+    ctx.fill();
+
+    // Точки вбрасывания.
+    const dotR = Math.max(3, S * 0.022);
+    const fx = along(0.16);
+    const fy = S * 0.24;
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const px = landscape ? cx + sx * fx : cx + sx * fy;
+        const py = landscape ? cy + sy * fy : cy + sy * fx;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(dotR * 2.4, S * 0.055), 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(214, 40, 57, 0.55)';
+        ctx.lineWidth = Math.max(1.5, S * 0.008);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(px, py, dotR, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(214, 40, 57, 0.95)';
+        ctx.fill();
+      }
+    }
+
+    // Линии ворот и вратарские зоны.
+    ctx.strokeStyle = 'rgba(214, 40, 57, 0.7)';
+    ctx.lineWidth = Math.max(2.5, S * 0.014);
+    ctx.fillStyle = 'rgba(120, 190, 240, 0.35)';
+    for (const end of [0, 1]) {
+      const goalPos = along(end === 0 ? 0.05 : 0.95);
+      const creaseR = S * 0.11;
+      if (landscape) {
+        ctx.beginPath();
+        ctx.moveTo(goalPos, 0);
+        ctx.lineTo(goalPos, H);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(goalPos, cy, creaseR, end === 0 ? -Math.PI / 2 : Math.PI / 2, end === 0 ? Math.PI / 2 : Math.PI * 1.5);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(0, goalPos);
+        ctx.lineTo(W, goalPos);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, goalPos, creaseR, end === 0 ? 0 : Math.PI, end === 0 ? Math.PI : Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Белая окантовка по краю под бортами.
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.lineWidth = Math.max(3, S * 0.02);
+    ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, W - ctx.lineWidth, H - ctx.lineWidth);
+  } else {
+    // Простой каток: только лёгкие дуги и следы, без хоккейной разметки.
+    ctx.lineWidth = Math.max(2, Math.min(W, H) * 0.014);
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(150, 200, 240, 0.35)';
+      const a0 = rng.range(0, 6.28);
+      ctx.ellipse(W * 0.5, H * 0.5, W * (0.16 + i * 0.1), H * (0.14 + i * 0.1), rng.range(-0.3, 0.3), a0, a0 + 2.2);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = Math.max(1.5, Math.min(W, H) * 0.01);
+      const a0 = rng.range(0, 6.28);
+      ctx.arc(rng.next() * W, rng.next() * H, Math.min(W, H) * rng.range(0.12, 0.3), a0, a0 + 1.6);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = Math.max(3, Math.min(W, H) * 0.03);
+    ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, W - ctx.lineWidth, H - ctx.lineWidth);
+  }
+
+  // Лёгкий блик поверх.
+  const sheen = ctx.createLinearGradient(0, 0, W, H);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.18)');
+  sheen.addColorStop(0.45, 'rgba(255,255,255,0)');
+  sheen.addColorStop(1, 'rgba(120,180,230,0.12)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, W, H);
+  return canvas;
+}
+
+function buildIceGeometry(ring: Pt2[], minX: number, minZ: number, spanX: number, spanZ: number): THREE.BufferGeometry {
+  let pts = ring.slice();
+  if (ringAreaLocal(pts) < 0) pts = pts.reverse();
+  const contour = pts.map(([x, z]) => new THREE.Vector2(x, z));
+  let faces: number[][] = [];
+  try {
+    faces = THREE.ShapeUtils.triangulateShape(contour, []);
+  } catch {
+    faces = [];
+  }
+  if (faces.length === 0) {
+    faces = [];
+    for (let i = 1; i < pts.length - 1; i++) faces.push([0, i, i + 1]);
+  }
+  const positions = new Float32Array(pts.length * 3);
+  const uvs = new Float32Array(pts.length * 2);
+  for (let i = 0; i < pts.length; i++) {
+    const [x, z] = pts[i];
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = 0;
+    positions[i * 3 + 2] = z;
+    uvs[i * 2] = spanX > 0 ? (x - minX) / spanX : 0.5;
+    uvs[i * 2 + 1] = spanZ > 0 ? (z - minZ) / spanZ : 0.5;
+  }
+  const indices: number[] = [];
+  for (const f of faces) indices.push(f[0], f[1], f[2]);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Белые приподнятые борта по периметру хоккейной коробки. */
+function addHockeyBoards(
+  g: THREE.Group,
+  ring: Pt2[],
+  topMat: THREE.Material,
+  sideMat: THREE.Material,
+  store: THREE.BufferGeometry[],
+): void {
+  const n = ring.length;
+  if (n < 3) return;
+  const ccw = ringAreaLocal(ring) >= 0;
+  const edgeNormals: Pt2[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % n];
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz) || 1;
+    edgeNormals.push(ccw ? [dz / len, -dx / len] : [-dz / len, dx / len]);
+  }
+  const width = 0.36;
+  const height = 0.82;
+  const base = ICE_Y;
+  const top = ICE_Y + height;
+  const outer: Pt2[] = [];
+  for (let i = 0; i < n; i++) {
+    const nPrev = edgeNormals[(i - 1 + n) % n];
+    const nCur = edgeNormals[i];
+    const dot = nPrev[0] * nCur[0] + nPrev[1] * nCur[1];
+    const p = ring[i];
+    if (1 + dot < 0.2) {
+      outer.push([p[0] + nCur[0] * width, p[1] + nCur[1] * width]);
+    } else {
+      const k = width / (1 + dot);
+      let ox = (nPrev[0] + nCur[0]) * k;
+      let oz = (nPrev[1] + nCur[1]) * k;
+      const len = Math.hypot(ox, oz);
+      const maxLen = width * 2.5;
+      if (len > maxLen) {
+        ox *= maxLen / len;
+        oz *= maxLen / len;
+      }
+      outer.push([p[0] + ox, p[1] + oz]);
+    }
+  }
+  const wallPos: number[] = [];
+  const wallIdx: number[] = [];
+  const topPos: number[] = [];
+  const topIdx: number[] = [];
+  const pushQuad = (arrPos: number[], arrIdx: number[], a: number[], b: number[], c: number[], d: number[]): void => {
+    const bi = arrPos.length / 3;
+    arrPos.push(...a, ...b, ...c, ...d);
+    arrIdx.push(bi, bi + 1, bi + 2, bi, bi + 2, bi + 3);
+  };
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const a = ring[i];
+    const b = ring[j];
+    const ao = outer[i];
+    const bo = outer[j];
+    pushQuad(wallPos, wallIdx, [a[0], base, a[1]], [a[0], top, a[1]], [b[0], top, b[1]], [b[0], base, b[1]]);
+    pushQuad(wallPos, wallIdx, [ao[0], base, ao[1]], [bo[0], base, bo[1]], [bo[0], top, bo[1]], [ao[0], top, ao[1]]);
+    pushQuad(topPos, topIdx, [a[0], top, a[1]], [ao[0], top, ao[1]], [bo[0], top, bo[1]], [b[0], top, b[1]]);
+  }
+  const mk = (pos: number[], idx: number[], mat: THREE.Material): void => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    store.push(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 3;
+    g.add(mesh);
+  };
+  mk(wallPos, wallIdx, sideMat);
+  mk(topPos, topIdx, topMat);
+}
+
+type FigureKind = 'skater' | 'figureSkater' | 'ballerina' | 'snowman' | `hockey-${number}`;
+
+interface FigureSpec {
+  cw: number;
+  ch: number;
+  height: number;
+  foot: number;
+}
+
+const FIGURE_SPEC: Record<string, FigureSpec> = {
+  skater: { cw: 120, ch: 200, height: 1.66, foot: 194 },
+  figureSkater: { cw: 120, ch: 200, height: 1.68, foot: 193 },
+  ballerina: { cw: 160, ch: 200, height: 1.74, foot: 194 },
+  snowman: { cw: 130, ch: 200, height: 1.56, foot: 194 },
+  'hockey-base': { cw: 160, ch: 200, height: 1.84, foot: 194 },
+};
+
+function figureSpec(kind: FigureKind): FigureSpec {
+  return FIGURE_SPEC[kind] ?? FIGURE_SPEC['hockey-base'];
+}
+
+const HOCKEY_PALETTES = [
+  { jersey: '#d62839', dark: '#8f1424', helmet: '#b01e2e', socks: '#d62839', stripe: '#fff3e0', pants: '#1b1f2e' },
+  { jersey: '#1f6feb', dark: '#12428f', helmet: '#154a9c', socks: '#1f6feb', stripe: '#ffffff', pants: '#161b2c' },
+  { jersey: '#1f9d55', dark: '#0e5f33', helmet: '#12703e', socks: '#1f9d55', stripe: '#f7ffe9', pants: '#1a1f2c' },
+  { jersey: '#f28c28', dark: '#a8540c', helmet: '#c26a12', socks: '#f28c28', stripe: '#ffffff', pants: '#20222e' },
+  { jersey: '#7c3aed', dark: '#4c1d95', helmet: '#5b21b6', socks: '#7c3aed', stripe: '#f3e8ff', pants: '#1b1b2e' },
+  { jersey: '#0e8f8f', dark: '#075b5b', helmet: '#0a6f6f', socks: '#0e8f8f', stripe: '#ffffff', pants: '#18202c' },
+];
+
+function strokeLimb(
+  ctx: CanvasRenderingContext2D,
+  pts: number[][],
+  width: number,
+  color: string,
+  outline = 'rgba(40,32,30,0.35)',
+): void {
+  const trace = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.stroke();
+  };
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = width + 3;
+  trace();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  trace();
+}
+
+function drawSkate(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  dir: 1 | -1,
+  boot: string,
+  blade: string,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(dir, 1);
+  ctx.fillStyle = boot;
+  ctx.beginPath();
+  ctx.moveTo(-7, -6);
+  ctx.lineTo(4, -6);
+  ctx.quadraticCurveTo(11, -5, 13, -1);
+  ctx.lineTo(13, 2);
+  ctx.lineTo(-7, 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(10,16,28,0.55)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.strokeStyle = blade;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-9, 6);
+  ctx.lineTo(15, 6);
+  ctx.stroke();
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(-4, 2);
+  ctx.lineTo(-4, 6);
+  ctx.moveTo(8, 2);
+  ctx.lineTo(8, 6);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSkaterFigure(ctx: CanvasRenderingContext2D): void {
+  const jacket = '#e53935';
+  const jacketDark = '#9c1c1c';
+  const hat = '#1f4f9c';
+  const scarf = '#ffd23f';
+  const pants = '#22304a';
+  const skin = '#f2c9a5';
+
+  ctx.strokeStyle = pants;
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.moveTo(56, 104);
+  ctx.lineTo(45, 146);
+  ctx.lineTo(31, 183);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(66, 104);
+  ctx.lineTo(76, 146);
+  ctx.lineTo(86, 183);
+  ctx.stroke();
+  drawSkate(ctx, 28, 186, 1, '#172132', '#dbe7f2');
+  drawSkate(ctx, 84, 186, 1, '#172132', '#dbe7f2');
+
+  ctx.strokeStyle = jacket;
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(48, 58);
+  ctx.lineTo(26, 78);
+  ctx.lineTo(11, 68);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(73, 58);
+  ctx.lineTo(95, 92);
+  ctx.lineTo(109, 96);
+  ctx.stroke();
+  ctx.fillStyle = '#263244';
+  ctx.beginPath();
+  ctx.arc(10, 67, 5.5, 0, 6.3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(110, 96, 5.5, 0, 6.3);
+  ctx.fill();
+
+  ctx.fillStyle = jacket;
+  ctx.beginPath();
+  ctx.moveTo(44, 48);
+  ctx.quadraticCurveTo(60, 42, 77, 48);
+  ctx.lineTo(74, 106);
+  ctx.lineTo(50, 106);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = jacketDark;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(61, 48);
+  ctx.lineTo(62, 104);
+  ctx.stroke();
+  ctx.strokeStyle = '#ffd23f';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(50, 94);
+  ctx.lineTo(74, 94);
+  ctx.stroke();
+
+  ctx.fillStyle = scarf;
+  roundRectPath(ctx, 46, 41, 30, 10, 5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(68, 46);
+  ctx.lineTo(90, 64);
+  ctx.lineTo(82, 68);
+  ctx.lineTo(64, 50);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(60, 29, 12, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,55,35,0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = hat;
+  ctx.beginPath();
+  ctx.arc(60, 26, 13, Math.PI, Math.PI * 2);
+  ctx.lineTo(73, 29);
+  ctx.lineTo(47, 29);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#3a6fc4';
+  roundRectPath(ctx, 46, 24, 28, 6, 3);
+  ctx.fill();
+  ctx.fillStyle = '#f2f6fb';
+  ctx.beginPath();
+  ctx.arc(60, 9, 5, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = '#3a2a22';
+  ctx.beginPath();
+  ctx.arc(65, 32, 1.6, 0, 6.3);
+  ctx.fill();
+}
+
+function drawFigureSkaterSprite(ctx: CanvasRenderingContext2D): void {
+  const dress = '#d81b7a';
+  const dressLight = '#ff6fb5';
+  const dressDark = '#8e1050';
+  const skin = '#f2c9a5';
+  const hair = '#5a3320';
+
+  strokeLimb(ctx, [[66, 98], [88, 122], [74, 152]], 8, skin);
+  strokeLimb(ctx, [[60, 98], [61, 146], [62, 181]], 8, skin);
+  drawSkate(ctx, 62, 185, -1, '#f7fbff', '#3b4a63');
+  ctx.save();
+  ctx.translate(74, 158);
+  ctx.rotate(0.7);
+  drawSkate(ctx, 0, 0, 1, '#f7fbff', '#3b4a63');
+  ctx.restore();
+
+  strokeLimb(ctx, [[49, 54], [26, 44], [14, 22]], 6.5, skin);
+  strokeLimb(ctx, [[71, 54], [94, 44], [106, 24]], 6.5, skin);
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(13, 20, 4, 0, 6.3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(107, 22, 4, 0, 6.3);
+  ctx.fill();
+
+  const grad = ctx.createLinearGradient(0, 88, 0, 136);
+  grad.addColorStop(0, dressLight);
+  grad.addColorStop(1, dress);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(49, 90);
+  ctx.lineTo(71, 90);
+  ctx.quadraticCurveTo(96, 108, 104, 130);
+  ctx.quadraticCurveTo(88, 122, 78, 134);
+  ctx.quadraticCurveTo(66, 122, 56, 135);
+  ctx.quadraticCurveTo(42, 122, 20, 130);
+  ctx.quadraticCurveTo(28, 106, 49, 90);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  ctx.fillStyle = dress;
+  ctx.beginPath();
+  ctx.moveTo(44, 50);
+  ctx.quadraticCurveTo(60, 44, 76, 50);
+  ctx.lineTo(71, 92);
+  ctx.lineTo(49, 92);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = dressDark;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffe3f1';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(50, 84);
+  ctx.lineTo(70, 84);
+  ctx.stroke();
+
+  ctx.fillStyle = skin;
+  ctx.fillRect(56, 41, 8, 8);
+  ctx.beginPath();
+  ctx.arc(60, 30, 11.5, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = hair;
+  ctx.beginPath();
+  ctx.arc(60, 28, 12.5, Math.PI * 0.95, Math.PI * 2.05);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(73, 21, 6.5, 0, 6.3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(76, 20);
+  ctx.quadraticCurveTo(94, 26, 92, 46);
+  ctx.quadraticCurveTo(84, 34, 74, 26);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#fff7c2';
+  for (const [sx, sy] of [[12, 12], [108, 10], [100, 140], [24, 148]]) {
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2, 0, 6.3);
+    ctx.fill();
+  }
+}
+
+function drawBallerinaFigure(ctx: CanvasRenderingContext2D): void {
+  const leotardDark = '#163f88';
+  const tutu = '#eef6ff';
+  const tutuEdge = '#8fb2e0';
+  const skin = '#f2c9a5';
+  const hair = '#4a2c1a';
+  const tights = '#e9dff5';
+
+  strokeLimb(ctx, [[70, 104], [104, 98], [134, 82]], 8.5, tights);
+  ctx.save();
+  ctx.translate(136, 81);
+  ctx.rotate(-0.35);
+  drawSkate(ctx, 0, 0, 1, '#f7fbff', '#3b4a63');
+  ctx.restore();
+  strokeLimb(ctx, [[66, 104], [65, 144], [64, 183]], 8.5, tights);
+  drawSkate(ctx, 64, 187, -1, '#f7fbff', '#3b4a63');
+
+  strokeLimb(ctx, [[47, 60], [30, 36], [18, 14]], 6.5, skin);
+  strokeLimb(ctx, [[68, 58], [86, 32], [96, 8]], 6.5, skin);
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(17, 12, 4, 0, 6.3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(97, 6, 4, 0, 6.3);
+  ctx.fill();
+
+  const lg = ctx.createLinearGradient(0, 54, 0, 108);
+  lg.addColorStop(0, '#4b8bea');
+  lg.addColorStop(1, '#2f6fd0');
+  ctx.fillStyle = lg;
+  ctx.beginPath();
+  ctx.moveTo(43, 56);
+  ctx.quadraticCurveTo(56, 50, 71, 54);
+  ctx.quadraticCurveTo(78, 80, 82, 106);
+  ctx.lineTo(60, 108);
+  ctx.quadraticCurveTo(54, 82, 43, 56);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = leotardDark;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(70, 104);
+  ctx.rotate(-0.1);
+  ctx.fillStyle = tutu;
+  ctx.strokeStyle = tutuEdge;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 36, 11, 0, 0, 6.3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(0, -2, 27, 7.5, 0, 0, 6.3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.fillStyle = skin;
+  ctx.fillRect(50, 42, 8, 10);
+  ctx.beginPath();
+  ctx.arc(54, 31, 11.5, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,55,35,0.3)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = hair;
+  ctx.beginPath();
+  ctx.arc(54, 29, 12.5, Math.PI * 0.9, Math.PI * 2.05);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(67, 20, 7, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = '#fff2a8';
+  ctx.beginPath();
+  ctx.moveTo(46, 16);
+  ctx.lineTo(50, 10);
+  ctx.lineTo(54, 15);
+  ctx.lineTo(58, 9);
+  ctx.lineTo(62, 16);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawSnowmanFigure(ctx: CanvasRenderingContext2D): void {
+  const outline = '#6f8ba8';
+  ctx.strokeStyle = '#5c3b1e';
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.moveTo(46, 114);
+  ctx.lineTo(20, 94);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(20, 94);
+  ctx.lineTo(10, 86);
+  ctx.moveTo(20, 94);
+  ctx.lineTo(22, 82);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(84, 114);
+  ctx.lineTo(112, 96);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(112, 96);
+  ctx.lineTo(122, 88);
+  ctx.moveTo(112, 96);
+  ctx.lineTo(110, 84);
+  ctx.stroke();
+
+  drawSkate(ctx, 48, 186, -1, '#1b2638', '#d7e3ef');
+  drawSkate(ctx, 84, 186, 1, '#1b2638', '#d7e3ef');
+
+  const ball = (cx: number, cy: number, r: number): void => {
+    const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.35, r * 0.15, cx, cy, r);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.7, '#eef6fd');
+    g.addColorStop(1, '#cfe0f0');
+    ctx.fillStyle = g;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, 6.3);
+    ctx.fill();
+    ctx.stroke();
+  };
+  ball(65, 152, 31);
+  ball(65, 111, 22);
+
+  ctx.fillStyle = '#2b3038';
+  for (const [bx, by] of [[65, 139], [65, 152], [65, 165], [65, 108], [65, 119]]) {
+    ctx.beginPath();
+    ctx.arc(bx, by, 3, 0, 6.3);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#d62839';
+  roundRectPath(ctx, 44, 88, 42, 11, 5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(76, 96);
+  ctx.lineTo(94, 124);
+  ctx.lineTo(84, 126);
+  ctx.lineTo(68, 100);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#fff0d0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(87, 120);
+  ctx.lineTo(92, 131);
+  ctx.stroke();
+
+  ball(65, 76, 16);
+  ctx.fillStyle = '#26303c';
+  ctx.beginPath();
+  ctx.arc(59, 73, 2.4, 0, 6.3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(71, 73, 2.4, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = '#f28c28';
+  ctx.strokeStyle = '#b85f0e';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(65, 77);
+  ctx.lineTo(88, 82);
+  ctx.lineTo(65, 86);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#26303c';
+  for (const [sx, sy] of [[58, 88], [65, 90], [72, 88]]) {
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.6, 0, 6.3);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#2f4b6e';
+  ctx.strokeStyle = '#1c3049';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(52, 64);
+  ctx.lineTo(78, 64);
+  ctx.lineTo(74, 42);
+  ctx.lineTo(56, 42);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(65, 64, 21, 5, 0, 0, 6.3);
+  ctx.fillStyle = '#3a5b84';
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(58, 46);
+  ctx.lineTo(56, 60);
+  ctx.stroke();
+}
+
+function drawHockeyPlayer(
+  ctx: CanvasRenderingContext2D,
+  pal: (typeof HOCKEY_PALETTES)[number],
+): void {
+  const skin = '#f2c9a5';
+
+  strokeLimb(ctx, [[58, 108], [42, 142]], 14, pal.pants, 'rgba(10,14,22,0.5)');
+  strokeLimb(ctx, [[42, 142], [34, 183]], 12, pal.socks, 'rgba(10,14,22,0.5)');
+  strokeLimb(ctx, [[72, 108], [92, 140]], 14, pal.pants, 'rgba(10,14,22,0.5)');
+  strokeLimb(ctx, [[92, 140], [88, 183]], 12, pal.socks, 'rgba(10,14,22,0.5)');
+  ctx.strokeStyle = pal.stripe;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(36, 168);
+  ctx.lineTo(46, 170);
+  ctx.moveTo(86, 168);
+  ctx.lineTo(96, 168);
+  ctx.stroke();
+  drawSkate(ctx, 30, 186, 1, '#141c2b', '#d7e3ef');
+  drawSkate(ctx, 84, 186, 1, '#141c2b', '#d7e3ef');
+
+  ctx.fillStyle = pal.pants;
+  ctx.strokeStyle = 'rgba(10,14,22,0.5)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(50, 98);
+  ctx.lineTo(78, 96);
+  ctx.lineTo(84, 114);
+  ctx.lineTo(66, 120);
+  ctx.lineTo(52, 116);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Клюшка.
+  ctx.strokeStyle = '#3a2a1e';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(86, 80);
+  ctx.lineTo(138, 184);
+  ctx.stroke();
+  ctx.strokeStyle = '#e9edf2';
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.moveTo(138, 184);
+  ctx.lineTo(154, 184);
+  ctx.stroke();
+  ctx.strokeStyle = '#2b2b2b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(138, 184);
+  ctx.lineTo(154, 184);
+  ctx.stroke();
+
+  // Свитер.
+  const jg = ctx.createLinearGradient(0, 50, 0, 108);
+  jg.addColorStop(0, pal.jersey);
+  jg.addColorStop(1, pal.dark);
+  ctx.fillStyle = jg;
+  ctx.beginPath();
+  ctx.moveTo(44, 52);
+  ctx.quadraticCurveTo(66, 42, 88, 54);
+  ctx.quadraticCurveTo(100, 78, 94, 104);
+  ctx.lineTo(56, 108);
+  ctx.quadraticCurveTo(42, 82, 44, 52);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(15,18,28,0.65)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.strokeStyle = pal.stripe;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(50, 98);
+  ctx.lineTo(92, 94);
+  ctx.stroke();
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(46, 60);
+  ctx.quadraticCurveTo(66, 52, 86, 62);
+  ctx.stroke();
+  ctx.fillStyle = pal.stripe;
+  ctx.font = '700 22px "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('7', 70, 80);
+
+  strokeLimb(ctx, [[50, 60], [62, 74], [89, 84]], 9, pal.jersey, 'rgba(15,18,28,0.5)');
+  strokeLimb(ctx, [[82, 62], [98, 86], [102, 108]], 9, pal.jersey, 'rgba(15,18,28,0.5)');
+
+  ctx.fillStyle = skin;
+  ctx.fillRect(60, 40, 9, 12);
+  ctx.beginPath();
+  ctx.arc(71, 33, 11.5, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = pal.helmet;
+  ctx.beginPath();
+  ctx.arc(71, 31, 13, Math.PI * 0.82, Math.PI * 2.02);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(10,14,22,0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(60, 35, 5, 0, 6.3);
+  ctx.fillStyle = pal.helmet;
+  ctx.fill();
+  ctx.strokeStyle = '#e3ebf3';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(65, 27);
+  ctx.lineTo(65, 43);
+  ctx.moveTo(71, 27);
+  ctx.lineTo(71, 43);
+  ctx.moveTo(77, 29);
+  ctx.lineTo(77, 42);
+  ctx.moveTo(64, 31);
+  ctx.lineTo(82, 31);
+  ctx.moveTo(64, 37);
+  ctx.lineTo(82, 37);
+  ctx.moveTo(64, 42);
+  ctx.lineTo(80, 42);
+  ctx.stroke();
+  ctx.fillStyle = '#222936';
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(90, 85, 7, 0, 6.3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(103, 109, 7, 0, 6.3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(71, 31, 9.5, Math.PI * 1.12, Math.PI * 1.55);
+  ctx.stroke();
+}
+
+function drawFigureCanvas(kind: FigureKind): HTMLCanvasElement {
+  const hockeyMatch = /^hockey-(\d+)$/.exec(kind);
+  const spec = figureSpec(kind);
+  const scale = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = spec.cw * scale;
+  canvas.height = spec.ch * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  ctx.scale(scale, scale);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  if (hockeyMatch) {
+    drawHockeyPlayer(ctx, HOCKEY_PALETTES[Number(hockeyMatch[1]) % HOCKEY_PALETTES.length]);
+  } else if (kind === 'skater') {
+    drawSkaterFigure(ctx);
+  } else if (kind === 'figureSkater') {
+    drawFigureSkaterSprite(ctx);
+  } else if (kind === 'ballerina') {
+    drawBallerinaFigure(ctx);
+  } else {
+    drawSnowmanFigure(ctx);
+  }
+  return canvas;
+}
+
 export class Xmas3DLayer implements CustomLayerInterface {
   readonly id = 'xmas-3d';
   readonly type = 'custom' as const;
@@ -500,6 +1698,13 @@ export class Xmas3DLayer implements CustomLayerInterface {
   private stripeTex?: THREE.CanvasTexture;
   private snowMat?: THREE.MeshBasicMaterial;
   private glowMat?: THREE.MeshBasicMaterial;
+  private active = false;
+  private rafId: number | null = null;
+  private lastRepaint = 0;
+  private rinkAnims: Array<(time: number) => void> = [];
+  private rinkGeometries: THREE.BufferGeometry[] = [];
+  private figureMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  private figureTextures: THREE.CanvasTexture[] = [];
 
   constructor() {
     this.camera.matrixAutoUpdate = false;
@@ -516,14 +1721,23 @@ export class Xmas3DLayer implements CustomLayerInterface {
       antialias: true,
     });
     this.renderer.autoClear = false;
+    this.active = true;
     map.on('resize', this.resize);
+    this.syncAnimation();
   }
 
   onRemove(): void {
+    this.active = false;
+    this.stopAnimation();
+    this.rinkAnims = [];
     this.map?.off('resize', this.resize);
     this.clearDynamic();
     this.root.clear();
     this.bbRoot.clear();
+    for (const mat of this.figureMaterials.values()) mat.dispose();
+    for (const tex of this.figureTextures) tex.dispose();
+    this.figureMaterials.clear();
+    this.figureTextures = [];
     for (const mat of this.mats.values()) mat.dispose();
     this.mats.clear();
     this.snowMat?.dispose();
@@ -541,13 +1755,14 @@ export class Xmas3DLayer implements CustomLayerInterface {
   }
 
   setData(data: OsmData): void {
-    const { items, signature } = collectXmas(data);
+    const { items, rinks, signature } = collectXmas(data);
     if (signature === this.signature) return;
     this.signature = signature;
     this.clearDynamic();
     this.root.clear();
     this.bbRoot.clear();
     this.pickEntries = [];
+    this.rinkAnims = [];
 
     for (const item of items) {
       const m = MercatorCoordinate.fromLngLat([item.lon, item.lat], 0);
@@ -569,6 +1784,41 @@ export class Xmas3DLayer implements CustomLayerInterface {
         location: item.location,
       });
     }
+
+    for (const rink of rinks) {
+      const m = MercatorCoordinate.fromLngLat([rink.lon, rink.lat], 0);
+      const unit = m.meterInMercatorCoordinateUnits();
+      const group = new THREE.Group();
+      group.position.set(m.x - this.origin.x, m.y - this.origin.y, 0);
+      group.scale.setScalar(unit);
+      group.rotation.x = Math.PI / 2;
+      this.root.add(group);
+      this.buildRink(group, rink);
+      let radius = 12;
+      let rings: LonLat[][] | undefined;
+      if (rink.rings.length > 0) {
+        rings = rink.rings;
+        radius = 8;
+        for (const ring of rink.rings) {
+          for (const [lon, lat] of ring) {
+            radius = Math.max(radius, distanceMeters([rink.lon, rink.lat], [lon, lat]));
+          }
+        }
+      } else if (rink.circle) {
+        radius = Math.max(rink.circle.rx, rink.circle.rz);
+      }
+      this.pickEntries.push({
+        lon: rink.lon,
+        lat: rink.lat,
+        radius,
+        title: rink.hockey ? '🏒 Хоккейная коробка' : '⛸️ Каток',
+        name: rink.name,
+        location: rink.location,
+        rings,
+      });
+    }
+    if (this.rinkAnims.length === 0) this.stopAnimation();
+    else this.syncAnimation();
     this.map?.triggerRepaint();
   }
 
@@ -579,8 +1829,21 @@ export class Xmas3DLayer implements CustomLayerInterface {
     const point: LonLat = [lon, lat];
     for (const entry of this.pickEntries) {
       const d = distanceMeters(point, [entry.lon, entry.lat]);
-      if (d > entry.radius) continue;
-      const score = d / entry.radius;
+      let score: number;
+      if (entry.rings) {
+        const inside = entry.rings.some((ring) => pointInLonLatRing(lon, lat, ring));
+        if (inside) {
+          score = 0.45 * Math.min(1, d / Math.max(1, entry.radius));
+        } else {
+          let edge = Infinity;
+          for (const ring of entry.rings) edge = Math.min(edge, distToLonLatRing(lon, lat, ring));
+          if (edge > 8) continue;
+          score = 0.8 + 0.15 * Math.min(1, edge / 8);
+        }
+      } else {
+        if (d > entry.radius) continue;
+        score = d / entry.radius;
+      }
       if (score < bestScore) {
         bestScore = score;
         best = entry;
@@ -604,7 +1867,13 @@ export class Xmas3DLayer implements CustomLayerInterface {
     this.camera.matrixWorld.identity();
     this.camera.matrixWorldInverse.identity();
 
-    // Билборды (спрайты-карточки и ореолы) сами поворачиваются к камере:
+    // Анимация фигурок на катках — чистая функция времени.
+    if (this.rinkAnims.length > 0) {
+      const time = performance.now() / 1000;
+      for (const update of this.rinkAnims) update(time);
+    }
+
+    // Билборды (спрайты-карточки, ореолы и фигурки) сами поворачиваются к камере:
     // строки 0 и 1 матрицы проекции задают экранные «вправо» и «вверх» в мире.
     const e = viewProjection.elements;
     const row0 = new THREE.Vector3(e[0], e[4], e[8]);
@@ -632,8 +1901,63 @@ export class Xmas3DLayer implements CustomLayerInterface {
   private clearDynamic(): void {
     for (const texture of this.dynamicTextures) texture.dispose();
     for (const material of this.dynamicMaterials) material.dispose();
+    for (const geo of this.rinkGeometries) geo.dispose();
     this.dynamicTextures = [];
     this.dynamicMaterials = [];
+    this.rinkGeometries = [];
+  }
+
+  private syncAnimation(): void {
+    const need = this.active && this.rinkAnims.length > 0;
+    if (need && this.rafId === null) {
+      this.lastRepaint = 0;
+      const tick = (): void => {
+        if (!this.active || this.rinkAnims.length === 0) {
+          this.rafId = null;
+          return;
+        }
+        this.rafId = requestAnimationFrame(tick);
+        const now = performance.now();
+        // ~30 кадров/с достаточно для плавной анимации и не грузит процессор.
+        if (now - this.lastRepaint >= 30) {
+          this.lastRepaint = now;
+          this.map?.triggerRepaint();
+        }
+      };
+      this.rafId = requestAnimationFrame(tick);
+    } else if (!need && this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  private stopAnimation(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  private figureMaterial(kind: FigureKind): THREE.MeshBasicMaterial {
+    let mat = this.figureMaterials.get(kind);
+    if (!mat) {
+      const tex = new THREE.CanvasTexture(drawFigureCanvas(kind));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      });
+      this.figureTextures.push(tex);
+      this.figureMaterials.set(kind, mat);
+    }
+    return mat;
   }
 
   private pickRadius(item: XmasItem): number {
@@ -1095,4 +2419,277 @@ export class Xmas3DLayer implements CustomLayerInterface {
     this.addQuad(g, 0, h / 2 + 0.05, 0, h, h, mat, 5);
     this.addSnow(g, 3.4, 3.4);
   }
+
+  private buildRink(g: THREE.Group, rink: RinkItem): void {
+    const kx = 111320 * Math.cos((rink.lat * Math.PI) / 180);
+    const ky = 110540;
+    const localRings: Pt2[][] = [];
+    for (const ring of rink.rings) {
+      const local = cleanLocalRing(
+        ring.map(([lon, lat]) => [(lon - rink.lon) * kx, (lat - rink.lat) * ky] as Pt2),
+      );
+      if (local.length >= 3 && Math.abs(ringAreaLocal(local)) >= 1) localRings.push(local);
+    }
+    if (localRings.length === 0) {
+      const rx = rink.circle?.rx ?? 13.5;
+      const rz = rink.circle?.rz ?? 10.5;
+      const pts: Pt2[] = [];
+      for (let i = 0; i < 40; i++) {
+        const a = (i / 40) * Math.PI * 2;
+        pts.push([Math.cos(a) * rx, Math.sin(a) * rz]);
+      }
+      localRings.push(pts);
+    }
+
+    // Лёд и (для хоккея) борта — для каждого внешнего кольца.
+    const boardTop = this.solid(0xf9fcff);
+    const boardSide = this.solid(0x9fc2df);
+    let mainIdx = 0;
+    let mainArea = 0;
+    for (let ri = 0; ri < localRings.length; ri++) {
+      const ring = localRings[ri];
+      const area = Math.abs(ringAreaLocal(ring));
+      if (area > mainArea) {
+        mainArea = area;
+        mainIdx = ri;
+      }
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const [x, z] of ring) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+      const spanX = Math.max(0.5, maxX - minX);
+      const spanZ = Math.max(0.5, maxZ - minZ);
+      const baseDim = Math.max(128, Math.min(512, Math.round(Math.max(spanX, spanZ) * 12)));
+      let cw: number;
+      let ch: number;
+      if (spanX >= spanZ) {
+        cw = baseDim;
+        ch = Math.max(96, Math.round((baseDim * spanZ) / spanX));
+      } else {
+        ch = baseDim;
+        cw = Math.max(96, Math.round((baseDim * spanX) / spanZ));
+      }
+      const tex = new THREE.CanvasTexture(drawIceCanvas(cw, ch, rink.hockey, rink.seed + ri * 7919));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0.93,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      });
+      this.dynamicTextures.push(tex);
+      this.dynamicMaterials.push(mat);
+      const geo = buildIceGeometry(ring, minX, minZ, spanX, spanZ);
+      this.rinkGeometries.push(geo);
+      const ice = new THREE.Mesh(geo, mat);
+      ice.position.y = ICE_Y;
+      ice.renderOrder = 2;
+      g.add(ice);
+      if (rink.hockey) addHockeyBoards(g, ring, boardTop, boardSide, this.rinkGeometries);
+    }
+
+    // Вписанный в главное кольцо овал для движения фигурок.
+    const main = localRings[mainIdx];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [x, z] of main) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const hx = Math.max(0.5, (maxX - minX) / 2);
+    const hz = Math.max(0.5, (maxZ - minZ) / 2);
+    const cx = (minX + maxX) / 2;
+    const cz = (minZ + maxZ) / 2;
+    const fitMargin = rink.hockey ? 1.4 : 0.85;
+    let fit = 0.28;
+    for (let cand = 0.97; cand >= 0.28; cand -= 0.025) {
+      let ok = true;
+      for (let k = 0; k < 32; k++) {
+        const a = (k / 32) * Math.PI * 2;
+        const px = cx + Math.cos(a) * hx * cand;
+        const pz = cz + Math.sin(a) * hz * cand;
+        if (!pointInLocalRing(px, pz, main) || distToLocalRing(px, pz, main) < fitMargin) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        fit = cand;
+        break;
+      }
+    }
+    const ax = Math.max(0.35, hx * fit);
+    const az = Math.max(0.35, hz * fit);
+    const compact = rink.kind === 'node' || Math.min(hx, hz) < 6 || hx * hz < 125;
+
+    g.updateMatrixWorld(true);
+    const groundMatrix = g.matrixWorld.clone();
+    const unit = g.scale.x;
+    const tmp = new THREE.Vector3();
+    const place = (mesh: THREE.Mesh, x: number, z: number, kind: FigureKind, sx = 1): void => {
+      const spec = figureSpec(kind);
+      const h = spec.height;
+      const w = h * (spec.cw / spec.ch);
+      const footFrac = (spec.ch - spec.foot) / spec.ch;
+      tmp.set(x, ICE_Y + h * (0.5 - footFrac), z).applyMatrix4(groundMatrix);
+      mesh.position.copy(tmp);
+      mesh.scale.set(w * unit * sx, h * unit, 1);
+    };
+    const makeFigure = (kind: FigureKind): THREE.Mesh => {
+      const mesh = new THREE.Mesh(GEO.plane, this.figureMaterial(kind));
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 8;
+      this.bbRoot.add(mesh);
+      return mesh;
+    };
+
+    const seedPhase = (rink.seed % 6283) / 1000;
+    const ph2 = ((rink.seed >>> 7) % 6283) / 1000;
+    const ph3 = ((rink.seed >>> 14) % 6283) / 1000;
+
+    if (!rink.hockey) {
+      const skater = makeFigure('skater');
+      const figSk = makeFigure('figureSkater');
+      const ballerina = compact ? null : makeFigure('ballerina');
+      const snowman = makeFigure('snowman');
+      const spinBaseX = cx - ax * 0.16;
+      const spinBaseZ = cz - az * 0.05;
+      const ballBase = seedPhase + 2.2;
+      const wobX = Math.min(0.18, ax * 0.05);
+      const wobZ = Math.min(0.18, az * 0.05);
+      const up = (t: number): void => {
+        // 1. Конькобежцы: восьмёрка по льду.
+        const th = t * 0.62 + seedPhase;
+        place(
+          skater,
+          cx + ax * 0.68 * Math.sin(th),
+          cz + az * 0.45 * Math.sin(2 * th),
+          'skater',
+          Math.cos(th) >= 0 ? 1 : -1,
+        );
+        // 2. Фигуристка: вращение на месте (сжатие/зеркало по косинусу).
+        const x2 = spinBaseX + Math.sin(t * 0.85 + ph2) * Math.min(0.5, ax * 0.07);
+        const z2 = spinBaseZ + Math.cos(t * 0.7 + ph2) * Math.min(0.4, az * 0.08);
+        const spin = Math.cos(t * 4.6 + ph2);
+        const spinScale = (spin >= 0 ? 1 : -1) * (0.2 + 0.8 * Math.abs(spin));
+        place(figSk, x2, z2, 'figureSkater', spinScale);
+        // 3. Балерина-фигуристка: медленно по дуге.
+        if (ballerina) {
+          const a = ballBase + 0.95 * Math.sin(t * 0.21 + ph3);
+          place(
+            ballerina,
+            cx + ax * 0.6 * Math.cos(a),
+            cz + az * 0.54 * Math.sin(a),
+            'ballerina',
+            Math.cos(t * 0.21 + ph3) >= 0 ? 1 : -1,
+          );
+        }
+        // 4. Снеговик-конькобежец: маленький круг.
+        const a2 = -t * 0.36 + seedPhase + 1.4;
+        place(
+          snowman,
+          cx + ax * 0.34 * Math.cos(a2) + wobX * Math.sin(t * 3.1 + ph3),
+          cz + az * 0.34 * Math.sin(a2) + wobZ * Math.cos(t * 2.7 + ph3),
+          'snowman',
+          1 + 0.05 * Math.sin(t * 3.4 + ph3),
+        );
+      };
+      up(performance.now() / 1000);
+      this.rinkAnims.push(up);
+      return;
+    }
+
+    // Хоккейная коробка: 4–6 игроков и шайба.
+    const n = 4 + (rink.seed % 3);
+    const rng = makeRng((rink.seed ^ 0x9e3779b9) >>> 0);
+    interface Player {
+      mesh: THREE.Mesh;
+      kind: FigureKind;
+      ampX: number;
+      ampZ: number;
+      w1: number;
+      w2: number;
+      p1: number;
+      p2: number;
+      mirror: number;
+    }
+    const players: Player[] = [];
+    for (let i = 0; i < n; i++) {
+      const kind = ('hockey-' + ((i + rink.seed) % 6)) as FigureKind;
+      players.push({
+        mesh: makeFigure(kind),
+        kind,
+        ampX: 0.48 + rng.next() * 0.16,
+        ampZ: 0.44 + rng.next() * 0.16,
+        w1: 0.6 + rng.next() * 0.75,
+        w2: 0.7 + rng.next() * 0.85,
+        p1: rng.next() * Math.PI * 2,
+        p2: rng.next() * Math.PI * 2,
+        mirror: rng.next() < 0.5 ? -1 : 1,
+      });
+    }
+    const playerPos = (i: number, t: number): Pt2 => {
+      const p = players[i];
+      return [cx + ax * p.ampX * Math.sin(p.w1 * t + p.p1), cz + az * p.ampZ * Math.sin(p.w2 * t + p.p2)];
+    };
+    const puck = new THREE.Mesh(GEO.disc, this.solid(0x14161c));
+    puck.scale.set(0.36, 1, 0.36);
+    puck.renderOrder = 4;
+    g.add(puck);
+    const passPeriod = 1.0 + ((rink.seed >>> 5) % 37) / 100;
+    const passDur = 0.34;
+    const holderOffset = 1 + ((rink.seed >>> 11) % Math.max(1, n - 1));
+    const up = (t: number): void => {
+      for (let i = 0; i < n; i++) {
+        const p = players[i];
+        const x = cx + ax * p.ampX * Math.sin(p.w1 * t + p.p1);
+        const z = cz + az * p.ampZ * Math.sin(p.w2 * t + p.p2);
+        const stride = 1 + 0.035 * Math.sin(t * 5.2 + p.p1);
+        place(p.mesh, x, z, p.kind, p.mirror * stride);
+      }
+      // Шайба: держится у клюшки игрока, затем быстро передаётся следующему.
+      const step = Math.floor(t / passPeriod);
+      const u = t - step * passPeriod;
+      const holder = ((step % n) + n) % n;
+      const next = (holder + holderOffset) % n;
+      const from = playerPos(holder, t);
+      let px: number;
+      let pz: number;
+      if (u < passDur) {
+        const to = playerPos(next, t);
+        const f = u / passDur;
+        const e = f * f * (3 - 2 * f);
+        px = from[0] + (to[0] - from[0]) * e;
+        pz = from[1] + (to[1] - from[1]) * e;
+      } else {
+        const env = Math.sin(Math.PI * Math.min(1, (u - passDur) / (passPeriod - passDur)));
+        const a = t * 2.6 + holder * 2.1;
+        px = from[0] + Math.cos(a) * 0.85 * env;
+        pz = from[1] + Math.sin(a) * 0.85 * env;
+      }
+      const nx = (px - cx) / ax;
+      const nz = (pz - cz) / az;
+      const rr = Math.hypot(nx, nz);
+      if (rr > 0.93) {
+        px = cx + (px - cx) * (0.93 / rr);
+        pz = cz + (pz - cz) * (0.93 / rr);
+      }
+      puck.position.set(px, ICE_Y + 0.02, pz);
+    };
+    up(performance.now() / 1000);
+    this.rinkAnims.push(up);
+  }
 }
+
