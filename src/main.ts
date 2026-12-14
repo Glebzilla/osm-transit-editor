@@ -61,6 +61,7 @@ function setXmasEnabled(on: boolean): void {
   const button = document.getElementById('xmas-toggle');
   button?.classList.toggle('active', on);
   button?.setAttribute('aria-pressed', String(on));
+  xmas3d.setVisible(on);
   if (map.getLayer('xmas-3d')) {
     map.setLayoutProperty('xmas-3d', 'visibility', on ? 'visible' : 'none');
   }

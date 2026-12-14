@@ -3733,6 +3733,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
   private snowMat?: THREE.MeshBasicMaterial;
   private glowMat?: THREE.MeshBasicMaterial;
   private active = false;
+  private visible = true;
   private rafId: number | null = null;
   private lastRepaint = 0;
   private rinkAnims: Array<(time: number) => void> = [];
@@ -3965,16 +3966,24 @@ export class Xmas3DLayer implements CustomLayerInterface {
     this.trailGeometries = [];
   }
 
+  /** Кнопка 🎄: скрытый слой не рендерится и не крутит анимацию. */
+  setVisible(on: boolean): void {
+    if (this.visible === on) return;
+    this.visible = on;
+    this.syncAnimation();
+    if (on) this.map?.triggerRepaint();
+  }
+
   private hasAnims(): boolean {
     return this.rinkAnims.length > 0 || this.skiAnims.length > 0 || this.extraAnims.length > 0;
   }
 
   private syncAnimation(): void {
-    const need = this.active && this.hasAnims();
+    const need = this.active && this.visible && this.hasAnims();
     if (need && this.rafId === null) {
       this.lastRepaint = 0;
       const tick = (): void => {
-        if (!this.active || !this.hasAnims()) {
+        if (!this.active || !this.visible || !this.hasAnims()) {
           this.rafId = null;
           return;
         }
@@ -5971,11 +5980,45 @@ export class Xmas3DLayer implements CustomLayerInterface {
     const ph2 = ((rink.seed >>> 7) % 6283) / 1000;
     const ph3 = ((rink.seed >>> 14) % 6283) / 1000;
 
+    // Больше льда — больше народа: ~1 фигурка на 120 м², от 3 (пятачок) до 16.
+    const rngR = makeRng((rink.seed ^ 0x51ed270b) >>> 0);
+    const baseCount = compact ? 3 : 4;
+
     if (!rink.hockey) {
       const skater = makeFigure('skater');
       const figSk = makeFigure('figureSkater');
       const ballerina = compact ? null : makeFigure('ballerina');
       const snowman = makeFigure('snowman');
+      const totalPeople = Math.max(baseCount, Math.min(16, Math.round(mainArea / 120)));
+      interface ExtraSkater {
+        mesh: THREE.Mesh;
+        kind: FigureKind;
+        cx: number;
+        cz: number;
+        ampX: number;
+        ampZ: number;
+        speed: number;
+        phase: number;
+        dir: number;
+        spin: number;
+      }
+      const extras: ExtraSkater[] = [];
+      for (let i = 0; i < totalPeople - baseCount; i++) {
+        const r = rngR.next();
+        const kind: FigureKind = r < 0.5 ? 'skater' : r < 0.85 ? 'figureSkater' : 'ballerina';
+        extras.push({
+          mesh: makeFigure(kind),
+          kind,
+          cx: cx + (rngR.next() - 0.5) * ax * 0.8,
+          cz: cz + (rngR.next() - 0.5) * az * 0.8,
+          ampX: ax * (0.22 + rngR.next() * 0.3),
+          ampZ: az * (0.22 + rngR.next() * 0.3),
+          speed: kind === 'ballerina' ? 0.18 + rngR.next() * 0.16 : 0.38 + rngR.next() * 0.5,
+          phase: rngR.next() * Math.PI * 2,
+          dir: rngR.next() < 0.5 ? -1 : 1,
+          spin: 3.4 + rngR.next() * 1.6,
+        });
+      }
       const spinBaseX = cx - ax * 0.16;
       const spinBaseZ = cz - az * 0.05;
       const ballBase = seedPhase + 2.2;
@@ -6017,14 +6060,32 @@ export class Xmas3DLayer implements CustomLayerInterface {
           'snowman',
           1 + 0.05 * Math.sin(t * 3.4 + ph3),
         );
+        // 5. Дополнительные фигурки на больших катках.
+        for (const e of extras) {
+          if (e.kind === 'figureSkater') {
+            const sx = e.cx + Math.sin(t * 0.5 * e.dir + e.phase) * Math.min(0.5, ax * 0.07);
+            const sz = e.cz + Math.cos(t * 0.43 + e.phase) * Math.min(0.4, az * 0.07);
+            const spin = Math.cos(t * e.spin + e.phase);
+            place(e.mesh, sx, sz, e.kind, (spin >= 0 ? 1 : -1) * (0.2 + 0.8 * Math.abs(spin)));
+          } else {
+            const th = t * e.speed * e.dir + e.phase;
+            place(
+              e.mesh,
+              e.cx + e.ampX * Math.sin(th),
+              e.cz + e.ampZ * Math.sin(2 * th + e.phase * 0.5),
+              e.kind,
+              Math.cos(th) >= 0 ? 1 : -1,
+            );
+          }
+        }
       };
       up(performance.now() / 1000);
       this.rinkAnims.push(up);
       return;
     }
 
-    // Хоккейная коробка: 4–6 игроков и шайба.
-    const n = 4 + (rink.seed % 3);
+    // Хоккейная коробка: игроков по площади — от 6 на дворовой коробке до 12 на большой.
+    const n = Math.max(6, Math.min(12, Math.round(mainArea / 160)));
     const rng = makeRng((rink.seed ^ 0x9e3779b9) >>> 0);
     interface Player {
       mesh: THREE.Mesh;
