@@ -11,7 +11,7 @@ import { Xmas3DLayer } from './render/xmas3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
-import { buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -483,6 +483,7 @@ function routeAt(point: { x: number; y: number }): RouteGroup | null {
   let best: RouteGroup | null = null;
   let bestDistance = 14;
   for (const group of visibleGroups()) {
+    if (disabledRoutes.has(group.relation.id)) continue;
     const altitude = 0.5 + group.slot * 0.3;
     for (const line of routeLines(group.relation, data)) {
       let previous: { x: number; y: number } | null = null;
@@ -600,7 +601,8 @@ function updateRoutePanel(): void {
   }
   for (const group of groups) {
     const row = document.createElement('div');
-    row.className = 'route-item' + (group.key === selectedRouteKey ? ' active' : '');
+    const isOff = disabledRoutes.has(group.relation.id);
+    row.className = 'route-item' + (group.key === selectedRouteKey ? ' active' : '') + (isOff ? ' disabled' : '');
     row.dataset.key = group.key;
     const dot = document.createElement('span');
     dot.className = 'dot';
@@ -616,7 +618,7 @@ function updateRoutePanel(): void {
     const to = group.relation.tags.to ?? '';
     info.textContent = group.name
       + (!routeFilterAll && !inView.some((item) => item.key === group.key) ? ' · вне экрана' : '');
-    dir.textContent = from || to ? from + ' → ' + to : '';
+    dir.textContent = (from || to ? from + ' → ' + to : '') + (isOff ? ' · выключен' : '');
     info.appendChild(dir);
     row.append(dot, ref, info);
     row.addEventListener('click', () => {
@@ -626,6 +628,8 @@ function updateRoutePanel(): void {
     list.appendChild(row);
   }
 
+  const disableBtn = document.getElementById('route-disable');
+  if (disableBtn) disableBtn.classList.toggle('active', !!selectedRouteKey && disabledRoutes.has(selectedGroupItem?.relation.id ?? -1));
   const title = document.getElementById('route-title') as HTMLHeadingElement;
   const meta = document.getElementById('route-meta') as HTMLDivElement;
   const routeStopsEl = document.getElementById('route-stops') as HTMLDivElement;
@@ -649,6 +653,9 @@ function updateRoutePanel(): void {
       ['Сеть', selected.relation.tags.network ?? ''],
       ['Way', String(selected.relation.members.filter((member) => member.type === 'way').length)],
     ];
+    if (disabledRoutes.has(selected.relation.id)) {
+      rows.push(['Статус', 'выключен — при экспорте route станет disused:route']);
+    }
     for (const [key, value] of rows) {
       if (!value) continue;
       const row = document.createElement('div');
@@ -723,6 +730,7 @@ function updateRoutePanel(): void {
 
 function render(): void {
   const groups = visibleGroups();
+  const drawGroups = groups.filter((group) => !disabledRoutes.has(group.relation.id));
   // подсвечиваем ровно один объект: либо выбранную платформу, либо ничего
   const activePlatform = selectedExistingPlatform
     ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
@@ -745,10 +753,10 @@ function render(): void {
   });
   updateNewStops(map, createdStops);
   renderOutlines();
-  updateRouteLabels(map, data, groups);
-  updateRouteHit(map, data, groups);
+  updateRouteLabels(map, data, drawGroups);
+  updateRouteHit(map, data, drawGroups);
   xmas3d.setData(data);
-  routes3d.setData(data, groups);
+  routes3d.setData(data, drawGroups);
   routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null);
   const roads = [...data.ways.values()].filter((w) => !!w.tags.highway).length;
   const rails = [...data.ways.values()].filter((w) =>
@@ -3307,6 +3315,20 @@ async function exportAll(): Promise<void> {
       const relationXml = buildSplitOsm(split);
       if (relationXml) parts.push(relationXml);
     }
+    // Выключенные маршруты: изменение отношения с префиксом disused: (route → disused:route)
+    if (disabledRoutes.size > 0) {
+      const allGroups = groupRoutes(routeRelations());
+      const relations: OsmRelation[] = [];
+      for (const id of disabledRoutes) {
+        const group = allGroups.find((item) => item.relation.id === id);
+        if (!group) continue;
+        await ensureFullRelation(group.key);
+        const relation = data.relations.get(id);
+        if (relation) relations.push(relation);
+      }
+      const disabledXml = buildDisabledRoutesOsm(relations);
+      if (disabledXml) parts.push(disabledXml);
+    }
     if (parts.length === 0) {
       setDriveStatus('Нечего экспортировать');
       return;
@@ -3592,6 +3614,61 @@ function hideRunGo(): void {
   document.getElementById('junction-actions')?.classList.add('hidden');
 }
 
+let runBoardKey = '';
+
+/** Табло сверху по центру: [номер маршрута] текущая остановка / следующая. */
+function updateRunBoard(): void {
+  const board = document.getElementById('run-board');
+  if (!board) return;
+  const run = routeRun;
+  if (!run) {
+    if (runBoardKey !== '') {
+      runBoardKey = '';
+      board.classList.add('hidden');
+      board.textContent = '';
+    }
+    return;
+  }
+  const holding = (run.holdUntil ?? 0) > performance.now();
+  const atStopNow = run.atStop || holding;
+  const atEnd = !atStopNow && run.distance >= run.total - 0.5;
+  let curIdx: number;
+  let nextIdx: number;
+  if (atStopNow) {
+    curIdx = run.atStop ? run.next : run.next - 1;
+    nextIdx = curIdx + 1;
+  } else if (atEnd) {
+    curIdx = run.stops.length - 1;
+    nextIdx = -1;
+  } else {
+    curIdx = run.next;
+    nextIdx = run.next + 1;
+  }
+  const cur = run.stops[curIdx] ?? null;
+  const next = nextIdx >= 0 ? run.stops[nextIdx] ?? null : null;
+  const group = selectedGroup();
+  const key = [group?.key ?? '', group?.label ?? '', group?.color ?? '', cur?.name ?? '', next?.name ?? '', atEnd ? '1' : '0', atStopNow ? 's' : 'm'].join('\u0001');
+  if (key === runBoardKey) return;
+  runBoardKey = key;
+  board.textContent = '';
+  board.classList.remove('hidden');
+  const badge = document.createElement('span');
+  badge.className = 'rb-badge';
+  badge.style.background = group?.color ?? '#ffd166';
+  badge.textContent = group?.label ?? '—';
+  const box = document.createElement('div');
+  box.className = 'rb-stops';
+  const now = document.createElement('div');
+  now.className = 'rb-now';
+  now.textContent = cur ? cur.name : (group?.name ?? '');
+  const nxt = document.createElement('div');
+  nxt.className = 'rb-next';
+  if (next) nxt.textContent = next.name;
+  else if (atEnd) nxt.textContent = 'конец маршрута';
+  box.append(now, nxt);
+  board.append(badge, box);
+}
+
 function runFrame(now: number): void {
   const run = routeRun;
   if (!run) return;
@@ -3633,6 +3710,7 @@ function runFrame(now: number): void {
   const pose = pointOnRun(run, run.distance);
   updateBus(map, pose.lon, pose.lat, pose.heading);
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
+  updateRunBoard();
   run.raf = requestAnimationFrame(runFrame);
 }
 
@@ -3641,6 +3719,7 @@ function stopRouteRun(message = true): void {
   cancelAnimationFrame(routeRun.raf);
   routeRun = null;
   hideRunGo();
+  updateRunBoard();
   updateBus(map, null, null, 0);
   if (message) setDriveStatus('Запуск остановлен');
   updateRunButtons();

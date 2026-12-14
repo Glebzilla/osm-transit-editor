@@ -1,4 +1,4 @@
-import type { OsmData, OsmMember } from '../osm/types';
+import type { OsmData, OsmMember, OsmRelation } from '../osm/types';
 import type { CreatedStop, RouteDraft, RouteStop } from './drive';
 
 export interface RouteMeta {
@@ -358,6 +358,28 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
     xml += relationXml(id, relation.version, relation.members, tags);
   }
 
+  xml += '</osm>\n';
+  return xml;
+}
+
+/** Теги выключенного маршрута: ключ route заменяется на disused:route (префикс disused:). */
+export function disabledRouteTags(tags: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(tags)) {
+    if (key === 'route') out['disused:route'] = value;
+    else out[key] = value;
+  }
+  return out;
+}
+
+/** Изменённые отношения выключенных маршрутов (полный состав и теги с префиксом disused:). */
+export function buildDisabledRoutesOsm(relations: OsmRelation[]): string {
+  if (relations.length === 0) return '';
+  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+  xml += '<osm version="0.6" generator="osm-transit-editor">\n';
+  for (const relation of relations) {
+    xml += relationXml(relation.id, relation.version, relation.members, disabledRouteTags(relation.tags));
+  }
   xml += '</osm>\n';
   return xml;
 }
