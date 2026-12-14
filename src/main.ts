@@ -3828,7 +3828,7 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
   }
   stopRouteRun(false);
   // Одиночный автобус-просмотр не смешиваем с общим слоем транспорта.
-  if (viewFleet !== 'lines') setViewFleet('lines');
+  if (uiMode === 'view' && viewFleet !== 'lines') setViewFleet('lines');
   setDriveStatus('Загружаем линию маршрута…');
   await ensureFullRelation(group.key);
   const fresh = selectedGroup() ?? group;

@@ -143,6 +143,8 @@ interface FleetPath {
   ys: Float64Array;
   cum: Float64Array;
   total: number;
+  /** Сколько единиц Mercator приходится на 1 метр на широте маршрута. */
+  unit: number;
 }
 
 interface FleetVehicle {
@@ -193,7 +195,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
 
   private geometries = new Map<VehicleKind, THREE.BufferGeometry>();
   private ballGeo = new THREE.SphereGeometry(1, 14, 10);
+  /** Тёмная подложка-ободок под шариком, чтобы он читался даже на корпусе своего же цвета. */
+  private rimGeo = new THREE.CylinderGeometry(0.75, 0.75, 0.12, 16).rotateX(Math.PI / 2);
   private bodyMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  private rimMat = new THREE.MeshBasicMaterial({ color: 0x11151c });
   private ballMats = new Map<string, THREE.MeshBasicMaterial>();
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
@@ -211,7 +216,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
     for (const geo of this.geometries.values()) geo.dispose();
     this.geometries.clear();
     this.ballGeo.dispose();
+    this.rimGeo.dispose();
     this.bodyMat.dispose();
+    this.rimMat.dispose();
     for (const mat of this.ballMats.values()) mat.dispose();
     this.ballMats.clear();
     this.renderer?.dispose();
@@ -270,7 +277,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
       cum[i] = total;
     }
     if (total < MIN_PATH_METERS) return null;
-    return { xs, ys, cum, total };
+    const m0 = MercatorCoordinate.fromLngLat(coords[0] as [number, number], 0);
+    return { xs, ys, cum, total, unit: m0.meterInMercatorCoordinateUnits() };
   }
 
   private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; length: number }[]): void {
@@ -287,6 +295,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const balls = (candidate.group.osmColors ?? []).slice(0, 2);
       for (let k = 0; k < count; k++) {
         const root = new THREE.Group();
+        root.scale.setScalar(path.unit);
         // Как в bus3d: tilt поворачивает локальный Y (вверх) в мировой Z, holder крутит по курсу.
         const tilt = new THREE.Group();
         tilt.rotation.x = Math.PI / 2;
@@ -295,10 +304,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
         tilt.add(holder);
         holder.add(new THREE.Mesh(geometry, this.bodyMat));
         if (balls.length === 1) {
-          holder.add(this.ball(balls[0], 0));
+          holder.add(this.rim(0), this.ball(balls[0], 0));
         } else if (balls.length >= 2) {
-          holder.add(this.ball(balls[0], -0.7));
-          holder.add(this.ball(balls[1], 0.7));
+          holder.add(this.rim(-0.7), this.ball(balls[0], -0.7));
+          holder.add(this.rim(0.7), this.ball(balls[1], 0.7));
         }
         this.scene.add(root);
         this.vehicles.push({
@@ -321,6 +330,12 @@ export class Fleet3DLayer implements CustomLayerInterface {
       this.geometries.set(kind, geo);
     }
     return geo;
+  }
+
+  private rim(x: number): THREE.Mesh {
+    const mesh = new THREE.Mesh(this.rimGeo, this.rimMat);
+    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.06);
+    return mesh;
   }
 
   private ball(color: string, x: number): THREE.Mesh {
