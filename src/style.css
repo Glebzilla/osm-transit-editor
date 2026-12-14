@@ -599,7 +599,7 @@ footer {
 }
 .panel-footer .gh-link:hover { border-color: #365487; color: #fff; }
 .panel-footer .alpha-note { color: var(--muted); }
-.head-text,
+#panel.minimized .head-text,
 #route-panel.minimized h2,
 #route-panel.minimized .count { display: none; }
 /* Телефон: панели на всю ширину, одна сверху, другая снизу */
@@ -618,6 +618,27 @@ footer {
   #route-panel.minimized {
     max-height: none;
   }
+  /* На телефоне кнопки сворачивания должны быть крупными и заметными */
+  .panel-toggle,
+  .sec-toggle {
+    width: 34px;
+    height: 32px;
+    font-size: 18px;
+    border-color: #465066;
+    background: #232a38;
+    color: #dfe6f3;
+    touch-action: manipulation;
+  }
+  .sec-toggle {
+    top: -4px;
+    right: 0;
+  }
+  #panel header,
+  #route-panel header {
+    min-height: 34px;
+    align-items: center;
+  }
+  .sec-title { padding-right: 38px; }
 }
 .outline-legend {
   display: flex;
