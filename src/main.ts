@@ -3488,6 +3488,8 @@ interface RouteRun {
   speed: number;
   /** Автопросмотр: до какого времени стоим на остановке. */
   holdUntil?: number;
+  /** Ручная пауза (кнопка «Пауза»). */
+  manualPaused?: boolean;
 }
 
 let routeRun: RouteRun | null = null;
@@ -3687,7 +3689,7 @@ function runFrame(now: number): void {
   if (!run) return;
   const dt = run.last ? Math.min(0.1, (now - run.last) / 1000) : 0;
   run.last = now;
-  if (!run.paused) {
+  if (!run.paused && !run.manualPaused) {
     const nextStop = run.stops[run.next];
     let speed = run.speed;
     // автопросмотр: перед остановкой притормаживаем, у остановки — короткая пауза
@@ -3731,6 +3733,7 @@ function stopRouteRun(message = true): void {
   if (!routeRun) return;
   cancelAnimationFrame(routeRun.raf);
   routeRun = null;
+  document.getElementById('route-stop')?.classList.remove('active');
   hideRunGo();
   updateRunBoard();
   updateBus(map, null, null, 0);
@@ -3758,8 +3761,27 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
   routeRun = run;
   updateRunButtons();
-  setDriveStatus('Едем по маршруту «' + fresh.label + '» · Стоп/Esc — выйти');
+  document.getElementById('route-stop')?.classList.remove('active');
+  setDriveStatus('Едем по маршруту «' + fresh.label + '» · «Пауза» или Esc — пауза/выход');
   run.raf = requestAnimationFrame(runFrame);
+}
+
+/** Кнопка «Пауза»: поставить/снять паузу; на остановке — поехать дальше. */
+function toggleRunPause(): void {
+  const run = routeRun;
+  if (!run) return;
+  if (run.paused) {
+    runForward();
+    return;
+  }
+  run.manualPaused = !run.manualPaused;
+  document.getElementById('route-stop')?.classList.toggle('active', !!run.manualPaused);
+  if (run.manualPaused) {
+    setDriveStatus('Пауза · «Пауза» или «вперёд ▶» — продолжить');
+  } else {
+    if (run.holdUntil && run.holdUntil <= performance.now()) run.holdUntil = 0;
+    setDriveStatus('Едем дальше');
+  }
 }
 
 function runForward(): void {
@@ -3774,6 +3796,8 @@ function runForward(): void {
     run.next += 1;
   }
   run.paused = false;
+  run.manualPaused = false;
+  document.getElementById('route-stop')?.classList.remove('active');
   hideRunGo();
   setDriveStatus('Едем дальше');
 }
@@ -3790,6 +3814,8 @@ function runBack(): void {
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
   run.paused = false;
   run.atStop = false;
+  run.manualPaused = false;
+  document.getElementById('route-stop')?.classList.remove('active');
   setDriveStatus('Назад');
 }
 
@@ -4052,8 +4078,16 @@ function bindUi(): void {
     setDriveStatus(routeAuto ? 'Автопросмотр включён' : 'Автопросмотр выключен');
   });
   setRouteAuto(routeAuto);
-  (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => stopRouteRun());
-  (document.getElementById('route-reset') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
+  (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => toggleRunPause());
+  (document.getElementById('route-reset') as HTMLButtonElement).addEventListener('click', () => {
+    // Сначала — остановить просмотр, если он идёт; ещё раз (без просмотра) — снять выделение
+    if (routeRun) {
+      stopRouteRun(false);
+      setDriveStatus('Просмотр остановлен · «Сброс» ещё раз — снять выделение маршрута');
+      return;
+    }
+    clearRouteSelection();
+  });
   (document.getElementById('route-clear') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
   document.getElementById('xmas-toggle')?.addEventListener('click', () => setXmasEnabled(!xmasEnabled));
   (document.getElementById('route-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedRoute());
