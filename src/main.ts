@@ -366,6 +366,22 @@ function setMode(mode: UiMode): void {
 }
 
 // Вид в режиме «Просмотр»: цветные линии всех маршрутов или модели транспорта.
+const VIEW_SPEED_KEY = 'otc.viewSpeed';
+let viewSpeed = 10;
+try {
+  const stored = Number(localStorage.getItem(VIEW_SPEED_KEY));
+  if (stored === 1 || stored === 4 || stored === 10) viewSpeed = stored;
+} catch { /* приватный режим */ }
+
+/** Скорость просмотра: ×1 — медленно, ×4 — средне, ×10 — как было (по умолчанию). */
+function applyViewSpeed(): void {
+  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.view-speed-chip'))) {
+    chip.classList.toggle('active', Number(chip.dataset.speed) === viewSpeed);
+  }
+  if (routeRun) routeRun.speed = 8 * viewSpeed;
+  fleet3d.setSpeedFactor(viewSpeed / 10);
+}
+
 const VIEW_FLEET_KEY = 'otc.viewFleet';
 type ViewFleet = 'lines' | 'fleet';
 let viewFleet: ViewFleet = 'lines';
@@ -4013,6 +4029,7 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
     return;
   }
   run.vehicle = vehicleForGroup(fresh);
+  run.speed = 8 * viewSpeed;
   run.distance = Math.max(0, Math.min(run.total, fromDistance));
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
@@ -4279,6 +4296,15 @@ function bindUi(): void {
       showResume();
     });
 
+  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.view-speed-chip'))) {
+    chip.addEventListener('click', () => {
+      const value = Number(chip.dataset.speed) || 10;
+      viewSpeed = value;
+      try { localStorage.setItem(VIEW_SPEED_KEY, String(value)); } catch { /* не критично */ }
+      applyViewSpeed();
+    });
+  }
+  applyViewSpeed();
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.speed-chip'))) {
     chip.addEventListener('click', () => {
       const value = Number(chip.dataset.speed) || 4;

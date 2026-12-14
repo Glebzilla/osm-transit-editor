@@ -232,6 +232,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private rafId: number | null = null;
   private lastRepaint = 0;
   private startTime = 0;
+  /** Множитель скорости из чипов «Просмотра» (1 = обычная). */
+  private speedFactor = 1;
+  private lastPoseTime = 0;
   private signature = '';
   private followedId: string | null = null;
 
@@ -458,6 +461,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
       }
     }
     this.startTime = performance.now();
+    this.lastPoseTime = 0;
     this.updatePoses(this.startTime);
     this.applyFollowHighlight();
     this.syncAnimation();
@@ -496,12 +500,20 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.vehicles = [];
   }
 
+  /** Скорость моделек в просмотре: 0.1 — ×1, 0.4 — ×4, 1 — ×10. */
+  setSpeedFactor(factor: number): void {
+    this.speedFactor = Math.max(0.05, factor);
+  }
+
   private updatePoses(now: number): void {
     const t = Math.max(0, (now - this.startTime) / 1000);
+    const dt = this.lastPoseTime > 0 ? Math.min(0.25, Math.max(0, (now - this.lastPoseTime) / 1000)) : 0;
+    this.lastPoseTime = now;
     for (const vehicle of this.vehicles) {
       const { path } = vehicle;
-      let d = (vehicle.offset + vehicle.speed * t) % path.total;
+      let d = (vehicle.offset + vehicle.speed * this.speedFactor * dt) % path.total;
       if (d < 0) d += path.total;
+      vehicle.offset = d;
       // Двоичный поиск сегмента по накопленной длине.
       let lo = 1;
       let hi = path.cum.length - 1;

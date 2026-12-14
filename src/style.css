@@ -417,10 +417,20 @@ footer {
   font-size: 10px;
 }
 
-.speed-chip.active {
+.speed-chip.active,
+.view-speed-chip.active {
   border-color: #3b4f78;
   background: #1c2941;
   color: var(--text);
+}
+.view-speed-chip {
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  cursor: pointer;
 }
 
 .route-stops {
