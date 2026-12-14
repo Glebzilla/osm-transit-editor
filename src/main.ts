@@ -7,6 +7,7 @@ import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
 import { baseStyle, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
+import { Xmas3DLayer } from './render/xmas3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
@@ -46,6 +47,7 @@ map.on('error', (event) => {
 });
 
 const routes3d = new Routes3DLayer();
+const xmas3d = new Xmas3DLayer();
 const statusEl = document.getElementById('status') as HTMLDivElement;
 const followEl = document.getElementById('follow') as HTMLInputElement;
 const driveStatusEl = document.getElementById('drive-status') as HTMLDivElement;
@@ -725,6 +727,7 @@ function render(): void {
   renderOutlines();
   updateRouteLabels(map, data, groups);
   updateRouteHit(map, data, groups);
+  xmas3d.setData(data);
   routes3d.setData(data, groups);
   routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null);
   const roads = [...data.ways.values()].filter((w) => !!w.tags.highway).length;
@@ -4398,7 +4401,29 @@ function bindUi(): void {
     }
     const route = routeAt({ x: event.point.x, y: event.point.y });
     if (!route) {
-      hideTooltip();
+      const xmas = xmas3d.pick(event.lngLat.lng, event.lngLat.lat);
+      if (!xmas) {
+        hideTooltip();
+        return;
+      }
+      tooltip.textContent = '';
+      const xmasHead = document.createElement('b');
+      xmasHead.textContent = xmas.icon + ' ' + xmas.label;
+      tooltip.appendChild(xmasHead);
+      if (xmas.name) {
+        const xmasName = document.createElement('div');
+        xmasName.textContent = xmas.name;
+        tooltip.appendChild(xmasName);
+      }
+      if (xmas.location) {
+        const xmasPlace = document.createElement('div');
+        xmasPlace.textContent = xmas.location;
+        tooltip.appendChild(xmasPlace);
+      }
+      tooltip.style.left = Math.min(window.innerWidth - 280, event.point.x + 16) + 'px';
+      tooltip.style.top = Math.min(window.innerHeight - 90, event.point.y + 16) + 'px';
+      tooltip.classList.remove('hidden');
+      map.getCanvas().style.cursor = '';
       return;
     }
     tooltip.textContent = '';
@@ -4534,6 +4559,7 @@ map.on('moveend', () => {
 
 map.on('load', () => {
   initLayers(map);
+  map.addLayer(xmas3d);
   map.addLayer(routes3d);
   if (map.getLayer('platform-points')) map.moveLayer('platform-points');
   if (map.getLayer('platform-labels')) map.moveLayer('platform-labels');
