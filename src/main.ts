@@ -3414,6 +3414,18 @@ interface RouteRun {
 }
 
 let routeRun: RouteRun | null = null;
+const ROUTE_AUTO_KEY = 'otc.routeAuto';
+let routeAuto = false;
+try { routeAuto = localStorage.getItem(ROUTE_AUTO_KEY) === '1'; } catch { /* приватный режим */ }
+
+function setRouteAuto(on: boolean): void {
+  routeAuto = on;
+  try { localStorage.setItem(ROUTE_AUTO_KEY, on ? '1' : '0'); } catch { /* не критично */ }
+  const button = document.getElementById('route-auto');
+  button?.classList.toggle('active', on);
+  button?.setAttribute('aria-pressed', String(on));
+  if (on && routeRun?.atStop) runForward();
+}
 const disabledRoutes = new Set<number>();
 
 function projectDistance(coords: [number, number][], cum: number[], point: [number, number]): number {
@@ -3503,6 +3515,28 @@ function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number
   return { lon, lat, heading: (heading + 360) % 360 };
 }
 
+/** Кнопка «ехать» на карте, когда запуск маршрута ждёт на остановке. */
+function showRunGo(): void {
+  const run = routeRun;
+  const actions = document.getElementById('junction-actions') as HTMLDivElement | null;
+  if (!run || !actions) return;
+  const pose = pointOnRun(run, Math.min(run.total, run.distance + 22));
+  actions.textContent = '';
+  const button = document.createElement('button');
+  button.textContent = '▶';
+  button.title = 'ехать дальше';
+  button.dataset.lng = String(pose.lon);
+  button.dataset.lat = String(pose.lat);
+  button.addEventListener('click', () => runForward());
+  actions.appendChild(button);
+  actions.classList.remove('hidden');
+  positionJunctionActions();
+}
+
+function hideRunGo(): void {
+  document.getElementById('junction-actions')?.classList.add('hidden');
+}
+
 function runFrame(now: number): void {
   const run = routeRun;
   if (!run) return;
@@ -3513,13 +3547,21 @@ function runFrame(now: number): void {
     const nextStop = run.stops[run.next];
     if (nextStop && run.distance >= nextStop.distance) {
       run.distance = nextStop.distance;
-      run.paused = true;
-      run.atStop = true;
-      setDriveStatus('Остановка «' + nextStop.name + '» · вперёд — ехать дальше');
+      if (routeAuto) {
+        // автопросмотр: остановки проезжаем, не останавливаясь
+        run.next += 1;
+        setDriveStatus('Автопросмотр · едем по маршруту');
+      } else {
+        run.paused = true;
+        run.atStop = true;
+        showRunGo();
+        setDriveStatus('Остановка «' + nextStop.name + '» · ▶ на карте или «вперёд» — ехать дальше');
+      }
     } else if (run.distance >= run.total) {
       run.distance = run.total;
       run.paused = true;
       run.atStop = false;
+      hideRunGo();
       setDriveStatus('Конец маршрута');
     }
   }
@@ -3533,6 +3575,7 @@ function stopRouteRun(message = true): void {
   if (!routeRun) return;
   cancelAnimationFrame(routeRun.raf);
   routeRun = null;
+  hideRunGo();
   updateBus(map, null, null, 0);
   if (message) setDriveStatus('Запуск остановлен');
   updateRunButtons();
@@ -3574,6 +3617,7 @@ function runForward(): void {
     run.next += 1;
   }
   run.paused = false;
+  hideRunGo();
   setDriveStatus('Едем дальше');
 }
 
@@ -3846,6 +3890,11 @@ function bindUi(): void {
     .addEventListener('click', () => redoLast());
   (document.getElementById('route-back') as HTMLButtonElement).addEventListener('click', () => runBack());
   (document.getElementById('route-forward') as HTMLButtonElement).addEventListener('click', () => runForward());
+  (document.getElementById('route-auto') as HTMLButtonElement).addEventListener('click', () => {
+    setRouteAuto(!routeAuto);
+    setDriveStatus(routeAuto ? 'Автопросмотр включён' : 'Автопросмотр выключен');
+  });
+  setRouteAuto(routeAuto);
   (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => stopRouteRun());
   (document.getElementById('route-reset') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
   (document.getElementById('route-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedRoute());
