@@ -2,12 +2,12 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { BBox, OsmData, OsmNode, OsmRelation } from './osm/types';
+import type { BBox, LonLat, OsmData, OsmNode, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
 import { baseStyle, initEsriImageryProtocol, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
-import { Fleet3DLayer } from './render/fleet3d';
+import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, type VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
@@ -341,6 +341,7 @@ function nearestJunctionCandidate(point: [number, number]): { candidate: Junctio
 }
 
 function setMode(mode: UiMode): void {
+  const wasFollowing = !!fleetFollow;
   uiMode = mode;
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
     button.classList.toggle('active', button.dataset.mode === mode);
@@ -367,6 +368,7 @@ function setMode(mode: UiMode): void {
   }
   renderDraftMembers();
   if (map.getLayer(routes3d.id)) applyViewLayers();
+  if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
   try { localStorage.setItem('otc.mode', mode); } catch { /* ignore */ }
 }
 
@@ -393,6 +395,8 @@ function fleetActive(): boolean {
 /** В «Просмотре» показывает либо линии, либо транспорт; в остальных режимах — всегда линии. */
 function applyViewLayers(): void {
   const fleetOn = fleetActive();
+  // Слежение за моделькой живёт только в режиме «Транспорт»: ушли с него — отпускаем.
+  if (!fleetOn) releaseFleetFollow(false);
   fleet3d.setVisible(fleetOn);
   routes3d.setVisible(routesLayerOn && !fleetOn);
   map.triggerRepaint();
@@ -403,6 +407,7 @@ function setViewFleet(mode: ViewFleet): void {
     syncViewFleetButtons();
     return;
   }
+  const wasFollowing = !!fleetFollow;
   viewFleet = mode;
   try { localStorage.setItem(VIEW_FLEET_KEY, mode); } catch { /* не критично */ }
   syncViewFleetButtons();
@@ -410,6 +415,7 @@ function setViewFleet(mode: ViewFleet): void {
     render();
     map.triggerRepaint();
   }
+  if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
 }
 
 function setStatus(text: string, kind: 'info' | 'loading' | 'error' = 'info'): void {
@@ -568,6 +574,8 @@ function routeAt(point: { x: number; y: number }): RouteGroup | null {
 
 
 function selectRoute(key: string | null, fit = false): void {
+  // Выбрали другой маршрут (или сняли выбор) — слежение за прежней моделькой отпускаем.
+  if (fleetFollow && fleetFollow.key !== key) releaseFleetFollow(false);
   selectedRouteKey = key;
   if (key) {
     const chosen = visibleGroups().find((group) => group.key === key);
@@ -3709,13 +3717,161 @@ function hideRunGo(): void {
 }
 
 let runBoardKey = '';
+let followJumping = false;
+
+/** Слежение за едущей моделькой в режиме «Транспорт» (захват кликом). */
+interface FleetFollow {
+  /** Стабильный ключ модельки: group.key + '#' + индекс. */
+  id: string;
+  /** Ключ маршрута, к которому относится моделька. */
+  key: string;
+  /** Остановки, спроецированные на ту же линию (самую длинную), по которой едет моделька. */
+  stops: RunStop[];
+  total: number;
+  lastHeading: number;
+  cur: RunStop | null;
+  next: RunStop | null;
+  raf: number;
+  misses: number;
+}
+let fleetFollow: FleetFollow | null = null;
+
+/** Остановки маршрута на его самой длинной линии — так же, как едет моделька в Fleet3DLayer. */
+function buildFollowStops(group: RouteGroup): { stops: RunStop[]; total: number } {
+  let best: LonLat[] | null = null;
+  let bestLen = 0;
+  for (const line of routeLines(group.relation, data)) {
+    if (line.length < 2) continue;
+    let len = 0;
+    for (let i = 1; i < line.length; i++) len += distanceMeters(line[i - 1], line[i]);
+    if (len > bestLen) { bestLen = len; best = line; }
+  }
+  const coords: [number, number][] = best ? best.map((point) => [point[0], point[1]]) : [];
+  if (coords.length < 2) return { stops: [], total: 0 };
+  const cum: number[] = [0];
+  for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + distanceMeters(coords[i - 1], coords[i]));
+  const stops: RunStop[] = [];
+  for (const member of group.relation.members) {
+    if (member.type !== 'node' || member.role !== 'stop') continue;
+    const node = data.nodes.get(member.ref);
+    if (!node) continue;
+    stops.push({
+      distance: projectDistance(coords, cum, [node.lon, node.lat]),
+      name: node.tags.name ?? ('Остановка ' + node.id),
+      nodeId: node.id,
+    });
+  }
+  stops.sort((left, right) => left.distance - right.distance);
+  const unique: RunStop[] = [];
+  for (const stop of stops) {
+    if (!unique.length || stop.distance - unique[unique.length - 1].distance > 5) unique.push(stop);
+  }
+  return { stops: unique, total: cum[cum.length - 1] };
+}
+
+/** Отпустить слежение за моделькой: снять подсветку, скрыть табло, остановить камеру. */
+function releaseFleetFollow(message = false): void {
+  if (!fleetFollow) return;
+  cancelAnimationFrame(fleetFollow.raf);
+  fleetFollow = null;
+  fleet3d.setFollowed(null);
+  updateRunBoard();
+  if (message) setDriveStatus('Слежение отпущено');
+}
+
+/** Схватить модельку: выбрать её маршрут, подсветить её и повести за ней камеру и табло. */
+function startFleetFollow(pick: FleetPick): void {
+  if (!fleetActive()) return;
+  const group = visibleGroups().find((entry) => entry.key === pick.key);
+  if (!group) return;
+  if (fleetFollow) cancelAnimationFrame(fleetFollow.raf);
+  const built = buildFollowStops(group);
+  fleetFollow = {
+    id: pick.id,
+    key: pick.key,
+    stops: built.stops,
+    total: built.total,
+    lastHeading: fleet3d.followState()?.heading ?? 0,
+    cur: null,
+    next: null,
+    raf: 0,
+    misses: 0,
+  };
+  fleet3d.setFollowed(pick.id);
+  // Панель маршрута и его остановки — как при ручном выборе; ensureFullRelation вызовется внутри.
+  selectRoute(group.key);
+  setDriveStatus('Следим за «' + group.label + '» (' + group.name + ') · Esc или клик по пустому месту — отпустить');
+  followFrame();
+}
+
+function followFrame(): void {
+  const follow = fleetFollow;
+  if (!follow) return;
+  if (!fleetActive() || routeRun || uiMode !== 'view') {
+    releaseFleetFollow(false);
+    return;
+  }
+  const state = fleet3d.followState();
+  if (!state || state.id !== follow.id) {
+    // Пересборка слоя идёт синхронно в setData, но если модельку убрали (выключили маршрут) — отпускаем.
+    follow.misses += 1;
+    if (follow.misses > 30) {
+      releaseFleetFollow();
+      setDriveStatus('Моделька пропала с карты — слежение отпущено');
+      return;
+    }
+    follow.raf = requestAnimationFrame(followFrame);
+    return;
+  }
+  follow.misses = 0;
+  const group = visibleGroups().find((entry) => entry.key === follow.key) ?? null;
+  if (!group) {
+    releaseFleetFollow(false);
+    return;
+  }
+  // После догрузки полного отношения линия могла удлиниться — пересчитываем остановки под неё.
+  if (Math.abs(state.total - follow.total) > 1) {
+    const built = buildFollowStops(group);
+    follow.stops = built.stops;
+    follow.total = built.total;
+  }
+  const d = state.distance;
+  let cur: RunStop | null = null;
+  let next: RunStop | null = null;
+  for (const stop of follow.stops) {
+    if (stop.distance <= d + 0.5) cur = stop;
+  }
+  for (const stop of follow.stops) {
+    if (stop.distance > d + 4) { next = stop; break; }
+  }
+  // Маршрут замкнут (моделька едет по кругу): до первой остановки «текущая» — последняя с прошлого круга,
+  // после последней «следующая» — первая остановка следующего круга.
+  if (!cur) cur = follow.stops[follow.stops.length - 1] ?? null;
+  if (!next) next = follow.stops[0] ?? null;
+  follow.cur = cur;
+  follow.next = next;
+  // Курс берём по кратчайшей дуге, чтобы на замыкании петли (0° ↔ 360°) камера не крутилась впустую.
+  let delta = (((state.heading - follow.lastHeading) % 360) + 540) % 360 - 180;
+  if (!Number.isFinite(delta)) delta = 0;
+  follow.lastHeading += delta;
+  followJumping = true;
+  try {
+    // Зум и наклон не трогаем — пользователь может приближать/отдалять во время слежения.
+    map.jumpTo({ center: [state.lon, state.lat], bearing: follow.lastHeading });
+  } finally {
+    followJumping = false;
+  }
+  updateRunBoard();
+  follow.raf = requestAnimationFrame(followFrame);
+}
 
 /** Табло сверху по центру: [номер маршрута] текущая остановка / следующая. */
 function updateRunBoard(): void {
   const board = document.getElementById('run-board');
   if (!board) return;
   const run = routeRun;
-  if (!run) {
+  const follow = run ? null : fleetFollow;
+  if (!run && !follow) {
     if (runBoardKey !== '') {
       runBoardKey = '';
       board.classList.add('hidden');
@@ -3723,25 +3879,36 @@ function updateRunBoard(): void {
     }
     return;
   }
-  const holding = (run.holdUntil ?? 0) > performance.now();
-  const atStopNow = run.atStop || holding;
-  const atEnd = !atStopNow && run.distance >= run.total - 0.5;
-  let curIdx: number;
-  let nextIdx: number;
-  if (atStopNow) {
-    curIdx = run.atStop ? run.next : run.next - 1;
-    nextIdx = curIdx + 1;
-  } else if (atEnd) {
-    curIdx = run.stops.length - 1;
-    nextIdx = -1;
-  } else {
-    curIdx = run.next;
-    nextIdx = run.next + 1;
+  let atEnd = false;
+  let stateTag = 'f';
+  let curName = '';
+  let nextName = '';
+  if (run) {
+    const holding = (run.holdUntil ?? 0) > performance.now();
+    const atStopNow = run.atStop || holding;
+    atEnd = !atStopNow && run.distance >= run.total - 0.5;
+    let curIdx: number;
+    let nextIdx: number;
+    if (atStopNow) {
+      curIdx = run.atStop ? run.next : run.next - 1;
+      nextIdx = curIdx + 1;
+    } else if (atEnd) {
+      curIdx = run.stops.length - 1;
+      nextIdx = -1;
+    } else {
+      curIdx = run.next;
+      nextIdx = run.next + 1;
+    }
+    curName = run.stops[curIdx]?.name ?? '';
+    nextName = nextIdx >= 0 ? run.stops[nextIdx]?.name ?? '' : '';
+    if (!nextName && atEnd) nextName = 'конец маршрута';
+    stateTag = atStopNow ? 's' : 'm';
+  } else if (follow) {
+    curName = follow.cur?.name ?? '';
+    nextName = follow.next?.name ?? '';
   }
-  const cur = run.stops[curIdx] ?? null;
-  const next = nextIdx >= 0 ? run.stops[nextIdx] ?? null : null;
-  const group = selectedGroup();
-  const key = [group?.key ?? '', group?.label ?? '', group?.color ?? '', (group?.colors ?? []).join(','), cur?.name ?? '', next?.name ?? '', atEnd ? '1' : '0', atStopNow ? 's' : 'm'].join('\u0001');
+  const group = selectedGroup() ?? (follow ? visibleGroups().find((entry) => entry.key === follow.key) ?? null : null);
+  const key = [run ? 'r' : 'f', group?.key ?? follow?.key ?? '', group?.label ?? '', group?.color ?? '', (group?.colors ?? []).join(','), curName, nextName, atEnd ? '1' : '0', stateTag].join('\u0001');
   if (key === runBoardKey) return;
   runBoardKey = key;
   board.textContent = '';
@@ -3754,11 +3921,10 @@ function updateRunBoard(): void {
   box.className = 'rb-stops';
   const now = document.createElement('div');
   now.className = 'rb-now';
-  now.textContent = cur ? cur.name : (group?.name ?? '');
+  now.textContent = curName || (group?.name ?? '');
   const nxt = document.createElement('div');
   nxt.className = 'rb-next';
-  if (next) nxt.textContent = next.name;
-  else if (atEnd) nxt.textContent = 'конец маршрута';
+  nxt.textContent = nextName;
   box.append(now, nxt);
   board.append(badge);
   // Цветные точки цветов маршрута (colour и colour:route_bulb), если их больше одного
@@ -3842,6 +4008,7 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
     return;
   }
   stopRouteRun(false);
+  releaseFleetFollow(false);
   // Одиночный автобус-просмотр не смешиваем с общим слоем транспорта.
   if (uiMode === 'view' && viewFleet !== 'lines') setViewFleet('lines');
   setDriveStatus('Загружаем линию маршрута…');
@@ -3946,6 +4113,7 @@ function deleteSelectedRoute(): void {
   const group = selectedGroup();
   if (!group) return;
   stopRouteRun(false);
+  releaseFleetFollow(false);
   data.relations.delete(group.relation.id);
   routeIds = routeIds.filter((id) => id !== group.relation.id);
   selectedRouteKey = null;
@@ -3969,6 +4137,7 @@ function toggleDisableSelectedRoute(): void {
 
 function clearRouteSelection(): void {
   stopRouteRun(false);
+  releaseFleetFollow(false);
   selectRoute(null);
   setDriveStatus('Выбор маршрута снят');
 }
@@ -4047,9 +4216,11 @@ function bindUi(): void {
       const group = chip.dataset.layer;
       if (!group) return;
       if (group === 'routes') {
+        const wasFollowing = !!fleetFollow;
         routesLayerOn = on;
         applyViewLayers();
         setGroupVisibility(map, 'routes', on);
+        if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
       } else {
         setGroupVisibility(map, group, on);
         if (group === 'roads') setSignalsVisible(on);
@@ -4295,6 +4466,12 @@ function bindUi(): void {
   });
   map.on('click', hideMapMenu);
   map.on('movestart', hideMapMenu);
+  // Пользователь тянет карту — не боремся с ним за камеру, отпускаем модельку.
+  map.on('dragstart', () => {
+    if (!fleetFollow) return;
+    releaseFleetFollow();
+    setDriveStatus('Слежение отпущено · карта снова под вами');
+  });
   document.addEventListener('pointerdown', (event) => {
     if (!mapMenuEl.contains(event.target as Node)) hideMapMenu();
   });
@@ -4687,6 +4864,27 @@ function bindUi(): void {
 
     lastPick = null;
 
+    // «Транспорт» в просмотре: клик по едущей модельке — схватить и вести её.
+    if (fleetActive() && !driving && !routeRun && !addMemberMode && !addStopMode && !pickingStart) {
+      const native = event.originalEvent as MouseEvent | undefined;
+      const rect = map.getCanvas().getBoundingClientRect();
+      const pick = fleet3d.pickVehicle(
+        native ? native.clientX : event.point.x + rect.left,
+        native ? native.clientY : event.point.y + rect.top,
+      );
+      if (pick) {
+        startFleetFollow(pick);
+        return;
+      }
+      if (fleetFollow) {
+        releaseFleetFollow();
+        selectStop(null);
+        selectRoute(null);
+        setDriveStatus('Слежение отпущено · выбор маршрута снят');
+        return;
+      }
+    }
+
     if (uiMode === 'stops') {
       const areaFeatures = map.queryRenderedFeatures(event.point, { layers: ['stop-area-fill'] });
       const areaFeature = areaFeatures.find((item) => Number.isFinite(Number(item.properties?.id)));
@@ -4698,7 +4896,8 @@ function bindUi(): void {
 
     // выбор маршрута кликом по линии: в просмотре всегда,
     // в редактировании — когда не идёт запись и не выбираем старт
-    const canSelectRoute = uiMode !== 'stops';
+    // в «Транспорте» линии скрыты: маршрут там выбирается кликом по модельке, а не по невидимой линии
+    const canSelectRoute = uiMode !== 'stops' && !fleetActive();
     if (canSelectRoute) {
       const route = routeAt({ x: event.point.x, y: event.point.y });
       if (route) {
@@ -4797,6 +4996,12 @@ function bindUi(): void {
         event.preventDefault();
         return;
       }
+      if (fleetFollow) {
+        releaseFleetFollow();
+        setDriveStatus('Слежение отпущено · Esc ещё раз — снять выделение маршрута');
+        event.preventDefault();
+        return;
+      }
       if (routeRun) {
         stopRouteRun();
         event.preventDefault();
@@ -4885,6 +5090,8 @@ function bindUi(): void {
 }
 
 map.on('moveend', () => {
+  // Кадры слежения за моделькой сами двигают камеру — это не повод перестраивать панель и грузить область.
+  if (followJumping) return;
   updateRoutePanel();
   if (driving) return;
   if (!followEl.checked) return;
@@ -4937,6 +5144,8 @@ if (import.meta.env.DEV) {
     get data() { return data; },
     get stops() { return stopCandidates; },
     get viewFleet() { return viewFleet; },
+    get fleetFollow() { return fleetFollow; },
+    startFleetFollow,
     selectStop,
     selectExistingPlatform,
     stopCoords,

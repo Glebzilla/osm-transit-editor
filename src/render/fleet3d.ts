@@ -148,12 +148,53 @@ interface FleetPath {
 }
 
 interface FleetVehicle {
+  /** Стабильный ключ модельки: group.key + '#' + индекс. */
+  id: string;
+  key: string;
+  index: number;
   root: THREE.Group;
   holder: THREE.Group;
+  ring: THREE.Mesh;
   path: FleetPath;
   /** Начальное смещение по маршруту, м. */
   offset: number;
   speed: number;
+  /** Текущее положение вдоль линии (м от начала), курс (градусы от севера) и координаты. */
+  dist: number;
+  heading: number;
+  lon: number;
+  lat: number;
+}
+
+export interface FleetPick {
+  /** Стабильный ключ модельки (group.key + '#' + индекс). */
+  id: string;
+  /** Ключ маршрута (RouteGroup.key). */
+  key: string;
+  index: number;
+  distancePx: number;
+}
+
+export interface FleetFollowState {
+  id: string;
+  key: string;
+  index: number;
+  lon: number;
+  lat: number;
+  /** Курс по часовой стрелке от севера, градусы 0..360. */
+  heading: number;
+  /** Пройденная дистанция по линии маршрута, м. */
+  distance: number;
+  total: number;
+}
+
+function pointSegmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
 function longestLine(lines: LonLat[][]): { coords: LonLat[]; length: number } | null {
@@ -192,8 +233,14 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private lastRepaint = 0;
   private startTime = 0;
   private signature = '';
+  private followedId: string | null = null;
 
   private geometries = new Map<VehicleKind, THREE.BufferGeometry>();
+  /** Кольцо-подсветка под ведомой моделькой (радиус в метрах, масштаб root — метры). */
+  private ringGeo = new THREE.RingGeometry(7.6, 9.6, 40);
+  private highlightMat = new THREE.MeshBasicMaterial({
+    color: 0xffe066, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
+  });
   private ballGeo = new THREE.SphereGeometry(1, 14, 10);
   /** Тёмная подложка-ободок под шариком, чтобы он читался даже на корпусе своего же цвета. */
   private rimGeo = new THREE.CylinderGeometry(0.75, 0.75, 0.12, 16).rotateX(Math.PI / 2);
@@ -217,6 +264,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.geometries.clear();
     this.ballGeo.dispose();
     this.rimGeo.dispose();
+    this.ringGeo.dispose();
+    this.highlightMat.dispose();
     this.bodyMat.dispose();
     this.rimMat.dispose();
     for (const mat of this.ballMats.values()) mat.dispose();
@@ -281,9 +330,80 @@ export class Fleet3DLayer implements CustomLayerInterface {
     return { xs, ys, cum, total, unit: m0.meterInMercatorCoordinateUnits() };
   }
 
+  /** Подсветить ведомую модельку кольцом; null — снять подсветку. */
+  setFollowed(id: string | null): void {
+    if (this.followedId === id) return;
+    this.followedId = id;
+    this.applyFollowHighlight();
+    this.map?.triggerRepaint();
+  }
+
+  getFollowed(): string | null {
+    return this.followedId;
+  }
+
+  private applyFollowHighlight(): void {
+    for (const vehicle of this.vehicles) {
+      vehicle.ring.visible = vehicle.id === this.followedId;
+      if (!vehicle.ring.visible) vehicle.ring.scale.setScalar(1);
+    }
+  }
+
+  /** Текущее положение ведомой модельки (или null, если её нет / слой скрыт). */
+  followState(): FleetFollowState | null {
+    if (!this.followedId || this.vehicles.length === 0) return null;
+    this.updatePoses(performance.now());
+    const v = this.vehicles.find((item) => item.id === this.followedId);
+    if (!v) return null;
+    return {
+      id: v.id, key: v.key, index: v.index,
+      lon: v.lon, lat: v.lat, heading: v.heading,
+      distance: v.dist, total: v.path.total,
+    };
+  }
+
+  /**
+   * Поиск модельки под курсором (координаты окна, clientX/clientY).
+   * Проверяет близость к отрезку «зад — центр — перед» модельки в экранных
+   * координатах, чтобы попадание было удобным и у крупных (приближённых) моделей.
+   */
+  pickVehicle(clientX: number, clientY: number, radiusPx = 24): FleetPick | null {
+    const map = this.map;
+    if (!map || this.vehicles.length === 0) return null;
+    const rect = map.getCanvas().getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    this.updatePoses(performance.now());
+    let best: FleetPick | null = null;
+    for (const v of this.vehicles) {
+      const center = map.project([v.lon, v.lat]);
+      const h = (v.heading * Math.PI) / 180;
+      const cosLat = Math.cos((v.lat * Math.PI) / 180);
+      const dLat = (Math.cos(h) * BODY_HALF_LENGTH) / 111320;
+      const dLon = (Math.sin(h) * BODY_HALF_LENGTH) / (111320 * Math.max(0.05, cosLat));
+      const front = map.project([v.lon + dLon, v.lat + dLat]);
+      const back = map.project([v.lon - dLon, v.lat - dLat]);
+      const halfLen = Math.hypot(front.x - back.x, front.y - back.y) / 2;
+      const radius = Math.max(radiusPx, halfLen + 10);
+      const d = Math.min(
+        pointSegmentDistance(px, py, front.x, front.y, back.x, back.y),
+        Math.hypot(px - center.x, py - center.y),
+      );
+      if (d > radius) continue;
+      if (!best || d < best.distancePx) {
+        best = { id: v.id, key: v.key, index: v.index, distancePx: d };
+      }
+    }
+    return best;
+  }
+
   private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; length: number }[]): void {
-    this.clearVehicles();
     const now = performance.now();
+    // Запоминаем, где были модельки до пересборки: ведомая не должна «прыгать» на старт.
+    this.updatePoses(now);
+    const prevDistances = new Map<string, number>();
+    for (const vehicle of this.vehicles) prevDistances.set(vehicle.id, vehicle.dist);
+    this.clearVehicles();
     this.startTime = now;
     for (const candidate of candidates) {
       const path = this.buildPath(candidate.coords);
@@ -294,6 +414,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const count = Math.max(1, Math.min(MAX_VEHICLES_PER_ROUTE, Math.ceil(path.total / COUNT_STEP)));
       const balls = (candidate.group.osmColors ?? []).slice(0, 2);
       for (let k = 0; k < count; k++) {
+        const id = candidate.group.key + '#' + k;
         const root = new THREE.Group();
         root.scale.setScalar(path.unit);
         // Как в bus3d: tilt поворачивает локальный Y (вверх) в мировой Z, holder крутит по курсу.
@@ -309,17 +430,36 @@ export class Fleet3DLayer implements CustomLayerInterface {
           holder.add(this.rim(-0.7), this.ball(balls[0], -0.7));
           holder.add(this.rim(0.7), this.ball(balls[1], 0.7));
         }
+        // Кольцо-подсветка лежит на земле (в локальных координатах root Z — вверх).
+        const ring = new THREE.Mesh(this.ringGeo, this.highlightMat);
+        ring.position.z = 0.3;
+        ring.visible = id === this.followedId;
+        root.add(ring);
         this.scene.add(root);
+        const oldDistance = prevDistances.get(id);
+        const offset = oldDistance !== undefined
+          ? ((oldDistance % path.total) + path.total) % path.total
+          : (path.total * k) / count;
         this.vehicles.push({
+          id,
+          key: candidate.group.key,
+          index: k,
           root,
           holder,
+          ring,
           path,
-          offset: (path.total * k) / count,
+          offset,
           speed,
+          dist: offset,
+          heading: 0,
+          lon: 0,
+          lat: 0,
         });
       }
     }
     this.startTime = performance.now();
+    this.updatePoses(this.startTime);
+    this.applyFollowHighlight();
     this.syncAnimation();
   }
 
@@ -375,9 +515,18 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const f = seg > 1e-9 ? Math.max(0, Math.min(1, (d - path.cum[i - 1]) / seg)) : 0;
       const dx = path.xs[i] - path.xs[i - 1];
       const dy = path.ys[i] - path.ys[i - 1];
-      vehicle.root.position.set(path.xs[i - 1] + dx * f, path.ys[i - 1] + dy * f, 0);
+      const gx = path.xs[i - 1] + dx * f;
+      const gy = path.ys[i - 1] + dy * f;
+      vehicle.root.position.set(gx, gy, 0);
       // В Mercator Y растёт на юг, поэтому север — это -dy; курс по часовой от севера.
-      vehicle.holder.rotation.y = Math.atan2(dx, -dy);
+      const course = Math.atan2(dx, -dy);
+      vehicle.holder.rotation.y = course;
+      vehicle.dist = d;
+      vehicle.heading = (((course * 180) / Math.PI) % 360 + 360) % 360;
+      const ll = new MercatorCoordinate(this.origin.x + gx, this.origin.y + gy).toLngLat();
+      vehicle.lon = ll.lng;
+      vehicle.lat = ll.lat;
+      if (vehicle.ring.visible) vehicle.ring.scale.setScalar(1 + 0.12 * Math.sin(t * 5));
     }
   }
 
