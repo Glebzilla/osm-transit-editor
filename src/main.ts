@@ -3411,6 +3411,8 @@ interface RouteRun {
   raf: number;
   last: number;
   speed: number;
+  /** Автопросмотр: до какого времени стоим на остановке. */
+  holdUntil?: number;
 }
 
 let routeRun: RouteRun | null = null;
@@ -3543,14 +3545,24 @@ function runFrame(now: number): void {
   const dt = run.last ? Math.min(0.1, (now - run.last) / 1000) : 0;
   run.last = now;
   if (!run.paused) {
-    run.distance += run.speed * dt;
     const nextStop = run.stops[run.next];
+    let speed = run.speed;
+    // автопросмотр: перед остановкой притормаживаем, у остановки — короткая пауза
+    if (routeAuto && nextStop) {
+      const left = nextStop.distance - run.distance;
+      if (left > 0 && left < 45) speed *= 0.3;
+    }
+    if (run.holdUntil) {
+      if (now < run.holdUntil) speed = 0;
+      else { run.holdUntil = 0; setDriveStatus('Автопросмотр · едем по маршруту'); }
+    }
+    run.distance += speed * dt;
     if (nextStop && run.distance >= nextStop.distance) {
       run.distance = nextStop.distance;
       if (routeAuto) {
-        // автопросмотр: остановки проезжаем, не останавливаясь
         run.next += 1;
-        setDriveStatus('Автопросмотр · едем по маршруту');
+        run.holdUntil = now + 1400;
+        setDriveStatus('Остановка «' + nextStop.name + '» · пауза · автопросмотр');
       } else {
         run.paused = true;
         run.atStop = true;
