@@ -8,6 +8,7 @@ import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
 import { baseStyle, initEsriImageryProtocol, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { Xmas3DLayer } from './render/xmas3d';
+import { BusExtrasLayer, type VehicleKind } from './render/bus3d';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
@@ -52,6 +53,7 @@ map.on('error', (event) => {
 
 const routes3d = new Routes3DLayer();
 const xmas3d = new Xmas3DLayer();
+const bus3d = new BusExtrasLayer();
 
 // Новогодний слой (ёлки, катки, лыжни): включён по умолчанию, кнопка 🎄 в шапке панели.
 const XMAS_ENABLED_KEY = 'otc.xmas';
@@ -2786,6 +2788,7 @@ async function startDrive(): Promise<void> {
     drive = new DriveController(graph, stopCandidates, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
         updateBus(map, position[0], position[1], heading);
+        bus3d.setBus(position[0], position[1], heading, driveMode === 'rail' ? 'tram' : 'bus');
         prefetchDriveArea([position[0], position[1]], heading);
         if (driving) {
           map.jumpTo({ center: [position[0], position[1]], bearing: heading });
@@ -2850,6 +2853,7 @@ async function startDrive(): Promise<void> {
     frameId = requestAnimationFrame(driveLoop);
   } catch (error) {
     driving = false;
+    bus3d.setBus(null, null, 0, null);
     updateBus(map, null, null, 0);
     setDriveStatus('Не удалось начать: ' + (error instanceof Error ? error.message : String(error)));
   }
@@ -2861,6 +2865,7 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   cancelAnimationFrame(frameId);
   drive?.stop();
   drive = null;
+  bus3d.setBus(null, null, 0, null);
   updateBus(map, null, null, 0);
   updateCurrentRoad(map, null);
   updateActiveStop(map, null);
@@ -3490,6 +3495,18 @@ interface RouteRun {
   holdUntil?: number;
   /** Ручная пауза (кнопка «Пауза»). */
   manualPaused?: boolean;
+  /** Тип транспорта для деталей (рога, токоприёмник, электробус). */
+  vehicle?: VehicleKind;
+}
+
+/** Тип транспорта по группе маршрута: троллейбус, трамвай, электробус или автобус. */
+function vehicleForGroup(group: RouteGroup): VehicleKind {
+  if (group.mode === 'tram' || group.mode === 'rail') return 'tram';
+  if (group.mode === 'trolleybus') return 'trolleybus';
+  const tags = group.relation.tags;
+  const text = (tags.name ?? '') + ' ' + (tags.ref ?? '') + ' ' + (tags.from ?? '') + ' ' + (tags.to ?? '');
+  if (tags.electric_bus === 'yes' || tags.bus === 'electric' || /электробус/i.test(text)) return 'ebus';
+  return 'bus';
 }
 
 let routeRun: RouteRun | null = null;
@@ -3724,6 +3741,7 @@ function runFrame(now: number): void {
   }
   const pose = pointOnRun(run, run.distance);
   updateBus(map, pose.lon, pose.lat, pose.heading);
+  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus');
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   updateRunBoard();
   run.raf = requestAnimationFrame(runFrame);
@@ -3736,6 +3754,7 @@ function stopRouteRun(message = true): void {
   document.getElementById('route-stop')?.classList.remove('active');
   hideRunGo();
   updateRunBoard();
+  bus3d.setBus(null, null, 0, null);
   updateBus(map, null, null, 0);
   if (message) setDriveStatus('Запуск остановлен');
   updateRunButtons();
@@ -3756,6 +3775,7 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
     setDriveStatus('Не удалось построить линию маршрута');
     return;
   }
+  run.vehicle = vehicleForGroup(fresh);
   run.distance = Math.max(0, Math.min(run.total, fromDistance));
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
@@ -4803,6 +4823,7 @@ map.on('load', () => {
   if (map.getLayer('new-platforms-label')) map.moveLayer('new-platforms-label');
   if (map.getLayer('route-labels')) map.moveLayer('route-labels');
   if (map.getLayer('bus-3d')) map.moveLayer('bus-3d');
+  map.addLayer(bus3d);
   bindUi();
   const hadHash = /^#\d/.test(window.location.hash);
   if (hadHash) {
