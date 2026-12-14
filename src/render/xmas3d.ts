@@ -90,6 +90,23 @@ interface PickEntry {
   name: string;
   location: string;
   rings?: LonLat[][];
+  /** Линейные объекты (лыжные трассы): расстояние считается до полилиний. */
+  lines?: LonLat[][];
+}
+
+type SkiStyle = 'classic' | 'skating' | 'both' | 'downhill' | 'skitour' | 'snowshoe' | 'sled' | 'snowmobile' | 'ski';
+
+interface SkiItem {
+  key: string;
+  kind: 'way' | 'relation';
+  style: SkiStyle;
+  /** Для горнолыжных трасс: green | blue | black | orange. */
+  difficulty: string;
+  name: string;
+  location: string;
+  seed: number;
+  /** Полилинии трассы (lon/lat); замкнутые содержат первую точку в конце. */
+  paths: LonLat[][];
 }
 
 interface RinkItem {
@@ -402,12 +419,139 @@ function makeRink(
 }
 
 const RINK_PRIORITY = 4;
+const SKI_PRIORITY = 5;
 
-function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; signature: string } {
+function stitchChains(chains: LonLat[][]): LonLat[][] {
+  const pending = chains.filter((c) => c.length >= 2).map((c) => c.slice());
+  const out: LonLat[][] = [];
+  while (pending.length > 0) {
+    let chain = pending.pop() as LonLat[];
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let i = 0; i < pending.length; i++) {
+        const c = pending[i];
+        const end = chain[chain.length - 1];
+        const start = chain[0];
+        if (samePoint(end, c[0])) chain = chain.concat(c.slice(1));
+        else if (samePoint(end, c[c.length - 1])) chain = chain.concat(c.slice().reverse().slice(1));
+        else if (samePoint(start, c[c.length - 1])) chain = c.slice(0, -1).concat(chain);
+        else if (samePoint(start, c[0])) chain = c.slice().reverse().slice(0, -1).concat(chain);
+        else continue;
+        pending.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+    out.push(chain);
+  }
+  return out;
+}
+
+function lonLatPathLength(coords: LonLat[]): number {
+  let len = 0;
+  for (let i = 1; i < coords.length; i++) len += distanceMeters(coords[i - 1], coords[i]);
+  return len;
+}
+
+function skiStyleFor(tags: Record<string, string>): { style: SkiStyle; difficulty: string } | null {
+  const raw = tags['piste:type'];
+  if (!raw) return null;
+  const pt = (raw.split(';')[0] ?? '').trim().toLowerCase();
+  if (!pt || pt === 'no' || pt === 'none' || pt === 'hike' || pt === 'playground' || pt === 'ice_skate') return null;
+  if (pt === 'nordic') {
+    const g = (tags['piste:grooming'] ?? '').toLowerCase();
+    const hasSkating = g.includes('skating');
+    const hasClassic = g.includes('classic');
+    if (hasSkating && hasClassic) return { style: 'both', difficulty: '' };
+    if (hasSkating) return { style: 'skating', difficulty: '' };
+    return { style: 'classic', difficulty: '' };
+  }
+  if (pt === 'downhill') {
+    const d = (tags['piste:difficulty'] ?? '').trim().toLowerCase();
+    let difficulty = 'blue';
+    if (d === 'novice' || d === 'easy') difficulty = 'green';
+    else if (d === 'intermediate') difficulty = 'blue';
+    else if (d === 'advanced' || d === 'expert' || d === 'extreme') difficulty = 'black';
+    else if (d === 'freeride') difficulty = 'orange';
+    else if (!d) difficulty = 'blue';
+    return { style: 'downhill', difficulty };
+  }
+  if (pt === 'skitour') return { style: 'skitour', difficulty: '' };
+  if (pt === 'snowshoe') return { style: 'snowshoe', difficulty: '' };
+  if (pt === 'sled') return { style: 'sled', difficulty: '' };
+  if (pt === 'snowmobile') return { style: 'snowmobile', difficulty: '' };
+  return { style: 'ski', difficulty: '' };
+}
+
+function makeSki(
+  key: string,
+  kind: SkiItem['kind'],
+  tags: Record<string, string>,
+  style: SkiStyle,
+  difficulty: string,
+  paths: LonLat[][],
+): SkiItem {
+  return {
+    key,
+    kind,
+    style,
+    difficulty,
+    name: (tags['piste:name'] ?? tags.name ?? '').trim(),
+    location: (tags['xmas:location'] ?? '').trim(),
+    seed: hashString(key),
+    paths,
+  };
+}
+
+function skiTitle(style: SkiStyle): string {
+  switch (style) {
+    case 'downhill':
+      return '⛷️ Горнолыжная трасса';
+    case 'skitour':
+      return '🎒 Ски-тур';
+    case 'snowshoe':
+      return '❄️ Снегоступная тропа';
+    case 'sled':
+      return '🛷 Санная трасса';
+    case 'snowmobile':
+      return '🏍️ Снегоходная трасса';
+    default:
+      return '🎿 Лыжная трасса';
+  }
+}
+
+function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; skis: SkiItem[]; signature: string } {
   const items: XmasItem[] = [];
   const rinks: RinkItem[] = [];
+  const skis: SkiItem[] = [];
   const relationItems: XmasItem[] = [];
   const relationWays = new Set<number>();
+  const skiRelationWays = new Set<number>();
+
+  for (const rel of data.relations.values()) {
+    const ski = skiStyleFor(rel.tags);
+    if (ski) {
+      const isAreaRel = rel.tags.type === 'multipolygon' || rel.tags.type === 'boundary';
+      let paths: LonLat[][];
+      if (isAreaRel) {
+        paths = collectOuterRings(rel, data);
+      } else {
+        const chains: LonLat[][] = [];
+        for (const member of rel.members) {
+          if (member.type !== 'way' || member.role === 'inner' || member.role === 'platform') continue;
+          const way = data.ways.get(member.ref);
+          if (!way) continue;
+          skiRelationWays.add(member.ref);
+          const coords = wayCoords(way, data);
+          if (coords.length >= 2) chains.push(coords);
+        }
+        paths = stitchChains(chains);
+      }
+      paths = paths.filter((path) => path.length >= 2 && lonLatPathLength(path) >= 20);
+      if (paths.length > 0) skis.push(makeSki('r' + rel.id, 'relation', rel.tags, ski.style, ski.difficulty, paths));
+    }
+  }
 
   for (const rel of data.relations.values()) {
     const tags = rel.tags;
@@ -462,6 +606,16 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; sig
   }
 
   for (const way of data.ways.values()) {
+    if (skiRelationWays.has(way.id)) continue;
+    if (!relationWays.has(way.id)) {
+      const ski = skiStyleFor(way.tags);
+      if (ski) {
+        const coords = wayCoords(way, data);
+        if (coords.length >= 2 && lonLatPathLength(coords) >= 20) {
+          skis.push(makeSki('w' + way.id, 'way', way.tags, ski.style, ski.difficulty, [coords]));
+        }
+      }
+    }
     if (relationWays.has(way.id)) continue;
     const tags = way.tags;
     const feature = canonicalFeature(tags['xmas:feature']);
@@ -492,18 +646,21 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; sig
 
   for (const item of relationItems) items.push(item);
 
-  // Общий лимит объектов слоя: катки приоритетнее билбордов, но ниже ёлок/рынков.
-  type Entry = { prio: number; key: string; xmas?: XmasItem; rink?: RinkItem };
+  // Общий лимит объектов слоя: катки и лыжные трассы приоритетнее билбордов, но ниже ёлок/рынков.
+  type Entry = { prio: number; key: string; xmas?: XmasItem; rink?: RinkItem; ski?: SkiItem };
   const entries: Entry[] = [];
   for (const item of items) entries.push({ prio: PRIORITY[item.feature] ?? 10, key: item.key, xmas: item });
   for (const rink of rinks) entries.push({ prio: RINK_PRIORITY, key: rink.key, rink });
+  for (const ski of skis) entries.push({ prio: SKI_PRIORITY, key: ski.key, ski });
   entries.sort((a, b) => (a.prio !== b.prio ? a.prio - b.prio : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   if (entries.length > MAX_OBJECTS) entries.length = MAX_OBJECTS;
   const keptItems: XmasItem[] = [];
   const keptRinks: RinkItem[] = [];
+  const keptSkis: SkiItem[] = [];
   for (const entry of entries) {
     if (entry.xmas) keptItems.push(entry.xmas);
     else if (entry.rink) keptRinks.push(entry.rink);
+    else if (entry.ski) keptSkis.push(entry.ski);
   }
 
   const sigParts = keptItems.map((i) =>
@@ -517,7 +674,15 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; sig
       rk.key, 'ice_rink', rk.hockey ? 'h' : 's', rk.lon.toFixed(7), rk.lat.toFixed(7), rk.name, rk.location, ringSig,
     ].join('\u0001'));
   }
-  return { items: keptItems, rinks: keptRinks, signature: sigParts.join('\u0002') };
+  for (const sk of keptSkis) {
+    const pathSig = sk.paths
+      .map((path) => path.map((pt) => pt[0].toFixed(6) + ',' + pt[1].toFixed(6)).join(';'))
+      .join('|');
+    sigParts.push([
+      sk.key, 'piste', sk.style, sk.difficulty, sk.name, sk.location, pathSig,
+    ].join('\u0001'));
+  }
+  return { items: keptItems, rinks: keptRinks, skis: keptSkis, signature: sigParts.join('\u0002') };
 }
 
 function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -706,6 +871,29 @@ function distToLonLatRing(lon: number, lat: number, ring: LonLat[]): number {
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i];
     const b = ring[(i + 1) % ring.length];
+    const ax = (a[0] - lon) * kx;
+    const az = (a[1] - lat) * ky;
+    const bx = (b[0] - lon) * kx;
+    const bz = (b[1] - lat) * ky;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const len2 = dx * dx + dz * dz;
+    let t = len2 > 0 ? -(ax * dx + az * dz) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(ax + dx * t, az + dz * t);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** Расстояние до открытой полилинии (без замыкающего отрезка). */
+function distToLonLatLine(lon: number, lat: number, line: LonLat[]): number {
+  const kx = 111320 * Math.cos((lat * Math.PI) / 180);
+  const ky = 110540;
+  let best = Infinity;
+  for (let i = 0; i + 1 < line.length; i++) {
+    const a = line[i];
+    const b = line[i + 1];
     const ax = (a[0] - lon) * kx;
     const az = (a[1] - lat) * ky;
     const bx = (b[0] - lon) * kx;
@@ -1021,7 +1209,19 @@ function addHockeyBoards(
   mk(topPos, topIdx, topMat);
 }
 
-type FigureKind = 'skater' | 'figureSkater' | 'ballerina' | 'snowman' | `hockey-${number}`;
+type FigureKind =
+  | 'skater'
+  | 'figureSkater'
+  | 'ballerina'
+  | 'snowman'
+  | `hockey-${number}`
+  | 'ski-classic'
+  | 'ski-skating'
+  | 'ski-tour'
+  | 'snowshoe'
+  | 'sled'
+  | 'snowmobile'
+  | `ski-downhill-${string}`;
 
 interface FigureSpec {
   cw: number;
@@ -1036,6 +1236,16 @@ const FIGURE_SPEC: Record<string, FigureSpec> = {
   ballerina: { cw: 160, ch: 200, height: 1.74, foot: 194 },
   snowman: { cw: 130, ch: 200, height: 1.56, foot: 194 },
   'hockey-base': { cw: 160, ch: 200, height: 1.84, foot: 194 },
+  'ski-classic': { cw: 160, ch: 200, height: 1.8, foot: 190 },
+  'ski-skating': { cw: 180, ch: 200, height: 1.82, foot: 191 },
+  'ski-downhill-green': { cw: 190, ch: 200, height: 1.72, foot: 189 },
+  'ski-downhill-blue': { cw: 190, ch: 200, height: 1.72, foot: 189 },
+  'ski-downhill-black': { cw: 190, ch: 200, height: 1.72, foot: 189 },
+  'ski-downhill-orange': { cw: 190, ch: 200, height: 1.72, foot: 189 },
+  'ski-tour': { cw: 170, ch: 200, height: 1.8, foot: 190 },
+  snowshoe: { cw: 170, ch: 200, height: 1.74, foot: 188 },
+  sled: { cw: 200, ch: 200, height: 1.55, foot: 192 },
+  snowmobile: { cw: 270, ch: 200, height: 1.95, foot: 196 },
 };
 
 function figureSpec(kind: FigureKind): FigureSpec {
@@ -1650,6 +1860,914 @@ function drawHockeyPlayer(
   ctx.stroke();
 }
 
+function drawPole(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  color = '#2b303c',
+  basket = '#ffd23f',
+): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  const bx = x1 + (x2 - x1) * 0.86;
+  const by = y1 + (y2 - y1) * 0.86;
+  ctx.fillStyle = basket;
+  ctx.beginPath();
+  ctx.ellipse(bx, by, 5.5, 2.4, Math.atan2(y2 - y1, x2 - x1) - Math.PI / 2, 0, 6.3);
+  ctx.fill();
+}
+
+function drawSkiBar(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  color: string,
+  edge: string,
+  curl = 6,
+): void {
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 6.5;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.quadraticCurveTo(x2 + curl * 0.7, y2 - curl * 0.15, x2 + curl, y2 - curl);
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.quadraticCurveTo(x2 + curl * 0.7, y2 - curl * 0.15, x2 + curl, y2 - curl);
+  ctx.stroke();
+}
+
+function drawBoot(ctx: CanvasRenderingContext2D, x: number, y: number, color = '#232936', len = 20): void {
+  ctx.fillStyle = color;
+  ctx.strokeStyle = 'rgba(8,12,20,0.45)';
+  ctx.lineWidth = 1.6;
+  roundRectPath(ctx, x - 7, y - 9, len, 11, 4);
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawSkiClassicFigure(ctx: CanvasRenderingContext2D): void {
+  const jacket = '#e53935';
+  const jacketDark = '#9c1c1c';
+  const pants = '#1f3a68';
+  const hat = '#ffd23f';
+  const skin = '#f2c9a5';
+  const scarf = '#1fb8a6';
+  const ski = '#1e88e5';
+  const skiEdge = '#0d3f87';
+  const boot = '#232936';
+
+  // Задняя (дальняя) рука и палка, отведённая назад.
+  drawPole(ctx, 40, 86, 8, 188);
+  strokeLimb(ctx, [[70, 54], [54, 68], [41, 86]], 10, jacket, 'rgba(40,20,20,0.45)');
+  ctx.fillStyle = '#263244';
+  ctx.beginPath();
+  ctx.arc(40, 86, 5.5, 0, 6.3);
+  ctx.fill();
+
+  // Дальняя нога в диагональном шаге (отталкивание сзади) и дальняя лыжа.
+  strokeLimb(ctx, [[64, 102], [46, 128], [33, 157]], 12, pants, 'rgba(10,16,30,0.5)');
+  drawSkiBar(ctx, 2, 170, 82, 165, ski, skiEdge);
+  ctx.save();
+  ctx.translate(31, 160);
+  ctx.rotate(-0.16);
+  drawBoot(ctx, 0, 0, boot, 19);
+  ctx.restore();
+
+  // Корпус с наклоном вперёд.
+  ctx.fillStyle = jacket;
+  ctx.strokeStyle = jacketDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(64, 48);
+  ctx.quadraticCurveTo(82, 42, 94, 54);
+  ctx.quadraticCurveTo(88, 82, 76, 106);
+  ctx.lineTo(54, 104);
+  ctx.quadraticCurveTo(58, 74, 64, 48);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.moveTo(66, 56);
+  ctx.lineTo(62, 100);
+  ctx.stroke();
+  ctx.strokeStyle = hat;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(58, 92);
+  ctx.lineTo(76, 94);
+  ctx.stroke();
+
+  // Ближняя нога (передняя, скольжение) и ближняя лыжа.
+  strokeLimb(ctx, [[68, 104], [86, 128], [95, 158]], 12, pants, 'rgba(10,16,30,0.5)');
+  drawSkiBar(ctx, 52, 180, 146, 180, ski, skiEdge);
+  ctx.save();
+  ctx.translate(97, 175);
+  drawBoot(ctx, 0, 0, boot, 21);
+  ctx.restore();
+
+  // Шея, шарф, голова и шапка.
+  ctx.fillStyle = skin;
+  ctx.fillRect(72, 38, 9, 12);
+  ctx.fillStyle = scarf;
+  roundRectPath(ctx, 66, 42, 28, 10, 5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(68, 48);
+  ctx.lineTo(44, 62);
+  ctx.lineTo(50, 69);
+  ctx.lineTo(74, 52);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(84, 29, 12, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,55,35,0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = hat;
+  ctx.beginPath();
+  ctx.arc(84, 25, 13, Math.PI, Math.PI * 2);
+  ctx.lineTo(97, 28);
+  ctx.lineTo(71, 28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#f2f6fb';
+  roundRectPath(ctx, 70, 22, 29, 6, 3);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(84, 9, 5, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = '#2b2b2b';
+  ctx.beginPath();
+  ctx.arc(90, 32, 1.7, 0, 6.3);
+  ctx.fill();
+
+  // Ближняя рука с палкой, выставленной вперёд.
+  strokeLimb(ctx, [[84, 56], [100, 72], [112, 86]], 10, jacket, 'rgba(40,20,20,0.45)');
+  ctx.fillStyle = '#263244';
+  ctx.beginPath();
+  ctx.arc(112, 86, 5.5, 0, 6.3);
+  ctx.fill();
+  drawPole(ctx, 112, 86, 132, 190);
+}
+
+function drawSkiSkatingFigure(ctx: CanvasRenderingContext2D): void {
+  const jacket = '#1565c0';
+  const jacketDark = '#0c3d7c';
+  const pants = '#1b2433';
+  const hat = '#ff7043';
+  const skin = '#f2c9a5';
+  const skiF = '#ffb300';
+  const skiFEdge = '#9c6a00';
+  const skiB = '#ff7043';
+  const skiBEdge = '#9c3a1c';
+  const boot = '#232936';
+
+  // Палки широко расставлены в стороны (коньковый ход).
+  drawPole(ctx, 40, 82, 6, 184);
+  drawPole(ctx, 126, 82, 158, 186);
+
+  // Задняя нога, отталкивающаяся в сторону (лыжа под углом).
+  strokeLimb(ctx, [[74, 104], [58, 130], [50, 160]], 12, pants, 'rgba(10,16,30,0.5)');
+  drawSkiBar(ctx, 2, 188, 86, 162, skiB, skiBEdge, 5);
+  ctx.save();
+  ctx.translate(50, 168);
+  ctx.rotate(-0.34);
+  drawBoot(ctx, 0, 0, boot, 20);
+  ctx.restore();
+
+  // Корпус, сильно наклонённый вперёд, руки в стороны.
+  ctx.fillStyle = jacket;
+  ctx.strokeStyle = jacketDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(74, 48);
+  ctx.quadraticCurveTo(94, 42, 106, 54);
+  ctx.quadraticCurveTo(100, 82, 86, 108);
+  ctx.lineTo(64, 104);
+  ctx.quadraticCurveTo(66, 74, 74, 48);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#ffd23f';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(76, 58);
+  ctx.lineTo(70, 100);
+  ctx.stroke();
+
+  // Руки в стороны с палками.
+  strokeLimb(ctx, [[78, 58], [58, 66], [40, 82]], 10, jacket, 'rgba(10,20,40,0.5)');
+  strokeLimb(ctx, [[96, 56], [112, 66], [126, 82]], 10, jacket, 'rgba(10,20,40,0.5)');
+  ctx.fillStyle = '#263244';
+  ctx.beginPath();
+  ctx.arc(40, 82, 5.5, 0, 6.3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(126, 82, 5.5, 0, 6.3);
+  ctx.fill();
+
+  // Передняя нога, скользящая вперёд.
+  strokeLimb(ctx, [[80, 106], [102, 130], [112, 158]], 12, pants, 'rgba(10,16,30,0.5)');
+  drawSkiBar(ctx, 88, 186, 170, 186, skiF, skiFEdge, 6);
+  ctx.save();
+  ctx.translate(114, 180);
+  drawBoot(ctx, 0, 0, boot, 21);
+  ctx.restore();
+
+  // Голова и шапка.
+  ctx.fillStyle = skin;
+  ctx.fillRect(86, 38, 9, 12);
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(98, 29, 12, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,55,35,0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = hat;
+  ctx.beginPath();
+  ctx.arc(98, 25, 13, Math.PI, Math.PI * 2);
+  ctx.lineTo(111, 28);
+  ctx.lineTo(85, 28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#263238';
+  roundRectPath(ctx, 88, 25, 24, 9, 4.5);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(140,220,255,0.85)';
+  roundRectPath(ctx, 93, 27, 17, 5, 2.5);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(98, 8, 5, 0, 6.3);
+  ctx.fill();
+}
+
+const DOWNHILL_PALETTES: Record<string, { jacket: string; dark: string; stripe: string; pants: string; helmet: string }> = {
+  green: { jacket: '#2fa45a', dark: '#17683a', stripe: '#ffffff', pants: '#16233a', helmet: '#1f8a48' },
+  blue: { jacket: '#1f6feb', dark: '#12428f', stripe: '#ffe14d', pants: '#161d30', helmet: '#154a9c' },
+  black: { jacket: '#22262f', dark: '#0c0e13', stripe: '#e53935', pants: '#3a4152', helmet: '#15171c' },
+  orange: { jacket: '#ff8f1f', dark: '#b8560b', stripe: '#ffffff', pants: '#2a2230', helmet: '#d96f0a' },
+};
+
+function drawSkiDownhillFigure(ctx: CanvasRenderingContext2D, pal: (typeof DOWNHILL_PALETTES)[string]): void {
+  const skin = '#f2c9a5';
+  const ski = '#e53935';
+  const skiEdge = '#7c1616';
+  const boot = '#1a1f2b';
+
+  // Палки, прижатые назад под руками.
+  drawPole(ctx, 112, 78, 30, 88, '#262c38', '#ffffff');
+  drawPole(ctx, 108, 88, 22, 102, '#262c38', '#ffffff');
+
+  // Дальняя лыжа и дальняя нога (согнута в колене).
+  drawSkiBar(ctx, 30, 172, 168, 172, ski, skiEdge, 8);
+  strokeLimb(ctx, [[72, 104], [88, 134], [88, 160]], 12, pal.pants, 'rgba(8,12,22,0.55)');
+  ctx.save();
+  ctx.translate(90, 166);
+  drawBoot(ctx, 0, 2, boot, 22);
+  ctx.restore();
+
+  // Корпус в глубоком наклоне вперёд.
+  ctx.fillStyle = pal.jacket;
+  ctx.strokeStyle = pal.dark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(96, 50);
+  ctx.quadraticCurveTo(114, 56, 118, 72);
+  ctx.quadraticCurveTo(96, 92, 76, 112);
+  ctx.lineTo(58, 100);
+  ctx.quadraticCurveTo(72, 70, 96, 50);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = pal.stripe;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(86, 68);
+  ctx.lineTo(104, 82);
+  ctx.stroke();
+
+  // Ближняя нога (колено вперёд) и ближняя лыжа.
+  strokeLimb(ctx, [[68, 106], [106, 126], [106, 158]], 13, pal.pants, 'rgba(8,12,22,0.55)');
+  drawSkiBar(ctx, 40, 184, 176, 184, ski, skiEdge, 8);
+  ctx.save();
+  ctx.translate(108, 176);
+  drawBoot(ctx, 0, 2, boot, 24);
+  ctx.restore();
+
+  // Рука, прижатая к корпусу.
+  strokeLimb(ctx, [[100, 64], [108, 78], [114, 80]], 10, pal.jacket, 'rgba(8,12,22,0.5)');
+  ctx.fillStyle = '#1e2430';
+  ctx.beginPath();
+  ctx.arc(114, 80, 6, 0, 6.3);
+  ctx.fill();
+
+  // Голова в шлеме с очками.
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(118, 46, 12, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = pal.helmet;
+  ctx.beginPath();
+  ctx.arc(118, 44, 14, Math.PI * 0.86, Math.PI * 2.08);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(8,12,22,0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = '#263244';
+  roundRectPath(ctx, 114, 41, 22, 10, 4);
+  ctx.fill();
+  ctx.fillStyle = '#ffe14d';
+  roundRectPath(ctx, 118, 43, 16, 6, 3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(118, 44, 10, Math.PI * 1.1, Math.PI * 1.5);
+  ctx.stroke();
+}
+
+function drawSkiTourFigure(ctx: CanvasRenderingContext2D): void {
+  const jacket = '#00897b';
+  const jacketDark = '#00564d';
+  const pack = '#ff8f00';
+  const packDark = '#b35f00';
+  const pants = '#263238';
+  const hat = '#fdd835';
+  const skin = '#f2c9a5';
+  const ski = '#37474f';
+  const skiEdge = '#fdd835';
+
+  // Обе палки воткнуты впереди (подъём в гору).
+  drawPole(ctx, 102, 84, 122, 188);
+  drawPole(ctx, 112, 74, 140, 186);
+
+  // Дальняя нога и лыжа с камусом (жёлтая полоса).
+  strokeLimb(ctx, [[66, 104], [58, 132], [50, 160]], 12, pants, 'rgba(10,14,20,0.5)');
+  drawSkiBar(ctx, 18, 170, 112, 164, ski, skiEdge, 6);
+  ctx.save();
+  ctx.translate(48, 162);
+  ctx.rotate(-0.08);
+  drawBoot(ctx, 0, 0, '#2b2f3a', 19);
+  ctx.restore();
+
+  // Большой рюкзак за спиной.
+  ctx.fillStyle = pack;
+  ctx.strokeStyle = packDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(44, 54);
+  ctx.quadraticCurveTo(36, 56, 36, 68);
+  ctx.lineTo(40, 108);
+  ctx.quadraticCurveTo(44, 114, 58, 112);
+  ctx.lineTo(76, 100);
+  ctx.lineTo(66, 52);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = packDark;
+  roundRectPath(ctx, 40, 84, 26, 16, 4);
+  ctx.fill();
+  ctx.fillStyle = '#26c6da';
+  roundRectPath(ctx, 40, 44, 36, 12, 6);
+  ctx.fill();
+
+  // Корпус с наклоном вперёд.
+  ctx.fillStyle = jacket;
+  ctx.strokeStyle = jacketDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(74, 48);
+  ctx.quadraticCurveTo(92, 44, 102, 56);
+  ctx.quadraticCurveTo(92, 80, 78, 108);
+  ctx.lineTo(58, 104);
+  ctx.quadraticCurveTo(64, 74, 74, 48);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#e0f2f1';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(76, 56);
+  ctx.lineTo(66, 100);
+  ctx.stroke();
+
+  // Ближняя нога и лыжа.
+  strokeLimb(ctx, [[70, 106], [88, 132], [94, 158]], 12, pants, 'rgba(10,14,20,0.5)');
+  drawSkiBar(ctx, 52, 182, 150, 180, ski, skiEdge, 6);
+  ctx.save();
+  ctx.translate(96, 174);
+  drawBoot(ctx, 0, 0, '#2b2f3a', 20);
+  ctx.restore();
+
+  // Руки к палкам.
+  strokeLimb(ctx, [[86, 58], [96, 72], [102, 84]], 10, jacket, 'rgba(6,30,26,0.5)');
+  strokeLimb(ctx, [[98, 56], [106, 66], [112, 74]], 10, jacket, 'rgba(6,30,26,0.5)');
+  ctx.fillStyle = '#2b2f3a';
+  ctx.beginPath();
+  ctx.arc(102, 84, 5.5, 0, 6.3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(112, 74, 5.5, 0, 6.3);
+  ctx.fill();
+
+  // Голова, шапка-бини и очки.
+  ctx.fillStyle = skin;
+  ctx.fillRect(86, 38, 9, 12);
+  ctx.beginPath();
+  ctx.arc(96, 29, 12, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,55,35,0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = hat;
+  ctx.beginPath();
+  ctx.arc(96, 26, 13, Math.PI, Math.PI * 2);
+  ctx.lineTo(109, 29);
+  ctx.lineTo(83, 29);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#ff8f00';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(84, 23);
+  ctx.lineTo(108, 23);
+  ctx.stroke();
+  ctx.fillStyle = '#263238';
+  roundRectPath(ctx, 96, 28, 15, 7, 3);
+  ctx.fill();
+}
+
+function drawSnowshoeFigure(ctx: CanvasRenderingContext2D): void {
+  const jacket = '#d81b60';
+  const jacketDark = '#8e1040';
+  const pants = '#2b3a4a';
+  const hat = '#26c6da';
+  const skin = '#f2c9a5';
+  const shoe = '#f5e6c8';
+  const frame = '#c96a1b';
+
+  const snowshoe = (cx: number, cy: number, rot: number): void => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.fillStyle = frame;
+    ctx.strokeStyle = '#5b3a12';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 29, 11, 0, 0, 6.3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = shoe;
+    ctx.beginPath();
+    ctx.ellipse(1, -1, 24, 8, 0, 0, 6.3);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(120,80,30,0.7)';
+    ctx.lineWidth = 1.4;
+    for (const dx of [-12, -4, 4, 12]) {
+      ctx.beginPath();
+      ctx.moveTo(dx, -6.5);
+      ctx.lineTo(dx, 5.5);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(-20, 0);
+    ctx.lineTo(22, 0);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Палки расставлены по бокам.
+  drawPole(ctx, 44, 84, 14, 186, '#2b303c', '#ff8f00');
+  drawPole(ctx, 120, 84, 150, 186, '#2b303c', '#ff8f00');
+
+  // Дальняя нога и снегоступ.
+  snowshoe(48, 172, -0.12);
+  strokeLimb(ctx, [[76, 102], [62, 130], [54, 158]], 12, pants, 'rgba(10,16,26,0.5)');
+  ctx.fillStyle = '#232936';
+  roundRectPath(ctx, 46, 154, 20, 12, 5);
+  ctx.fill();
+
+  // Небольшой рюкзак.
+  ctx.fillStyle = '#ffca28';
+  ctx.strokeStyle = '#b88a00';
+  ctx.lineWidth = 2;
+  roundRectPath(ctx, 44, 56, 26, 44, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Корпус.
+  ctx.fillStyle = jacket;
+  ctx.strokeStyle = jacketDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(70, 48);
+  ctx.quadraticCurveTo(90, 42, 102, 54);
+  ctx.quadraticCurveTo(96, 82, 84, 106);
+  ctx.lineTo(62, 104);
+  ctx.quadraticCurveTo(66, 74, 70, 48);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#ffe3ee';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(74, 56);
+  ctx.lineTo(70, 100);
+  ctx.stroke();
+
+  // Руки с палками.
+  strokeLimb(ctx, [[74, 58], [58, 68], [44, 84]], 10, jacket, 'rgba(40,8,24,0.5)');
+  strokeLimb(ctx, [[96, 56], [108, 68], [120, 84]], 10, jacket, 'rgba(40,8,24,0.5)');
+  ctx.fillStyle = '#263244';
+  ctx.beginPath();
+  ctx.arc(44, 84, 5.5, 0, 6.3);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(120, 84, 5.5, 0, 6.3);
+  ctx.fill();
+
+  // Ближняя нога широкая и снегоступ.
+  snowshoe(112, 182, 0.05);
+  strokeLimb(ctx, [[80, 104], [98, 132], [108, 160]], 12, pants, 'rgba(10,16,26,0.5)');
+  ctx.fillStyle = '#232936';
+  roundRectPath(ctx, 98, 158, 20, 14, 5);
+  ctx.fill();
+
+  // Голова, шапка с помпоном, шарф.
+  ctx.fillStyle = skin;
+  ctx.fillRect(78, 38, 9, 12);
+  ctx.fillStyle = '#fff3e0';
+  roundRectPath(ctx, 74, 43, 28, 9, 4.5);
+  ctx.fill();
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(90, 29, 12, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,55,35,0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = hat;
+  ctx.beginPath();
+  ctx.arc(90, 25, 13, Math.PI, Math.PI * 2);
+  ctx.lineTo(103, 28);
+  ctx.lineTo(77, 28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(78, 27);
+  ctx.lineTo(102, 27);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(90, 9, 5, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = '#2b2b2b';
+  ctx.beginPath();
+  ctx.arc(96, 32, 1.7, 0, 6.3);
+  ctx.fill();
+}
+
+function drawSledFigure(ctx: CanvasRenderingContext2D): void {
+  const skin = '#f2c9a5';
+  const coat = '#e53935';
+  const coatDark = '#9c1c1c';
+  const pants = '#1f5fa8';
+  const hat = '#ffd23f';
+  const scarf = '#26c6da';
+  const wood = '#b5651d';
+  const woodDark = '#6d3a0e';
+  const runner = '#37474f';
+
+  // Полозья с загнутым вверх носом.
+  const runnerPath = (dy: number): void => {
+    ctx.beginPath();
+    ctx.moveTo(14, 182 + dy);
+    ctx.lineTo(148, 182 + dy);
+    ctx.quadraticCurveTo(168, 180 + dy, 180, 158 + dy);
+    ctx.stroke();
+  };
+  ctx.strokeStyle = runner;
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  runnerPath(7);
+  runnerPath(0);
+  ctx.strokeStyle = '#90a4ae';
+  ctx.lineWidth = 1.5;
+  runnerPath(0);
+  // Стойки полозьев.
+  ctx.strokeStyle = woodDark;
+  ctx.lineWidth = 5;
+  for (const x of [34, 78, 128]) {
+    ctx.beginPath();
+    ctx.moveTo(x, 172);
+    ctx.lineTo(x, 183);
+    ctx.stroke();
+  }
+  // Настил.
+  ctx.fillStyle = wood;
+  ctx.strokeStyle = woodDark;
+  ctx.lineWidth = 2;
+  roundRectPath(ctx, 22, 164, 136, 11, 4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,220,160,0.5)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(28, 168);
+  ctx.lineTo(152, 168);
+  ctx.stroke();
+  // Верёвка.
+  ctx.strokeStyle = '#8d6e63';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(176, 154);
+  ctx.quadraticCurveTo(152, 140, 128, 130);
+  ctx.stroke();
+
+  // Ребёнок: ноги вперёд, сидит на санках.
+  strokeLimb(ctx, [[88, 152], [112, 150], [132, 158]], 13, pants, 'rgba(8,18,36,0.5)');
+  ctx.fillStyle = '#263244';
+  roundRectPath(ctx, 124, 152, 24, 13, 5);
+  ctx.fill();
+  ctx.fillStyle = coat;
+  ctx.strokeStyle = coatDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(72, 104);
+  ctx.quadraticCurveTo(90, 98, 104, 106);
+  ctx.quadraticCurveTo(110, 132, 104, 156);
+  ctx.lineTo(76, 156);
+  ctx.quadraticCurveTo(70, 132, 72, 104);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#ffe3e3';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(88, 108);
+  ctx.lineTo(90, 152);
+  ctx.stroke();
+
+  // Рука вперёд к верёвке.
+  strokeLimb(ctx, [[98, 112], [114, 118], [128, 130]], 10, coat, 'rgba(50,10,10,0.5)');
+  ctx.fillStyle = '#37474f';
+  ctx.beginPath();
+  ctx.arc(128, 130, 5.5, 0, 6.3);
+  ctx.fill();
+
+  // Шарф, развевающийся сзади.
+  ctx.fillStyle = scarf;
+  roundRectPath(ctx, 68, 92, 30, 11, 5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(72, 98);
+  ctx.lineTo(40, 92);
+  ctx.lineTo(38, 101);
+  ctx.lineTo(72, 106);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(74, 102);
+  ctx.lineTo(46, 108);
+  ctx.lineTo(48, 116);
+  ctx.lineTo(76, 108);
+  ctx.closePath();
+  ctx.fill();
+
+  // Голова, шапка, лицо.
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(88, 80, 14, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(90,55,35,0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = hat;
+  ctx.beginPath();
+  ctx.arc(88, 75, 15, Math.PI, Math.PI * 2);
+  ctx.lineTo(103, 79);
+  ctx.lineTo(73, 79);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#e53935';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(75, 78);
+  ctx.lineTo(101, 78);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(88, 57, 6, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = '#2b2b2b';
+  ctx.beginPath();
+  ctx.arc(95, 83, 1.9, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = '#b71c1c';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(94, 88, 4, 0.1, Math.PI * 0.85);
+  ctx.stroke();
+}
+
+function drawSnowmobileFigure(ctx: CanvasRenderingContext2D): void {
+  const body = '#ff5722';
+  const bodyDark = '#b5300a';
+  const bodyLight = '#ff8a50';
+  const track = '#20242c';
+  const skin = '#f2c9a5';
+
+  // Гусеница.
+  ctx.fillStyle = track;
+  ctx.strokeStyle = '#0c0e12';
+  ctx.lineWidth = 2;
+  roundRectPath(ctx, 22, 174, 116, 24, 12);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#4a5260';
+  ctx.lineWidth = 2.2;
+  for (let x = 34; x <= 130; x += 11) {
+    ctx.beginPath();
+    ctx.moveTo(x, 176);
+    ctx.lineTo(x, 196);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#2c313b';
+  for (const x of [36, 76, 118]) {
+    ctx.beginPath();
+    ctx.arc(x, 186, 6, 0, 6.3);
+    ctx.fill();
+  }
+
+  // Передняя лыжа с загнутым носком и стойка.
+  ctx.strokeStyle = '#263238';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(170, 189);
+  ctx.lineTo(238, 189);
+  ctx.quadraticCurveTo(250, 189, 258, 174);
+  ctx.stroke();
+  ctx.strokeStyle = '#90a4ae';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(170, 187);
+  ctx.lineTo(236, 187);
+  ctx.stroke();
+  ctx.strokeStyle = '#37474f';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(196, 172);
+  ctx.lineTo(204, 188);
+  ctx.stroke();
+
+  // Корпус снегохода и сиденье.
+  const bg = ctx.createLinearGradient(0, 118, 0, 186);
+  bg.addColorStop(0, bodyLight);
+  bg.addColorStop(0.45, body);
+  bg.addColorStop(1, bodyDark);
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = '#7a2005';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(114, 124);
+  ctx.quadraticCurveTo(172, 122, 208, 142);
+  ctx.quadraticCurveTo(232, 150, 240, 168);
+  ctx.quadraticCurveTo(234, 182, 210, 180);
+  ctx.lineTo(132, 180);
+  ctx.quadraticCurveTo(120, 164, 114, 124);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(140, 150);
+  ctx.quadraticCurveTo(178, 146, 214, 162);
+  ctx.lineTo(212, 170);
+  ctx.quadraticCurveTo(176, 156, 140, 160);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#263238';
+  roundRectPath(ctx, 42, 128, 92, 22, 10);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(52, 134);
+  ctx.lineTo(124, 134);
+  ctx.stroke();
+  // Беговая дорожка-подножка.
+  ctx.fillStyle = '#37474f';
+  roundRectPath(ctx, 120, 176, 62, 7, 3);
+  ctx.fill();
+  // Фара и бампер.
+  ctx.fillStyle = '#ffe14d';
+  ctx.beginPath();
+  ctx.ellipse(226, 158, 8, 6, -0.3, 0, 6.3);
+  ctx.fill();
+  ctx.strokeStyle = '#21262e';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(232, 176);
+  ctx.lineTo(246, 174);
+  ctx.stroke();
+  // Ветровое стекло.
+  ctx.fillStyle = 'rgba(120,215,245,0.75)';
+  ctx.strokeStyle = 'rgba(30,80,110,0.8)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(156, 130);
+  ctx.quadraticCurveTo(172, 104, 192, 96);
+  ctx.quadraticCurveTo(194, 118, 182, 142);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Руль.
+  ctx.strokeStyle = '#21262e';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(140, 132);
+  ctx.lineTo(152, 108);
+  ctx.stroke();
+
+  // Водитель.
+  strokeLimb(ctx, [[84, 124], [118, 134], [134, 166]], 15, '#1b3a6b', 'rgba(6,12,24,0.55)');
+  ctx.fillStyle = '#1a2634';
+  roundRectPath(ctx, 124, 160, 28, 13, 5);
+  ctx.fill();
+  ctx.fillStyle = '#1565c0';
+  ctx.strokeStyle = '#0c3d7c';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(68, 78);
+  ctx.quadraticCurveTo(88, 68, 108, 80);
+  ctx.quadraticCurveTo(114, 102, 94, 126);
+  ctx.lineTo(66, 124);
+  ctx.quadraticCurveTo(58, 100, 68, 78);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#ffd23f';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(74, 88);
+  ctx.lineTo(98, 90);
+  ctx.stroke();
+  strokeLimb(ctx, [[98, 86], [124, 96], [146, 108]], 11, '#1565c0', 'rgba(6,12,24,0.55)');
+  ctx.fillStyle = '#1e2430';
+  ctx.beginPath();
+  ctx.arc(147, 109, 6.5, 0, 6.3);
+  ctx.fill();
+
+  // Голова в шлеме с визором.
+  ctx.fillStyle = skin;
+  ctx.fillRect(80, 58, 10, 12);
+  ctx.beginPath();
+  ctx.arc(90, 48, 17, 0, 6.3);
+  ctx.fill();
+  ctx.fillStyle = '#263238';
+  ctx.beginPath();
+  ctx.arc(90, 46, 19, Math.PI * 0.78, Math.PI * 2.1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(8,12,22,0.6)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.fillStyle = '#ffe14d';
+  roundRectPath(ctx, 88, 42, 22, 12, 5);
+  ctx.fill();
+  ctx.fillStyle = '#1e2430';
+  roundRectPath(ctx, 92, 45, 14, 6, 3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(90, 46, 13.5, Math.PI * 1.15, Math.PI * 1.5);
+  ctx.stroke();
+}
+
 function drawFigureCanvas(kind: FigureKind): HTMLCanvasElement {
   const hockeyMatch = /^hockey-(\d+)$/.exec(kind);
   const spec = figureSpec(kind);
@@ -1670,10 +2788,204 @@ function drawFigureCanvas(kind: FigureKind): HTMLCanvasElement {
     drawFigureSkaterSprite(ctx);
   } else if (kind === 'ballerina') {
     drawBallerinaFigure(ctx);
+  } else if (kind === 'ski-classic') {
+    drawSkiClassicFigure(ctx);
+  } else if (kind === 'ski-skating') {
+    drawSkiSkatingFigure(ctx);
+  } else if (kind === 'ski-tour') {
+    drawSkiTourFigure(ctx);
+  } else if (kind === 'snowshoe') {
+    drawSnowshoeFigure(ctx);
+  } else if (kind === 'sled') {
+    drawSledFigure(ctx);
+  } else if (kind === 'snowmobile') {
+    drawSnowmobileFigure(ctx);
+  } else if (kind.startsWith('ski-downhill-')) {
+    drawSkiDownhillFigure(ctx, DOWNHILL_PALETTES[kind.slice('ski-downhill-'.length)] ?? DOWNHILL_PALETTES.blue);
   } else {
     drawSnowmanFigure(ctx);
   }
   return canvas;
+}
+
+interface SkiPath {
+  pts: Pt2[];
+  cum: number[];
+  segCount: number;
+  closed: boolean;
+  length: number;
+}
+
+const TRAIL_Y = 0.055;
+const TRAIL_LINE_Y = 0.07;
+const TRAIL_FOOT_Y = 0.08;
+
+function buildSkiPath(local: Pt2[], closed: boolean): SkiPath | null {
+  const pts: Pt2[] = [];
+  for (const p of local) {
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+    const last = pts[pts.length - 1];
+    if (last && Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.3) continue;
+    pts.push([p[0], p[1]]);
+  }
+  if (closed && pts.length >= 2) {
+    const a = pts[0];
+    const b = pts[pts.length - 1];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.3) pts.pop();
+  }
+  if (pts.length < 2) return null;
+  const segCount = closed ? pts.length : pts.length - 1;
+  if (segCount < 1) return null;
+  const cum: number[] = [0];
+  for (let i = 0; i < segCount; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    cum.push(cum[i] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  const length = cum[segCount];
+  if (length < 12) return null;
+  return { pts, cum, segCount, closed, length };
+}
+
+/** Точка и единичная касательная на расстоянии s от начала полилинии. */
+function sampleSkiPath(path: SkiPath, s: number): [number, number, number, number] {
+  const L = path.length;
+  const d = path.closed ? ((s % L) + L) % L : Math.max(0, Math.min(L, s));
+  const cum = path.cum;
+  let lo = 0;
+  let hi = path.segCount - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (cum[mid] <= d) lo = mid;
+    else hi = mid - 1;
+  }
+  const i = lo;
+  const a = path.pts[i];
+  const b = path.pts[(i + 1) % path.pts.length];
+  const segLen = cum[i + 1] - cum[i];
+  const t = segLen > 1e-6 ? (d - cum[i]) / segLen : 0;
+  const tx = segLen > 1e-6 ? (b[0] - a[0]) / segLen : 1;
+  const tz = segLen > 1e-6 ? (b[1] - a[1]) / segLen : 0;
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, tx, tz];
+}
+
+/** Снежная лента вдоль полилинии; offset сдвигает ленту поперёк (для двух лыжней/колеи). */
+function buildTrailRibbon(path: SkiPath, width: number, offset: number, y: number): THREE.BufferGeometry {
+  const pts = path.pts;
+  const n = pts.length;
+  const segCount = path.segCount;
+  const closed = path.closed;
+  const segNx: number[] = [];
+  const segNz: number[] = [];
+  for (let i = 0; i < segCount; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz) || 1;
+    segNx.push(-dz / len);
+    segNz.push(dx / len);
+  }
+  const mx: number[] = [];
+  const mz: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const hasPrev = closed || i > 0;
+    const hasNext = closed || i < segCount;
+    const prev = (i - 1 + segCount) % segCount;
+    const next = i % segCount;
+    let nx = 0;
+    let nz = 0;
+    if (hasPrev && hasNext) {
+      const px = segNx[prev];
+      const pz = segNz[prev];
+      const cx = segNx[next];
+      const cz = segNz[next];
+      const dot = px * cx + pz * cz;
+      if (dot > -0.55) {
+        const k = 1 / (1 + dot);
+        nx = (px + cx) * k;
+        nz = (pz + cz) * k;
+        const ml = Math.hypot(nx, nz);
+        if (ml > 3) {
+          nx *= 3 / ml;
+          nz *= 3 / ml;
+        }
+      } else {
+        nx = cx;
+        nz = cz;
+      }
+    } else if (hasNext) {
+      nx = segNx[next];
+      nz = segNz[next];
+    } else {
+      nx = segNx[prev];
+      nz = segNz[prev];
+    }
+    mx.push(nx);
+    mz.push(nz);
+  }
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const offL = offset + width / 2;
+  const offR = offset - width / 2;
+  for (let i = 0; i < n; i++) {
+    const [px, pz] = pts[i];
+    pos.push(px + mx[i] * offL, y, pz + mz[i] * offL);
+    pos.push(px + mx[i] * offR, y, pz + mz[i] * offR);
+  }
+  for (let i = 0; i < segCount; i++) {
+    const j = (i + 1) % n;
+    const a = i * 2;
+    const b = j * 2;
+    idx.push(a, a + 1, b, a + 1, b + 1, b);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  return geo;
+}
+
+/** Следы снегоступов: цепочка овальных отпечатков вдоль тропы. */
+function buildFootprintGeometry(path: SkiPath, y: number): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const step = 1.5;
+  const count = Math.max(1, Math.floor(path.length / step));
+  const sides = 8;
+  for (let k = 0; k < count; k++) {
+    const s = (k + 0.5) * step;
+    const [x, z, tx, tz] = sampleSkiPath(path, s);
+    const nx = -tz;
+    const nz = tx;
+    const side = k % 2 === 0 ? 1 : -1;
+    const cx = x + nx * 0.27 * side;
+    const cz = z + nz * 0.27 * side;
+    const base = pos.length / 3;
+    for (let j = 0; j < sides; j++) {
+      const a = (j / sides) * Math.PI * 2;
+      const along = Math.cos(a) * 0.3;
+      const across = Math.sin(a) * 0.15;
+      pos.push(cx + tx * along + nx * across, y, cz + tz * along + nz * across);
+    }
+    for (let j = 1; j < sides - 1; j++) idx.push(base, base + j, base + j + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  return geo;
+}
+
+function skiDifficultyColor(difficulty: string): number {
+  switch (difficulty) {
+    case 'green':
+      return 0x2fa45a;
+    case 'black':
+      return 0x262a33;
+    case 'orange':
+      return 0xff9a2e;
+    default:
+      return 0x2f7fe0;
+  }
 }
 
 export class Xmas3DLayer implements CustomLayerInterface {
@@ -1702,7 +3014,10 @@ export class Xmas3DLayer implements CustomLayerInterface {
   private rafId: number | null = null;
   private lastRepaint = 0;
   private rinkAnims: Array<(time: number) => void> = [];
+  private skiAnims: Array<(time: number) => void> = [];
   private rinkGeometries: THREE.BufferGeometry[] = [];
+  private trailGeometries: THREE.BufferGeometry[] = [];
+  private frameRight = new THREE.Vector3(1, 0, 0);
   private figureMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private figureTextures: THREE.CanvasTexture[] = [];
 
@@ -1730,6 +3045,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
     this.active = false;
     this.stopAnimation();
     this.rinkAnims = [];
+    this.skiAnims = [];
     this.map?.off('resize', this.resize);
     this.clearDynamic();
     this.root.clear();
@@ -1755,7 +3071,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
   }
 
   setData(data: OsmData): void {
-    const { items, rinks, signature } = collectXmas(data);
+    const { items, rinks, skis, signature } = collectXmas(data);
     if (signature === this.signature) return;
     this.signature = signature;
     this.clearDynamic();
@@ -1763,6 +3079,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
     this.bbRoot.clear();
     this.pickEntries = [];
     this.rinkAnims = [];
+    this.skiAnims = [];
 
     for (const item of items) {
       const m = MercatorCoordinate.fromLngLat([item.lon, item.lat], 0);
@@ -1817,7 +3134,8 @@ export class Xmas3DLayer implements CustomLayerInterface {
         rings,
       });
     }
-    if (this.rinkAnims.length === 0) this.stopAnimation();
+    for (const ski of skis) this.buildSkiTrail(ski);
+    if (this.rinkAnims.length === 0 && this.skiAnims.length === 0) this.stopAnimation();
     else this.syncAnimation();
     this.map?.triggerRepaint();
   }
@@ -1830,7 +3148,12 @@ export class Xmas3DLayer implements CustomLayerInterface {
     for (const entry of this.pickEntries) {
       const d = distanceMeters(point, [entry.lon, entry.lat]);
       let score: number;
-      if (entry.rings) {
+      if (entry.lines) {
+        let edge = Infinity;
+        for (const line of entry.lines) edge = Math.min(edge, distToLonLatLine(lon, lat, line));
+        if (edge > entry.radius) continue;
+        score = 0.3 + 0.65 * (edge / entry.radius);
+      } else if (entry.rings) {
         const inside = entry.rings.some((ring) => pointInLonLatRing(lon, lat, ring));
         if (inside) {
           score = 0.45 * Math.min(1, d / Math.max(1, entry.radius));
@@ -1867,12 +3190,6 @@ export class Xmas3DLayer implements CustomLayerInterface {
     this.camera.matrixWorld.identity();
     this.camera.matrixWorldInverse.identity();
 
-    // Анимация фигурок на катках — чистая функция времени.
-    if (this.rinkAnims.length > 0) {
-      const time = performance.now() / 1000;
-      for (const update of this.rinkAnims) update(time);
-    }
-
     // Билборды (спрайты-карточки, ореолы и фигурки) сами поворачиваются к камере:
     // строки 0 и 1 матрицы проекции задают экранные «вправо» и «вверх» в мире.
     const e = viewProjection.elements;
@@ -1888,6 +3205,14 @@ export class Xmas3DLayer implements CustomLayerInterface {
     const back = new THREE.Vector3().crossVectors(right, up);
     const basis = new THREE.Matrix4().makeBasis(right, up, back);
     const facing = new THREE.Quaternion().setFromRotationMatrix(basis);
+    this.frameRight.copy(right);
+
+    // Анимация фигурок на катках и лыжных трассах — чистая функция времени.
+    if (this.rinkAnims.length > 0 || this.skiAnims.length > 0) {
+      const time = performance.now() / 1000;
+      for (const update of this.rinkAnims) update(time);
+      for (const update of this.skiAnims) update(time);
+    }
     for (const quad of this.bbRoot.children) quad.quaternion.copy(facing);
 
     this.renderer.resetState();
@@ -1902,17 +3227,19 @@ export class Xmas3DLayer implements CustomLayerInterface {
     for (const texture of this.dynamicTextures) texture.dispose();
     for (const material of this.dynamicMaterials) material.dispose();
     for (const geo of this.rinkGeometries) geo.dispose();
+    for (const geo of this.trailGeometries) geo.dispose();
     this.dynamicTextures = [];
     this.dynamicMaterials = [];
     this.rinkGeometries = [];
+    this.trailGeometries = [];
   }
 
   private syncAnimation(): void {
-    const need = this.active && this.rinkAnims.length > 0;
+    const need = this.active && (this.rinkAnims.length > 0 || this.skiAnims.length > 0);
     if (need && this.rafId === null) {
       this.lastRepaint = 0;
       const tick = (): void => {
-        if (!this.active || this.rinkAnims.length === 0) {
+        if (!this.active || (this.rinkAnims.length === 0 && this.skiAnims.length === 0)) {
           this.rafId = null;
           return;
         }
@@ -2418,6 +3745,211 @@ export class Xmas3DLayer implements CustomLayerInterface {
     const h = meta.height ?? 5.2;
     this.addQuad(g, 0, h / 2 + 0.05, 0, h, h, mat, 5);
     this.addSnow(g, 3.4, 3.4);
+  }
+
+  private buildSkiTrail(ski: SkiItem): void {
+    const first = ski.paths[0]?.[0];
+    if (!first) return;
+    const originLon = first[0];
+    const originLat = first[1];
+    const kx = 111320 * Math.cos((originLat * Math.PI) / 180);
+    const ky = 110540;
+    const m = MercatorCoordinate.fromLngLat([originLon, originLat], 0);
+    const unit = m.meterInMercatorCoordinateUnits();
+    const group = new THREE.Group();
+    group.position.set(m.x - this.origin.x, m.y - this.origin.y, 0);
+    group.scale.setScalar(unit);
+    group.rotation.x = Math.PI / 2;
+    this.root.add(group);
+
+    const built: SkiPath[] = [];
+    for (const raw of ski.paths) {
+      const closed = raw.length >= 4 && samePoint(raw[0], raw[raw.length - 1]);
+      const src = closed ? raw.slice(0, -1) : raw;
+      const local: Pt2[] = src.map(([lon, lat]) => [(lon - originLon) * kx, (lat - originLat) * ky]);
+      const path = buildSkiPath(local, closed);
+      if (path) built.push(path);
+    }
+    if (built.length === 0) {
+      this.root.remove(group);
+      return;
+    }
+
+    const addRibbon = (path: SkiPath, width: number, offset: number, y: number, color: number, opacity: number): void => {
+      const geo = buildTrailRibbon(path, width, offset, y);
+      this.trailGeometries.push(geo);
+      const mesh = new THREE.Mesh(geo, this.solid(color, { transparent: true, opacity, depthWrite: false }));
+      mesh.renderOrder = 2;
+      group.add(mesh);
+    };
+
+    const style = ski.style;
+    for (const path of built) {
+      if (style === 'classic') {
+        addRibbon(path, 2.6, 0, TRAIL_Y, 0xdfefff, 0.6);
+        addRibbon(path, 0.22, -0.42, TRAIL_LINE_Y, 0x6a99cc, 0.9);
+        addRibbon(path, 0.22, 0.42, TRAIL_LINE_Y, 0x6a99cc, 0.9);
+      } else if (style === 'skating') {
+        addRibbon(path, 3.4, 0, TRAIL_Y, 0xe6f3ff, 0.78);
+        addRibbon(path, 0.13, -1.5, TRAIL_LINE_Y, 0x93c1ec, 0.85);
+        addRibbon(path, 0.13, 1.5, TRAIL_LINE_Y, 0x93c1ec, 0.85);
+      } else if (style === 'both') {
+        addRibbon(path, 3.8, 0, TRAIL_Y, 0xe6f3ff, 0.76);
+        addRibbon(path, 0.22, -1.15, TRAIL_LINE_Y, 0x6a99cc, 0.9);
+        addRibbon(path, 0.22, -0.75, TRAIL_LINE_Y, 0x6a99cc, 0.9);
+        addRibbon(path, 0.13, 1.65, TRAIL_LINE_Y, 0x93c1ec, 0.85);
+      } else if (style === 'downhill') {
+        addRibbon(path, 4.4, 0, TRAIL_Y, 0xf2f8ff, 0.74);
+        const accent = skiDifficultyColor(ski.difficulty);
+        addRibbon(path, 0.22, -2.05, TRAIL_LINE_Y, accent, 0.88);
+        addRibbon(path, 0.22, 2.05, TRAIL_LINE_Y, accent, 0.88);
+      } else if (style === 'skitour') {
+        addRibbon(path, 1.5, 0, TRAIL_Y, 0xe3f0ff, 0.5);
+        addRibbon(path, 0.2, 0, TRAIL_LINE_Y, 0x8fb8df, 0.82);
+      } else if (style === 'snowshoe') {
+        addRibbon(path, 2.0, 0, TRAIL_Y, 0xe3f0ff, 0.46);
+        const fp = buildFootprintGeometry(path, TRAIL_FOOT_Y);
+        if (fp.getAttribute('position').count > 0) {
+          this.trailGeometries.push(fp);
+          const mesh = new THREE.Mesh(fp, this.solid(0x7fa9d6, { transparent: true, opacity: 0.88, depthWrite: false }));
+          mesh.renderOrder = 3;
+          group.add(mesh);
+        } else {
+          fp.dispose();
+        }
+      } else if (style === 'sled') {
+        addRibbon(path, 2.3, 0, TRAIL_Y, 0xeaf4ff, 0.66);
+        addRibbon(path, 0.17, -0.38, TRAIL_LINE_Y, 0x7aa7d6, 0.86);
+        addRibbon(path, 0.17, 0.38, TRAIL_LINE_Y, 0x7aa7d6, 0.86);
+      } else if (style === 'snowmobile') {
+        addRibbon(path, 2.7, 0, TRAIL_Y, 0xe4f0fc, 0.66);
+        addRibbon(path, 0.24, -0.56, TRAIL_LINE_Y, 0x77899f, 0.86);
+        addRibbon(path, 0.24, 0.56, TRAIL_LINE_Y, 0x77899f, 0.86);
+      } else {
+        addRibbon(path, 1.9, 0, TRAIL_Y, 0xe4f1ff, 0.56);
+        addRibbon(path, 0.18, 0, TRAIL_LINE_Y, 0x7fa9d6, 0.86);
+      }
+    }
+
+    this.pickEntries.push({
+      lon: originLon,
+      lat: originLat,
+      radius: 12,
+      title: skiTitle(ski.style),
+      name: ski.name,
+      location: ski.location,
+      lines: ski.paths,
+    });
+
+    group.updateMatrixWorld(true);
+    const groundMatrix = group.matrixWorld.clone();
+    const unitG = group.scale.x;
+    const tmp = new THREE.Vector3();
+    const makeFigure = (kind: FigureKind): THREE.Mesh => {
+      const mesh = new THREE.Mesh(GEO.plane, this.figureMaterial(kind));
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 8;
+      this.bbRoot.add(mesh);
+      return mesh;
+    };
+    const kindFor = (idx: number): FigureKind => {
+      switch (style) {
+        case 'classic':
+          return 'ski-classic';
+        case 'skating':
+          return 'ski-skating';
+        case 'both':
+          return idx % 2 === 0 ? 'ski-classic' : 'ski-skating';
+        case 'downhill':
+          return `ski-downhill-${ski.difficulty}` as FigureKind;
+        case 'skitour':
+          return 'ski-tour';
+        case 'snowshoe':
+          return 'snowshoe';
+        case 'sled':
+          return 'sled';
+        case 'snowmobile':
+          return 'snowmobile';
+        default:
+          return 'ski-classic';
+      }
+    };
+    const speedFor = (kind: FigureKind, rng: Rng): number => {
+      if (kind === 'ski-classic') return style === 'classic' ? rng.range(3.2, 4.2) : rng.range(3.3, 4.1);
+      if (kind === 'ski-skating') return rng.range(4.2, 5.1);
+      if (String(kind).startsWith('ski-downhill-')) return rng.range(11, 14.5);
+      if (kind === 'ski-tour') return rng.range(1.6, 2.2);
+      if (kind === 'snowshoe') return rng.range(3.0, 3.6);
+      if (kind === 'sled') return rng.range(5.5, 7.0);
+      if (kind === 'snowmobile') return rng.range(12, 15);
+      return rng.range(3.4, 4.4);
+    };
+
+    let totalLen = 0;
+    for (const path of built) totalLen += path.length;
+    let totalFigures = totalLen < 120 ? 1 : totalLen < 450 ? 2 : 3;
+    if (style === 'both') totalFigures = Math.max(2, totalFigures);
+
+    for (const path of built) {
+      const share = path.length / totalLen;
+      const count = Math.max(1, Math.min(totalFigures, Math.round(totalFigures * share)));
+      const rngPath = makeRng((ski.seed ^ Math.imul(Math.round(path.length * 10) + 7, 0x9e3779b1)) >>> 0);
+      for (let i = 0; i < count; i++) {
+        const kind = kindFor(i);
+        const spec = figureSpec(kind);
+        const h = spec.height;
+        const w = h * (spec.cw / spec.ch);
+        const mesh = makeFigure(kind);
+        const rng = makeRng((rngPath.next() * 4294967296) >>> 0 || 1);
+        const speed = speedFor(kind, rng);
+        const L = path.length;
+        const isDownhill = style === 'downhill';
+        const pause = isDownhill && !path.closed ? Math.min(3, (L / speed) * 0.3) : 0;
+        const cycle = path.closed || isDownhill ? L + pause : 2 * L;
+        const phase = ((i + 0.12 + rng.next() * 0.2) / count) * cycle;
+        let lateral = 0;
+        if (style === 'both') lateral = kind === 'ski-classic' ? -0.6 : 0.6;
+        else if (count > 1) lateral = (i % 2 === 0 ? -0.34 : 0.34) * (isDownhill || style === 'snowmobile' ? 1.4 : 1);
+
+        const update = (t: number): void => {
+          let s: number;
+          let dirSign = 1;
+          const raw = t * speed + phase;
+          if (path.closed) {
+            s = ((raw % L) + L) % L;
+          } else if (isDownhill) {
+            const u = ((raw % cycle) + cycle) % cycle;
+            if (u > L) {
+              mesh.visible = false;
+              return;
+            }
+            s = u;
+          } else {
+            const u = ((raw % (2 * L)) + (2 * L)) % (2 * L);
+            if (u <= L) {
+              s = u;
+              dirSign = 1;
+            } else {
+              s = 2 * L - u;
+              dirSign = -1;
+            }
+          }
+          const [px, pz, tx, tz] = sampleSkiPath(path, s);
+          const x = px - tz * lateral;
+          const z = pz + tx * lateral;
+          const dx = tx * dirSign;
+          const dz = tz * dirSign;
+          // Мир Mercator: X — восток, Y — юг; локальный Z — север, поэтому dy = -dz.
+          const mirror = dx * this.frameRight.x - dz * this.frameRight.y >= 0 ? 1 : -1;
+          tmp.set(x, TRAIL_FOOT_Y, z).applyMatrix4(groundMatrix);
+          mesh.position.copy(tmp);
+          mesh.scale.set(w * unitG * mirror, h * unitG, 1);
+          mesh.visible = true;
+        };
+        update(0);
+        this.skiAnims.push(update);
+      }
+    }
   }
 
   private buildRink(g: THREE.Group, rink: RinkItem): void {
