@@ -66,6 +66,8 @@ export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
 
   for (const member of relation.members) {
     if (member.type !== 'way') continue;
+    // платформы-линии (role=platform) — не путь маршрута, а объект остановки
+    if (member.role === 'platform') continue;
     const way = data.ways.get(member.ref);
     if (!way) continue;
     let coords = wayCoords(way, data);
