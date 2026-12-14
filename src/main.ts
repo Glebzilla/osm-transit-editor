@@ -3968,6 +3968,63 @@ function bindUi(): void {
     }
   });
 
+  // Правый клик по карте: открыть это место в iD на osm.org или в JOSM
+  const mapMenuEl = document.getElementById('map-menu') as HTMLDivElement;
+  const hideMapMenu = (): void => {
+    mapMenuEl.classList.add('hidden');
+    mapMenuEl.textContent = '';
+  };
+  const mapMenuItem = (text: string, title: string, action: () => void): void => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = text;
+    button.title = title;
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      hideMapMenu();
+      action();
+    });
+    mapMenuEl.appendChild(button);
+  };
+  map.on('contextmenu', (event) => {
+    const oe = event.originalEvent;
+    if (!oe || !window.matchMedia('(pointer: fine)').matches) return;
+    oe.preventDefault();
+    const lng = event.lngLat.lng;
+    const lat = event.lngLat.lat;
+    const zoom = Math.max(15, Number(map.getZoom().toFixed(2)));
+    mapMenuEl.textContent = '';
+    mapMenuItem('Открыть в iD', 'Редактор iD на openstreetmap.org', () => {
+      window.open('https://www.openstreetmap.org/edit#map=' + zoom + '/'
+        + lat.toFixed(7) + '/' + lng.toFixed(7), '_blank', 'noopener');
+    });
+    mapMenuItem('Открыть в JOSM', 'Загрузить окрестность в JOSM (включите Remote control в настройках JOSM)', () => {
+      // видимая область, но не больше ~1 км вокруг точки клика
+      const b = map.getBounds();
+      const half = 0.01;
+      const left = Math.max(b.getWest(), lng - half);
+      const right = Math.min(b.getEast(), lng + half);
+      const bottom = Math.max(b.getSouth(), lat - half);
+      const top = Math.min(b.getNorth(), lat + half);
+      const url = 'http://127.0.0.1:8111/load_and_zoom?left=' + left.toFixed(7)
+        + '&right=' + right.toFixed(7) + '&bottom=' + bottom.toFixed(7) + '&top=' + top.toFixed(7);
+      setStatus('Открываю JOSM… (нужен включённый Remote control в JOSM)', 'loading');
+      window.open(url, '_blank', 'noopener');
+    });
+    mapMenuEl.classList.remove('hidden');
+    const rect = mapMenuEl.getBoundingClientRect();
+    mapMenuEl.style.left = Math.max(8, Math.min(oe.clientX, window.innerWidth - rect.width - 8)) + 'px';
+    mapMenuEl.style.top = Math.max(8, Math.min(oe.clientY, window.innerHeight - rect.height - 8)) + 'px';
+  });
+  map.on('click', hideMapMenu);
+  map.on('movestart', hideMapMenu);
+  document.addEventListener('pointerdown', (event) => {
+    if (!mapMenuEl.contains(event.target as Node)) hideMapMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hideMapMenu();
+  });
+
   map.on('click', (event) => {
     if (addMemberMode) {
       const member = memberAtClick(event.lngLat.lng, event.lngLat.lat);
