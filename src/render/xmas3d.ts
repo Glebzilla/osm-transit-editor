@@ -395,6 +395,17 @@ function isHockeyRink(tags: Record<string, string>): boolean {
   return name.includes('хоккей') || name.includes('коробка');
 }
 
+/** Зимняя площадка-питч: leisure=pitch с хоккеем или коньками. */
+function isIcePitch(tags: Record<string, string>): boolean {
+  if (tags.leisure !== 'pitch') return false;
+  const sport = (tags.sport ?? '').toLowerCase();
+  if (sport.includes('hockey') || sport.includes('skating')) return true;
+  if ((tags.hockey ?? '').trim().toLowerCase() === 'yes') return true;
+  if ((tags.ice_hockey ?? '').trim().toLowerCase() === 'yes') return true;
+  if ((tags.ice_skating ?? '').trim().toLowerCase() === 'yes') return true;
+  return false;
+}
+
 function makeRink(
   key: string,
   kind: RinkItem['kind'],
@@ -557,7 +568,8 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; ski
     const tags = rel.tags;
     const feature = canonicalFeature(tags['xmas:feature']);
     const isAreaRel = tags.type === 'multipolygon' || tags.type === 'boundary';
-    const isRinkRel = feature === 'ice_rink' || (tags.leisure === 'ice_rink' && isAreaRel);
+    const isRinkRel = feature === 'ice_rink' || (tags.leisure === 'ice_rink' && isAreaRel)
+      || (isIcePitch(tags) && isAreaRel);
     if (isRinkRel) {
       for (const member of rel.members) {
         if (member.type === 'way') relationWays.add(member.ref);
@@ -619,7 +631,7 @@ function collectXmas(data: OsmData): { items: XmasItem[]; rinks: RinkItem[]; ski
     if (relationWays.has(way.id)) continue;
     const tags = way.tags;
     const feature = canonicalFeature(tags['xmas:feature']);
-    const isLeisureRink = tags.leisure === 'ice_rink';
+    const isLeisureRink = tags.leisure === 'ice_rink' || isIcePitch(tags);
     if (feature === 'ice_rink' || isLeisureRink) {
       const coords = wayCoords(way, data);
       const closed = coords.length >= 4 && samePoint(coords[0], coords[coords.length - 1]);
