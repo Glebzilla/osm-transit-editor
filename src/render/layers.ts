@@ -1,7 +1,7 @@
 import type { Feature, FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { OsmData, LonLat } from '../osm/types';
-import { distanceMeters } from '../osm/types';
+import { distanceMeters, wayCoords } from '../osm/types';
 import type { TurnOption } from '../route/graph';
 import { isClosed, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
 
@@ -555,6 +555,57 @@ export function initLayers(map: MapLibreMap): void {
   });
 }
 
+/** Замкнутые кольца из кусков way (мультиполигон-здание). */
+function stitchClosedRings(chains: LonLat[][]): LonLat[][] {
+  const pending = chains.filter((c) => c.length >= 2).map((c) => c.map((p) => [p[0], p[1]] as LonLat));
+  const rings: LonLat[][] = [];
+  while (pending.length > 0) {
+    const ring = pending.shift()!;
+    for (let guard = 0; guard < 2000; guard++) {
+      const last = ring[ring.length - 1];
+      const first = ring[0];
+      if (last[0] === first[0] && last[1] === first[1]) break;
+      const idx = pending.findIndex((c) => {
+        const a = c[0];
+        const b = c[c.length - 1];
+        return (a[0] === last[0] && a[1] === last[1]) || (b[0] === last[0] && b[1] === last[1]);
+      });
+      if (idx < 0) break;
+      const next = pending.splice(idx, 1)[0];
+      if (next[0][0] !== last[0] || next[0][1] !== last[1]) next.reverse();
+      for (let i = 1; i < next.length; i++) ring.push(next[i]);
+    }
+    if (ring.length >= 4) rings.push(ring);
+  }
+  return rings;
+}
+
+/** Точка внутри кольца (для «дырок» мультиполигона). */
+function pointInRing(lon: number, lat: number, ring: LonLat[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function ringCenter(ring: LonLat[]): LonLat | null {
+  let lon = 0;
+  let lat = 0;
+  let n = 0;
+  for (const pt of ring) {
+    if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+    lon += pt[0];
+    lat += pt[1];
+    n++;
+  }
+  return n > 0 ? [lon / n, lat / n] : null;
+}
+
 export interface DataEdits {
   hidden?: Set<number>;
   routeStops?: Set<number> | null;
@@ -683,6 +734,38 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
     }
   }
 
+
+  // Здания-мультиполигоны (type=multipolygon + building=*): контур задан отношением, а не way.
+  for (const rel of data.relations.values()) {
+    if (rel.tags.type !== 'multipolygon') continue;
+    if (!rel.tags.building && !rel.tags['building:part']) continue;
+    const outers: LonLat[][] = [];
+    const inners: LonLat[][] = [];
+    for (const member of rel.members) {
+      if (member.type !== 'way' || member.role === 'subarea') continue;
+      const way = data.ways.get(member.ref);
+      if (!way) continue;
+      const coords = wayCoords(way, data);
+      if (coords.length < 2) continue;
+      if (member.role === 'inner') inners.push(coords);
+      else outers.push(coords);
+    }
+    const outerRings = stitchClosedRings(outers);
+    if (outerRings.length === 0) continue;
+    const innerRings = stitchClosedRings(inners);
+    for (const outer of outerRings) {
+      const holes: LonLat[][] = [];
+      for (const inner of innerRings) {
+        const c = ringCenter(inner);
+        if (c && pointInRing(c[0], c[1], outer)) holes.push(inner);
+      }
+      buildings.features.push({
+        type: 'Feature',
+        geometry: { type: 'Polygon', coordinates: [outer, ...holes] },
+        properties: { id: rel.id, ...rel.tags },
+      });
+    }
+  }
 
   setData(map, 'roads', roads);
   setData(map, 'buildings', buildings);
