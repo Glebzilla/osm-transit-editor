@@ -15,6 +15,10 @@ const ORIGIN: [number, number] = [49.105, 55.774];
 const MAX_FIXTURES = 1500;
 /** Радиус поиска ближайшего подходящего way от ноды, м. */
 const SEARCH_RADIUS = 18;
+/** Пешеходный светофор ближе этого расстояния к автомобильному не рисуется, м. */
+const PEDESTRIAN_DEDUP_RADIUS = 18;
+/** Однотипные светофоры ближе этого расстояния считаются точным дублем, м. */
+const DUPLICATE_RADIUS = 2.5;
 /** Две дороги ближе этого расстояния с разными направлениями — перекрёсток. */
 const JUNCTION_DIST = 2.5;
 /** Смещение столба от края проезжей части, м. */
@@ -95,6 +99,10 @@ export interface SignalsStats {
   sourceStopNodes: number;
   sourceGiveWayNodes: number;
   sourceRailNodes: number;
+  /** Убрано пешеходных светофоров рядом с автомобильными. */
+  dedupedPedestrianSignals: number;
+  /** Убрано светофоров как близкие дубли того же типа. */
+  dedupedDuplicateSignals: number;
   trafficLights: number;
   railSignals: number;
   stopSigns: number;
@@ -451,30 +459,117 @@ function resolveRailNode(node: OsmNode, grid: WayGrid): Fixture[] {
   ];
 }
 
+interface LocalPoint {
+  x: number;
+  z: number;
+}
+
+/** Сетка локальных точек для быстрой проверки «есть ли рядом точка в радиусе». */
+class NearNodeSet {
+  private readonly cells = new Map<string, LocalPoint[]>();
+
+  constructor(private readonly cellSize: number) {}
+
+  add(x: number, z: number): void {
+    const key = Math.floor(x / this.cellSize) + ',' + Math.floor(z / this.cellSize);
+    const list = this.cells.get(key);
+    if (list) list.push({ x, z });
+    else this.cells.set(key, [{ x, z }]);
+  }
+
+  anyWithin(x: number, z: number, radius: number): boolean {
+    const range = Math.max(1, Math.ceil(radius / this.cellSize));
+    const cx = Math.floor(x / this.cellSize);
+    const cz = Math.floor(z / this.cellSize);
+    for (let dx = -range; dx <= range; dx++) {
+      for (let dz = -range; dz <= range; dz++) {
+        const list = this.cells.get((cx + dx) + ',' + (cz + dz));
+        if (!list) continue;
+        for (const point of list) {
+          if (Math.hypot(x - point.x, z - point.z) <= radius) return true;
+        }
+      }
+    }
+    return false;
+  }
+}
+
+/** Убирает близкие дубли однотипных нод: из пары в радиусе остаётся нода с меньшим id. */
+function dedupeNearNodes(nodes: OsmNode[], radius: number): { kept: OsmNode[]; removed: number } {
+  const near = new NearNodeSet(radius);
+  const kept: OsmNode[] = [];
+  let removed = 0;
+  for (const node of nodes) {
+    const [x, z] = toLocal(node.lon, node.lat);
+    if (near.anyWithin(x, z, radius)) {
+      removed++;
+      continue;
+    }
+    near.add(x, z);
+    kept.push(node);
+  }
+  return { kept, removed };
+}
+
 function collectFixtures(data: OsmData): { fixtures: Fixture[]; stats: SignalsStats } {
   const roads = buildGrid(data, 'road');
   const rails = buildGrid(data, 'rail');
 
   // Приоритет при упоре в лимит: светофоры, STOP, ж/д светофоры, «Уступите дорогу».
-  const buckets: [OsmNode[], OsmNode[], OsmNode[], OsmNode[]] = [[], [], [], []];
+  const carSignals: OsmNode[] = [];
+  const pedSignals: OsmNode[] = [];
+  const stops: OsmNode[] = [];
+  const railSignals: OsmNode[] = [];
+  const giveWays: OsmNode[] = [];
   for (const node of data.nodes.values()) {
     const tags = node.tags;
     const highway = tags.highway;
-    if (highway === 'traffic_signals' || (highway === 'crossing' && tags.crossing === 'traffic_signals')) {
-      buckets[0].push(node);
+    if (highway === 'traffic_signals') {
+      // Автомобильный светофор (в т. ч. с дополнительным crossing=traffic_signals) — приоритетный.
+      carSignals.push(node);
+    } else if (highway === 'crossing' && tags.crossing === 'traffic_signals') {
+      pedSignals.push(node);
     } else if (highway === 'stop') {
-      buckets[1].push(node);
+      stops.push(node);
     } else if (tags.railway === 'signal') {
-      buckets[2].push(node);
+      railSignals.push(node);
     } else if (highway === 'give_way') {
-      buckets[3].push(node);
+      giveWays.push(node);
     }
   }
+  for (const list of [carSignals, pedSignals, stops, railSignals, giveWays]) {
+    list.sort((a, b) => a.id - b.id);
+  }
+
+  // Точные дубли однотипных светофоров (две ноды в паре метров) — оставляем одну.
+  const carsUnique = dedupeNearNodes(carSignals, DUPLICATE_RADIUS);
+  const pedsUnique = dedupeNearNodes(pedSignals, DUPLICATE_RADIUS);
+  const railsUnique = dedupeNearNodes(railSignals, DUPLICATE_RADIUS);
+
+  // Пешеходный светофор рядом с автомобильным — дубль одного перекрёстка/перехода, не рисуем.
+  const carNear = new NearNodeSet(PEDESTRIAN_DEDUP_RADIUS);
+  for (const car of carsUnique.kept) {
+    const [x, z] = toLocal(car.lon, car.lat);
+    carNear.add(x, z);
+  }
+  let dedupedPedestrian = 0;
+  const pedKept: OsmNode[] = [];
+  for (const ped of pedsUnique.kept) {
+    const [x, z] = toLocal(ped.lon, ped.lat);
+    if (carNear.anyWithin(x, z, PEDESTRIAN_DEDUP_RADIUS)) {
+      dedupedPedestrian++;
+      continue;
+    }
+    pedKept.push(ped);
+  }
+
   const stats: SignalsStats = {
-    sourceLightNodes: buckets[0].length,
-    sourceStopNodes: buckets[1].length,
-    sourceRailNodes: buckets[2].length,
-    sourceGiveWayNodes: buckets[3].length,
+    sourceLightNodes: carSignals.length + pedSignals.length,
+    sourceStopNodes: stops.length,
+    sourceRailNodes: railSignals.length,
+    sourceGiveWayNodes: giveWays.length,
+    dedupedPedestrianSignals: dedupedPedestrian,
+    dedupedDuplicateSignals: carsUnique.removed + pedsUnique.removed + railsUnique.removed,
     trafficLights: 0,
     railSignals: 0,
     stopSigns: 0,
@@ -490,24 +585,17 @@ function collectFixtures(data: OsmData): { fixtures: Fixture[]; stats: SignalsSt
       fixtures.push(item);
     }
   };
-  for (const bucket of buckets) bucket.sort((a, b) => a.id - b.id);
-
-  for (const node of buckets[0]) {
-    if (fixtures.length >= MAX_FIXTURES) break;
-    push(resolveRoadNode(node, 'light', roads));
-  }
-  for (const node of buckets[1]) {
-    if (fixtures.length >= MAX_FIXTURES) break;
-    push(resolveRoadNode(node, 'stop', roads));
-  }
-  for (const node of buckets[2]) {
-    if (fixtures.length >= MAX_FIXTURES) break;
-    push(resolveRailNode(node, rails));
-  }
-  for (const node of buckets[3]) {
-    if (fixtures.length >= MAX_FIXTURES) break;
-    push(resolveRoadNode(node, 'give', roads));
-  }
+  const run = (nodes: OsmNode[], resolve: (node: OsmNode) => Fixture[]): void => {
+    for (const node of nodes) {
+      if (fixtures.length >= MAX_FIXTURES) return;
+      push(resolve(node));
+    }
+  };
+  run(carsUnique.kept, (node) => resolveRoadNode(node, 'light', roads));
+  run(pedKept, (node) => resolveRoadNode(node, 'light', roads));
+  run(stops, (node) => resolveRoadNode(node, 'stop', roads));
+  run(railsUnique.kept, (node) => resolveRailNode(node, rails));
+  run(giveWays, (node) => resolveRoadNode(node, 'give', roads));
 
   for (const fixture of fixtures) {
     stats.fixtures++;
@@ -761,6 +849,8 @@ export class Signals3DLayer implements CustomLayerInterface {
     sourceStopNodes: 0,
     sourceGiveWayNodes: 0,
     sourceRailNodes: 0,
+    dedupedPedestrianSignals: 0,
+    dedupedDuplicateSignals: 0,
     trafficLights: 0,
     railSignals: 0,
     stopSigns: 0,
