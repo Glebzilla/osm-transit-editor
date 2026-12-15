@@ -735,7 +735,7 @@ export function initLayers(map: MapLibreMap): void {
     type: 'fill-extrusion',
     source: 'bus',
     paint: {
-      'fill-extrusion-color': '#f2c14b',
+      'fill-extrusion-color': ['coalesce', ['get', 'color'], '#f2c14b'],
       'fill-extrusion-height': 3,
       'fill-extrusion-base': 0,
       'fill-extrusion-opacity': 0.95,
@@ -1072,7 +1072,7 @@ export function updateStart(map: MapLibreMap, point: [number, number] | null, la
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 
-export function updateBus(map: MapLibreMap, lon: number | null, lat: number | null, heading: number): void {
+export function updateBus(map: MapLibreMap, lon: number | null, lat: number | null, heading: number, color?: string): void {
   const source = map.getSource('bus');
   if (!source) return;
   const features: Feature[] = [];
@@ -1096,7 +1096,7 @@ export function updateBus(map: MapLibreMap, lon: number | null, lat: number | nu
         type: 'Polygon',
         coordinates: [[corner(1, -1), corner(1, 1), corner(-1, 1), corner(-1, -1), corner(1, -1)]],
       },
-      properties: {},
+      properties: color ? { color } : {},
     });
   }
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });

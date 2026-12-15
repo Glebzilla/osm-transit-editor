@@ -11,6 +11,7 @@ import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, type VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
+import { liveryForGroup } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
@@ -3851,6 +3852,8 @@ interface RouteRun {
   vehicle?: VehicleKind;
   /** Цвета фонарей-шариков из тегов маршрута. */
   colors?: string[];
+  /** Цвет кузова по ливрее города/вида транспорта. */
+  liveryBody?: string;
 }
 
 /** Тип транспорта по группе маршрута: троллейбус, трамвай, электробус или автобус. */
@@ -4252,7 +4255,7 @@ function runFrame(now: number): void {
     }
   }
   const pose = pointOnRun(run, run.distance);
-  updateBus(map, pose.lon, pose.lat, pose.heading);
+  updateBus(map, pose.lon, pose.lat, pose.heading, run.liveryBody);
   bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', run.colors ?? []);
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   updateRunBoard();
@@ -4291,6 +4294,7 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
     return;
   }
   run.vehicle = vehicleForGroup(fresh);
+  run.liveryBody = liveryForGroup(fresh, run.coords[0] ?? null).body;
   // Фонари спереди: два, colour:route_bulb (или colour) в порядке тега — слева направо при взгляде в лицо.
   const bulbs = (fresh.bulbColors ?? []).slice(0, 2);
   run.colors = bulbs.length > 0 ? (bulbs.length === 1 ? [bulbs[0], bulbs[0]] : bulbs) : [];

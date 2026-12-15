@@ -4,6 +4,7 @@ import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodI
 import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import { routeLines, type RouteGroup } from '../osm/geo';
+import { liveryForGroup, type VehicleLivery } from './livery';
 
 /**
  * Слой «Транспорт» для режима «Просмотр»: вместо линий по каждому видимому
@@ -45,12 +46,6 @@ type FigureKind =
   | 'horse-bay' | 'horse-grey' | 'horse-black';
 type VehicleKind = TransitKind | FigureKind;
 
-const BODY_COLORS: Record<TransitKind, string> = {
-  bus: '#f2c14b',
-  trolleybus: '#e8eef5',
-  tram: '#e0483e',
-  rail: '#6f8fb0',
-};
 const WINDOW_COLOR = '#18212b';
 const WHEEL_COLOR = '#14181e';
 const POLE_COLOR = '#242932';
@@ -181,9 +176,8 @@ function rod(
 }
 
 /** Собирает модель целиком в одну геометрию с вершинными цветами (1 draw call на корпус). */
-function buildVehicleGeometry(kind: TransitKind): THREE.BufferGeometry {
-  const bodyColor = BODY_COLORS[kind];
-  const roofColor = new THREE.Color(bodyColor).multiplyScalar(0.78);
+function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: string): THREE.BufferGeometry {
+  const roofColor: THREE.ColorRepresentation = roofHex ?? new THREE.Color(bodyColor).multiplyScalar(0.78);
   const parts: THREE.BufferGeometry[] = [
     // корпус ~12 × 2.5 × 3 м
     box(2.5, 2.4, 12, 0, 1.55, 0, bodyColor),
@@ -926,7 +920,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private signature = '';
   private followedId: string | null = null;
 
-  private geometries = new Map<TransitKind, THREE.BufferGeometry>();
+  private geometries = new Map<string, THREE.BufferGeometry>();
   /** Плоские фигурки: общий quad и материалы с canvas-текстурами по видам. */
   private planeGeo = new THREE.PlaneGeometry(1, 1);
   private figureMaterials = new Map<FigureKind, THREE.MeshBasicMaterial>();
@@ -979,7 +973,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
   /** Пересобирает модели только если изменились маршруты, их геометрия или цвета из OSM. */
   setData(data: OsmData, groups: RouteGroup[]): void {
     const sigParts: string[] = [];
-    const candidates: { group: RouteGroup; coords: LonLat[]; length: number }[] = [];
+    const candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery }[] = [];
     for (const group of groups) {
       const lines = routeLines(group.relation, data);
       let lineCount = 0;
@@ -992,13 +986,16 @@ export class Fleet3DLayer implements CustomLayerInterface {
         for (let i = 1; i < coords.length; i++) length += distanceMeters(coords[i - 1], coords[i]);
       }
       const osmColors = group.osmColors ?? [];
+      const best = longestLine(lines);
+      const livery = liveryForGroup(group, best?.coords[0] ?? lines[0]?.[0] ?? null);
       sigParts.push([
         group.relation.id, group.mode, group.key, group.relation.tags.route ?? '',
-        osmColors.join(','), (group.bulbColors ?? []).join('|'), lineCount, points, Math.round(length),
+        group.relation.tags.network ?? '', group.relation.tags.operator ?? '',
+        osmColors.join(','), (group.bulbColors ?? []).join('|'),
+        livery.body, livery.roof ?? '', lineCount, points, Math.round(length),
       ].join(':'));
-      const best = longestLine(lines);
       if (best && best.length >= MIN_PATH_METERS) {
-        candidates.push({ group, coords: best.coords, length: best.length });
+        candidates.push({ group, coords: best.coords, length: best.length, livery });
       }
     }
     const signature = sigParts.join('|');
@@ -1094,7 +1091,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     return best;
   }
 
-  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; length: number }[]): void {
+  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery }[]): void {
     const now = performance.now();
     // Запоминаем, где были модельки до пересборки: ведомая не должна «прыгать» на старт.
     this.updatePoses(now);
@@ -1147,7 +1144,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
           holder = new THREE.Group();
           root.add(tilt);
           tilt.add(holder);
-          holder.add(new THREE.Mesh(this.geometryFor(kind), this.bodyMat));
+          holder.add(new THREE.Mesh(this.geometryFor(kind, candidate.livery), this.bodyMat));
           // Цветные шарики спереди — только у транспорта ОТ. Порядок цветов в теге —
           // слева направо при взгляде в лицо транспорту: наблюдателю слева соответствует
           // локальный +X (при heading=0 это восток, а смотрящий с севера видит восток слева).
@@ -1200,11 +1197,12 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.syncAnimation();
   }
 
-  private geometryFor(kind: TransitKind): THREE.BufferGeometry {
-    let geo = this.geometries.get(kind);
+  private geometryFor(kind: TransitKind, livery: VehicleLivery): THREE.BufferGeometry {
+    const key = kind + '|' + livery.body + '|' + (livery.roof ?? '');
+    let geo = this.geometries.get(key);
     if (!geo) {
-      geo = buildVehicleGeometry(kind);
-      this.geometries.set(kind, geo);
+      geo = buildVehicleGeometry(kind, livery.body, livery.roof);
+      this.geometries.set(key, geo);
     }
     return geo;
   }
