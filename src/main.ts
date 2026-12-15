@@ -1061,6 +1061,7 @@ function render(): void {
   setStatus('Дорог: ' + roads + ' · рельсов: ' + rails + ' · адресов: ' + addresses
     + ' · остановок: ' + stops + ' · маршрутов: ' + groups.filter(isTransitGroup).length);
   updateRoutePanel();
+  if (uiMode === 'stops') renderStopRoutes();
 }
 
 async function loadArea(bbox: BBox, auto = false): Promise<void> {
@@ -1756,6 +1757,83 @@ function addStopTag(): void {
 function renderStopEdit(): void {
   renderStopEditFields();
   renderStopTags();
+  renderStopRoutes();
+}
+
+/** Транспортные маршруты, в члены которых входит выбранная остановка или платформа. */
+function stopServingGroups(ids: Set<string>): RouteGroup[] {
+  if (ids.size === 0) return [];
+  const relations = [...data.relations.values()];
+  const byKey = new Map(groupRoutes(relations).map((group) => [group.key, group]));
+  const found = new Map<string, RouteGroup>();
+  for (const rel of relations) {
+    const mode = routeMode(rel);
+    if (!mode || mode === 'bicycle' || mode === 'foot' || mode === 'horse') continue;
+    if (!rel.members.some((member) => ids.has(member.type + ':' + member.ref))) continue;
+    const ref = rel.tags.ref ?? '';
+    const name = rel.tags.name ?? ('Маршрут ' + (ref || rel.id));
+    const key = mode + ':' + (ref || name || rel.id);
+    const group = byKey.get(key);
+    if (group) found.set(group.key, group);
+  }
+  return [...found.values()].sort((a, b) => routeCollator.compare(a.label || a.name, b.label || b.name));
+}
+
+/** Список маршрутов у выбранной остановки/платформы (клик — выбрать маршрут). */
+function renderStopRoutes(): void {
+  const block = document.getElementById('stop-routes-block');
+  const list = document.getElementById('stop-routes');
+  if (!block || !list) return;
+  const ids = new Set<string>();
+  if (selectedStop) {
+    ids.add('node:' + selectedStop.node.id);
+    if (selectedStop.platform) ids.add(selectedStop.platform.type + ':' + selectedStop.platform.id);
+  } else if (selectedExistingPlatform) {
+    ids.add(selectedExistingPlatform.type + ':' + selectedExistingPlatform.id);
+    const linked = platformLinkedStop(selectedExistingPlatform);
+    if (linked) {
+      ids.add('node:' + linked.node.id);
+      if (linked.platform) ids.add(linked.platform.type + ':' + linked.platform.id);
+    }
+  } else {
+    block.classList.add('hidden');
+    list.textContent = '';
+    return;
+  }
+  const groups = stopServingGroups(ids);
+  block.classList.remove('hidden');
+  const title = document.getElementById('stop-routes-title');
+  if (title) title.textContent = 'Маршруты остановки' + (groups.length > 0 ? ' · ' + groups.length : '');
+  list.textContent = '';
+  if (groups.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'stop-routes-empty';
+    empty.textContent = 'Среди загруженных маршрутов у этой остановки маршрутов нет';
+    list.appendChild(empty);
+    return;
+  }
+  for (const group of groups) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'stop-route-item' + (selectedRouteKey === group.key ? ' active' : '');
+    row.title = 'Выбрать маршрут ' + group.label;
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.setProperty('--dot', group.color);
+    const ref = document.createElement('span');
+    ref.className = 'ref';
+    ref.textContent = group.label;
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = group.name;
+    row.append(dot, ref, name);
+    row.addEventListener('click', () => {
+      selectRoute(group.key, false);
+      setDriveStatus('Выбран маршрут «' + group.label + '»');
+      renderStopRoutes();
+    });
+    list.appendChild(row);
+  }
 }
 
 function renderStopEditFields(): void {

@@ -1245,3 +1245,46 @@ footer {
   margin-bottom: 2px;
 }
 .route-tags .tag-row input[readonly] { color: var(--muted); }
+
+/* Маршруты выбранной остановки в режиме «Остановки» */
+.stop-routes {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.stop-routes.hidden { display: none; }
+.stop-routes-title {
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.stop-routes-list { display: flex; flex-direction: column; gap: 3px; }
+.stop-routes-empty { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.stop-route-item {
+  display: grid;
+  grid-template-columns: 10px auto 1fr;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid #1a1f28;
+  border-radius: 6px;
+  background: #0d1016;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+.stop-route-item:hover { background: #182233; }
+.stop-route-item.active { background: #20345a; border-color: #35507a; }
+.stop-route-item .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--dot, #888);
+}
+.stop-route-item .ref { font-weight: 600; white-space: nowrap; }
+.stop-route-item .name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
