@@ -959,9 +959,9 @@ function updateRoutePanel(): void {
       const playBtn = document.createElement('button');
       playBtn.type = 'button';
       playBtn.className = 'route-play';
-      playBtn.textContent = '▶ Просмотр маршрута';
-      playBtn.title = 'Запустить просмотр маршрута с начала';
-      playBtn.addEventListener('click', () => void startRouteRun(0));
+      playBtn.textContent = '▶ Просмотр отсюда';
+      playBtn.title = 'Запустить просмотр маршрута с ближайшей к центру камеры точки';
+      playBtn.addEventListener('click', () => void startRouteRun(0, true));
       routeStopsEl.appendChild(playBtn);
     }
     const stopMembers = selected.relation.members.filter((member) => member.type === 'node' && member.role === 'stop');
@@ -4377,7 +4377,7 @@ function stopRouteRun(message = true): void {
   updateRunButtons();
 }
 
-async function startRouteRun(fromDistance = 0): Promise<void> {
+async function startRouteRun(fromDistance = 0, fromCamera = false): Promise<void> {
   const group = selectedGroup();
   if (!group) {
     setDriveStatus('Сначала выберите маршрут');
@@ -4400,6 +4400,11 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
   // Фонари спереди: colour:route_bulb (или colour) в порядке тега — 1 по центру или 2 по краям.
   run.colors = (fresh.bulbColors ?? []).slice(0, 2);
   run.speed = 8 * viewSpeed;
+  if (fromCamera) {
+    // Старт с ближайшей к центру экрана точки маршрута — не обязательно с начала.
+    const center = map.getCenter();
+    fromDistance = projectDistance(run.coords, run.cum, [center.lng, center.lat]);
+  }
   run.distance = Math.max(0, Math.min(run.total, fromDistance));
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
