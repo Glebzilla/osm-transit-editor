@@ -26,7 +26,7 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from './route/split';
-import { groupRoutes, routeBounds, routeLines, type RouteGroup, type RouteMode } from './osm/geo';
+import { groupRoutes, routeBounds, routeLines, routeMode, type RouteGroup, type RouteMode } from './osm/geo';
 
 setWorkerUrl(workerUrl);
 
@@ -867,7 +867,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     loadedAreas.push(bbox);
     setStart(null);
     routeIds = [...data.relations.values()]
-      .filter((r) => r.tags.type === 'route' && !!r.tags.route)
+      .filter((r) => r.tags.type === 'route' && routeMode(r) !== null)
       .map((r) => r.id);
     refreshGraph(true);
     render();

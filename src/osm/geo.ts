@@ -187,15 +187,19 @@ export interface RouteGroup {
   label: string;
 }
 
-export function routeMode(relation: OsmRelation): RouteMode {
+/** Режим маршрута ОТ; null — не общественный транспорт (велосипед, пеший и т. п.). */
+export function routeMode(relation: OsmRelation): RouteMode | null {
   switch (relation.tags.route) {
+    case 'bus': return 'bus';
     case 'tram': return 'tram';
     case 'trolleybus': return 'trolleybus';
     case 'train':
     case 'subway':
     case 'light_rail':
+    case 'monorail':
+    case 'narrow_gauge':
     case 'railway': return 'rail';
-    default: return 'bus';
+    default: return null;
   }
 }
 
@@ -254,6 +258,7 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
   const groups = new Map<string, RouteGroup>();
   for (const relation of relations) {
     const mode = routeMode(relation);
+    if (!mode) continue;
     const ref = relation.tags.ref ?? '';
     const name = relation.tags.name ?? ('Маршрут ' + (ref || relation.id));
     const key = mode + ':' + (ref || name || relation.id);
