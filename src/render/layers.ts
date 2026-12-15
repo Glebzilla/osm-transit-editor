@@ -184,8 +184,92 @@ function cleanStreetName(value: string): string {
   return s;
 }
 
+/** Белая стрелка с тёмным контуром (указывает вверх) для слоя oneway-стрелок. */
+function addOnewayArrowImage(map: MapLibreMap): void {
+  if (map.hasImage('road-oneway-arrow')) return;
+  const size = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, size, size);
+  ctx.beginPath();
+  ctx.moveTo(16, 3);
+  ctx.lineTo(28, 17);
+  ctx.lineTo(21.5, 17);
+  ctx.lineTo(21.5, 28);
+  ctx.lineTo(10.5, 28);
+  ctx.lineTo(10.5, 17);
+  ctx.lineTo(4, 17);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.strokeStyle = 'rgba(17, 21, 28, 0.9)';
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = 'round';
+  ctx.fill();
+  ctx.stroke();
+  map.addImage('road-oneway-arrow', ctx.getImageData(0, 0, size, size));
+}
+
+/** Направление односторонней дороги: 1 — по порядку точек way, -1 — против, 0 — не односторонняя. */
+function onewayDirection(tags: Record<string, string>): number {
+  const value = (tags.oneway ?? '').trim().toLowerCase();
+  if (value === 'yes' || value === '1' || value === 'true') return 1;
+  if (value === '-1' || value === 'reverse') return -1;
+  if (value === 'no' || value === '0' || value === 'false') return 0;
+  // Развязки и кольца по умолчанию односторонние (если oneway=no не указан выше).
+  if (tags.junction === 'roundabout' || tags.junction === 'circular') return 1;
+  if (tags.highway === 'motorway' || tags.highway === 'motorway_link') return 1;
+  return 0;
+}
+
+/** Точки-стрелки вдоль односторонней линии дороги с курсом (градусы по часовой от севера). */
+function onewayArrowFeatures(coords: LonLat[], direction: number): Feature[] {
+  const out: Feature[] = [];
+  if (coords.length < 2) return out;
+  const seg: { a: LonLat; b: LonLat; len: number; start: number; bearing: number }[] = [];
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1];
+    const b = coords[i];
+    const len = distanceMeters(a, b);
+    if (len < 0.01) continue;
+    const latMid = ((a[1] + b[1]) / 2) * Math.PI / 180;
+    const dx = (b[0] - a[0]) * Math.cos(latMid);
+    const dy = b[1] - a[1];
+    let bearing = (Math.atan2(dx, dy) * 180) / Math.PI;
+    if (direction < 0) bearing += 180;
+    bearing = ((bearing % 360) + 360) % 360;
+    seg.push({ a, b, len, start: total, bearing });
+    total += len;
+  }
+  if (total < 12) return out;
+  const SPACING = 60;
+  const positions: number[] = [];
+  if (total <= SPACING) {
+    positions.push(total / 2);
+  } else {
+    for (let d = SPACING / 2; d < total; d += SPACING) positions.push(d);
+  }
+  for (const d of positions) {
+    const s = seg.find((entry) => d >= entry.start && d <= entry.start + entry.len) ?? seg[seg.length - 1];
+    if (!s) continue;
+    const t = s.len > 0 ? (d - s.start) / s.len : 0;
+    const lon = s.a[0] + (s.b[0] - s.a[0]) * t;
+    const lat = s.a[1] + (s.b[1] - s.a[1]) * t;
+    out.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [lon, lat] },
+      properties: { bearing: Math.round(s.bearing * 10) / 10 },
+    });
+  }
+  return out;
+}
+
 export function initLayers(map: MapLibreMap): void {
-  for (const id of ['roads', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road']) addSource(map, id);
+  addOnewayArrowImage(map);
+  for (const id of ['roads', 'road-oneway-arrows', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road']) addSource(map, id);
 
   map.addLayer({
     id: 'buildings-fill',
@@ -225,6 +309,24 @@ export function initLayers(map: MapLibreMap): void {
         'secondary', '#e8e8e8', 'tertiary', '#d8dde6', '#b9c0cc'],
       'line-width': ['*', ['get', 'width'], 1.7],
       'line-opacity': 0.92,
+    },
+  });
+  map.addLayer({
+    id: 'road-oneway-arrows',
+    type: 'symbol',
+    source: 'road-oneway-arrows',
+    minzoom: 16,
+    layout: {
+      'icon-image': 'road-oneway-arrow',
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 16, 0.46, 18, 0.74, 20, 0.86],
+      'icon-rotate': ['get', 'bearing'],
+      'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+      'symbol-placement': 'point',
+    },
+    paint: {
+      'icon-opacity': 0.95,
     },
   });
   map.addLayer({
@@ -755,6 +857,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
   const isSelectedPlatform = (type: 'node' | 'way', id: number): boolean =>
     !!selectedPlatform && selectedPlatform.type === type && selectedPlatform.id === id;
   const roads: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const arrows: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const buildings: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const rail: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const addresses: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -779,6 +882,10 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
           : 2.5;
         feature.properties = { ...feature.properties, class: highway, width };
         roads.features.push(feature);
+        const dir = onewayDirection(way.tags);
+        if (dir !== 0 && feature.geometry.type === 'LineString') {
+          arrows.features.push(...onewayArrowFeatures(feature.geometry.coordinates as LonLat[], dir));
+        }
       }
     }
     if (railway && ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(railway)) {
@@ -903,6 +1010,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
   }
 
   setData(map, 'roads', roads);
+  setData(map, 'road-oneway-arrows', arrows);
   setData(map, 'buildings', buildings);
   setData(map, 'rail', rail);
   setData(map, 'addresses', addresses);
@@ -1064,7 +1172,7 @@ export function updateRouteLabels(map: MapLibreMap, data: OsmData, groups: Route
 
 export function setGroupVisibility(map: MapLibreMap, group: string, visible: boolean): void {
   const ids: Record<string, string[]> = {
-    roads: ['buildings-fill', 'buildings-line', 'road-casing', 'roads', 'road-labels', 'rail-casing', 'rail'],
+    roads: ['buildings-fill', 'buildings-line', 'road-casing', 'roads', 'road-oneway-arrows', 'road-labels', 'rail-casing', 'rail'],
     addresses: ['addresses', 'address-labels'],
     stops: ['platform-fill', 'platform-line', 'stops', 'stop-labels'],
     routes: ['route-hit', 'route-labels', 'junction-arrows'],
