@@ -181,16 +181,18 @@ function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: st
   const parts: THREE.BufferGeometry[] = [
     // корпус ~12 × 2.5 × 3 м
     box(2.5, 2.4, 12, 0, 1.55, 0, bodyColor),
+    // Тёмные детали заметно выступают за корпус (~14 см), чтобы на удалении и под
+    // острым углом не было z-fighting: иначе чёрные окна/колёса «просвечивают» сквозь кузов.
     // тёмная полоса окон по бокам
-    box(2.56, 0.62, 10.4, 0, 2.2, 0, WINDOW_COLOR),
+    box(2.78, 0.62, 10.4, 0, 2.2, 0, WINDOW_COLOR),
     // лобовое и заднее стекло
-    box(2.2, 0.72, 0.1, 0, 2.2, BODY_HALF_LENGTH, WINDOW_COLOR),
-    box(2.0, 0.6, 0.08, 0, 2.2, -BODY_HALF_LENGTH, WINDOW_COLOR),
+    box(2.2, 0.72, 0.28, 0, 2.2, BODY_HALF_LENGTH, WINDOW_COLOR),
+    box(2.0, 0.6, 0.28, 0, 2.2, -BODY_HALF_LENGTH, WINDOW_COLOR),
     // крыша
     box(2.3, 0.15, 11.4, 0, 2.82, 0, roofColor),
     // колёсные балки (тёмные полосы снизу)
-    box(2.56, 0.6, 1.1, 0, 0.58, 3.7, WHEEL_COLOR),
-    box(2.56, 0.6, 1.1, 0, 0.58, -3.6, WHEEL_COLOR),
+    box(2.78, 0.6, 1.1, 0, 0.58, 3.7, WHEEL_COLOR),
+    box(2.78, 0.6, 1.1, 0, 0.58, -3.6, WHEEL_COLOR),
   ];
 
   if (kind === 'trolleybus') {
