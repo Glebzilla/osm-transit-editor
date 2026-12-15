@@ -19,14 +19,18 @@ const SPEED_ROAD = 16;
 const SPEED_TRAM = 15;
 const SPEED_RAIL = 20;
 /** Скорости фигурок в масштабе визуала (при viewSpeed ×10), м/с. */
-const SPEED_BICYCLE = 5.5;
-const SPEED_FOOT = 1.6;
-const SPEED_HORSE = 4.0;
+const SPEED_BICYCLE = 11;
+const SPEED_FOOT = 4.2;
+const SPEED_HORSE = 8;
 /** Шаг расстановки моделек по длине маршрута, м: 1 — короткий, 2 — средний, 3 — длинный. */
 const COUNT_STEP = 1500;
 /** Для пеших маршрутов шаг меньше — фигурок на маршруте больше. */
-const COUNT_STEP_FOOT = 800;
+const COUNT_STEP_FOOT = 250;
+const COUNT_STEP_BICYCLE = 450;
+const COUNT_STEP_HORSE = 600;
 const MAX_VEHICLES_PER_ROUTE = 3;
+/** Для вело/пеших/конных — побольше, чтобы фигурки были видны на маршруте. */
+const MAX_FIGURES_PER_ROUTE = 12;
 const MIN_PATH_METERS = 25;
 const BALL_RADIUS = 0.55;
 /** Длина кузова, м (от -6 до +6 по Z). */
@@ -108,9 +112,11 @@ function speedForKind(kind: VehicleKind): number {
   return SPEED_ROAD;
 }
 
-/** Шаг расстановки фигурок по длине маршрута, м (1–3 штуки на маршрут). */
+/** Шаг расстановки фигурок по длине маршрута, м. */
 function countStepForKind(kind: VehicleKind): number {
   if (kind.startsWith('foot-')) return COUNT_STEP_FOOT;
+  if (kind.startsWith('bike-')) return COUNT_STEP_BICYCLE;
+  if (kind.startsWith('horse-')) return COUNT_STEP_HORSE;
   return COUNT_STEP;
 }
 
@@ -1077,8 +1083,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
     for (const candidate of candidates) {
       const path = this.buildPath(candidate.coords);
       if (!path) continue;
-      const step = countStepForKind(vehicleKindForGroup(candidate.group, 0));
-      const count = Math.max(1, Math.min(MAX_VEHICLES_PER_ROUTE, Math.ceil(path.total / step)));
+      const firstKind = vehicleKindForGroup(candidate.group, 0);
+      const step = countStepForKind(firstKind);
+      const maxCount = isFigureKind(firstKind) ? MAX_FIGURES_PER_ROUTE : MAX_VEHICLES_PER_ROUTE;
+      const count = Math.max(1, Math.min(maxCount, Math.ceil(path.total / step)));
       for (let k = 0; k < count; k++) {
         const id = candidate.group.key + '#' + k;
         const kind = vehicleKindForGroup(candidate.group, k);
