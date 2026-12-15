@@ -1229,3 +1229,11 @@ footer {
   word-break: break-word;
 }
 .quick-jump-status.error { color: var(--danger); }
+
+.route-tags-note {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+  margin-bottom: 2px;
+}
+.route-tags .tag-row input[readonly] { color: var(--muted); }

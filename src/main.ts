@@ -770,6 +770,7 @@ function groupsInView(): RouteGroup[] {
 }
 
 function updateRoutePanel(): void {
+  syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
   // маршрутов (и счётчик у заголовка) не попадают — только ОТ.
   const allGroups = visibleGroups();
@@ -3151,6 +3152,8 @@ const ROUTE_TAG_DEFAULTS: RouteTagRow[] = [
 /** Порядок строк — порядок в списке; пустые ключи и значения в XML не пишутся. */
 const routeTags: RouteTagRow[] = ROUTE_TAG_DEFAULTS.map((row) => ({ ...row }));
 const tagInputs = new Map<RouteTagRow, { key: HTMLInputElement; value: HTMLInputElement }>();
+/** Что сейчас показывают «Теги маршрута»: теги выбранного отношения или редактируемый черновик нового. */
+let routeTagsViewState = '';
 /** route следует за режимом записи, пока тег не поправили руками. */
 let routeTagAuto = true;
 /** from/to следуют за первым и последним членом маршрута, пока их не поправили руками. */
@@ -3256,7 +3259,7 @@ function refreshRouteTagPlaceholders(): void {
 
 function renderRouteTags(): void {
   const list = document.getElementById('route-tags');
-  if (!list) return;
+  if (!list || routeTagsViewState.startsWith('sel:')) return;
   list.textContent = '';
   tagInputs.clear();
   for (const row of routeTags) {
@@ -3313,6 +3316,54 @@ function renderRouteTags(): void {
     line.append(key, value, remove);
     list.appendChild(line);
   }
+}
+
+/** Если выбран маршрут и черновика нет — показываем теги его отношения (только просмотр). */
+function syncRouteTagsView(force = false): void {
+  const selected = selectedGroup();
+  const hasDraft = !!draft && (draft.ways.length > 0 || draft.stops.length > 0);
+  const state = selected && !hasDraft && !driving ? 'sel:' + selected.relation.id : 'edit';
+  if (!force && state === routeTagsViewState) return;
+  routeTagsViewState = state;
+  const list = document.getElementById('route-tags');
+  const addBtn = document.getElementById('route-tag-add') as HTMLButtonElement | null;
+  if (!list) return;
+  if (selected && state.startsWith('sel:')) {
+    list.textContent = '';
+    tagInputs.clear();
+    addBtn?.classList.add('hidden');
+    const note = document.createElement('div');
+    note.className = 'route-tags-note';
+    note.textContent = 'Теги выбранного маршрута (relation ' + selected.relation.id + '). Пока только просмотр — редактирование появится вместе с правкой существующих маршрутов.';
+    list.appendChild(note);
+    const tags = selected.relation.tags;
+    const keys = Object.keys(tags);
+    if (keys.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'route-tags-note';
+      empty.textContent = 'У этого маршрута нет тегов.';
+      list.appendChild(empty);
+    }
+    for (const key of keys) {
+      const line = document.createElement('div');
+      line.className = 'tag-row';
+      const k = document.createElement('input');
+      k.className = 'tag-key';
+      k.value = key;
+      k.readOnly = true;
+      k.tabIndex = -1;
+      const v = document.createElement('input');
+      v.className = 'tag-value';
+      v.value = tags[key];
+      v.readOnly = true;
+      v.tabIndex = -1;
+      line.append(k, v);
+      list.appendChild(line);
+    }
+    return;
+  }
+  addBtn?.classList.remove('hidden');
+  renderRouteTags();
 }
 
 function addRouteTag(): void {
@@ -4434,7 +4485,7 @@ function bindUi(): void {
       setRouteTagValue(key, field.value);
     });
   }
-  renderRouteTags();
+  syncRouteTagsView(true);
   (document.getElementById('turn-w') as HTMLButtonElement)
     .addEventListener('click', () => drive?.choose('straight'));
   (document.getElementById('turn-a') as HTMLButtonElement)
