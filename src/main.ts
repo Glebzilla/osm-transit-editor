@@ -954,6 +954,16 @@ function updateRoutePanel(): void {
       row.append(b, document.createTextNode(value));
       meta.appendChild(row);
     }
+    if (!isTransitGroup(selected)) {
+      // Не-ОТ маршруты (вело, пешие, конные) без остановок: кнопка просмотра как у ОТ.
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'route-play';
+      playBtn.textContent = '▶ Просмотр маршрута';
+      playBtn.title = 'Запустить просмотр маршрута с начала';
+      playBtn.addEventListener('click', () => void startRouteRun(0));
+      routeStopsEl.appendChild(playBtn);
+    }
     const stopMembers = selected.relation.members.filter((member) => member.type === 'node' && member.role === 'stop');
     if (stopMembers.length > 0) {
       const heading = document.createElement('div');

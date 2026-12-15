@@ -1288,3 +1288,15 @@ footer {
 }
 .stop-route-item .ref { font-weight: 600; white-space: nowrap; }
 .stop-route-item .name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Кнопка просмотра для не-ОТ маршрутов (без остановок) */
+.route-play {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 8px;
+  font-size: 11px;
+  background: #23385f;
+  border-color: #365487;
+  color: #fff;
+}
+.route-play:hover { background: #2b4a86; }
