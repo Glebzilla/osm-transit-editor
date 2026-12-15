@@ -27,6 +27,10 @@ const EDGE_OFFSET = 0.85;
 /** Насколько стоп-линия ближе к водителю, чем светофор, м. */
 const STOP_LINE_BEFORE = 1.8;
 const STOP_LINE_THICK = 0.45;
+/** «Акульи зубы» у знаков «Уступите дорогу»: основание зуба, высота и шаг поперёк дороги, м. */
+const TOOTH_BASE_WIDTH = 0.55;
+const TOOTH_HEIGHT = 0.75;
+const TOOTH_STEP = 0.75;
 /** Если нода уже сбоку справа, доверяем ей в пределах этого запаса от края, м. */
 const NODE_SIDE_MARGIN = 15;
 /** Пешеходный светофор стоит перед зеброй: сдвиг назад от центра зебры по ходу движения, м. */
@@ -97,12 +101,27 @@ interface StopLine {
   thick: number;
 }
 
+interface YieldTeeth {
+  /** Центр ряда зубов (посередине полосы/проезжей части). */
+  x: number;
+  z: number;
+  /** Направление движения (куда едет транспорт): вершина зуба смотрит навстречу ему. */
+  tx: number;
+  tz: number;
+  /** Правый вектор поперёк дороги. */
+  rx: number;
+  rz: number;
+  /** Ширина полосы/проезжей части, которую перекрывает ряд зубов, м. */
+  length: number;
+}
+
 interface Fixture {
   kind: FixtureKind;
   x: number;
   z: number;
   doubleSided: boolean;
   stopLine?: StopLine;
+  yieldTeeth?: YieldTeeth;
 }
 
 /** Зебра через дорогу: центр на проекции ноды перехода на ось way. */
@@ -407,19 +426,33 @@ function makeDirectional(
     z = hit.qz + rz * defaultLateral;
   }
   const fixture: Fixture = { kind, x, z, doubleSided: false };
-  if (withStopLine) {
+  if (withStopLine || kind === 'give') {
     const length = fullWidthLane ? width : width / 2;
     const latCenter = fullWidthLane ? 0 : width / 4;
     const along = (x - hit.qx) * tx + (z - hit.qz) * tz;
     const lineAlong = along - STOP_LINE_BEFORE;
-    fixture.stopLine = {
-      x: hit.qx + tx * lineAlong + rx * latCenter,
-      z: hit.qz + tz * lineAlong + rz * latCenter,
-      ux: rx,
-      uz: rz,
-      length,
-      thick: STOP_LINE_THICK,
-    };
+    if (withStopLine) {
+      fixture.stopLine = {
+        x: hit.qx + tx * lineAlong + rx * latCenter,
+        z: hit.qz + tz * lineAlong + rz * latCenter,
+        ux: rx,
+        uz: rz,
+        length,
+        thick: STOP_LINE_THICK,
+      };
+    }
+    if (kind === 'give') {
+      // «Акульи зубы» — ряд белых треугольников поперёк полосы прямо перед знаком.
+      fixture.yieldTeeth = {
+        x: hit.qx + tx * lineAlong + rx * latCenter,
+        z: hit.qz + tz * lineAlong + rz * latCenter,
+        tx,
+        tz,
+        rx,
+        rz,
+        length,
+      };
+    }
   }
   return fixture;
 }
@@ -711,6 +744,9 @@ function fixtureSignature(fixtures: Fixture[], zebras: Zebra[]): string {
       f.stopLine
         ? [f.stopLine.x.toFixed(2), f.stopLine.z.toFixed(2), f.stopLine.ux.toFixed(3), f.stopLine.uz.toFixed(3), f.stopLine.length.toFixed(2)].join(',')
         : '',
+      f.yieldTeeth
+        ? [f.yieldTeeth.x.toFixed(2), f.yieldTeeth.z.toFixed(2), f.yieldTeeth.tx.toFixed(3), f.yieldTeeth.tz.toFixed(3), f.yieldTeeth.length.toFixed(2)].join(',')
+        : '',
     ].join(':'));
   }
   const zebraParts = zebras.map((z) =>
@@ -933,6 +969,40 @@ function zebraFeatures(zebras: Zebra[]): Feature[] {
   return features;
 }
 
+/** Ряд белых треугольников «акульи зубы»: вершины смотрят навстречу движению. */
+function toothCount(length: number): number {
+  return Math.max(1, Math.floor((length - 0.05) / TOOTH_STEP));
+}
+
+function yieldTeethFeatures(teeth: YieldTeeth): Feature[] {
+  const features: Feature[] = [];
+  const count = toothCount(teeth.length);
+  const hb = TOOTH_BASE_WIDTH / 2;
+  const hh = TOOTH_HEIGHT / 2;
+  for (let i = 0; i < count; i++) {
+    const lateral = (i - (count - 1) / 2) * TOOTH_STEP;
+    const cx = teeth.x + teeth.rx * lateral;
+    const cz = teeth.z + teeth.rz * lateral;
+    // Вершина — назад (навстречу водителю), основание — вперёд (к перекрёстку).
+    const ax = cx - teeth.tx * hh;
+    const az = cz - teeth.tz * hh;
+    const bx = cx + teeth.tx * hh;
+    const bz = cz + teeth.tz * hh;
+    const ring: [number, number][] = [
+      toGeo(ax, az),
+      toGeo(bx - teeth.rx * hb, bz - teeth.rz * hb),
+      toGeo(bx + teeth.rx * hb, bz + teeth.rz * hb),
+    ];
+    ring.push([ring[0][0], ring[0][1]]);
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Polygon', coordinates: [ring] },
+      properties: {},
+    });
+  }
+  return features;
+}
+
 function buildCollections(
   fixtures: Fixture[],
   zebras: Zebra[],
@@ -952,6 +1022,9 @@ function buildCollections(
         geometry: { type: 'Polygon', coordinates: [stopLineRing(f.stopLine)] },
         properties: {},
       });
+    }
+    if (f.yieldTeeth) {
+      stopLines.push(...yieldTeethFeatures(f.yieldTeeth));
     }
   }
   return {
