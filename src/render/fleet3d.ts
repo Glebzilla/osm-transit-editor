@@ -827,6 +827,33 @@ interface FleetVehicle {
   lat: number;
 }
 
+/** Ближайшее расстояние вдоль линии (м) от точки в локальных Mercator-координатах. */
+function nearestDistanceOnPath(path: FleetPath, x: number, y: number): number | null {
+  const n = Math.min(path.xs.length, path.ys.length, path.cum.length);
+  if (n < 2) return null;
+  let best = Infinity;
+  let bestDist = 0;
+  for (let i = 1; i < n; i++) {
+    const ax = path.xs[i - 1];
+    const ay = path.ys[i - 1];
+    const bx = path.xs[i];
+    const by = path.ys[i];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const px = ax + dx * t;
+    const py = ay + dy * t;
+    const d = Math.hypot(x - px, y - py);
+    if (d < best) {
+      best = d;
+      bestDist = path.cum[i - 1] + (path.cum[i] - path.cum[i - 1]) * t;
+    }
+  }
+  return Number.isFinite(best) ? bestDist : null;
+}
+
 export interface FleetPick {
   /** Стабильный ключ модельки (group.key + '#' + индекс). */
   id: string;
@@ -1076,8 +1103,14 @@ export class Fleet3DLayer implements CustomLayerInterface {
     const now = performance.now();
     // Запоминаем, где были модельки до пересборки: ведомая не должна «прыгать» на старт.
     this.updatePoses(now);
-    const prevDistances = new Map<string, number>();
-    for (const vehicle of this.vehicles) prevDistances.set(vehicle.id, vehicle.dist);
+    // Сохраняем не только дистанцию, но и координаты: после догрузки полного отношения
+    // линия может удлиниться, и старое distance % total телепортировало бы модельку.
+    const prevPositions = new Map<string, { lon: number; lat: number }>();
+    for (const vehicle of this.vehicles) {
+      if (Number.isFinite(vehicle.lon) && Number.isFinite(vehicle.lat)) {
+        prevPositions.set(vehicle.id, { lon: vehicle.lon, lat: vehicle.lat });
+      }
+    }
     this.clearVehicles();
     this.startTime = now;
     for (const candidate of candidates) {
@@ -1136,10 +1169,13 @@ export class Fleet3DLayer implements CustomLayerInterface {
         ring.visible = id === this.followedId;
         root.add(ring);
         this.scene.add(root);
-        const oldDistance = prevDistances.get(id);
-        const offset = oldDistance !== undefined
-          ? ((oldDistance % path.total) + path.total) % path.total
-          : (path.total * k) / count;
+        let offset = (path.total * k) / count;
+        const oldPos = prevPositions.get(id);
+        if (oldPos) {
+          const pm = MercatorCoordinate.fromLngLat([oldPos.lon, oldPos.lat], 0);
+          const projected = nearestDistanceOnPath(path, pm.x - this.origin.x, pm.y - this.origin.y);
+          if (projected !== null) offset = projected;
+        }
         this.vehicles.push({
           id,
           key: candidate.group.key,
