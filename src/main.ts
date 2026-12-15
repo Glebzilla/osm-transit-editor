@@ -4310,9 +4310,9 @@ function updateRunBoard(): void {
   nxt.textContent = nextName;
   box.append(now, nxt);
   board.append(badge);
-  // Цветные точки цветов маршрута (colour и colour:route_bulb) — показываем всегда,
-  // даже если цвет один (в режиме захвата и одиночном просмотре на табло должен быть цвет).
-  const palette = group?.colors ?? [];
+  // Цветные точки — только по реальным цветам из OSM (colour / colour:route_bulb),
+  // даже если цвет один; если тега цвета нет — точки нет (фон плашки — просто палитра).
+  const palette = group?.osmColors ?? [];
   if (palette.length > 0) {
     const dots = document.createElement('span');
     dots.className = 'rb-dots';
