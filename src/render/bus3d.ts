@@ -4,11 +4,11 @@ import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodI
 const ORIGIN: [number, number] = [49.105, 55.774];
 
 /** Тип транспорта: от него зависят «рога», токоприёмник, надпись или 3D-фигурка. */
-export type VehicleKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'ebus' | 'bike' | 'walker' | 'hiker' | 'horse';
+export type VehicleKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'ebus' | 'bike' | 'walker' | 'hiker' | 'horse' | 'skier';
 
 /** Не-ОТ маршрут: в одиночном просмотре рисуем объёмную фигурку из палочек. */
 export function isFigureVehicle(kind: VehicleKind | null | undefined): boolean {
-  return kind === 'bike' || kind === 'walker' || kind === 'hiker' || kind === 'horse';
+  return kind === 'bike' || kind === 'walker' || kind === 'hiker' || kind === 'horse' || kind === 'skier';
 }
 
 function rod(a: THREE.Vector3, b: THREE.Vector3, radius: number, material: THREE.Material): THREE.Mesh {
@@ -230,6 +230,55 @@ function buildWalkerFigure(hiker: boolean): { group: THREE.Group; limbs: FigureL
   return { group, limbs };
 }
 
+/** Лыжник классическим ходом на лыжах с палками. */
+function buildSkierFigure(): THREE.Group {
+  const group = new THREE.Group();
+  const suit = '#ff8a2a';
+  const pants = '#233a6b';
+  const skin = '#f1c27d';
+  const dark = '#1b1f2a';
+  const skiA = '#1f6fd0';
+  const skiB = '#f05a3c';
+  for (const side of [-1, 1]) {
+    const skiColor = side > 0 ? skiB : skiA;
+    group.add(stickBox(0.12, 0.035, 1.9, [side * 0.16, 0.045, -0.05], skiColor));
+    group.add(stickRod([side * 0.16, 0.055, 0.86], [side * 0.16, 0.17, 1.16], 0.022, skiColor));
+    group.add(stickBox(0.14, 0.14, 0.3, [side * 0.16, 0.15, 0.0], dark));
+    const knee: [number, number, number] = [side * 0.16, 0.55, side > 0 ? 0.12 : 0.0];
+    const hip: [number, number, number] = [side * 0.1, 0.96, -0.03];
+    group.add(stickRod([side * 0.16, 0.18, 0.0], knee, 0.06, pants));
+    group.add(stickRod(knee, hip, 0.065, pants));
+  }
+  // корпус с наклоном вперёд
+  group.add(stickRod([0, 0.98, -0.04], [0, 1.42, 0.2], 0.1, suit));
+  group.add(stickBox(0.26, 0.1, 0.16, [0, 1.12, 0.02], '#f2f4f8'));
+  const pack = stickBox(0.3, 0.38, 0.18, [0, 1.27, -0.08], '#1971c2');
+  group.add(pack);
+  // голова, шапка с помпоном, очки
+  group.add(stickSphere(0.12, [0, 1.6, 0.28], skin));
+  group.add(stickSphere(0.13, [0, 1.67, 0.27], '#d9383a', [1, 0.8, 1]));
+  group.add(stickSphere(0.04, [0, 1.78, 0.26], '#f2f4f8'));
+  group.add(stickBox(0.2, 0.045, 0.04, [0, 1.61, 0.378], dark));
+  // руки и палки: левая впереди, правая сзади
+  const shoulderL: [number, number, number] = [-0.18, 1.4, 0.2];
+  const elbowL: [number, number, number] = [-0.25, 1.22, 0.36];
+  const handL: [number, number, number] = [-0.28, 1.1, 0.46];
+  group.add(stickRod(shoulderL, elbowL, 0.05, suit));
+  group.add(stickRod(elbowL, handL, 0.045, suit));
+  group.add(stickSphere(0.05, handL, skin));
+  group.add(stickRod(handL, [-0.32, 0.03, 0.74], 0.02, '#3a3f47'));
+  group.add(stickBox(0.1, 0.03, 0.1, [-0.32, 0.08, 0.74], '#3a3f47'));
+  const shoulderR: [number, number, number] = [0.18, 1.4, 0.2];
+  const elbowR: [number, number, number] = [0.25, 1.2, 0.08];
+  const handR: [number, number, number] = [0.28, 1.06, -0.02];
+  group.add(stickRod(shoulderR, elbowR, 0.05, suit));
+  group.add(stickRod(elbowR, handR, 0.045, suit));
+  group.add(stickSphere(0.05, handR, skin));
+  group.add(stickRod(handR, [0.32, 0.03, -0.56], 0.02, '#3a3f47'));
+  group.add(stickBox(0.1, 0.03, 0.1, [0.32, 0.08, -0.56], '#3a3f47'));
+  return group;
+}
+
 /** Лошадь с всадником. */
 function buildHorseFigure(): THREE.Group {
   const group = new THREE.Group();
@@ -298,6 +347,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private walkerModel = new THREE.Group();
   private hikerModel = new THREE.Group();
   private horseModel = new THREE.Group();
+  private skierModel = new THREE.Group();
   private bikeWheels: THREE.Group[] = [];
   private walkerLimbs: FigureLimb[] = [];
   private hikerLimbs: FigureLimb[] = [];
@@ -356,11 +406,13 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.hikerModel.add(hiker.group);
     this.hikerLimbs = hiker.limbs;
     this.horseModel.add(buildHorseFigure());
+    this.skierModel.add(buildSkierFigure());
     this.bikeModel.visible = false;
     this.walkerModel.visible = false;
     this.hikerModel.visible = false;
     this.horseModel.visible = false;
-    this.holder.add(this.bikeModel, this.walkerModel, this.hikerModel, this.horseModel);
+    this.skierModel.visible = false;
+    this.holder.add(this.bikeModel, this.walkerModel, this.hikerModel, this.horseModel, this.skierModel);
 
     // Два цветных шарика спереди без тёмной подложки (как у моделек в режиме «Транспорт»).
     const ballGeo = new THREE.SphereGeometry(1, 14, 10);
@@ -427,6 +479,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.walkerModel.visible = vehicle === 'walker';
     this.hikerModel.visible = vehicle === 'hiker';
     this.horseModel.visible = vehicle === 'horse';
+    this.skierModel.visible = vehicle === 'skier';
     this.root.position.set(m.x - this.origin.x, m.y - this.origin.y, 0);
     this.root.scale.setScalar(unit);
     this.holder.rotation.y = heading * Math.PI / 180;

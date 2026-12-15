@@ -23,12 +23,14 @@ const SPEED_RAIL = 20;
 const SPEED_BICYCLE = 11;
 const SPEED_FOOT = 4.2;
 const SPEED_HORSE = 8;
+const SPEED_SKI = 6;
 /** Шаг расстановки моделек по длине маршрута, м: 1 — короткий, 2 — средний, 3 — длинный. */
 const COUNT_STEP = 1500;
 /** Для пеших маршрутов шаг меньше — фигурок на маршруте больше. */
 const COUNT_STEP_FOOT = 250;
 const COUNT_STEP_BICYCLE = 450;
 const COUNT_STEP_HORSE = 600;
+const COUNT_STEP_SKI = 700;
 const MAX_VEHICLES_PER_ROUTE = 3;
 /** Для вело/пеших/конных — побольше, чтобы фигурки были видны на маршруте. */
 const MAX_FIGURES_PER_ROUTE = 12;
@@ -43,7 +45,8 @@ type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail';
 type FigureKind =
   | 'bike-road' | 'bike-mtb' | 'bike-city' | 'bike-courier'
   | 'foot-hiker' | 'foot-walker' | 'foot-dog'
-  | 'horse-bay' | 'horse-grey' | 'horse-black';
+  | 'horse-bay' | 'horse-grey' | 'horse-black'
+  | 'ski-classic';
 type VehicleKind = TransitKind | FigureKind;
 
 const WINDOW_COLOR = '#18212b';
@@ -85,6 +88,7 @@ function figureKindFor(group: RouteGroup, index: number): FigureKind {
   if (group.mode === 'horse') {
     return HORSE_KINDS[(seed + index) % HORSE_KINDS.length];
   }
+  if (group.mode === 'ski') return 'ski-classic';
   return 'foot-walker';
 }
 
@@ -92,7 +96,7 @@ function vehicleKindForGroup(group: RouteGroup, index: number): VehicleKind {
   if (group.mode === 'tram') return 'tram';
   if (group.mode === 'trolleybus') return 'trolleybus';
   if (group.mode === 'rail') return 'rail';
-  if (group.mode === 'bicycle' || group.mode === 'foot' || group.mode === 'horse') {
+  if (group.mode === 'bicycle' || group.mode === 'foot' || group.mode === 'horse' || group.mode === 'ski') {
     return figureKindFor(group, index);
   }
   return 'bus';
@@ -104,6 +108,7 @@ function speedForKind(kind: VehicleKind): number {
   if (kind.startsWith('bike-')) return SPEED_BICYCLE;
   if (kind.startsWith('foot-')) return SPEED_FOOT;
   if (kind.startsWith('horse-')) return SPEED_HORSE;
+  if (kind.startsWith('ski-')) return SPEED_SKI;
   return SPEED_ROAD;
 }
 
@@ -112,6 +117,7 @@ function countStepForKind(kind: VehicleKind): number {
   if (kind.startsWith('foot-')) return COUNT_STEP_FOOT;
   if (kind.startsWith('bike-')) return COUNT_STEP_BICYCLE;
   if (kind.startsWith('horse-')) return COUNT_STEP_HORSE;
+  if (kind.startsWith('ski-')) return COUNT_STEP_SKI;
   return COUNT_STEP;
 }
 
@@ -138,6 +144,7 @@ const FIGURE_SPEC: Record<FigureKind, FigureSpec> = {
   'horse-bay': { cw: 250, ch: 200, height: 2.4, foot: 192, halfLength: 2.1 },
   'horse-grey': { cw: 250, ch: 200, height: 2.4, foot: 192, halfLength: 2.1 },
   'horse-black': { cw: 250, ch: 200, height: 2.4, foot: 192, halfLength: 2.1 },
+  'ski-classic': { cw: 220, ch: 200, height: 1.9, foot: 190, halfLength: 1.9 },
 };
 
 function paint(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation): THREE.BufferGeometry {
@@ -587,6 +594,39 @@ function drawFootHiker(ctx: Ctx): void {
   oval(ctx, 117, 181, 4.5, 2, -0.3, '#1b1f2b', null);
 }
 
+/** Лыжник классическим ходом (плоская фигурка для слоя «Транспорт»). */
+function drawFootSkier(ctx: Ctx): void {
+  groundShadow(ctx, 112, 190, 80, 5.5);
+  // лыжи
+  limb(ctx, [[18, 186], [128, 184]], 6, '#1f6fd0', '#0d1b33', 1.8);
+  limb(ctx, [[30, 190], [178, 188], [196, 178]], 6, '#f05a3c', '#0d1b33', 1.8);
+  // дальняя палка
+  limb(ctx, [[92, 108], [60, 176]], 2.6, '#cfd8e3', '#1b2029', 1.8);
+  // ноги
+  limb(ctx, [[108, 120], [112, 150], [112, 178]], 13, '#233a6b');
+  oval(ctx, 116, 180, 8, 4.3, 0, '#1b1f2a');
+  limb(ctx, [[116, 118], [136, 146], [150, 174]], 14, '#2e4f8f');
+  oval(ctx, 154, 176, 8.5, 4.5, 0, '#1b1f2a');
+  // куртка (наклон вперёд)
+  limb(ctx, [[110, 120], [130, 76]], 26, '#ff8a2a', '#141923', 2);
+  limb(ctx, [[118, 98], [132, 98]], 5, '#f2f4f8', null);
+  // рюкзак
+  rrPath(ctx, 100, 74, 26, 34, 8);
+  fillStroke(ctx, '#1971c2');
+  // руки и палки
+  limb(ctx, [[126, 84], [112, 104], [100, 116]], 8.5, '#e0701a');
+  dot(ctx, 99, 117, 4, '#f2c9a5', FIGURE_OUTLINE, 1.2);
+  limb(ctx, [[100, 117], [116, 176]], 2.8, '#eef3f8', '#1b2029', 1.8);
+  limb(ctx, [[130, 82], [148, 94], [160, 100]], 9, '#ff8a2a');
+  dot(ctx, 161, 101, 4.2, '#f2c9a5', FIGURE_OUTLINE, 1.2);
+  limb(ctx, [[160, 101], [144, 172]], 2.8, '#eef3f8', '#1b2029', 1.8);
+  // голова, шапка и очки
+  dot(ctx, 142, 58, 11.5, '#f2c9a5');
+  oval(ctx, 140, 51, 12.5, 8, 0.1, '#d9383a');
+  dot(ctx, 140, 46, 4.5, '#f2f4f8', null);
+  oval(ctx, 148, 58, 7, 2.6, 0.1, '#1b1f2a', null);
+}
+
 function drawFootWalker(ctx: Ctx): void {
   groundShadow(ctx, 65, 190, 31, 5.5);
   // рюкзак
@@ -791,6 +831,7 @@ function drawFigureCanvas(kind: FigureKind): HTMLCanvasElement {
   else if (kind === 'foot-hiker') drawFootHiker(ctx);
   else if (kind === 'foot-walker') drawFootWalker(ctx);
   else if (kind === 'foot-dog') drawFootDog(ctx);
+  else if (kind === 'ski-classic') drawFootSkier(ctx);
   else drawHorse(ctx, HORSE_PALETTES[kind]);
   return canvas;
 }

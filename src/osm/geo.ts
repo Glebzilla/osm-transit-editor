@@ -170,7 +170,7 @@ export function collection(features: Feature[]): FeatureCollection {
   return { type: 'FeatureCollection', features };
 }
 
-export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail' | 'bicycle' | 'foot' | 'horse';
+export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail' | 'bicycle' | 'foot' | 'horse' | 'ski';
 
 export interface RouteGroup {
   key: string;
@@ -207,6 +207,7 @@ function routeTokenMode(token: string): RouteMode | null {
     case 'walking':
     case 'pedestrian': return 'foot';
     case 'horse': return 'horse';
+    case 'ski': return 'ski';
     default: return null;
   }
 }
@@ -233,6 +234,7 @@ export function routeModeLabel(mode: RouteMode): string {
     case 'bicycle': return 'В';
     case 'foot': return 'П';
     case 'horse': return 'К';
+    case 'ski': return 'Л';
     default: return 'А';
   }
 }

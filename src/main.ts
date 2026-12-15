@@ -125,7 +125,7 @@ let autoTimer: number | undefined;
 let pendingAutoLoad = false;
 let suppressFollowUntil = 0;
 let lastLoadedBBox: BBox | null = null;
-const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'bicycle', 'foot', 'horse']);
+const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'bicycle', 'foot', 'horse', 'ski']);
 let selectedRouteKey: string | null = null;
 const fullRelations = new Set<number>();
 const loadedAreas: BBox[] = [];
@@ -3948,6 +3948,7 @@ interface RouteRun {
 function vehicleForGroup(group: RouteGroup): VehicleKind {
   if (group.mode === 'bicycle') return 'bike';
   if (group.mode === 'horse') return 'horse';
+  if (group.mode === 'ski') return 'skier';
   if (group.mode === 'foot') {
     const raw = (group.relation.tags.route ?? '').toLowerCase();
     if (raw.split(';').some((part) => part.trim() === 'hiking')) return 'hiker';
