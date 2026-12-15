@@ -50,7 +50,6 @@ type FigureKind =
 type VehicleKind = TransitKind | FigureKind;
 
 const WINDOW_COLOR = '#18212b';
-const WHEEL_COLOR = '#14181e';
 const POLE_COLOR = '#242932';
 const METAL_COLOR = '#4d5563';
 const SHOE_COLOR = '#11141a';
@@ -195,18 +194,15 @@ function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: st
     box(2.5, 2.4, 12, 0, 1.55, 0, bodyColor),
   ];
   const parts: THREE.BufferGeometry[] = [
-    // Тёмные детали выступают за корпус (~10 см), чтобы на удалении и под острым
-    // углом не было z-fighting: иначе чёрные окна/колёса «просвечивают» сквозь кузов.
+    // Окна опущены ниже (верх ~2.3–2.4 м при крыше на 2.82 м), чтобы у крыши не было
+    // даже малейшего пересечения/просвечивания; детали рисуются отдельным мешем.
     // тёмная полоса окон по бокам
-    box(2.7, 0.62, 10.4, 0, 2.2, 0, WINDOW_COLOR),
+    box(2.7, 0.62, 10.4, 0, 2.0, 0, WINDOW_COLOR),
     // лобовое и заднее стекло (до +6.1 — шарики-фонари начинаются с +6.28)
-    box(2.2, 0.72, 0.2, 0, 2.2, BODY_HALF_LENGTH, WINDOW_COLOR),
-    box(2.0, 0.6, 0.2, 0, 2.2, -BODY_HALF_LENGTH, WINDOW_COLOR),
+    box(2.2, 0.72, 0.2, 0, 2.0, BODY_HALF_LENGTH, WINDOW_COLOR),
+    box(2.0, 0.6, 0.2, 0, 2.0, -BODY_HALF_LENGTH, WINDOW_COLOR),
     // крыша
     box(2.3, 0.15, 11.4, 0, 2.82, 0, roofColor),
-    // колёсные балки (тёмные полосы снизу)
-    box(2.7, 0.6, 1.1, 0, 0.58, 3.7, WHEEL_COLOR),
-    box(2.7, 0.6, 1.1, 0, 0.58, -3.6, WHEEL_COLOR),
   ];
 
   if (kind === 'trolleybus') {
