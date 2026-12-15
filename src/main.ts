@@ -4416,10 +4416,10 @@ async function startRouteRun(fromDistance = 0, fromCamera = false): Promise<void
     fromDistance = projectDistance(run.coords, run.cum, [center.lng, center.lat]);
   }
   run.distance = Math.max(0, Math.min(run.total, fromDistance));
-  if (figureRun && map.getZoom() < 21) {
+  if (figureRun && map.getZoom() < 21.4) {
     // Фигурка ~1.8–2.5 м: приближаем камеру, чтобы её было видно.
     const startPose = pointOnRun(run, run.distance);
-    map.jumpTo({ center: [startPose.lon, startPose.lat], zoom: 21.2, pitch: 55 });
+    map.jumpTo({ center: [startPose.lon, startPose.lat], zoom: 21.6, pitch: 55 });
   }
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;

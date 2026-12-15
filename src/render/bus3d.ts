@@ -65,7 +65,7 @@ interface FigureLimb {
 }
 
 function stickRod(a: [number, number, number], b: [number, number, number], radius: number, color: string): THREE.Mesh {
-  return rod(new THREE.Vector3(a[0], a[1], a[2]), new THREE.Vector3(b[0], b[1], b[2]), radius, new THREE.MeshBasicMaterial({ color }));
+  return rod(new THREE.Vector3(a[0], a[1], a[2]), new THREE.Vector3(b[0], b[1], b[2]), radius, new THREE.MeshLambertMaterial({ color }));
 }
 
 function stickSphere(
@@ -74,14 +74,14 @@ function stickSphere(
   color: string,
   scale?: [number, number, number],
 ): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 10), new THREE.MeshBasicMaterial({ color }));
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 10), new THREE.MeshLambertMaterial({ color }));
   mesh.position.set(pos[0], pos[1], pos[2]);
   if (scale) mesh.scale.set(scale[0], scale[1], scale[2]);
   return mesh;
 }
 
 function stickBox(w: number, h: number, d: number, pos: [number, number, number], color: string): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color }));
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color }));
   mesh.position.set(pos[0], pos[1], pos[2]);
   return mesh;
 }
@@ -99,7 +99,7 @@ function buildBikeFigure(): { group: THREE.Group; wheels: THREE.Group[] } {
   for (const z of [0.56, -0.56]) {
     const wheel = new THREE.Group();
     wheel.position.set(0, 0.375, z);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.045, 8, 20), new THREE.MeshBasicMaterial({ color: tire }));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.045, 8, 20), new THREE.MeshLambertMaterial({ color: tire }));
     ring.rotation.y = Math.PI / 2;
     wheel.add(ring);
     for (let i = 0; i < 4; i++) {
@@ -130,7 +130,7 @@ function buildBikeFigure(): { group: THREE.Group; wheels: THREE.Group[] } {
   group.add(stickSphere(0.115, [0, 1.74, 0.13], skin));
   const helmet = new THREE.Mesh(
     new THREE.SphereGeometry(0.135, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
-    new THREE.MeshBasicMaterial({ color: '#1f2937' }),
+    new THREE.MeshLambertMaterial({ color: '#1f2937' }),
   );
   helmet.position.set(0, 1.75, 0.12);
   group.add(helmet);
@@ -146,8 +146,8 @@ function buildBikeFigure(): { group: THREE.Group; wheels: THREE.Group[] } {
   return { group, wheels };
 }
 
-/** Пешеход / турист (турист с рюкзаком и палками). */
-function buildWalkerFigure(hiker: boolean): { group: THREE.Group; limbs: FigureLimb[] } {
+/** Пешеход (мужчина с собакой на поводке) / турист (с рюкзаком и палками). */
+function buildWalkerFigure(hiker: boolean): { group: THREE.Group; limbs: FigureLimb[]; tail?: THREE.Group } {
   const group = new THREE.Group();
   const shirt = hiker ? '#2f9e44' : '#1971c2';
   const pants = hiker ? '#5c4b37' : '#2b3140';
@@ -177,6 +177,14 @@ function buildWalkerFigure(hiker: boolean): { group: THREE.Group; limbs: FigureL
       arm.add(stickSphere(0.05, hand, skin));
       arm.add(stickRod(hand, [side * 0.09, -1.46, 0.56], 0.022, '#3a3f47'));
       group.add(arm);
+    } else if (side > 0) {
+      // Правая рука держит поводок собаки (не машет).
+      const hand: [number, number, number] = [0.07, -0.36, 0.3];
+      arm.add(stickRod([0, 0, 0], hand, 0.05, shirt));
+      arm.add(stickSphere(0.05, hand, skin));
+      // Поводок к ошейнику собаки (координаты относительно плеча).
+      arm.add(stickRod(hand, [0.29, -0.8, 0.4], 0.014, '#2b2f36'));
+      group.add(arm);
     } else {
       arm.add(stickRod([0, 0, 0], [0, -0.58, 0], 0.05, shirt));
       arm.add(stickSphere(0.055, [0, -0.62, 0], skin));
@@ -187,10 +195,37 @@ function buildWalkerFigure(hiker: boolean): { group: THREE.Group; limbs: FigureL
   if (hiker) {
     group.add(stickBox(0.34, 0.48, 0.22, [0, 1.27, -0.22], '#ff7a1a'));
     group.add(stickBox(0.3, 0.1, 0.2, [0, 1.54, -0.21], '#e8590c'));
-    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.44, 10), new THREE.MeshBasicMaterial({ color: '#40c057' }));
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.44, 10), new THREE.MeshLambertMaterial({ color: '#40c057' }));
     roll.rotation.z = Math.PI / 2;
     roll.position.set(0, 1.64, -0.24);
     group.add(roll);
+  } else {
+    // Собака рядом на поводке: корпус, голова с мордой и ушами, четыре лапы, хвост.
+    const dogX = 0.48;
+    const coat = '#b07a4a';
+    const dark = '#5a3a22';
+    group.add(stickSphere(1, [dogX, 0.47, 0.2], coat, [0.16, 0.17, 0.34]));
+    group.add(stickSphere(0.12, [dogX, 0.66, 0.5], coat, [1, 0.95, 1.05]));
+    group.add(stickSphere(0.065, [dogX, 0.61, 0.62], dark, [1, 0.85, 1.1]));
+    group.add(stickSphere(0.03, [dogX, 0.62, 0.7], '#111318'));
+    for (const dx of [-0.075, 0.075]) {
+      group.add(stickRod([dogX + dx, 0.74, 0.46], [dogX + dx * 1.25, 0.88, 0.44], 0.028, dark));
+    }
+    for (const dx of [-0.085, 0.085]) {
+      for (const z of [0.02, 0.38]) {
+        group.add(stickRod([dogX + dx, 0.4, z], [dogX + dx, 0.05, z], 0.035, coat));
+        group.add(stickBox(0.09, 0.06, 0.12, [dogX + dx, 0.04, z + 0.02], dark));
+      }
+    }
+    // Ошейник.
+    group.add(stickRod([dogX - 0.085, 0.6, 0.37], [dogX + 0.085, 0.6, 0.37], 0.02, '#d9480f'));
+    // Хвост — отдельная группа, чтобы вилять в render.
+    const tail = new THREE.Group();
+    tail.position.set(dogX, 0.52, -0.12);
+    tail.add(stickRod([0, 0, 0], [0, 0.18, -0.2], 0.03, coat));
+    tail.add(stickSphere(0.04, [0, 0.18, -0.2], dark));
+    group.add(tail);
+    return { group, limbs, tail };
   }
   return { group, limbs };
 }
@@ -266,6 +301,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private bikeWheels: THREE.Group[] = [];
   private walkerLimbs: FigureLimb[] = [];
   private hikerLimbs: FigureLimb[] = [];
+  private walkerTail: THREE.Group | null = null;
 
   constructor() {
     // Локально: X — восток, Y — вверх, Z — вперёд (север при heading=0).
@@ -274,6 +310,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.body.add(this.holder);
     this.holder.add(this.trolley, this.tram);
     this.scene.add(this.root);
+    // Объёмное освещение для 3D-фигурок (Lambert): верх светлее, низ темнее — виден объём.
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x4a5261, 1.25));
 
     const dark = new THREE.MeshBasicMaterial({ color: 0x242932 });
     const metal = new THREE.MeshBasicMaterial({ color: 0x4d5563 });
@@ -313,6 +351,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     const walker = buildWalkerFigure(false);
     this.walkerModel.add(walker.group);
     this.walkerLimbs = walker.limbs;
+    this.walkerTail = walker.tail ?? null;
     const hiker = buildWalkerFigure(true);
     this.hikerModel.add(hiker.group);
     this.hikerLimbs = hiker.limbs;
@@ -447,6 +486,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     }
     if (this.walkerModel.visible) {
       for (const limb of this.walkerLimbs) limb.group.rotation.x = Math.sin(t * 6 + limb.phase) * limb.amp;
+      if (this.walkerTail) this.walkerTail.rotation.y = Math.sin(t * 9) * 0.55;
     } else if (this.hikerModel.visible) {
       for (const limb of this.hikerLimbs) limb.group.rotation.x = Math.sin(t * 6 + limb.phase) * limb.amp;
     }
