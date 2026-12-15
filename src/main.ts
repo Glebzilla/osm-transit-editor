@@ -316,8 +316,18 @@ function parseGeoInput(raw: string): GeoPoint | null {
   // Google Maps @lat,lon
   m = text.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
   if (m) return validLatLon(+m[1], +m[2]);
-  // Яндекс ll=lon,lat / pt=lon,lat
+  // Google: ?q=lat,lon / query=lat,lon
+  m = text.match(/[?&](?:q|query)=(-?\d+(?:\.\d+)?)(?:%2C|,)(-?\d+(?:\.\d+)?)/i);
+  if (m) return latLonFromPair(+m[1], +m[2]);
+  // Google data-блоб: !3dlat!4dlon (например, из ссылки на место)
+  m = text.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+  if (m) return validLatLon(+m[1], +m[2]);
+  m = text.match(/!2d(-?\d+(?:\.\d+)?)!3d(-?\d+(?:\.\d+)?)/);
+  if (m) return validLatLon(+m[2], +m[1]);
+  // Яндекс: ll=lon,lat / pt=lon,lat / whatshere[point]=lon,lat
   m = text.match(/(?:[?&](?:ll|pt)=)(-?\d+(?:\.\d+)?)(?:%2C|,)(-?\d+(?:\.\d+)?)/i);
+  if (m) return validLatLon(+m[2], +m[1]);
+  m = text.match(/whatshere(?:\[|%5B)point(?:\]|%5D)=(-?\d+(?:\.\d+)?)(?:%2C|,)(-?\d+(?:\.\d+)?)/i);
   if (m) return validLatLon(+m[2], +m[1]);
   // Градусы-минуты-секунды: 55°45'23.8"N 49°11'19.7"E (в т.ч. С/Ю/В/З)
   const dms = text.match(/(\d{1,3})\s*°\s*(?:(\d{1,2})\s*['′’]?\s*)?(?:(\d{1,2}(?:[.,]\d+)?)\s*["″”]?\s*)?([NSEWСЮВЗ])?[\s,;]*(\d{1,3})\s*°\s*(?:(\d{1,2})\s*['′’]?\s*)?(?:(\d{1,2}(?:[.,]\d+)?)\s*["″”]?\s*)?([NSEWСЮВЗ])?/i);
