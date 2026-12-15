@@ -74,6 +74,9 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private label: THREE.Mesh;
   private labelTex: THREE.CanvasTexture;
   private labelUnit = 1;
+  /** Цветные шарики-фонари спереди (если у маршрута есть теги цветов). */
+  private ballRims: THREE.Mesh[] = [];
+  private ballOrbs: THREE.Mesh[] = [];
 
   constructor() {
     // Локально: X — восток, Y — вверх, Z — вперёд (север при heading=0).
@@ -114,6 +117,23 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.trolley.visible = false;
     this.tram.visible = false;
 
+    // Два цветных шарика спереди (как у моделек в режиме «Транспорт»).
+    const ballGeo = new THREE.SphereGeometry(1, 14, 10);
+    const rimMat = new THREE.MeshBasicMaterial({ color: 0x0d1014 });
+    for (let i = 0; i < 2; i++) {
+      const rim = new THREE.Mesh(ballGeo, rimMat);
+      rim.scale.setScalar(0.62);
+      rim.position.set(0, 2.25, 6.42);
+      const orb = new THREE.Mesh(ballGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      orb.scale.setScalar(0.5);
+      orb.position.set(0, 2.25, 6.55);
+      rim.visible = false;
+      orb.visible = false;
+      this.holder.add(rim, orb);
+      this.ballRims.push(rim);
+      this.ballOrbs.push(orb);
+    }
+
     // Табличка «это электробус» — билборд над крышей.
     this.labelTex = labelTexture();
     const labelMat = new THREE.MeshBasicMaterial({
@@ -144,7 +164,13 @@ export class BusExtrasLayer implements CustomLayerInterface {
   }
 
   /** Показать детали для транспорта в точке; null — убрать. */
-  setBus(lon: number | null, lat: number | null, heading: number, vehicle: VehicleKind | null = null): void {
+  setBus(
+    lon: number | null,
+    lat: number | null,
+    heading: number,
+    vehicle: VehicleKind | null = null,
+    colors: string[] = [],
+  ): void {
     if (lon === null || lat === null || vehicle === null) {
       this.root.visible = false;
       this.label.visible = false;
@@ -169,6 +195,20 @@ export class BusExtrasLayer implements CustomLayerInterface {
       const h = w * (160 / 640);
       this.label.scale.set(w, h, 1);
     }
+    // Шарики-фонари: только если у маршрута есть цветовые теги (colour / colour:route_bulb).
+    const palette = (colors ?? []).slice(0, 2);
+    const xs = palette.length === 1 ? [0] : [-0.62, 0.62];
+    for (let i = 0; i < 2; i++) {
+      const show = i < palette.length;
+      this.ballRims[i].visible = show;
+      this.ballOrbs[i].visible = show;
+      if (!show) continue;
+      const x = xs[i];
+      this.ballRims[i].position.x = x;
+      this.ballOrbs[i].position.x = x;
+      (this.ballOrbs[i].material as THREE.MeshBasicMaterial).color.set(palette[i]);
+    }
+    this.root.visible = vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail' || palette.length > 0;
     this.map?.triggerRepaint();
   }
 

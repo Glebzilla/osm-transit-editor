@@ -3605,6 +3605,8 @@ interface RouteRun {
   manualPaused?: boolean;
   /** Тип транспорта для деталей (рога, токоприёмник, электробус). */
   vehicle?: VehicleKind;
+  /** Цвета фонарей-шариков из тегов маршрута. */
+  colors?: string[];
 }
 
 /** Тип транспорта по группе маршрута: троллейбус, трамвай, электробус или автобус. */
@@ -4007,7 +4009,7 @@ function runFrame(now: number): void {
   }
   const pose = pointOnRun(run, run.distance);
   updateBus(map, pose.lon, pose.lat, pose.heading);
-  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus');
+  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', run.colors ?? []);
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   updateRunBoard();
   run.raf = requestAnimationFrame(runFrame);
@@ -4045,6 +4047,7 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
     return;
   }
   run.vehicle = vehicleForGroup(fresh);
+  run.colors = (fresh.osmColors ?? []).slice(0, 2);
   run.speed = 8 * viewSpeed;
   run.distance = Math.max(0, Math.min(run.total, fromDistance));
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);

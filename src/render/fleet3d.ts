@@ -1237,7 +1237,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
 
   private rim(x: number): THREE.Mesh {
     const mesh = new THREE.Mesh(this.rimGeo, this.rimMat);
-    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.06);
+    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.07);
     return mesh;
   }
 
@@ -1249,7 +1249,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
       this.ballMats.set(color, mat);
     }
     const mesh = new THREE.Mesh(this.ballGeo, mat);
-    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.3);
+    // Центр шарика — перед лобовым стеклом, чтобы оно не перекрывало цвет.
+    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.6);
     mesh.scale.setScalar(BALL_RADIUS);
     return mesh;
   }
