@@ -1156,10 +1156,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
           // Цветные шарики спереди — только у транспорта ОТ. Порядок цветов в теге —
           // слева направо при взгляде в лицо транспорту: наблюдателю слева соответствует
           // локальный +X (при heading=0 это восток, а смотрящий с севера видит восток слева).
-          const balls = (candidate.group.bulbColors ?? []).slice(0, 2);
-          if (balls.length === 1) {
-            holder.add(this.rim(0), this.ball(balls[0], 0));
-          } else if (balls.length >= 2) {
+          const bulb = (candidate.group.bulbColors ?? []).slice(0, 2);
+          if (bulb.length > 0) {
+            const balls = bulb.length === 1 ? [bulb[0], bulb[0]] : bulb;
             holder.add(this.rim(0.7), this.ball(balls[0], 0.7));
             holder.add(this.rim(-0.7), this.ball(balls[1], -0.7));
           }

@@ -183,7 +183,7 @@ export interface RouteGroup {
   colors: string[];
   /** Только реальные цвета из тегов colour / colour:route_bulb; пусто, если тегов нет. */
   osmColors: string[];
-  /** Цвета фонарей спереди: colour:route_bulb в порядке тега (слева направо при взгляде в лицо), иначе colour. */
+  /** Цвета двух фонарей спереди (слева, справа): 0 или ровно 2; повторы сохраняются. */
   bulbColors: string[];
   slot: number;
   label: string;
@@ -252,8 +252,7 @@ const OSM_COLOR_NAMES: Record<string, string> = {
   чёрный: '#212121', черный: '#212121', белый: '#f5f5f5', серый: '#9e9e9e',
 };
 
-/** Разбор значения тега colour OSM: имена цветов и hex через ; | , */
-export function parseOsmColors(raw: string | undefined): string[] {
+function parseOsmColorTokens(raw: string | undefined, dedupe: boolean): string[] {
   if (!raw) return [];
   const out: string[] = [];
   for (const part of raw.split(/[;|,]/)) {
@@ -265,9 +264,19 @@ export function parseOsmColors(raw: string | undefined): string[] {
       hex = '#' + token[1] + token[1] + token[2] + token[2] + token[3] + token[3];
     } else if (/^[0-9a-f]{6}$/.test(token)) hex = '#' + token;
     else if (OSM_COLOR_NAMES[token]) hex = OSM_COLOR_NAMES[token];
-    if (hex && !out.includes(hex)) out.push(hex);
+    if (hex && (!dedupe || !out.includes(hex))) out.push(hex);
   }
   return out;
+}
+
+/** Разбор значения тега colour OSM: имена цветов и hex через ; | , (повторы убираются). */
+export function parseOsmColors(raw: string | undefined): string[] {
+  return parseOsmColorTokens(raw, true);
+}
+
+/** Цвета фонарей: повторы важны (yellow;yellow — два жёлтых фонаря слева и справа). */
+export function parseOsmBulbColors(raw: string | undefined): string[] {
+  return parseOsmColorTokens(raw, false);
 }
 
 /** Цвета маршрута из OSM: colour (основной) и цвета фонарей colour:route_bulb. */
@@ -290,8 +299,10 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
     if (groups.has(key)) continue;
     const osmColors = routeOsmColors(relation);
     const colors = osmColors.length > 0 ? osmColors : [routeColor(key)];
-    const bulbFromTag = parseOsmColors(relation.tags['colour:route_bulb']);
-    const bulbColors = bulbFromTag.length > 0 ? bulbFromTag : parseOsmColors(relation.tags.colour);
+    const bulbFromTag = parseOsmBulbColors(relation.tags['colour:route_bulb']);
+    const bulbRaw = bulbFromTag.length > 0 ? bulbFromTag : parseOsmBulbColors(relation.tags.colour);
+    // Два фонаря обязательны: если в теге один цвет — оба фонаря этого цвета.
+    const bulbColors = bulbRaw.length > 0 ? [bulbRaw[0], bulbRaw[1] ?? bulbRaw[0]] : [];
     groups.set(key, {
       key,
       mode,
