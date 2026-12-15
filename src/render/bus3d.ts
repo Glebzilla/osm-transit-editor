@@ -147,7 +147,7 @@ function buildBikeFigure(): { group: THREE.Group; wheels: THREE.Group[] } {
 }
 
 /** Пешеход (мужчина с собакой на поводке) / турист (с рюкзаком и палками). */
-function buildWalkerFigure(hiker: boolean): { group: THREE.Group; limbs: FigureLimb[]; tail?: THREE.Group } {
+function buildWalkerFigure(hiker: boolean, withDog = !hiker): { group: THREE.Group; limbs: FigureLimb[]; tail?: THREE.Group } {
   const group = new THREE.Group();
   const shirt = hiker ? '#2f9e44' : '#1971c2';
   const pants = hiker ? '#5c4b37' : '#2b3140';
@@ -177,7 +177,7 @@ function buildWalkerFigure(hiker: boolean): { group: THREE.Group; limbs: FigureL
       arm.add(stickSphere(0.05, hand, skin));
       arm.add(stickRod(hand, [side * 0.09, -1.46, 0.56], 0.022, '#3a3f47'));
       group.add(arm);
-    } else if (side > 0) {
+    } else if (withDog && side > 0) {
       // Правая рука держит поводок собаки (не машет).
       const hand: [number, number, number] = [0.07, -0.36, 0.3];
       arm.add(stickRod([0, 0, 0], hand, 0.05, shirt));
@@ -199,7 +199,7 @@ function buildWalkerFigure(hiker: boolean): { group: THREE.Group; limbs: FigureL
     roll.rotation.z = Math.PI / 2;
     roll.position.set(0, 1.64, -0.24);
     group.add(roll);
-  } else {
+  } else if (withDog) {
     // Собака рядом на поводке: корпус, голова с мордой и ушами, четыре лапы, хвост.
     const dogX = 0.48;
     const coat = '#b07a4a';
@@ -345,13 +345,18 @@ export class BusExtrasLayer implements CustomLayerInterface {
   /** 3D-фигурки не-ОТ маршрутов: велосипед, пешеход, турист, конь. */
   private bikeModel = new THREE.Group();
   private walkerModel = new THREE.Group();
+  private walkerPlainModel = new THREE.Group();
   private hikerModel = new THREE.Group();
   private horseModel = new THREE.Group();
   private skierModel = new THREE.Group();
   private bikeWheels: THREE.Group[] = [];
   private walkerLimbs: FigureLimb[] = [];
+  private walkerPlainLimbs: FigureLimb[] = [];
   private hikerLimbs: FigureLimb[] = [];
   private walkerTail: THREE.Group | null = null;
+  /** Пешеход в одиночном просмотре: случайно чередуем «с собачкой» и «без собачки». */
+  private walkerWithDog = true;
+  private walkerNextSwitch = 0;
 
   constructor() {
     // Локально: X — восток, Y — вверх, Z — вперёд (север при heading=0).
@@ -398,10 +403,13 @@ export class BusExtrasLayer implements CustomLayerInterface {
     const bike = buildBikeFigure();
     this.bikeModel.add(bike.group);
     this.bikeWheels = bike.wheels;
-    const walker = buildWalkerFigure(false);
+    const walker = buildWalkerFigure(false, true);
     this.walkerModel.add(walker.group);
     this.walkerLimbs = walker.limbs;
     this.walkerTail = walker.tail ?? null;
+    const walkerPlain = buildWalkerFigure(false, false);
+    this.walkerPlainModel.add(walkerPlain.group);
+    this.walkerPlainLimbs = walkerPlain.limbs;
     const hiker = buildWalkerFigure(true);
     this.hikerModel.add(hiker.group);
     this.hikerLimbs = hiker.limbs;
@@ -409,10 +417,11 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.skierModel.add(buildSkierFigure());
     this.bikeModel.visible = false;
     this.walkerModel.visible = false;
+    this.walkerPlainModel.visible = false;
     this.hikerModel.visible = false;
     this.horseModel.visible = false;
     this.skierModel.visible = false;
-    this.holder.add(this.bikeModel, this.walkerModel, this.hikerModel, this.horseModel, this.skierModel);
+    this.holder.add(this.bikeModel, this.walkerModel, this.walkerPlainModel, this.hikerModel, this.horseModel, this.skierModel);
 
     // Два цветных шарика спереди без тёмной подложки (как у моделек в режиме «Транспорт»).
     const ballGeo = new THREE.SphereGeometry(1, 14, 10);
@@ -465,6 +474,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     if (lon === null || lat === null || vehicle === null) {
       this.root.visible = false;
       this.label.visible = false;
+      this.walkerNextSwitch = 0;
       this.map?.triggerRepaint();
       return;
     }
@@ -476,7 +486,21 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.trolley.visible = vehicle === 'trolleybus';
     this.tram.visible = vehicle === 'tram' || vehicle === 'rail';
     this.bikeModel.visible = vehicle === 'bike';
-    this.walkerModel.visible = vehicle === 'walker';
+    if (vehicle === 'walker') {
+      const now = performance.now();
+      if (this.walkerNextSwitch === 0) {
+        this.walkerWithDog = Math.random() < 0.5;
+        this.walkerNextSwitch = now + 7000 + Math.random() * 5000;
+      } else if (now >= this.walkerNextSwitch) {
+        this.walkerWithDog = !this.walkerWithDog;
+        this.walkerNextSwitch = now + 7000 + Math.random() * 5000;
+      }
+      this.walkerModel.visible = this.walkerWithDog;
+      this.walkerPlainModel.visible = !this.walkerWithDog;
+    } else {
+      this.walkerModel.visible = false;
+      this.walkerPlainModel.visible = false;
+    }
     this.hikerModel.visible = vehicle === 'hiker';
     this.horseModel.visible = vehicle === 'horse';
     this.skierModel.visible = vehicle === 'skier';
@@ -540,6 +564,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
     if (this.walkerModel.visible) {
       for (const limb of this.walkerLimbs) limb.group.rotation.x = Math.sin(t * 6 + limb.phase) * limb.amp;
       if (this.walkerTail) this.walkerTail.rotation.y = Math.sin(t * 9) * 0.55;
+    } else if (this.walkerPlainModel.visible) {
+      for (const limb of this.walkerPlainLimbs) limb.group.rotation.x = Math.sin(t * 6 + limb.phase) * limb.amp;
     } else if (this.hikerModel.visible) {
       for (const limb of this.hikerLimbs) limb.group.rotation.x = Math.sin(t * 6 + limb.phase) * limb.amp;
     }
