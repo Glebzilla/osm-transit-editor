@@ -183,6 +183,8 @@ export interface RouteGroup {
   colors: string[];
   /** Только реальные цвета из тегов colour / colour:route_bulb; пусто, если тегов нет. */
   osmColors: string[];
+  /** Цвета фонарей спереди: colour:route_bulb в порядке тега (слева направо при взгляде в лицо), иначе colour. */
+  bulbColors: string[];
   slot: number;
   label: string;
 }
@@ -288,6 +290,8 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
     if (groups.has(key)) continue;
     const osmColors = routeOsmColors(relation);
     const colors = osmColors.length > 0 ? osmColors : [routeColor(key)];
+    const bulbFromTag = parseOsmColors(relation.tags['colour:route_bulb']);
+    const bulbColors = bulbFromTag.length > 0 ? bulbFromTag : parseOsmColors(relation.tags.colour);
     groups.set(key, {
       key,
       mode,
@@ -297,6 +301,7 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
       color: colors[0],
       colors,
       osmColors,
+      bulbColors,
       slot: groups.size,
       label: routeModeLabel(mode) + ' ' + (ref || name),
     });

@@ -197,7 +197,9 @@ export class BusExtrasLayer implements CustomLayerInterface {
     }
     // Шарики-фонари: только если у маршрута есть цветовые теги (colour / colour:route_bulb).
     const palette = (colors ?? []).slice(0, 2);
-    const xs = palette.length === 1 ? [0] : [-0.62, 0.62];
+    // Порядок цветов — слева направо при взгляде в лицо: слева для наблюдателя
+    // это локальный +X (машина смотрит на север, наблюдатель — на юг).
+    const xs = palette.length === 1 ? [0] : [0.62, -0.62];
     for (let i = 0; i < 2; i++) {
       const show = i < palette.length;
       this.ballRims[i].visible = show;

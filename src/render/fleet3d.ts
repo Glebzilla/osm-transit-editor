@@ -999,7 +999,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const osmColors = group.osmColors ?? [];
       sigParts.push([
         group.relation.id, group.mode, group.key, group.relation.tags.route ?? '',
-        osmColors.join(','), lineCount, points, Math.round(length),
+        osmColors.join(','), (group.bulbColors ?? []).join('|'), lineCount, points, Math.round(length),
       ].join(':'));
       const best = longestLine(lines);
       if (best && best.length >= MIN_PATH_METERS) {
@@ -1153,13 +1153,15 @@ export class Fleet3DLayer implements CustomLayerInterface {
           root.add(tilt);
           tilt.add(holder);
           holder.add(new THREE.Mesh(this.geometryFor(kind), this.bodyMat));
-          // Цветные шарики спереди — только у транспорта ОТ.
-          const balls = (candidate.group.osmColors ?? []).slice(0, 2);
+          // Цветные шарики спереди — только у транспорта ОТ. Порядок цветов в теге —
+          // слева направо при взгляде в лицо транспорту: наблюдателю слева соответствует
+          // локальный +X (при heading=0 это восток, а смотрящий с севера видит восток слева).
+          const balls = (candidate.group.bulbColors ?? []).slice(0, 2);
           if (balls.length === 1) {
             holder.add(this.rim(0), this.ball(balls[0], 0));
           } else if (balls.length >= 2) {
-            holder.add(this.rim(-0.7), this.ball(balls[0], -0.7));
-            holder.add(this.rim(0.7), this.ball(balls[1], 0.7));
+            holder.add(this.rim(0.7), this.ball(balls[0], 0.7));
+            holder.add(this.rim(-0.7), this.ball(balls[1], -0.7));
           }
         }
         // Кольцо-подсветка лежит на земле (в локальных координатах root Z — вверх).

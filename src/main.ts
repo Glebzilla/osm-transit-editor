@@ -4267,7 +4267,8 @@ async function startRouteRun(fromDistance = 0): Promise<void> {
     return;
   }
   run.vehicle = vehicleForGroup(fresh);
-  run.colors = (fresh.osmColors ?? []).slice(0, 2);
+  // Фонари спереди: colour:route_bulb в порядке тега (слева направо при взгляде в лицо).
+  run.colors = (fresh.bulbColors ?? fresh.osmColors ?? []).slice(0, 2);
   run.speed = 8 * viewSpeed;
   run.distance = Math.max(0, Math.min(run.total, fromDistance));
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
