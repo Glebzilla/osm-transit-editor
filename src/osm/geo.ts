@@ -183,7 +183,7 @@ export interface RouteGroup {
   colors: string[];
   /** Только реальные цвета из тегов colour / colour:route_bulb; пусто, если тегов нет. */
   osmColors: string[];
-  /** Цвета двух фонарей спереди (слева, справа): 0 или ровно 2; повторы сохраняются. */
+  /** Цвета фонарей спереди: 0, 1 (один по центру) или 2 (слева, справа); повторы сохраняются. */
   bulbColors: string[];
   slot: number;
   label: string;
@@ -301,8 +301,9 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
     const colors = osmColors.length > 0 ? osmColors : [routeColor(key)];
     const bulbFromTag = parseOsmBulbColors(relation.tags['colour:route_bulb']);
     const bulbRaw = bulbFromTag.length > 0 ? bulbFromTag : parseOsmBulbColors(relation.tags.colour);
-    // Два фонаря обязательны: если в теге один цвет — оба фонаря этого цвета.
-    const bulbColors = bulbRaw.length > 0 ? [bulbRaw[0], bulbRaw[1] ?? bulbRaw[0]] : [];
+    // Сколько цветов в теге — столько фонарей: 1 — один по центру, 2 — два по краям.
+    // Повторы сохраняются: yellow;yellow — два жёлтых фонаря.
+    const bulbColors = bulbRaw.slice(0, 2);
     groups.set(key, {
       key,
       mode,

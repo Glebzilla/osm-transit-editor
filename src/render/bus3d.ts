@@ -121,7 +121,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     for (let i = 0; i < 2; i++) {
       const orb = new THREE.Mesh(ballGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
       orb.scale.setScalar(0.58);
-      orb.position.set(0, 2.25, 6.64);
+      orb.position.set(0, 2.25, 6.85);
       orb.visible = false;
       this.holder.add(orb);
       this.ballOrbs.push(orb);
@@ -189,12 +189,11 @@ export class BusExtrasLayer implements CustomLayerInterface {
       this.label.scale.set(w, h, 1);
     }
     // Шарики-фонари: только если у маршрута есть цветовые теги (colour / colour:route_bulb).
-    // Два фонаря обязательны: один цвет в теге — оба фонаря этого цвета.
-    const rawPalette = (colors ?? []).slice(0, 2);
-    const palette = rawPalette.length === 1 ? [rawPalette[0], rawPalette[0]] : rawPalette;
+    // Один цвет — один шарик по центру; два (включая повторы) — два по краям.
+    const palette = (colors ?? []).slice(0, 2);
     // Порядок цветов — слева направо при взгляде в лицо: слева для наблюдателя
     // это локальный +X (машина смотрит на север, наблюдатель — на юг).
-    const xs = [0.62, -0.62];
+    const xs = palette.length === 1 ? [0, 0] : [0.62, -0.62];
     for (let i = 0; i < 2; i++) {
       const show = i < palette.length;
       this.ballOrbs[i].visible = show;

@@ -181,18 +181,18 @@ function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: st
   const parts: THREE.BufferGeometry[] = [
     // корпус ~12 × 2.5 × 3 м
     box(2.5, 2.4, 12, 0, 1.55, 0, bodyColor),
-    // Тёмные детали заметно выступают за корпус (~14 см), чтобы на удалении и под
-    // острым углом не было z-fighting: иначе чёрные окна/колёса «просвечивают» сквозь кузов.
+    // Тёмные детали выступают за корпус (~10 см), чтобы на удалении и под острым
+    // углом не было z-fighting: иначе чёрные окна/колёса «просвечивают» сквозь кузов.
     // тёмная полоса окон по бокам
-    box(2.78, 0.62, 10.4, 0, 2.2, 0, WINDOW_COLOR),
-    // лобовое и заднее стекло
-    box(2.2, 0.72, 0.28, 0, 2.2, BODY_HALF_LENGTH, WINDOW_COLOR),
-    box(2.0, 0.6, 0.28, 0, 2.2, -BODY_HALF_LENGTH, WINDOW_COLOR),
+    box(2.7, 0.62, 10.4, 0, 2.2, 0, WINDOW_COLOR),
+    // лобовое и заднее стекло (до +6.1 — шарики-фонари начинаются с +6.28)
+    box(2.2, 0.72, 0.2, 0, 2.2, BODY_HALF_LENGTH, WINDOW_COLOR),
+    box(2.0, 0.6, 0.2, 0, 2.2, -BODY_HALF_LENGTH, WINDOW_COLOR),
     // крыша
     box(2.3, 0.15, 11.4, 0, 2.82, 0, roofColor),
     // колёсные балки (тёмные полосы снизу)
-    box(2.78, 0.6, 1.1, 0, 0.58, 3.7, WHEEL_COLOR),
-    box(2.78, 0.6, 1.1, 0, 0.58, -3.6, WHEEL_COLOR),
+    box(2.7, 0.6, 1.1, 0, 0.58, 3.7, WHEEL_COLOR),
+    box(2.7, 0.6, 1.1, 0, 0.58, -3.6, WHEEL_COLOR),
   ];
 
   if (kind === 'trolleybus') {
@@ -1151,10 +1151,12 @@ export class Fleet3DLayer implements CustomLayerInterface {
           // слева направо при взгляде в лицо транспорту: наблюдателю слева соответствует
           // локальный +X (при heading=0 это восток, а смотрящий с севера видит восток слева).
           const bulb = (candidate.group.bulbColors ?? []).slice(0, 2);
-          if (bulb.length > 0) {
-            const balls = bulb.length === 1 ? [bulb[0], bulb[0]] : bulb;
+          if (bulb.length === 1) {
+            // Один цвет — один шарик по центру.
+            holder.add(this.ball(bulb[0], 0));
+          } else if (bulb.length >= 2) {
             // Без тёмной подложки: только цветные шарики, чтобы чёрное не просвечивало.
-            holder.add(this.ball(balls[0], 0.7), this.ball(balls[1], -0.7));
+            holder.add(this.ball(bulb[0], 0.7), this.ball(bulb[1], -0.7));
           }
         }
         // Кольцо-подсветка лежит на земле (в локальных координатах root Z — вверх).
@@ -1240,7 +1242,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
     }
     const mesh = new THREE.Mesh(this.ballGeo, mat);
     // Центр шарика — перед лобовым стеклом, чтобы оно не перекрывало цвет.
-    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.66);
+    // Перед лобовым стеклом с запасом: стекло выступает до +6.1, шар начинается с +6.28.
+    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.9);
     mesh.scale.setScalar(BALL_RADIUS);
     return mesh;
   }
