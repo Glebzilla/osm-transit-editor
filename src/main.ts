@@ -100,7 +100,7 @@ let autoTimer: number | undefined;
 let pendingAutoLoad = false;
 let suppressFollowUntil = 0;
 let lastLoadedBBox: BBox | null = null;
-const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus']);
+const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'bicycle', 'foot', 'horse']);
 let selectedRouteKey: string | null = null;
 const fullRelations = new Set<number>();
 const loadedAreas: BBox[] = [];
@@ -506,6 +506,12 @@ function visibleGroups(): RouteGroup[] {
   return groupRoutes(routeRelations()).filter((group) => activeModes.has(group.mode));
 }
 
+/** Маршруты ОТ (автобус/трамвай/троллейбус/ЖД) — только они попадают в список маршрутов. */
+const TRANSIT_MODES: ReadonlySet<RouteMode> = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'rail']);
+function isTransitGroup(group: RouteGroup): boolean {
+  return TRANSIT_MODES.has(group.mode);
+}
+
 function selectedGroup(): RouteGroup | null {
   return visibleGroups().find((group) => group.key === selectedRouteKey) ?? null;
 }
@@ -628,11 +634,14 @@ function groupsInView(): RouteGroup[] {
 }
 
 function updateRoutePanel(): void {
+  // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
+  // маршрутов (и счётчик у заголовка) не попадают — только ОТ.
   const allGroups = visibleGroups();
-  const inView = groupsInView();
+  const transitOpts = allGroups.filter(isTransitGroup);
+  const inView = groupsInView().filter(isTransitGroup);
   const selectedInView = selectedRouteKey;
   const query = routeQuery.trim().toLowerCase();
-  const base = (routeFilterAll ? allGroups : inView).filter((group) => {
+  const base = (routeFilterAll ? transitOpts : inView).filter((group) => {
     if (!query) return true;
     return [group.label, group.name, group.ref, group.relation.tags.from, group.relation.tags.to]
       .some((value) => (value ?? '').toLowerCase().includes(query));
@@ -642,7 +651,8 @@ function updateRoutePanel(): void {
   const selectedGroupItem = selectedRouteKey
     ? allGroups.find((group) => group.key === selectedRouteKey) ?? null
     : null;
-  if (!query && selectedGroupItem && !groups.some((group) => group.key === selectedGroupItem.key)) {
+  if (!query && selectedGroupItem && isTransitGroup(selectedGroupItem)
+    && !groups.some((group) => group.key === selectedGroupItem.key)) {
     groups.unshift(selectedGroupItem);
   }
   if (selectedInView && !allGroups.some((group) => group.key === selectedRouteKey)) {
@@ -714,7 +724,12 @@ function updateRoutePanel(): void {
   const routeStopsEl = document.getElementById('route-stops') as HTMLDivElement;
   meta.textContent = '';
   routeStopsEl.textContent = '';
-  const selected = groups.find((group) => group.key === selectedRouteKey);
+  // Выбранный не-ОТ маршрут (клик по фигурке/тонкой линии) показываем в панели деталей,
+  // даже если его нет в списке.
+  const selected = groups.find((group) => group.key === selectedRouteKey)
+    ?? (selectedGroupItem && !isTransitGroup(selectedGroupItem) && selectedGroupItem.key === selectedRouteKey
+      ? selectedGroupItem
+      : undefined);
   document.getElementById('route-clear')?.classList.toggle('hidden', !selected);
   if (!selected) {
     title.textContent = 'Маршрут не выбран';
@@ -817,7 +832,8 @@ function render(): void {
   const selectedGroup = selectedRouteKey
     ? visibleGroups().find((group) => group.key === selectedRouteKey) ?? null
     : null;
-  const routeStops = selectedGroup
+  // Подсветка остановок выбранного маршрута — только для маршрутов ОТ.
+  const routeStops = selectedGroup && isTransitGroup(selectedGroup)
     ? new Set(selectedGroup.relation.members
       .filter((member) => member.type === 'node')
       .map((member) => member.ref))
@@ -848,7 +864,7 @@ function render(): void {
   const stops = [...data.nodes.values()].filter((n) =>
     n.tags['public_transport'] === 'stop_position' || n.tags.highway === 'bus_stop' || n.tags.railway === 'tram_stop').length;
   setStatus('Дорог: ' + roads + ' · рельсов: ' + rails + ' · адресов: ' + addresses
-    + ' · остановок: ' + stops + ' · маршрутов: ' + groups.length);
+    + ' · остановок: ' + stops + ' · маршрутов: ' + groups.filter(isTransitGroup).length);
   updateRoutePanel();
 }
 
@@ -5161,6 +5177,7 @@ if (import.meta.env.DEV) {
     routes3d,
     signals3d,
     get data() { return data; },
+    get routeIds() { return routeIds; },
     get stops() { return stopCandidates; },
     get viewFleet() { return viewFleet; },
     get fleetFollow() { return fleetFollow; },

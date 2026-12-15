@@ -18,17 +18,30 @@ const ORIGIN: [number, number] = [49.105, 55.774];
 const SPEED_ROAD = 16;
 const SPEED_TRAM = 15;
 const SPEED_RAIL = 20;
+/** Скорости фигурок в масштабе визуала (при viewSpeed ×10), м/с. */
+const SPEED_BICYCLE = 5.5;
+const SPEED_FOOT = 1.6;
+const SPEED_HORSE = 4.0;
 /** Шаг расстановки моделек по длине маршрута, м: 1 — короткий, 2 — средний, 3 — длинный. */
 const COUNT_STEP = 1500;
+/** Для пеших маршрутов шаг меньше — фигурок на маршруте больше. */
+const COUNT_STEP_FOOT = 800;
 const MAX_VEHICLES_PER_ROUTE = 3;
 const MIN_PATH_METERS = 25;
 const BALL_RADIUS = 0.55;
 /** Длина кузова, м (от -6 до +6 по Z). */
 const BODY_HALF_LENGTH = 6;
+/** Подъём ступней/колёс фигурки над землёй, м (чтобы не тонули в подложке). */
+const SPRITE_LIFT = 0.25;
 
-type VehicleKind = 'bus' | 'trolleybus' | 'tram' | 'rail';
+type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail';
+type FigureKind =
+  | 'bike-road' | 'bike-mtb' | 'bike-city' | 'bike-courier'
+  | 'foot-hiker' | 'foot-walker' | 'foot-dog'
+  | 'horse-bay' | 'horse-grey' | 'horse-black';
+type VehicleKind = TransitKind | FigureKind;
 
-const BODY_COLORS: Record<VehicleKind, string> = {
+const BODY_COLORS: Record<TransitKind, string> = {
   bus: '#f2c14b',
   trolleybus: '#e8eef5',
   tram: '#e0483e',
@@ -40,18 +53,91 @@ const POLE_COLOR = '#242932';
 const METAL_COLOR = '#4d5563';
 const SHOE_COLOR = '#11141a';
 
-function vehicleKindForGroup(group: RouteGroup): VehicleKind {
+function hashString(value: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function isFigureKind(kind: VehicleKind): kind is FigureKind {
+  return !(kind === 'bus' || kind === 'trolleybus' || kind === 'tram' || kind === 'rail');
+}
+
+const BIKE_KINDS: FigureKind[] = ['bike-road', 'bike-city', 'bike-courier'];
+const FOOT_KINDS: FigureKind[] = ['foot-walker', 'foot-dog'];
+const HORSE_KINDS: FigureKind[] = ['horse-bay', 'horse-grey', 'horse-black'];
+
+/** Вид плоской фигурки: детерминированно от ключа маршрута и номера модельки. */
+function figureKindFor(group: RouteGroup, index: number): FigureKind {
+  const raw = (group.relation.tags.route ?? '').toLowerCase();
+  const tags = raw.split(';').map((part) => part.trim());
+  const seed = hashString(group.key);
+  if (group.mode === 'bicycle') {
+    if (tags.includes('mtb')) return 'bike-mtb';
+    return BIKE_KINDS[(seed + index) % BIKE_KINDS.length];
+  }
+  if (group.mode === 'foot') {
+    if (tags.includes('hiking')) return 'foot-hiker';
+    return FOOT_KINDS[(seed + index) % FOOT_KINDS.length];
+  }
+  if (group.mode === 'horse') {
+    return HORSE_KINDS[(seed + index) % HORSE_KINDS.length];
+  }
+  return 'foot-walker';
+}
+
+function vehicleKindForGroup(group: RouteGroup, index: number): VehicleKind {
   if (group.mode === 'tram') return 'tram';
   if (group.mode === 'trolleybus') return 'trolleybus';
   if (group.mode === 'rail') return 'rail';
+  if (group.mode === 'bicycle' || group.mode === 'foot' || group.mode === 'horse') {
+    return figureKindFor(group, index);
+  }
   return 'bus';
 }
 
 function speedForKind(kind: VehicleKind): number {
   if (kind === 'rail') return SPEED_RAIL;
   if (kind === 'tram') return SPEED_TRAM;
+  if (kind.startsWith('bike-')) return SPEED_BICYCLE;
+  if (kind.startsWith('foot-')) return SPEED_FOOT;
+  if (kind.startsWith('horse-')) return SPEED_HORSE;
   return SPEED_ROAD;
 }
+
+/** Шаг расстановки фигурок по длине маршрута, м (1–3 штуки на маршрут). */
+function countStepForKind(kind: VehicleKind): number {
+  if (kind.startsWith('foot-')) return COUNT_STEP_FOOT;
+  return COUNT_STEP;
+}
+
+interface FigureSpec {
+  /** Логический размер canvas (рисуется в 2×). */
+  cw: number;
+  ch: number;
+  /** Высота фигурки в метрах. */
+  height: number;
+  /** Y ступней/колёс на canvas (от верха), в логических пикселях. */
+  foot: number;
+  /** Половина длины для зоны захвата, м. */
+  halfLength: number;
+}
+
+const FIGURE_SPEC: Record<FigureKind, FigureSpec> = {
+  'bike-road': { cw: 200, ch: 200, height: 1.92, foot: 190, halfLength: 1.7 },
+  'bike-mtb': { cw: 200, ch: 200, height: 1.95, foot: 190, halfLength: 1.7 },
+  'bike-city': { cw: 200, ch: 200, height: 1.95, foot: 190, halfLength: 1.7 },
+  'bike-courier': { cw: 200, ch: 200, height: 1.95, foot: 190, halfLength: 1.7 },
+  'foot-hiker': { cw: 160, ch: 200, height: 1.95, foot: 190, halfLength: 0.9 },
+  'foot-walker': { cw: 130, ch: 200, height: 1.86, foot: 190, halfLength: 0.85 },
+  'foot-dog': { cw: 200, ch: 200, height: 1.86, foot: 190, halfLength: 1.1 },
+  'horse-bay': { cw: 250, ch: 200, height: 2.4, foot: 192, halfLength: 2.1 },
+  'horse-grey': { cw: 250, ch: 200, height: 2.4, foot: 192, halfLength: 2.1 },
+  'horse-black': { cw: 250, ch: 200, height: 2.4, foot: 192, halfLength: 2.1 },
+};
 
 function paint(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation): THREE.BufferGeometry {
   const c = new THREE.Color(color);
@@ -89,7 +175,7 @@ function rod(
 }
 
 /** Собирает модель целиком в одну геометрию с вершинными цветами (1 draw call на корпус). */
-function buildVehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
+function buildVehicleGeometry(kind: TransitKind): THREE.BufferGeometry {
   const bodyColor = BODY_COLORS[kind];
   const roofColor = new THREE.Color(bodyColor).multiplyScalar(0.78);
   const parts: THREE.BufferGeometry[] = [
@@ -137,6 +223,567 @@ function buildVehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
   return merged;
 }
 
+// ===== Плоские фигурки-спрайты: велосипедисты, пешеходы, всадники =====
+
+type Ctx = CanvasRenderingContext2D;
+const FIGURE_OUTLINE = 'rgba(10,14,22,0.78)';
+
+function rrPath(ctx: Ctx, x: number, y: number, w: number, h: number, r: number): void {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function fillStroke(ctx: Ctx, fill: string | null, stroke: string | null = FIGURE_OUTLINE, lw = 1.8): void {
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+  }
+}
+
+function dot(ctx: Ctx, x: number, y: number, r: number, fill: string, stroke: string | null = FIGURE_OUTLINE, lw = 1.5): void {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  fillStroke(ctx, fill, stroke, lw);
+}
+
+function oval(
+  ctx: Ctx, x: number, y: number, rx: number, ry: number, rot: number,
+  fill: string, stroke: string | null = FIGURE_OUTLINE, lw = 1.8,
+): void {
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+  fillStroke(ctx, fill, stroke, lw);
+}
+
+function limb(
+  ctx: Ctx, pts: number[][], width: number, color: string,
+  outline: string | null = FIGURE_OUTLINE, outlineExtra = 3.2,
+): void {
+  const trace = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.stroke();
+  };
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (outline) {
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = width + outlineExtra;
+    trace();
+  }
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  trace();
+}
+
+function groundShadow(ctx: Ctx, cx: number, cy: number, rx: number, ry: number): void {
+  oval(ctx, cx, cy, rx, ry, 0, 'rgba(0,0,0,0.30)', null);
+}
+
+function drawWheel(ctx: Ctx, cx: number, cy: number, r: number, tire = 6, rim = '#e8eef5', spokes = 8): void {
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.lineWidth = tire;
+  ctx.strokeStyle = '#0f131b';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - tire * 0.55, 0, Math.PI * 2);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = rim;
+  ctx.stroke();
+  ctx.save();
+  ctx.lineWidth = 1.1;
+  ctx.strokeStyle = 'rgba(225,235,245,0.8)';
+  for (let i = 0; i < spokes; i++) {
+    const a = (i / spokes) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * (r - tire * 0.8), cy + Math.sin(a) * (r - tire * 0.8));
+    ctx.stroke();
+  }
+  ctx.restore();
+  dot(ctx, cx, cy, 3, '#c3cfdd', '#0f131b', 1.2);
+}
+
+function drawBoot(ctx: Ctx, x: number, y: number, color = '#5a3a22', dir = 1): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(dir, 1);
+  const path = new Path2D();
+  path.moveTo(-8, -8);
+  path.lineTo(6, -8);
+  path.quadraticCurveTo(14, -5, 17, 0);
+  path.lineTo(17, 4);
+  path.lineTo(-8, 4);
+  path.closePath();
+  ctx.fillStyle = color;
+  ctx.fill(path);
+  ctx.strokeStyle = FIGURE_OUTLINE;
+  ctx.lineWidth = 1.6;
+  ctx.stroke(path);
+  ctx.fillStyle = '#15181f';
+  ctx.fillRect(-9, 4, 27, 3.5);
+  ctx.restore();
+}
+
+function drawBikeRoad(ctx: Ctx): void {
+  groundShadow(ctx, 100, 188, 74, 6.5);
+  drawWheel(ctx, 54, 150, 36, 5.5, '#eef3f8', 10);
+  drawWheel(ctx, 146, 150, 36, 5.5, '#eef3f8', 10);
+  const frame = '#ff2d7a';
+  limb(ctx, [[54, 150], [102, 150], [88, 104], [54, 150]], 4.6, frame);
+  limb(ctx, [[102, 150], [127, 108], [88, 104]], 4.6, frame);
+  limb(ctx, [[127, 100], [146, 150]], 5.2, frame);
+  limb(ctx, [[124, 108], [127, 92]], 3.6, '#d7dee8');
+  // руль-«баран»
+  limb(ctx, [[127, 92], [141, 92], [146, 101], [139, 107]], 4.6, '#1a1f2b');
+  oval(ctx, 86, 101, 11, 4.2, -0.08, '#161b24');
+  dot(ctx, 102, 150, 5, '#cfd8e3', '#10141c', 1.5);
+
+  // дальняя нога
+  limb(ctx, [[88, 102], [102, 129]], 11, '#1b2130');
+  limb(ctx, [[102, 129], [94, 155]], 8, '#d9a47a');
+  drawBoot(ctx, 92, 157, '#f4f6fa');
+  // ближняя нога
+  limb(ctx, [[90, 104], [115, 125]], 12, '#232a3a');
+  limb(ctx, [[115, 125], [110, 146]], 9, '#f2c9a5');
+  drawBoot(ctx, 112, 148, '#f4f6fa');
+
+  // туловище в наклоне, яркая джерси
+  limb(ctx, [[89, 100], [118, 74]], 24, '#ff2d7a');
+  limb(ctx, [[98, 93], [112, 82]], 4, '#ffffff', null);
+  // дальняя рука
+  limb(ctx, [[117, 78], [130, 94], [138, 102]], 7, '#d9a47a');
+  // ближняя рука
+  limb(ctx, [[118, 80], [134, 96], [140, 103]], 8, '#f2c9a5');
+  dot(ctx, 140, 103, 3.8, '#1f2430', FIGURE_OUTLINE, 1.2);
+  // голова и аэродинамический шлем
+  dot(ctx, 132, 64, 10, '#f2c9a5');
+  oval(ctx, 131, 56, 13.5, 7.5, -0.28, '#00e5ff');
+  limb(ctx, [[138, 54], [148, 58]], 3.4, '#ffffff');
+  dot(ctx, 137, 65, 1.5, '#1b1f2a', null);
+}
+
+function drawBikeMtb(ctx: Ctx): void {
+  groundShadow(ctx, 100, 188, 74, 6.5);
+  drawWheel(ctx, 52, 150, 36, 8.2, '#cfd8e3', 8);
+  drawWheel(ctx, 148, 150, 36, 8.2, '#cfd8e3', 8);
+  const frame = '#1ad17a';
+  limb(ctx, [[52, 150], [102, 150], [90, 102], [52, 150]], 5, frame);
+  limb(ctx, [[102, 150], [128, 106], [90, 102]], 5, frame);
+  // амортизационная вилка
+  limb(ctx, [[128, 100], [136, 124]], 6.5, '#e8eef5');
+  limb(ctx, [[136, 122], [148, 150]], 5.5, '#1a1f2b');
+  limb(ctx, [[127, 106], [130, 92]], 3.8, '#1a1f2b');
+  // широкий прямой руль
+  limb(ctx, [[118, 92], [162, 92]], 5.6, '#1a1f2b');
+  dot(ctx, 120, 92, 3.4, '#ff7a1a', FIGURE_OUTLINE, 1.2);
+  dot(ctx, 160, 92, 3.4, '#ff7a1a', FIGURE_OUTLINE, 1.2);
+  oval(ctx, 88, 100, 10.5, 4.2, -0.05, '#161b24');
+  dot(ctx, 102, 150, 6, '#cfd8e3', '#10141c', 1.5);
+
+  // ноги
+  limb(ctx, [[88, 102], [100, 128]], 11, '#3a3324');
+  limb(ctx, [[100, 128], [92, 154]], 8.5, '#d9a47a');
+  drawBoot(ctx, 90, 157, '#22262e');
+  limb(ctx, [[90, 104], [112, 124]], 12, '#4a4130');
+  limb(ctx, [[112, 124], [108, 146]], 9.5, '#f2c9a5');
+  oval(ctx, 111, 128, 8, 6, 0.3, '#1b1f2b');
+  drawBoot(ctx, 110, 149, '#22262e');
+
+  // туловище чуть более вертикально
+  limb(ctx, [[89, 100], [111, 72]], 25, '#ff7a1a');
+  limb(ctx, [[96, 88], [106, 80]], 4, '#1b1f2b', null);
+  // руки
+  limb(ctx, [[110, 76], [122, 86], [132, 92]], 7.5, '#d9a47a');
+  limb(ctx, [[112, 78], [126, 88], [138, 92]], 8.5, '#f2c9a5');
+  dot(ctx, 138, 92, 4, '#1b1f2b', FIGURE_OUTLINE, 1.2);
+  // голова в круглом шлеме
+  dot(ctx, 123, 58, 10.5, '#f2c9a5');
+  oval(ctx, 122, 51, 13, 9, -0.1, '#1f6fff');
+  oval(ctx, 133, 59, 5, 4, 0.2, '#e8f1fb');
+  dot(ctx, 134, 60, 1.4, '#1b1f2a', null);
+  dot(ctx, 128, 60, 1.4, '#1b1f2a', null);
+}
+
+function drawBikeCity(ctx: Ctx): void {
+  groundShadow(ctx, 100, 188, 74, 6.5);
+  drawWheel(ctx, 54, 151, 35, 5.5, '#dfe7f0', 8);
+  drawWheel(ctx, 146, 151, 35, 5.5, '#dfe7f0', 8);
+  const frame = '#0fb5a5';
+  // крылья
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = frame;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(54, 151, 41, Math.PI * 1.05, Math.PI * 1.85);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(146, 151, 41, Math.PI * 1.12, Math.PI * 1.9);
+  ctx.stroke();
+  // рама-«складень»
+  limb(ctx, [[54, 151], [102, 151], [88, 104], [54, 151]], 4.6, frame);
+  limb(ctx, [[102, 151], [126, 116], [126, 102]], 5.2, frame);
+  limb(ctx, [[126, 102], [146, 151]], 5, frame);
+  // багажник сзади
+  limb(ctx, [[34, 98], [80, 98]], 4.2, '#2b303a');
+  limb(ctx, [[54, 151], [66, 98]], 3, '#2b303a');
+  // руль с загибом к седоку
+  limb(ctx, [[126, 100], [128, 90]], 3.6, '#cfd8e3');
+  limb(ctx, [[128, 90], [114, 86]], 4.6, '#1a1f2b');
+  // корзинка спереди
+  rrPath(ctx, 134, 80, 32, 26, 5);
+  fillStroke(ctx, '#c98a3c');
+  ctx.save();
+  ctx.strokeStyle = 'rgba(80,48,18,0.75)';
+  ctx.lineWidth = 1.5;
+  for (let i = 1; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo(134 + i * 8, 82);
+    ctx.lineTo(134 + i * 8, 104);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(136, 93);
+  ctx.lineTo(164, 93);
+  ctx.stroke();
+  ctx.restore();
+  oval(ctx, 86, 100, 11, 4.2, -0.05, '#161b24');
+  dot(ctx, 102, 151, 5, '#cfd8e3', '#10141c', 1.5);
+
+  // ноги
+  limb(ctx, [[88, 102], [98, 128]], 11, '#27375e');
+  limb(ctx, [[98, 128], [96, 154]], 8, '#1e2c4e');
+  oval(ctx, 99, 156, 8, 4, 0, '#f0f2f6');
+  limb(ctx, [[90, 104], [108, 122]], 12, '#2f4373');
+  limb(ctx, [[108, 122], [104, 142]], 9, '#27375e');
+  oval(ctx, 107, 145, 9, 4.3, 0, '#f0f2f6');
+
+  // прямая посадка
+  limb(ctx, [[88, 100], [90, 64]], 25, '#ff5a36');
+  limb(ctx, [[86, 88], [92, 88]], 4, '#ffffff', null);
+  limb(ctx, [[88, 70], [98, 82], [112, 87]], 7.5, '#ff5a36');
+  limb(ctx, [[92, 72], [104, 82], [116, 86]], 8, '#e0482a');
+  dot(ctx, 116, 86, 4, '#f2c9a5', FIGURE_OUTLINE, 1.3);
+  // голова, шляпка/шлем
+  dot(ctx, 92, 47, 10.5, '#f2c9a5');
+  oval(ctx, 92, 39, 13, 7, 0, '#ffd23f');
+  limb(ctx, [[100, 40], [109, 42]], 4, '#ffd23f');
+  dot(ctx, 98, 48, 1.5, '#1b1f2a', null);
+}
+
+function drawBikeCourier(ctx: Ctx): void {
+  groundShadow(ctx, 100, 188, 74, 6.5);
+  drawWheel(ctx, 54, 150, 36, 5.8, '#eef3f8', 10);
+  drawWheel(ctx, 146, 150, 36, 5.8, '#eef3f8', 10);
+  // большой короб-рюкзак курьера
+  rrPath(ctx, 40, 42, 54, 62, 7);
+  fillStroke(ctx, '#ffd400', FIGURE_OUTLINE, 2.2);
+  rrPath(ctx, 40, 58, 54, 10, 0);
+  fillStroke(ctx, '#ffffff', FIGURE_OUTLINE, 1.4);
+  limb(ctx, [[50, 48], [68, 48]], 4, '#1b1f2b', null);
+  limb(ctx, [[58, 48], [58, 60]], 4, '#ffd400', null);
+  limb(ctx, [[52, 84], [82, 84]], 4.5, '#1b1f2b', null);
+  limb(ctx, [[52, 94], [78, 94]], 4.5, '#1b1f2b', null);
+
+  const frame = '#1f8fff';
+  limb(ctx, [[54, 150], [102, 150], [88, 104], [54, 150]], 4.6, frame);
+  limb(ctx, [[102, 150], [127, 108], [88, 104]], 4.6, frame);
+  limb(ctx, [[127, 100], [146, 150]], 5.2, frame);
+  limb(ctx, [[124, 108], [127, 92]], 3.6, '#d7dee8');
+  limb(ctx, [[127, 92], [141, 92], [146, 101], [139, 107]], 4.6, '#1a1f2b');
+  oval(ctx, 86, 101, 11, 4.2, -0.08, '#161b24');
+  dot(ctx, 102, 150, 5, '#cfd8e3', '#10141c', 1.5);
+
+  limb(ctx, [[88, 102], [102, 129]], 11, '#1b2130');
+  limb(ctx, [[102, 129], [94, 155]], 8, '#d9a47a');
+  drawBoot(ctx, 92, 157, '#f4f6fa');
+  limb(ctx, [[90, 104], [115, 125]], 12, '#232a3a');
+  limb(ctx, [[115, 125], [110, 146]], 9, '#f2c9a5');
+  drawBoot(ctx, 112, 148, '#f4f6fa');
+
+  limb(ctx, [[90, 100], [117, 77]], 24, '#1f8fff');
+  limb(ctx, [[97, 95], [111, 84]], 4, '#ffd400', null);
+  // лямка рюкзака
+  limb(ctx, [[102, 88], [92, 96]], 5, '#1b1f2b');
+  limb(ctx, [[117, 79], [131, 95], [138, 102]], 7, '#d9a47a');
+  limb(ctx, [[118, 81], [134, 97], [140, 103]], 8, '#f2c9a5');
+  dot(ctx, 140, 103, 3.8, '#1f2430', FIGURE_OUTLINE, 1.2);
+  dot(ctx, 132, 65, 10, '#f2c9a5');
+  oval(ctx, 132, 58, 12.5, 6.5, -0.15, '#ffffff');
+  limb(ctx, [[138, 58], [148, 61]], 3.4, '#1b1f2b');
+  dot(ctx, 137, 66, 1.5, '#1b1f2a', null);
+}
+
+function drawFootHiker(ctx: Ctx): void {
+  groundShadow(ctx, 80, 190, 42, 6);
+  // дальняя палка
+  limb(ctx, [[70, 106], [62, 186]], 2.6, '#cfd8e3', '#1b2029', 2);
+  // ноги
+  limb(ctx, [[74, 116], [64, 150]], 13, '#4d5f2f');
+  limb(ctx, [[64, 150], [54, 182]], 10, '#3d4d25');
+  drawBoot(ctx, 52, 187, '#6b4226');
+  limb(ctx, [[82, 114], [94, 148]], 14, '#6b8038');
+  limb(ctx, [[94, 148], [103, 180]], 11, '#5a6c30');
+  drawBoot(ctx, 104, 186, '#7a4c2c');
+
+  // большой рюкзак
+  rrPath(ctx, 34, 48, 50, 70, 10);
+  fillStroke(ctx, '#ff6a2b', FIGURE_OUTLINE, 2);
+  rrPath(ctx, 34, 86, 15, 26, 5);
+  fillStroke(ctx, '#d94d12');
+  // коврик сверху
+  rrPath(ctx, 38, 36, 48, 15, 7);
+  fillStroke(ctx, '#19b3a6');
+  ctx.save();
+  ctx.strokeStyle = 'rgba(10,40,38,0.6)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(60, 37);
+  ctx.lineTo(60, 50);
+  ctx.moveTo(68, 37);
+  ctx.lineTo(68, 50);
+  ctx.stroke();
+  ctx.restore();
+
+  // куртка
+  limb(ctx, [[80, 112], [86, 72]], 26, '#1fa36b');
+  limb(ctx, [[74, 78], [86, 94]], 4.5, '#2b2f3a');
+  // голова и жёлтая кепка
+  dot(ctx, 94, 53, 11.5, '#f2c9a5');
+  oval(ctx, 93, 45, 13, 7.5, -0.08, '#ffd23f');
+  limb(ctx, [[102, 46], [112, 46]], 4, '#ffd23f');
+  dot(ctx, 100, 54, 1.5, '#1b1f2a', null);
+
+  // руки и треккинговые палки
+  limb(ctx, [[80, 82], [72, 98], [70, 106]], 8, '#178556');
+  dot(ctx, 70, 107, 3.8, '#f2c9a5', FIGURE_OUTLINE, 1.2);
+  limb(ctx, [[88, 80], [102, 98], [108, 110]], 9, '#1fa36b');
+  dot(ctx, 108, 111, 4, '#f2c9a5', FIGURE_OUTLINE, 1.2);
+  limb(ctx, [[108, 111], [118, 186]], 2.8, '#eef3f8', '#1b2029', 2);
+  oval(ctx, 117, 181, 4.5, 2, -0.3, '#1b1f2b', null);
+}
+
+function drawFootWalker(ctx: Ctx): void {
+  groundShadow(ctx, 65, 190, 31, 5.5);
+  // рюкзак
+  rrPath(ctx, 34, 74, 30, 44, 8);
+  fillStroke(ctx, '#ff8f1f');
+  rrPath(ctx, 37, 94, 20, 18, 5);
+  fillStroke(ctx, '#e06f0a');
+  // ноги
+  limb(ctx, [[58, 118], [48, 150]], 12, '#244b91');
+  limb(ctx, [[48, 150], [42, 182]], 9, '#1d3f7c');
+  oval(ctx, 41, 186, 9, 4.3, 0, '#f2f4f8');
+  limb(ctx, [[68, 116], [80, 148]], 13, '#2e5aac');
+  limb(ctx, [[80, 148], [89, 180]], 10, '#244b91');
+  oval(ctx, 91, 185, 9.5, 4.5, 0, '#f2f4f8');
+  // куртка
+  limb(ctx, [[64, 114], [68, 72]], 24, '#1fb6c9');
+  limb(ctx, [[62, 88], [68, 88]], 4, '#ffffff', null);
+  // руки
+  limb(ctx, [[64, 80], [54, 100], [52, 114]], 8, '#168b99');
+  dot(ctx, 52, 115, 3.8, '#f2c9a5', FIGURE_OUTLINE, 1.2);
+  limb(ctx, [[70, 80], [84, 98], [95, 111]], 8.5, '#1fb6c9');
+  dot(ctx, 96, 112, 4, '#f2c9a5', FIGURE_OUTLINE, 1.2);
+  // голова
+  dot(ctx, 74, 52, 11.5, '#f2c9a5');
+  oval(ctx, 73, 45, 12.5, 8, -0.1, '#3b2a20');
+  dot(ctx, 81, 52, 1.5, '#1b1f2a', null);
+}
+
+function drawFootDog(ctx: Ctx): void {
+  groundShadow(ctx, 62, 190, 32, 5.5);
+  groundShadow(ctx, 140, 190, 31, 5.5);
+  // собака: хвост
+  limb(ctx, [[39, 138], [30, 122], [22, 108]], 6, '#e0a040');
+  // дальние лапы
+  limb(ctx, [[72, 152], [68, 184]], 6, '#b87d24');
+  limb(ctx, [[46, 152], [42, 184]], 6, '#b87d24');
+  // туловище
+  oval(ctx, 62, 142, 28, 14.5, 0.02, '#e0a040');
+  // ближние лапы
+  limb(ctx, [[82, 150], [82, 184]], 6.5, '#e0a040');
+  limb(ctx, [[52, 150], [50, 184]], 6.5, '#e0a040');
+  oval(ctx, 82, 186, 6, 3, 0, '#5b3a18', null);
+  oval(ctx, 50, 186, 6, 3, 0, '#5b3a18', null);
+  // голова с ухом и мордой
+  oval(ctx, 82, 126, 4.5, 8.5, 0.55, '#8a5a22');
+  dot(ctx, 88, 128, 10, '#e0a040');
+  oval(ctx, 99, 132, 8, 5.5, 0.12, '#e0a040');
+  dot(ctx, 106, 131, 2.3, '#1b1f2a', null);
+  dot(ctx, 90, 126, 1.6, '#1b1f2a', null);
+  // ошейник
+  limb(ctx, [[80, 134], [88, 139]], 4, '#e53935', FIGURE_OUTLINE, 2);
+  // поводок
+  ctx.save();
+  ctx.strokeStyle = '#ff4d4d';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(84, 134);
+  ctx.quadraticCurveTo(90, 114, 102, 102);
+  ctx.stroke();
+  ctx.restore();
+
+  // человек (идёт влево, к собаке)
+  limb(ctx, [[136, 116], [128, 150]], 12, '#2b3a67');
+  limb(ctx, [[128, 150], [122, 182]], 9, '#23315a');
+  oval(ctx, 121, 186, 9, 4.3, 0, '#f2f4f8');
+  limb(ctx, [[144, 116], [154, 148]], 13, '#34467a');
+  limb(ctx, [[154, 148], [160, 180]], 10, '#2b3a67');
+  oval(ctx, 162, 185, 9.5, 4.5, 0, '#f2f4f8');
+  // маленький рюкзак сзади
+  rrPath(ctx, 148, 80, 20, 32, 7);
+  fillStroke(ctx, '#16c7b8');
+  // куртка
+  limb(ctx, [[138, 114], [136, 72]], 24, '#a14bff');
+  limb(ctx, [[148, 90], [136, 90]], 4, '#ffd23f', null);
+  // рука с поводком
+  limb(ctx, [[132, 80], [116, 92], [102, 102]], 8.5, '#a14bff');
+  dot(ctx, 102, 102, 4, '#f2c9a5', FIGURE_OUTLINE, 1.2);
+  // голова и шапка
+  dot(ctx, 136, 52, 11.5, '#f2c9a5');
+  oval(ctx, 136, 44, 12.5, 8, 0, '#ffd23f');
+  dot(ctx, 136, 35, 4.5, '#ffd23f');
+  dot(ctx, 130, 52, 1.5, '#1b1f2a', null);
+}
+
+interface HorsePalette {
+  coat: string;
+  shade: string;
+  mane: string;
+  lower: string;
+  jersey: string;
+  helmet: string;
+  pad: string;
+}
+
+const HORSE_PALETTES: Record<'horse-bay' | 'horse-grey' | 'horse-black', HorsePalette> = {
+  'horse-bay': {
+    coat: '#9a5522', shade: '#7a3f15', mane: '#231913', lower: '#2b1c12',
+    jersey: '#1e7bff', helmet: '#f5f7fa', pad: '#1f4fa8',
+  },
+  'horse-grey': {
+    coat: '#d4dae0', shade: '#aeb8c2', mane: '#f1f4f7', lower: '#8d98a3',
+    jersey: '#e53935', helmet: '#1b1f2b', pad: '#ffd23f',
+  },
+  'horse-black': {
+    coat: '#30323c', shade: '#1f2129', mane: '#0f1015', lower: '#15161b',
+    jersey: '#ffd23f', helmet: '#e53935', pad: '#e53935',
+  },
+};
+
+function drawHorse(ctx: Ctx, pal: HorsePalette): void {
+  groundShadow(ctx, 128, 190, 86, 8);
+  // хвост
+  limb(ctx, [[76, 116], [60, 128], [52, 152], [47, 176]], 9, pal.mane);
+  // дальние ноги
+  limb(ctx, [[86, 130], [72, 154], [74, 166]], 10, pal.shade);
+  limb(ctx, [[74, 164], [76, 184]], 8.5, pal.lower);
+  limb(ctx, [[158, 124], [165, 148], [163, 162]], 10, pal.shade);
+  limb(ctx, [[163, 160], [162, 184]], 8.5, pal.lower);
+  // круп и корпус
+  oval(ctx, 120, 118, 52, 26, -0.05, pal.coat, FIGURE_OUTLINE, 2.2);
+  // ближние ноги
+  limb(ctx, [[92, 132], [80, 156], [82, 166]], 11, pal.coat);
+  limb(ctx, [[82, 164], [84, 184]], 9.5, pal.lower);
+  limb(ctx, [[152, 126], [156, 152], [167, 168]], 11, pal.coat);
+  limb(ctx, [[164, 166], [171, 183]], 9.5, pal.lower);
+  // копыта
+  rrPath(ctx, 71, 183, 13, 6, 2);
+  fillStroke(ctx, '#11141a', null);
+  rrPath(ctx, 157, 182, 13, 6, 2);
+  fillStroke(ctx, '#11141a', null);
+  rrPath(ctx, 79, 183, 14, 6, 2);
+  fillStroke(ctx, '#11141a', null);
+  rrPath(ctx, 165, 182, 14, 6, 2);
+  fillStroke(ctx, '#11141a', null);
+
+  // шея и голова
+  limb(ctx, [[160, 112], [190, 72]], 22, pal.coat, FIGURE_OUTLINE, 3);
+  // грива вдоль шеи
+  limb(ctx, [[156, 106], [167, 90], [180, 71], [190, 58]], 8, pal.mane);
+  oval(ctx, 195, 68, 16, 10.5, -0.32, pal.coat, FIGURE_OUTLINE, 2);
+  oval(ctx, 211, 79, 9, 6.2, 0.42, pal.coat, FIGURE_OUTLINE, 2);
+  // ухо
+  ctx.beginPath();
+  ctx.moveTo(185, 60);
+  ctx.lineTo(189, 47);
+  ctx.lineTo(194, 58);
+  ctx.closePath();
+  fillStroke(ctx, pal.coat, FIGURE_OUTLINE, 1.8);
+  dot(ctx, 198, 68, 1.8, '#101218', null);
+  dot(ctx, 217, 81, 1.4, '#101218', null);
+  // чуть блика на крупе для объёма
+  oval(ctx, 112, 108, 30, 10, -0.08, 'rgba(255,255,255,0.12)', null);
+
+  // вальтрап и седло
+  oval(ctx, 124, 97, 22, 10, -0.05, pal.pad, FIGURE_OUTLINE, 1.8);
+  oval(ctx, 122, 92, 15, 6.5, -0.05, '#2a1c14', FIGURE_OUTLINE, 1.8);
+
+  // всадник
+  // нога: бриджи и сапог
+  limb(ctx, [[124, 96], [138, 118]], 11, '#f0ead8');
+  limb(ctx, [[138, 118], [136, 146]], 9.5, '#15171d');
+  oval(ctx, 140, 150, 8, 4, 0.15, '#15171d', FIGURE_OUTLINE, 1.5);
+  // корпус
+  limb(ctx, [[124, 94], [136, 60]], 21, pal.jersey);
+  limb(ctx, [[129, 80], [134, 72]], 4, '#ffffff', null);
+  // рука
+  limb(ctx, [[134, 66], [146, 78], [157, 86]], 7.8, pal.jersey);
+  dot(ctx, 158, 87, 3.4, '#1f2430', FIGURE_OUTLINE, 1.2);
+  // поводья
+  ctx.save();
+  ctx.strokeStyle = '#3a2415';
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(158, 87);
+  ctx.quadraticCurveTo(186, 86, 214, 80);
+  ctx.stroke();
+  ctx.restore();
+  // голова и шлем
+  dot(ctx, 147, 48, 9.8, '#f2c9a5');
+  oval(ctx, 146, 41, 11.5, 7.2, -0.08, pal.helmet);
+  limb(ctx, [[153, 42], [162, 44]], 3.6, pal.helmet);
+  dot(ctx, 152, 49, 1.4, '#1b1f2a', null);
+}
+
+function drawFigureCanvas(kind: FigureKind): HTMLCanvasElement {
+  const spec = FIGURE_SPEC[kind];
+  const scale = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = spec.cw * scale;
+  canvas.height = spec.ch * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  ctx.scale(scale, scale);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  if (kind === 'bike-road') drawBikeRoad(ctx);
+  else if (kind === 'bike-mtb') drawBikeMtb(ctx);
+  else if (kind === 'bike-city') drawBikeCity(ctx);
+  else if (kind === 'bike-courier') drawBikeCourier(ctx);
+  else if (kind === 'foot-hiker') drawFootHiker(ctx);
+  else if (kind === 'foot-walker') drawFootWalker(ctx);
+  else if (kind === 'foot-dog') drawFootDog(ctx);
+  else drawHorse(ctx, HORSE_PALETTES[kind]);
+  return canvas;
+}
+
 /** Линия маршрута в локальных координатах Mercator относительно ORIGIN. */
 interface FleetPath {
   xs: Float64Array;
@@ -152,8 +799,16 @@ interface FleetVehicle {
   id: string;
   key: string;
   index: number;
+  /** Вид модельки (транспорт или плоская фигурка). */
+  kind: VehicleKind;
   root: THREE.Group;
   holder: THREE.Group;
+  /** Плоский спрайт-билборд (только для вело/пеших/конных). */
+  sprite?: THREE.Mesh;
+  /** Половина длины модельки для зоны захвата, м. */
+  halfLength: number;
+  /** Базовый масштаб кольца-подсветки относительно кольца транспорта. */
+  ringScale: number;
   ring: THREE.Mesh;
   path: FleetPath;
   /** Начальное смещение по маршруту, м. */
@@ -238,7 +893,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private signature = '';
   private followedId: string | null = null;
 
-  private geometries = new Map<VehicleKind, THREE.BufferGeometry>();
+  private geometries = new Map<TransitKind, THREE.BufferGeometry>();
+  /** Плоские фигурки: общий quad и материалы с canvas-текстурами по видам. */
+  private planeGeo = new THREE.PlaneGeometry(1, 1);
+  private figureMaterials = new Map<FigureKind, THREE.MeshBasicMaterial>();
+  private figureTextures = new Map<FigureKind, THREE.CanvasTexture>();
   /** Кольцо-подсветка под ведомой моделькой (радиус в метрах, масштаб root — метры). */
   private ringGeo = new THREE.RingGeometry(7.6, 9.6, 40);
   private highlightMat = new THREE.MeshBasicMaterial({
@@ -265,6 +924,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.clearVehicles();
     for (const geo of this.geometries.values()) geo.dispose();
     this.geometries.clear();
+    for (const mat of this.figureMaterials.values()) mat.dispose();
+    this.figureMaterials.clear();
+    for (const tex of this.figureTextures.values()) tex.dispose();
+    this.figureTextures.clear();
+    this.planeGeo.dispose();
     this.ballGeo.dispose();
     this.rimGeo.dispose();
     this.ringGeo.dispose();
@@ -301,7 +965,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
       }
       const osmColors = group.osmColors ?? [];
       sigParts.push([
-        group.relation.id, group.mode, group.key, osmColors.join(','), lineCount, points, Math.round(length),
+        group.relation.id, group.mode, group.key, group.relation.tags.route ?? '',
+        osmColors.join(','), lineCount, points, Math.round(length),
       ].join(':'));
       const best = longestLine(lines);
       if (best && best.length >= MIN_PATH_METERS) {
@@ -348,7 +1013,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private applyFollowHighlight(): void {
     for (const vehicle of this.vehicles) {
       vehicle.ring.visible = vehicle.id === this.followedId;
-      if (!vehicle.ring.visible) vehicle.ring.scale.setScalar(1);
+      if (!vehicle.ring.visible) vehicle.ring.scale.setScalar(vehicle.ringScale);
     }
   }
 
@@ -382,8 +1047,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const center = map.project([v.lon, v.lat]);
       const h = (v.heading * Math.PI) / 180;
       const cosLat = Math.cos((v.lat * Math.PI) / 180);
-      const dLat = (Math.cos(h) * BODY_HALF_LENGTH) / 111320;
-      const dLon = (Math.sin(h) * BODY_HALF_LENGTH) / (111320 * Math.max(0.05, cosLat));
+      const half = v.halfLength;
+      const dLat = (Math.cos(h) * half) / 111320;
+      const dLon = (Math.sin(h) * half) / (111320 * Math.max(0.05, cosLat));
       const front = map.project([v.lon + dLon, v.lat + dLat]);
       const back = map.project([v.lon - dLon, v.lat - dLat]);
       const halfLen = Math.hypot(front.x - back.x, front.y - back.y) / 2;
@@ -411,31 +1077,54 @@ export class Fleet3DLayer implements CustomLayerInterface {
     for (const candidate of candidates) {
       const path = this.buildPath(candidate.coords);
       if (!path) continue;
-      const kind = vehicleKindForGroup(candidate.group);
-      const geometry = this.geometryFor(kind);
-      const speed = speedForKind(kind);
-      const count = Math.max(1, Math.min(MAX_VEHICLES_PER_ROUTE, Math.ceil(path.total / COUNT_STEP)));
-      const balls = (candidate.group.osmColors ?? []).slice(0, 2);
+      const step = countStepForKind(vehicleKindForGroup(candidate.group, 0));
+      const count = Math.max(1, Math.min(MAX_VEHICLES_PER_ROUTE, Math.ceil(path.total / step)));
       for (let k = 0; k < count; k++) {
         const id = candidate.group.key + '#' + k;
+        const kind = vehicleKindForGroup(candidate.group, k);
+        const speed = speedForKind(kind);
         const root = new THREE.Group();
         root.scale.setScalar(path.unit);
-        // Как в bus3d: tilt поворачивает локальный Y (вверх) в мировой Z, holder крутит по курсу.
-        const tilt = new THREE.Group();
-        tilt.rotation.x = Math.PI / 2;
-        const holder = new THREE.Group();
-        root.add(tilt);
-        tilt.add(holder);
-        holder.add(new THREE.Mesh(geometry, this.bodyMat));
-        if (balls.length === 1) {
-          holder.add(this.rim(0), this.ball(balls[0], 0));
-        } else if (balls.length >= 2) {
-          holder.add(this.rim(-0.7), this.ball(balls[0], -0.7));
-          holder.add(this.rim(0.7), this.ball(balls[1], 0.7));
+        let holder: THREE.Group;
+        let sprite: THREE.Mesh | undefined;
+        let halfLength = BODY_HALF_LENGTH;
+        let ringScale = 1;
+        if (isFigureKind(kind)) {
+          // Плоская фигурка-билборд: квад с canvas-текстурой, ноги/колёса на земле.
+          const spec = FIGURE_SPEC[kind];
+          holder = new THREE.Group();
+          const mesh = new THREE.Mesh(this.planeGeo, this.figureMaterial(kind));
+          mesh.frustumCulled = false;
+          mesh.renderOrder = 5;
+          const footFrac = (spec.ch - spec.foot) / spec.ch;
+          mesh.position.set(0, 0, spec.height * (0.5 - footFrac) + SPRITE_LIFT);
+          const width = spec.height * (spec.cw / spec.ch);
+          mesh.scale.set(width, spec.height, 1);
+          root.add(mesh);
+          sprite = mesh;
+          halfLength = spec.halfLength;
+          ringScale = kind.startsWith('foot-') ? 0.24 : kind.startsWith('bike-') ? 0.28 : 0.36;
+        } else {
+          // Как в bus3d: tilt поворачивает локальный Y (вверх) в мировой Z, holder крутит по курсу.
+          const tilt = new THREE.Group();
+          tilt.rotation.x = Math.PI / 2;
+          holder = new THREE.Group();
+          root.add(tilt);
+          tilt.add(holder);
+          holder.add(new THREE.Mesh(this.geometryFor(kind), this.bodyMat));
+          // Цветные шарики спереди — только у транспорта ОТ.
+          const balls = (candidate.group.osmColors ?? []).slice(0, 2);
+          if (balls.length === 1) {
+            holder.add(this.rim(0), this.ball(balls[0], 0));
+          } else if (balls.length >= 2) {
+            holder.add(this.rim(-0.7), this.ball(balls[0], -0.7));
+            holder.add(this.rim(0.7), this.ball(balls[1], 0.7));
+          }
         }
         // Кольцо-подсветка лежит на земле (в локальных координатах root Z — вверх).
         const ring = new THREE.Mesh(this.ringGeo, this.highlightMat);
-        ring.position.z = 0.3;
+        ring.position.z = isFigureKind(kind) ? 0.15 : 0.3;
+        ring.scale.setScalar(ringScale);
         ring.visible = id === this.followedId;
         root.add(ring);
         this.scene.add(root);
@@ -447,8 +1136,12 @@ export class Fleet3DLayer implements CustomLayerInterface {
           id,
           key: candidate.group.key,
           index: k,
+          kind,
           root,
           holder,
+          sprite,
+          halfLength,
+          ringScale,
           ring,
           path,
           offset,
@@ -467,13 +1160,35 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.syncAnimation();
   }
 
-  private geometryFor(kind: VehicleKind): THREE.BufferGeometry {
+  private geometryFor(kind: TransitKind): THREE.BufferGeometry {
     let geo = this.geometries.get(kind);
     if (!geo) {
       geo = buildVehicleGeometry(kind);
       this.geometries.set(kind, geo);
     }
     return geo;
+  }
+
+  private figureMaterial(kind: FigureKind): THREE.MeshBasicMaterial {
+    let mat = this.figureMaterials.get(kind);
+    if (!mat) {
+      const tex = new THREE.CanvasTexture(drawFigureCanvas(kind));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      });
+      this.figureTextures.set(kind, tex);
+      this.figureMaterials.set(kind, mat);
+    }
+    return mat;
   }
 
   private rim(x: number): THREE.Mesh {
@@ -532,13 +1247,15 @@ export class Fleet3DLayer implements CustomLayerInterface {
       vehicle.root.position.set(gx, gy, 0);
       // В Mercator Y растёт на юг, поэтому север — это -dy; курс по часовой от севера.
       const course = Math.atan2(dx, -dy);
-      vehicle.holder.rotation.y = course;
+      if (!vehicle.sprite) vehicle.holder.rotation.y = course;
       vehicle.dist = d;
       vehicle.heading = (((course * 180) / Math.PI) % 360 + 360) % 360;
       const ll = new MercatorCoordinate(this.origin.x + gx, this.origin.y + gy).toLngLat();
       vehicle.lon = ll.lng;
       vehicle.lat = ll.lat;
-      if (vehicle.ring.visible) vehicle.ring.scale.setScalar(1 + 0.12 * Math.sin(t * 5));
+      if (vehicle.ring.visible) {
+        vehicle.ring.scale.setScalar(vehicle.ringScale * (1 + 0.12 * Math.sin(t * 5)));
+      }
     }
   }
 
@@ -581,8 +1298,39 @@ export class Fleet3DLayer implements CustomLayerInterface {
     if (!this.renderer || !this.visible) return;
     const projection = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix);
     const translation = new THREE.Matrix4().makeTranslation(this.origin.x, this.origin.y, this.origin.z);
-    this.camera.projectionMatrix = projection.multiply(translation);
+    const viewProjection = projection.multiply(translation);
+    this.camera.projectionMatrix.copy(viewProjection);
     this.updatePoses(performance.now());
+
+    // Плоские фигурки — билборды: строки 0 и 1 матрицы проекции задают экранные
+    // «вправо» и «вверх» в мире (как в xmas3d), поэтому фигурки всегда к камере.
+    const e = viewProjection.elements;
+    const row0 = new THREE.Vector3(e[0], e[4], e[8]);
+    const row1 = new THREE.Vector3(e[1], e[5], e[9]);
+    const row3 = new THREE.Vector3(e[3], e[7], e[11]);
+    const forward = row3.clone().normalize();
+    const right = row0.clone().addScaledVector(forward, -row0.dot(forward)).normalize();
+    const up = row1.clone()
+      .addScaledVector(forward, -row1.dot(forward))
+      .addScaledVector(right, -row1.dot(right))
+      .normalize();
+    const back = new THREE.Vector3().crossVectors(right, up);
+    const basis = new THREE.Matrix4().makeBasis(right, up, back);
+    const facing = new THREE.Quaternion().setFromRotationMatrix(basis);
+    for (const vehicle of this.vehicles) {
+      const sprite = vehicle.sprite;
+      if (!sprite) continue;
+      sprite.quaternion.copy(facing);
+      const spec = FIGURE_SPEC[vehicle.kind as FigureKind];
+      const width = spec.height * (spec.cw / spec.ch);
+      // Зеркалим силуэт по горизонтали, если фигурка едет по экрану влево.
+      const h = (vehicle.heading * Math.PI) / 180;
+      const dirX = Math.sin(h);
+      const dirY = -Math.cos(h);
+      const mirror = dirX * right.x + dirY * right.y >= 0 ? 1 : -1;
+      sprite.scale.set(width * mirror, spec.height, 1);
+    }
+
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);
   }

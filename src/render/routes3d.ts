@@ -48,6 +48,19 @@ interface RouteLine {
   key: string;
   line: Line2;
   material: LineMaterial;
+  /** Базовая толщина линии (px): у ОТ 4, у вело/пеших/конных — тоньше. */
+  baseWidth: number;
+  /** Базовая непрозрачность линии без выбора/приглушения. */
+  baseOpacity: number;
+}
+
+/** Толщина линий: транспорт — 4, нетранспортные маршруты — тонкие. */
+function baseLineWidth(mode: RouteGroup['mode']): number {
+  return mode === 'bicycle' || mode === 'foot' || mode === 'horse' ? 1.7 : 4;
+}
+
+function baseLineOpacity(mode: RouteGroup['mode']): number {
+  return mode === 'bicycle' || mode === 'foot' || mode === 'horse' ? 0.82 : 0.9;
 }
 
 /**
@@ -139,21 +152,23 @@ export class Routes3DLayer implements CustomLayerInterface {
           }
           const geometry = new LineGeometry();
           geometry.setPositions(positions);
+          const baseWidth = baseLineWidth(group.mode);
+          const baseOpacity = baseLineOpacity(group.mode);
           const material = new LineMaterial({
             color: chunk.color,
-            linewidth: 4,
+            linewidth: baseWidth,
             worldUnits: false,
             depthTest: true,
             depthWrite: false,
             transparent: true,
-            opacity: 0.96,
+            opacity: baseOpacity,
           });
           material.resolution.copy(this.resolution);
           const line = new Line2(geometry, material);
           line.renderOrder = 100;
           line.computeLineDistances();
           this.scene.add(line);
-          this.lines.push({ key: group.key, line, material });
+          this.lines.push({ key: group.key, line, material, baseWidth, baseOpacity });
         }
       }
     });
@@ -166,8 +181,9 @@ export class Routes3DLayer implements CustomLayerInterface {
     for (const entry of this.lines) {
       const selected = entry.key === this.selectedKey;
       const dimmed = this.dimOthers && this.selectedKey !== null && !selected;
-      entry.material.linewidth = selected ? 6.5 : 4;
-      entry.material.opacity = selected ? 1 : dimmed ? 0.18 : 0.9;
+      const base = entry.baseWidth;
+      entry.material.linewidth = selected ? (base >= 4 ? base * 1.625 : base * 1.6) : base;
+      entry.material.opacity = selected ? 1 : dimmed ? 0.18 : entry.baseOpacity;
       entry.material.transparent = true;
     }
   }

@@ -170,7 +170,7 @@ export function collection(features: Feature[]): FeatureCollection {
   return { type: 'FeatureCollection', features };
 }
 
-export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail';
+export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail' | 'bicycle' | 'foot' | 'horse';
 
 export interface RouteGroup {
   key: string;
@@ -187,9 +187,8 @@ export interface RouteGroup {
   label: string;
 }
 
-/** Режим маршрута ОТ; null — не общественный транспорт (велосипед, пеший и т. п.). */
-export function routeMode(relation: OsmRelation): RouteMode | null {
-  switch (relation.tags.route) {
+function routeTokenMode(token: string): RouteMode | null {
+  switch (token) {
     case 'bus': return 'bus';
     case 'tram': return 'tram';
     case 'trolleybus': return 'trolleybus';
@@ -199,8 +198,29 @@ export function routeMode(relation: OsmRelation): RouteMode | null {
     case 'monorail':
     case 'narrow_gauge':
     case 'railway': return 'rail';
+    case 'bicycle':
+    case 'mtb': return 'bicycle';
+    case 'foot':
+    case 'hiking':
+    case 'walking':
+    case 'pedestrian': return 'foot';
+    case 'horse': return 'horse';
     default: return null;
   }
+}
+
+/**
+ * Режим маршрута: ОТ (bus, tram, trolleybus, rail) и остальные показываемые
+ * маршруты (bicycle, foot, horse); null — неизвестный/непоказываемый тип.
+ * Значение route может быть составным через «;» (например, foot;hiking).
+ */
+export function routeMode(relation: OsmRelation): RouteMode | null {
+  const raw = relation.tags.route ?? '';
+  for (const part of raw.split(';')) {
+    const mode = routeTokenMode(part.trim().toLowerCase());
+    if (mode) return mode;
+  }
+  return null;
 }
 
 export function routeModeLabel(mode: RouteMode): string {
@@ -208,6 +228,9 @@ export function routeModeLabel(mode: RouteMode): string {
     case 'tram': return 'Т';
     case 'trolleybus': return 'Тб';
     case 'rail': return 'ЖД';
+    case 'bicycle': return 'В';
+    case 'foot': return 'П';
+    case 'horse': return 'К';
     default: return 'А';
   }
 }
