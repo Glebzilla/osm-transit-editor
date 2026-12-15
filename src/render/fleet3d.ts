@@ -175,12 +175,19 @@ function rod(
   return paint(geo, color);
 }
 
-/** Собирает модель целиком в одну геометрию с вершинными цветами (1 draw call на корпус). */
-function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: string): THREE.BufferGeometry {
+/**
+ * Собирает модель двумя геометриями с вершинными цветами: кузов и детали (окна,
+ * крыша, колёса, рога/токоприёмник). Детали рисуются отдельным материалом поверх
+ * кузова (у кузова polygonOffset), поэтому на любом устройстве и ракурсе нет
+ * z-fighting — чёрные окна/крыша не «моргают» сквозь цветной кузов.
+ */
+function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: string): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
   const roofColor: THREE.ColorRepresentation = roofHex ?? new THREE.Color(bodyColor).multiplyScalar(0.78);
-  const parts: THREE.BufferGeometry[] = [
+  const bodyParts: THREE.BufferGeometry[] = [
     // корпус ~12 × 2.5 × 3 м
     box(2.5, 2.4, 12, 0, 1.55, 0, bodyColor),
+  ];
+  const parts: THREE.BufferGeometry[] = [
     // Тёмные детали выступают за корпус (~10 см), чтобы на удалении и под острым
     // углом не было z-fighting: иначе чёрные окна/колёса «просвечивают» сквозь кузов.
     // тёмная полоса окон по бокам
@@ -219,10 +226,12 @@ function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: st
     parts.push(rod(new THREE.Vector3(1.02, 5.22, -1.05), new THREE.Vector3(0.9, 4.95, -1.3), 0.07, SHOE_COLOR));
   }
 
-  const merged = mergeGeometries(parts, false);
+  const body = mergeGeometries(bodyParts, false);
+  for (const part of bodyParts) part.dispose();
+  const details = mergeGeometries(parts, false);
   for (const part of parts) part.dispose();
-  if (!merged) throw new Error('Fleet3DLayer: не удалось собрать геометрию ' + kind);
-  return merged;
+  if (!body || !details) throw new Error('Fleet3DLayer: не удалось собрать геометрию ' + kind);
+  return { body, details };
 }
 
 // ===== Плоские фигурки-спрайты: велосипедисты, пешеходы, всадники =====
@@ -922,7 +931,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private signature = '';
   private followedId: string | null = null;
 
-  private geometries = new Map<string, THREE.BufferGeometry>();
+  private geometries = new Map<string, { body: THREE.BufferGeometry; details: THREE.BufferGeometry }>();
   /** Плоские фигурки: общий quad и материалы с canvas-текстурами по видам. */
   private planeGeo = new THREE.PlaneGeometry(1, 1);
   private figureMaterials = new Map<FigureKind, THREE.MeshBasicMaterial>();
@@ -933,7 +942,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
     color: 0xffe066, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
   });
   private ballGeo = new THREE.SphereGeometry(1, 14, 10);
-  private bodyMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  /** Кузов с небольшим сдвигом в глубину: детали (окна/крыша/колёса) всегда поверх него. */
+  private bodyMat = new THREE.MeshBasicMaterial({
+    vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  });
+  private detailMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   private ballMats = new Map<string, THREE.MeshBasicMaterial>();
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
@@ -948,7 +961,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.active = false;
     this.stopAnimation();
     this.clearVehicles();
-    for (const geo of this.geometries.values()) geo.dispose();
+    for (const geo of this.geometries.values()) {
+      geo.body.dispose();
+      geo.details.dispose();
+    }
     this.geometries.clear();
     for (const mat of this.figureMaterials.values()) mat.dispose();
     this.figureMaterials.clear();
@@ -959,6 +975,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.ringGeo.dispose();
     this.highlightMat.dispose();
     this.bodyMat.dispose();
+    this.detailMat.dispose();
     for (const mat of this.ballMats.values()) mat.dispose();
     this.ballMats.clear();
     this.renderer?.dispose();
@@ -1146,7 +1163,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
           holder = new THREE.Group();
           root.add(tilt);
           tilt.add(holder);
-          holder.add(new THREE.Mesh(this.geometryFor(kind, candidate.livery), this.bodyMat));
+          const geo = this.geometryFor(kind, candidate.livery);
+          holder.add(new THREE.Mesh(geo.body, this.bodyMat), new THREE.Mesh(geo.details, this.detailMat));
           // Цветные шарики спереди — только у транспорта ОТ. Порядок цветов в теге —
           // слева направо при взгляде в лицо транспорту: наблюдателю слева соответствует
           // локальный +X (при heading=0 это восток, а смотрящий с севера видит восток слева).
@@ -1201,7 +1219,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.syncAnimation();
   }
 
-  private geometryFor(kind: TransitKind, livery: VehicleLivery): THREE.BufferGeometry {
+  private geometryFor(kind: TransitKind, livery: VehicleLivery): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
     const key = kind + '|' + livery.body + '|' + (livery.roof ?? '');
     let geo = this.geometries.get(key);
     if (!geo) {
