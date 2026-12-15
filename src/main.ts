@@ -3942,6 +3942,8 @@ interface RouteRun {
   colors?: string[];
   /** Цвет кузова по ливрее города/вида транспорта. */
   liveryBody?: string;
+  /** roundtrip=yes: после конца маршрута продолжаем с начала бесконечно. */
+  loop?: boolean;
 }
 
 /** Тип транспорта по группе маршрута: троллейбус, трамвай, электробус или автобус. */
@@ -4357,11 +4359,20 @@ function runFrame(now: number): void {
         setDriveStatus('Остановка «' + nextStop.name + '» · ▶ на карте или «вперёд» — ехать дальше');
       }
     } else if (run.distance >= run.total) {
-      run.distance = run.total;
-      run.paused = true;
-      run.atStop = false;
-      hideRunGo();
-      setDriveStatus('Конец маршрута');
+      if (run.loop && run.total > 0) {
+        // Круговой маршрут (roundtrip=yes): едем следующий круг без остановки.
+        run.distance %= run.total;
+        run.next = 0;
+        run.atStop = false;
+        hideRunGo();
+        setDriveStatus('Круг завершён · едем дальше');
+      } else {
+        run.distance = run.total;
+        run.paused = true;
+        run.atStop = false;
+        hideRunGo();
+        setDriveStatus('Конец маршрута');
+      }
     }
   }
   const pose = pointOnRun(run, run.distance);
@@ -4406,6 +4417,8 @@ async function startRouteRun(fromDistance = 0, fromCamera = false): Promise<void
     return;
   }
   run.vehicle = vehicleForGroup(fresh);
+  const roundtrip = (fresh.relation.tags.roundtrip ?? '').trim().toLowerCase();
+  run.loop = roundtrip === 'yes' || roundtrip === 'true' || roundtrip === '1';
   run.liveryBody = liveryForGroup(fresh, run.coords[0] ?? null).body;
   const figureRun = isFigureVehicle(run.vehicle);
   // У не-ОТ фигурок нет фонарей-шариков; для ОТ — colour:route_bulb (или colour) по порядку тега.
