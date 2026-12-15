@@ -13,6 +13,9 @@ async function getXml(url: string): Promise<string> {
     const response = await fetch(url, {
       headers: { Accept: 'application/xml' },
       signal: controller.signal,
+      // Всегда свежие теги из OSM: иначе браузерный кэш может отдать старый цвет маршрута,
+      // и он «меняется» только после догрузки полного отношения.
+      cache: 'no-store',
     });
     if (!response.ok) {
       const text = await response.text();
