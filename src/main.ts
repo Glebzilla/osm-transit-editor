@@ -4201,9 +4201,10 @@ function updateRunBoard(): void {
   nxt.textContent = nextName;
   box.append(now, nxt);
   board.append(badge);
-  // Цветные точки цветов маршрута (colour и colour:route_bulb), если их больше одного
+  // Цветные точки цветов маршрута (colour и colour:route_bulb) — показываем всегда,
+  // даже если цвет один (в режиме захвата и одиночном просмотре на табло должен быть цвет).
   const palette = group?.colors ?? [];
-  if (palette.length > 1) {
+  if (palette.length > 0) {
     const dots = document.createElement('span');
     dots.className = 'rb-dots';
     for (const color of palette.slice(0, 6)) {
