@@ -32,7 +32,7 @@ const MAX_VEHICLES_PER_ROUTE = 3;
 /** Для вело/пеших/конных — побольше, чтобы фигурки были видны на маршруте. */
 const MAX_FIGURES_PER_ROUTE = 12;
 const MIN_PATH_METERS = 25;
-const BALL_RADIUS = 0.55;
+const BALL_RADIUS = 0.62;
 /** Длина кузова, м (от -6 до +6 по Z). */
 const BODY_HALF_LENGTH = 6;
 /** Подъём ступней/колёс фигурки над землёй, м (чтобы не тонули в подложке). */
@@ -937,10 +937,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     color: 0xffe066, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
   });
   private ballGeo = new THREE.SphereGeometry(1, 14, 10);
-  /** Тёмная подложка-ободок под шариком, чтобы он читался даже на корпусе своего же цвета. */
-  private rimGeo = new THREE.CylinderGeometry(0.75, 0.75, 0.12, 16).rotateX(Math.PI / 2);
   private bodyMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-  private rimMat = new THREE.MeshBasicMaterial({ color: 0x11151c });
   private ballMats = new Map<string, THREE.MeshBasicMaterial>();
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
@@ -963,11 +960,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.figureTextures.clear();
     this.planeGeo.dispose();
     this.ballGeo.dispose();
-    this.rimGeo.dispose();
     this.ringGeo.dispose();
     this.highlightMat.dispose();
     this.bodyMat.dispose();
-    this.rimMat.dispose();
     for (const mat of this.ballMats.values()) mat.dispose();
     this.ballMats.clear();
     this.renderer?.dispose();
@@ -1159,8 +1154,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
           const bulb = (candidate.group.bulbColors ?? []).slice(0, 2);
           if (bulb.length > 0) {
             const balls = bulb.length === 1 ? [bulb[0], bulb[0]] : bulb;
-            holder.add(this.rim(0.7), this.ball(balls[0], 0.7));
-            holder.add(this.rim(-0.7), this.ball(balls[1], -0.7));
+            // Без тёмной подложки: только цветные шарики, чтобы чёрное не просвечивало.
+            holder.add(this.ball(balls[0], 0.7), this.ball(balls[1], -0.7));
           }
         }
         // Кольцо-подсветка лежит на земле (в локальных координатах root Z — вверх).
@@ -1236,12 +1231,6 @@ export class Fleet3DLayer implements CustomLayerInterface {
     return mat;
   }
 
-  private rim(x: number): THREE.Mesh {
-    const mesh = new THREE.Mesh(this.rimGeo, this.rimMat);
-    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.07);
-    return mesh;
-  }
-
   private ball(color: string, x: number): THREE.Mesh {
     let mat = this.ballMats.get(color);
     if (!mat) {
@@ -1251,7 +1240,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     }
     const mesh = new THREE.Mesh(this.ballGeo, mat);
     // Центр шарика — перед лобовым стеклом, чтобы оно не перекрывало цвет.
-    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.6);
+    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.66);
     mesh.scale.setScalar(BALL_RADIUS);
     return mesh;
   }

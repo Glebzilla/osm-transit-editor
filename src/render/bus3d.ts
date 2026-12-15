@@ -75,7 +75,6 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private labelTex: THREE.CanvasTexture;
   private labelUnit = 1;
   /** Цветные шарики-фонари спереди (если у маршрута есть теги цветов). */
-  private ballRims: THREE.Mesh[] = [];
   private ballOrbs: THREE.Mesh[] = [];
 
   constructor() {
@@ -117,20 +116,14 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.trolley.visible = false;
     this.tram.visible = false;
 
-    // Два цветных шарика спереди (как у моделек в режиме «Транспорт»).
+    // Два цветных шарика спереди без тёмной подложки (как у моделек в режиме «Транспорт»).
     const ballGeo = new THREE.SphereGeometry(1, 14, 10);
-    const rimMat = new THREE.MeshBasicMaterial({ color: 0x0d1014 });
     for (let i = 0; i < 2; i++) {
-      const rim = new THREE.Mesh(ballGeo, rimMat);
-      rim.scale.setScalar(0.62);
-      rim.position.set(0, 2.25, 6.42);
       const orb = new THREE.Mesh(ballGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      orb.scale.setScalar(0.5);
-      orb.position.set(0, 2.25, 6.55);
-      rim.visible = false;
+      orb.scale.setScalar(0.58);
+      orb.position.set(0, 2.25, 6.64);
       orb.visible = false;
-      this.holder.add(rim, orb);
-      this.ballRims.push(rim);
+      this.holder.add(orb);
       this.ballOrbs.push(orb);
     }
 
@@ -204,11 +197,9 @@ export class BusExtrasLayer implements CustomLayerInterface {
     const xs = [0.62, -0.62];
     for (let i = 0; i < 2; i++) {
       const show = i < palette.length;
-      this.ballRims[i].visible = show;
       this.ballOrbs[i].visible = show;
       if (!show) continue;
       const x = xs[i];
-      this.ballRims[i].position.x = x;
       this.ballOrbs[i].position.x = x;
       (this.ballOrbs[i].material as THREE.MeshBasicMaterial).color.set(palette[i]);
     }
