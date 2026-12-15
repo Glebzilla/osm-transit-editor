@@ -4005,6 +4005,8 @@ interface FleetFollow {
   lastHeading: number;
   cur: RunStop | null;
   next: RunStop | null;
+  /** Остановка после следующей (для второй строки табло, как в одиночном просмотре). */
+  next2: RunStop | null;
   raf: number;
   misses: number;
 }
@@ -4068,6 +4070,7 @@ function startFleetFollow(pick: FleetPick): void {
     lastHeading: fleet3d.followState()?.heading ?? 0,
     cur: null,
     next: null,
+    next2: null,
     raf: 0,
     misses: 0,
   };
@@ -4112,18 +4115,26 @@ function followFrame(): void {
   const d = state.distance;
   let cur: RunStop | null = null;
   let next: RunStop | null = null;
+  let next2: RunStop | null = null;
   for (const stop of follow.stops) {
     if (stop.distance <= d + 0.5) cur = stop;
   }
-  for (const stop of follow.stops) {
-    if (stop.distance > d + 4) { next = stop; break; }
+  for (let i = 0; i < follow.stops.length; i++) {
+    if (follow.stops[i].distance > d + 4) {
+      next = follow.stops[i];
+      // Маршрут замкнут (моделька едет по кругу): после последней — первая следующего круга.
+      next2 = follow.stops.length > 1 ? follow.stops[(i + 1) % follow.stops.length] : null;
+      break;
+    }
   }
-  // Маршрут замкнут (моделька едет по кругу): до первой остановки «текущая» — последняя с прошлого круга,
-  // после последней «следующая» — первая остановка следующего круга.
   if (!cur) cur = follow.stops[follow.stops.length - 1] ?? null;
-  if (!next) next = follow.stops[0] ?? null;
+  if (!next) {
+    next = follow.stops[0] ?? null;
+    next2 = follow.stops.length > 1 ? follow.stops[1] : null;
+  }
   follow.cur = cur;
   follow.next = next;
+  follow.next2 = next2;
   // Курс берём по кратчайшей дуге, чтобы на замыкании петли (0° ↔ 360°) камера не крутилась впустую.
   let delta = (((state.heading - follow.lastHeading) % 360) + 540) % 360 - 180;
   if (!Number.isFinite(delta)) delta = 0;
@@ -4178,8 +4189,10 @@ function updateRunBoard(): void {
     if (!nextName && atEnd) nextName = 'конец маршрута';
     stateTag = atStopNow ? 's' : 'm';
   } else if (follow) {
-    curName = follow.cur?.name ?? '';
-    nextName = follow.next?.name ?? '';
+    // Как в одиночном просмотре маршрута: главная строка — следующая (предстоящая) остановка,
+    // вторая — та, что после неё, а не уже проеханная.
+    curName = follow.next?.name ?? '';
+    nextName = follow.next2?.name ?? '';
   }
   const group = selectedGroup() ?? (follow ? visibleGroups().find((entry) => entry.key === follow.key) ?? null : null);
   const key = [run ? 'r' : 'f', group?.key ?? follow?.key ?? '', group?.label ?? '', group?.color ?? '', (group?.colors ?? []).join(','), curName, nextName, atEnd ? '1' : '0', stateTag].join('\u0001');
