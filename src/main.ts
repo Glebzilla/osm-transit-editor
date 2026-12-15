@@ -27,7 +27,7 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from './route/split';
-import { groupRoutes, routeBounds, routeLines, routeMode, type RouteGroup, type RouteMode } from './osm/geo';
+import { groupRoutes, isStopRole, routeBounds, routeLines, routeMode, type RouteGroup, type RouteMode } from './osm/geo';
 
 setWorkerUrl(workerUrl);
 
@@ -757,7 +757,7 @@ function selectRoute(key: string | null, fit = false): void {
     const chosen = visibleGroups().find((group) => group.key === key);
     if (chosen) {
       inputs.route.value = String(chosen.relation.id);
-      const stopMember = chosen.relation.members.find((member) => member.type === 'node' && member.role === 'stop');
+      const stopMember = chosen.relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
       const stopNode = stopMember ? data.nodes.get(stopMember.ref) : null;
       if (stopNode) setStart([stopNode.lon, stopNode.lat], stopNode.tags.name || 'первая остановка');
     }
@@ -964,7 +964,7 @@ function updateRoutePanel(): void {
       playBtn.addEventListener('click', () => void startRouteRun(0, true));
       routeStopsEl.appendChild(playBtn);
     }
-    const stopMembers = selected.relation.members.filter((member) => member.type === 'node' && member.role === 'stop');
+    const stopMembers = selected.relation.members.filter((member) => member.type === 'node' && isStopRole(member.role));
     if (stopMembers.length > 0) {
       const heading = document.createElement('div');
       heading.className = 'row';
@@ -1123,7 +1123,7 @@ async function loadRoute(id: number): Promise<void> {
     render();
     const relation = data.relations.get(id);
     if (relation) {
-      const stopMember = relation.members.find((member) => member.type === 'node' && member.role === 'stop');
+      const stopMember = relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
       const stopNode = stopMember ? data.nodes.get(stopMember.ref) : null;
       if (stopNode) {
         setStart([stopNode.lon, stopNode.lat], stopNode.tags.name || 'первая остановка');
@@ -4019,7 +4019,7 @@ function buildRun(group: RouteGroup): RouteRun | null {
   const total = cum[cum.length - 1];
   const stops: RunStop[] = [];
   for (const member of group.relation.members) {
-    if (member.type !== 'node' || member.role !== 'stop') continue;
+    if (member.type !== 'node' || !isStopRole(member.role)) continue;
     const node = data.nodes.get(member.ref);
     if (!node) continue;
     stops.push({
@@ -4124,7 +4124,7 @@ function buildFollowStops(group: RouteGroup): { stops: RunStop[]; total: number 
   for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + distanceMeters(coords[i - 1], coords[i]));
   const stops: RunStop[] = [];
   for (const member of group.relation.members) {
-    if (member.type !== 'node' || member.role !== 'stop') continue;
+    if (member.type !== 'node' || !isStopRole(member.role)) continue;
     const node = data.nodes.get(member.ref);
     if (!node) continue;
     stops.push({

@@ -170,6 +170,11 @@ export function collection(features: Feature[]): FeatureCollection {
   return { type: 'FeatureCollection', features };
 }
 
+/** Роль остановки в отношении маршрута: обычная или только вход/выход (PTv2). */
+export function isStopRole(role: string): boolean {
+  return role === 'stop' || role === 'stop_entry_only' || role === 'stop_exit_only';
+}
+
 export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail' | 'bicycle' | 'foot' | 'horse' | 'ski';
 
 export interface RouteGroup {
