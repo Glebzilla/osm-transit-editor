@@ -3,8 +3,13 @@ import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodI
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 
-/** Тип транспорта: от него зависят «рога», токоприёмник и надпись. */
-export type VehicleKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'ebus';
+/** Тип транспорта: от него зависят «рога», токоприёмник, надпись или 3D-фигурка. */
+export type VehicleKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'ebus' | 'bike' | 'walker' | 'hiker' | 'horse';
+
+/** Не-ОТ маршрут: в одиночном просмотре рисуем объёмную фигурку из палочек. */
+export function isFigureVehicle(kind: VehicleKind | null | undefined): boolean {
+  return kind === 'bike' || kind === 'walker' || kind === 'hiker' || kind === 'horse';
+}
 
 function rod(a: THREE.Vector3, b: THREE.Vector3, radius: number, material: THREE.Material): THREE.Mesh {
   const dir = new THREE.Vector3().subVectors(b, a);
@@ -52,6 +57,183 @@ function labelTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+// ===== 3D-фигурки из палочек для вело/пеших/конных маршрутов =====
+interface FigureLimb {
+  group: THREE.Group;
+  phase: number;
+  amp: number;
+}
+
+function stickRod(a: [number, number, number], b: [number, number, number], radius: number, color: string): THREE.Mesh {
+  return rod(new THREE.Vector3(a[0], a[1], a[2]), new THREE.Vector3(b[0], b[1], b[2]), radius, new THREE.MeshBasicMaterial({ color }));
+}
+
+function stickSphere(
+  radius: number,
+  pos: [number, number, number],
+  color: string,
+  scale?: [number, number, number],
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 10), new THREE.MeshBasicMaterial({ color }));
+  mesh.position.set(pos[0], pos[1], pos[2]);
+  if (scale) mesh.scale.set(scale[0], scale[1], scale[2]);
+  return mesh;
+}
+
+function stickBox(w: number, h: number, d: number, pos: [number, number, number], color: string): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color }));
+  mesh.position.set(pos[0], pos[1], pos[2]);
+  return mesh;
+}
+
+/** Велосипед с велосипедистом (колёса крутятся в render). */
+function buildBikeFigure(): { group: THREE.Group; wheels: THREE.Group[] } {
+  const group = new THREE.Group();
+  const tire = '#151920';
+  const frame = '#e8483f';
+  const metal = '#cfd6e0';
+  const jersey = '#f08c00';
+  const pants = '#24344d';
+  const skin = '#f1c27d';
+  const wheels: THREE.Group[] = [];
+  for (const z of [0.56, -0.56]) {
+    const wheel = new THREE.Group();
+    wheel.position.set(0, 0.375, z);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.045, 8, 20), new THREE.MeshBasicMaterial({ color: tire }));
+    ring.rotation.y = Math.PI / 2;
+    wheel.add(ring);
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 4;
+      const dy = Math.cos(a) * 0.3;
+      const dz = Math.sin(a) * 0.3;
+      wheel.add(stickRod([0, -dy, -dz], [0, dy, dz], 0.015, metal));
+    }
+    wheel.add(stickSphere(0.055, [0, 0, 0], metal));
+    group.add(wheel);
+    wheels.push(wheel);
+  }
+  const rearHub: [number, number, number] = [0, 0.375, -0.56];
+  const frontHub: [number, number, number] = [0, 0.375, 0.56];
+  const bb: [number, number, number] = [0, 0.42, -0.05];
+  const seatTop: [number, number, number] = [0, 1.04, -0.27];
+  const headTop: [number, number, number] = [0, 1.06, 0.36];
+  const frameRods: Array<[[number, number, number], [number, number, number]]> = [
+    [rearHub, bb], [rearHub, seatTop], [bb, seatTop], [seatTop, headTop], [bb, headTop], [headTop, frontHub],
+  ];
+  for (const [a, c] of frameRods) group.add(stickRod(a, c, 0.035, frame));
+  group.add(stickRod([0, 1.04, -0.27], [0, 1.13, -0.3], 0.03, metal));
+  group.add(stickBox(0.24, 0.07, 0.34, [0, 1.15, -0.3], '#20242c'));
+  group.add(stickRod([0, 1.06, 0.36], [0, 1.18, 0.43], 0.03, metal));
+  group.add(stickRod([-0.27, 1.18, 0.43], [0.27, 1.18, 0.43], 0.028, '#20242c'));
+  // велосипедист
+  group.add(stickRod([0, 1.15, -0.24], [0, 1.55, 0.02], 0.085, jersey));
+  group.add(stickSphere(0.115, [0, 1.74, 0.13], skin));
+  const helmet = new THREE.Mesh(
+    new THREE.SphereGeometry(0.135, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    new THREE.MeshBasicMaterial({ color: '#1f2937' }),
+  );
+  helmet.position.set(0, 1.75, 0.12);
+  group.add(helmet);
+  for (const side of [-1, 1]) {
+    group.add(stickRod([side * 0.14, 1.52, 0.02], [side * 0.22, 1.18, 0.44], 0.045, jersey));
+    group.add(stickSphere(0.05, [side * 0.22, 1.18, 0.44], skin));
+    const knee: [number, number, number] = [side * 0.14, 0.8, side > 0 ? 0.18 : 0.02];
+    const foot: [number, number, number] = [side * 0.14, side > 0 ? 0.44 : 0.52, side > 0 ? 0.05 : -0.05];
+    group.add(stickRod([side * 0.09, 1.12, -0.22], knee, 0.055, pants));
+    group.add(stickRod(knee, foot, 0.05, pants));
+    group.add(stickBox(0.12, 0.07, 0.24, [foot[0], foot[1] - 0.02, foot[2] + 0.06], '#20242c'));
+  }
+  return { group, wheels };
+}
+
+/** Пешеход / турист (турист с рюкзаком и палками). */
+function buildWalkerFigure(hiker: boolean): { group: THREE.Group; limbs: FigureLimb[] } {
+  const group = new THREE.Group();
+  const shirt = hiker ? '#2f9e44' : '#1971c2';
+  const pants = hiker ? '#5c4b37' : '#2b3140';
+  const skin = '#f1c27d';
+  const shoe = '#20242c';
+  const hipY = 0.98;
+  const shoulderY = 1.5;
+  const limbs: FigureLimb[] = [];
+  group.add(stickRod([0, hipY, 0], [0, shoulderY, 0], 0.115, shirt));
+  group.add(stickSphere(0.135, [0, 1.7, 0.02], skin));
+  group.add(stickSphere(0.142, [0, 1.74, -0.01], hiker ? '#2b6e35' : '#3b2f2a', [1, 0.72, 1]));
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.1, hipY, 0);
+    leg.add(stickRod([0, 0, 0], [0, -0.45, 0], 0.06, pants));
+    leg.add(stickRod([0, -0.45, 0], [0, -0.88, 0.02], 0.05, pants));
+    leg.add(stickBox(0.12, 0.08, 0.26, [0, -0.9, 0.08], shoe));
+    group.add(leg);
+    limbs.push({ group: leg, phase: side > 0 ? 0 : Math.PI, amp: 0.5 });
+  }
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.19, shoulderY - 0.02, 0);
+    if (hiker) {
+      const hand: [number, number, number] = [side * 0.05, -0.38, 0.22];
+      arm.add(stickRod([0, 0, 0.02], hand, 0.05, shirt));
+      arm.add(stickSphere(0.05, hand, skin));
+      arm.add(stickRod(hand, [side * 0.09, -1.46, 0.56], 0.022, '#3a3f47'));
+      group.add(arm);
+    } else {
+      arm.add(stickRod([0, 0, 0], [0, -0.58, 0], 0.05, shirt));
+      arm.add(stickSphere(0.055, [0, -0.62, 0], skin));
+      group.add(arm);
+      limbs.push({ group: arm, phase: side > 0 ? Math.PI : 0, amp: 0.22 });
+    }
+  }
+  if (hiker) {
+    group.add(stickBox(0.34, 0.48, 0.22, [0, 1.27, -0.22], '#ff7a1a'));
+    group.add(stickBox(0.3, 0.1, 0.2, [0, 1.54, -0.21], '#e8590c'));
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.44, 10), new THREE.MeshBasicMaterial({ color: '#40c057' }));
+    roll.rotation.z = Math.PI / 2;
+    roll.position.set(0, 1.64, -0.24);
+    group.add(roll);
+  }
+  return { group, limbs };
+}
+
+/** Лошадь с всадником. */
+function buildHorseFigure(): THREE.Group {
+  const group = new THREE.Group();
+  const coat = '#8b5a2b';
+  const mane = '#2b1d14';
+  const rider = '#1971c2';
+  const pants = '#2b3140';
+  const skin = '#f1c27d';
+  const saddle = '#4a2a1a';
+  group.add(stickSphere(1, [0, 1.18, -0.05], coat, [0.36, 0.4, 0.92]));
+  group.add(stickSphere(0.2, [0, 1.36, 0.5], coat, [1, 1.05, 1]));
+  group.add(stickRod([0, 1.32, 0.5], [0, 1.78, 0.86], 0.17, coat));
+  group.add(stickRod([0, 1.78, 0.86], [0, 1.62, 1.18], 0.14, coat));
+  group.add(stickSphere(0.14, [0, 1.6, 1.2], coat, [1, 0.9, 1.1]));
+  group.add(stickRod([-0.07, 1.9, 0.86], [-0.09, 2.04, 0.84], 0.03, coat));
+  group.add(stickRod([0.07, 1.9, 0.86], [0.09, 2.04, 0.84], 0.03, coat));
+  group.add(stickRod([0, 1.86, 0.8], [0, 1.44, 0.47], 0.055, mane));
+  group.add(stickRod([0, 1.25, -0.95], [0, 0.72, -1.24], 0.055, mane));
+  for (const side of [-1, 1]) {
+    for (const z of [-0.62, 0.58]) {
+      group.add(stickRod([side * 0.2, 1.02, z], [side * 0.2, 0.06, z], 0.065, coat));
+      group.add(stickBox(0.14, 0.1, 0.16, [side * 0.2, 0.04, z], '#1d1712'));
+    }
+  }
+  group.add(stickBox(0.46, 0.1, 0.5, [0, 1.59, 0], saddle));
+  // всадник
+  group.add(stickRod([0, 1.64, -0.02], [0, 2.08, 0.05], 0.09, rider));
+  group.add(stickSphere(0.125, [0, 2.28, 0.12], skin));
+  group.add(stickSphere(0.14, [0, 2.32, 0.1], '#1f2937', [1, 0.75, 1]));
+  for (const side of [-1, 1]) {
+    group.add(stickRod([side * 0.13, 2.04, 0.05], [side * 0.17, 1.82, 0.5], 0.045, rider));
+    group.add(stickSphere(0.05, [side * 0.17, 1.82, 0.5], skin));
+    group.add(stickRod([side * 0.12, 1.62, 0], [side * 0.34, 1.42, 0.18], 0.055, pants));
+    group.add(stickRod([side * 0.34, 1.42, 0.18], [side * 0.36, 1.05, 0.1], 0.05, pants));
+    group.add(stickBox(0.12, 0.08, 0.24, [side * 0.36, 1.03, 0.16], '#20242c'));
+  }
+  return group;
+}
+
 /**
  * Объёмные детали поверх жёлтого автобуса: рога троллейбуса, токоприёмник трамвая,
  * табличка «это электробус» над электробусом. Рисуются в three.js, как маршруты.
@@ -76,6 +258,14 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private labelUnit = 1;
   /** Цветные шарики-фонари спереди (если у маршрута есть теги цветов). */
   private ballOrbs: THREE.Mesh[] = [];
+  /** 3D-фигурки не-ОТ маршрутов: велосипед, пешеход, турист, конь. */
+  private bikeModel = new THREE.Group();
+  private walkerModel = new THREE.Group();
+  private hikerModel = new THREE.Group();
+  private horseModel = new THREE.Group();
+  private bikeWheels: THREE.Group[] = [];
+  private walkerLimbs: FigureLimb[] = [];
+  private hikerLimbs: FigureLimb[] = [];
 
   constructor() {
     // Локально: X — восток, Y — вверх, Z — вперёд (север при heading=0).
@@ -115,6 +305,23 @@ export class BusExtrasLayer implements CustomLayerInterface {
 
     this.trolley.visible = false;
     this.tram.visible = false;
+
+    // 3D-фигурки из палочек для вело/пеших/конных маршрутов.
+    const bike = buildBikeFigure();
+    this.bikeModel.add(bike.group);
+    this.bikeWheels = bike.wheels;
+    const walker = buildWalkerFigure(false);
+    this.walkerModel.add(walker.group);
+    this.walkerLimbs = walker.limbs;
+    const hiker = buildWalkerFigure(true);
+    this.hikerModel.add(hiker.group);
+    this.hikerLimbs = hiker.limbs;
+    this.horseModel.add(buildHorseFigure());
+    this.bikeModel.visible = false;
+    this.walkerModel.visible = false;
+    this.hikerModel.visible = false;
+    this.horseModel.visible = false;
+    this.holder.add(this.bikeModel, this.walkerModel, this.hikerModel, this.horseModel);
 
     // Два цветных шарика спереди без тёмной подложки (как у моделек в режиме «Транспорт»).
     const ballGeo = new THREE.SphereGeometry(1, 14, 10);
@@ -172,9 +379,15 @@ export class BusExtrasLayer implements CustomLayerInterface {
     }
     const m = MercatorCoordinate.fromLngLat([lon, lat], 0);
     const unit = m.meterInMercatorCoordinateUnits();
-    this.root.visible = vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail';
+    const figure = isFigureVehicle(vehicle);
+    const extras = vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail';
+    this.root.visible = extras || figure;
     this.trolley.visible = vehicle === 'trolleybus';
     this.tram.visible = vehicle === 'tram' || vehicle === 'rail';
+    this.bikeModel.visible = vehicle === 'bike';
+    this.walkerModel.visible = vehicle === 'walker';
+    this.hikerModel.visible = vehicle === 'hiker';
+    this.horseModel.visible = vehicle === 'horse';
     this.root.position.set(m.x - this.origin.x, m.y - this.origin.y, 0);
     this.root.scale.setScalar(unit);
     this.holder.rotation.y = heading * Math.PI / 180;
@@ -202,7 +415,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
       this.ballOrbs[i].position.x = x;
       (this.ballOrbs[i].material as THREE.MeshBasicMaterial).color.set(palette[i]);
     }
-    this.root.visible = vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail' || palette.length > 0;
+    this.root.visible = extras || figure || palette.length > 0;
     this.map?.triggerRepaint();
   }
 
@@ -227,6 +440,15 @@ export class BusExtrasLayer implements CustomLayerInterface {
       const back = new THREE.Vector3().crossVectors(right, up);
       const facing = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, back));
       this.label.quaternion.copy(facing);
+    }
+    const t = performance.now() / 1000;
+    if (this.bikeModel.visible) {
+      for (const wheel of this.bikeWheels) wheel.rotation.x = t * 5;
+    }
+    if (this.walkerModel.visible) {
+      for (const limb of this.walkerLimbs) limb.group.rotation.x = Math.sin(t * 6 + limb.phase) * limb.amp;
+    } else if (this.hikerModel.visible) {
+      for (const limb of this.hikerLimbs) limb.group.rotation.x = Math.sin(t * 6 + limb.phase) * limb.amp;
     }
     this.renderer.resetState();
     this.renderer.render(this.scene, this.camera);

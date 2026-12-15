@@ -9,7 +9,7 @@ import { baseStyle, initEsriImageryProtocol, initLayers, setGroupVisibility, sho
 import { Routes3DLayer } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
-import { BusExtrasLayer, type VehicleKind } from './render/bus3d';
+import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
 import { liveryForGroup } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
@@ -3946,6 +3946,13 @@ interface RouteRun {
 
 /** Тип транспорта по группе маршрута: троллейбус, трамвай, электробус или автобус. */
 function vehicleForGroup(group: RouteGroup): VehicleKind {
+  if (group.mode === 'bicycle') return 'bike';
+  if (group.mode === 'horse') return 'horse';
+  if (group.mode === 'foot') {
+    const raw = (group.relation.tags.route ?? '').toLowerCase();
+    if (raw.split(';').some((part) => part.trim() === 'hiking')) return 'hiker';
+    return 'walker';
+  }
   if (group.mode === 'tram' || group.mode === 'rail') return 'tram';
   if (group.mode === 'trolleybus') return 'trolleybus';
   const tags = group.relation.tags;
@@ -4357,8 +4364,10 @@ function runFrame(now: number): void {
     }
   }
   const pose = pointOnRun(run, run.distance);
-  updateBus(map, pose.lon, pose.lat, pose.heading, run.liveryBody);
-  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', run.colors ?? []);
+  const figureRun = isFigureVehicle(run.vehicle);
+  if (figureRun) updateBus(map, null, null, 0);
+  else updateBus(map, pose.lon, pose.lat, pose.heading, run.liveryBody);
+  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []));
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   updateRunBoard();
   run.raf = requestAnimationFrame(runFrame);
@@ -4397,8 +4406,9 @@ async function startRouteRun(fromDistance = 0, fromCamera = false): Promise<void
   }
   run.vehicle = vehicleForGroup(fresh);
   run.liveryBody = liveryForGroup(fresh, run.coords[0] ?? null).body;
-  // Фонари спереди: colour:route_bulb (или colour) в порядке тега — 1 по центру или 2 по краям.
-  run.colors = (fresh.bulbColors ?? []).slice(0, 2);
+  const figureRun = isFigureVehicle(run.vehicle);
+  // У не-ОТ фигурок нет фонарей-шариков; для ОТ — colour:route_bulb (или colour) по порядку тега.
+  run.colors = figureRun ? [] : (fresh.bulbColors ?? []).slice(0, 2);
   run.speed = 8 * viewSpeed;
   if (fromCamera) {
     // Старт с ближайшей к центру экрана точки маршрута — не обязательно с начала.
@@ -4406,6 +4416,11 @@ async function startRouteRun(fromDistance = 0, fromCamera = false): Promise<void
     fromDistance = projectDistance(run.coords, run.cum, [center.lng, center.lat]);
   }
   run.distance = Math.max(0, Math.min(run.total, fromDistance));
+  if (figureRun && map.getZoom() < 21) {
+    // Фигурка ~1.8–2.5 м: приближаем камеру, чтобы её было видно.
+    const startPose = pointOnRun(run, run.distance);
+    map.jumpTo({ center: [startPose.lon, startPose.lat], zoom: 21.2, pitch: 55 });
+  }
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
   routeRun = run;
