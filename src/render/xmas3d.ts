@@ -1428,7 +1428,70 @@ function drawIceCanvas(width: number, height: number, hockey: boolean, seed: num
   return canvas;
 }
 
-function buildIceGeometry(ring: Pt2[], minX: number, minZ: number, spanX: number, spanZ: number): THREE.BufferGeometry {
+interface OrientedBox {
+  alongX: number;
+  alongZ: number;
+  acrossX: number;
+  acrossZ: number;
+  minAlong: number;
+  maxAlong: number;
+  minAcross: number;
+  maxAcross: number;
+}
+
+/**
+ * Ориентированный (минимальной площади) прямоугольник вокруг кольца катка:
+ * длинная сторона задаёт ось «вдоль» — по ней выравниваем разметку, чтобы
+ * красная/синие линии шли поперёк коробки, а не по диагонали.
+ */
+function orientedBounds(ring: Pt2[]): OrientedBox | null {
+  if (ring.length < 3) return null;
+  let best: { area: number; ux: number; uz: number; aMin: number; aMax: number; bMin: number; bMax: number } | null = null;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) continue;
+    const ux = dx / len;
+    const uz = dz / len;
+    const vx = -uz;
+    const vz = ux;
+    let aMin = Infinity;
+    let aMax = -Infinity;
+    let bMin = Infinity;
+    let bMax = -Infinity;
+    for (const [px, pz] of ring) {
+      const pa = px * ux + pz * uz;
+      const pb = px * vx + pz * vz;
+      if (pa < aMin) aMin = pa;
+      if (pa > aMax) aMax = pa;
+      if (pb < bMin) bMin = pb;
+      if (pb > bMax) bMax = pb;
+    }
+    const area = (aMax - aMin) * (bMax - bMin);
+    if (!best || area < best.area - 1e-6) {
+      best = { area, ux, uz, aMin, aMax, bMin, bMax };
+    }
+  }
+  if (!best) return null;
+  const aLen = best.aMax - best.aMin;
+  const bLen = best.bMax - best.bMin;
+  // Ось «вдоль» — та сторона ориентированного прямоугольника, что длиннее.
+  if (aLen >= bLen) {
+    return {
+      alongX: best.ux, alongZ: best.uz, acrossX: -best.uz, acrossZ: best.ux,
+      minAlong: best.aMin, maxAlong: best.aMax, minAcross: best.bMin, maxAcross: best.bMax,
+    };
+  }
+  return {
+    alongX: -best.uz, alongZ: best.ux, acrossX: best.ux, acrossZ: best.uz,
+    minAlong: best.bMin, maxAlong: best.bMax, minAcross: best.aMin, maxAcross: best.aMax,
+  };
+}
+
+function buildIceGeometry(ring: Pt2[], box: OrientedBox): THREE.BufferGeometry {
   let pts = ring.slice();
   if (ringAreaLocal(pts) < 0) pts = pts.reverse();
   const contour = pts.map(([x, z]) => new THREE.Vector2(x, z));
@@ -1449,8 +1512,12 @@ function buildIceGeometry(ring: Pt2[], minX: number, minZ: number, spanX: number
     positions[i * 3] = x;
     positions[i * 3 + 1] = 0;
     positions[i * 3 + 2] = z;
-    uvs[i * 2] = spanX > 0 ? (x - minX) / spanX : 0.5;
-    uvs[i * 2 + 1] = spanZ > 0 ? (z - minZ) / spanZ : 0.5;
+    const alongSpan = Math.max(1e-3, box.maxAlong - box.minAlong);
+    const acrossSpan = Math.max(1e-3, box.maxAcross - box.minAcross);
+    // u — вдоль длинной стороны (по ней в canvas идёт длина коробки),
+    // v — поперёк: красная линия и синие линии встают ровно поперёк катка.
+    uvs[i * 2] = (x * box.alongX + z * box.alongZ - box.minAlong) / alongSpan;
+    uvs[i * 2 + 1] = (x * box.acrossX + z * box.acrossZ - box.minAcross) / acrossSpan;
   }
   const indices: number[] = [];
   for (const f of faces) indices.push(f[0], f[1], f[2]);
@@ -5874,28 +5941,14 @@ export class Xmas3DLayer implements CustomLayerInterface {
         mainArea = area;
         mainIdx = ri;
       }
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minZ = Infinity;
-      let maxZ = -Infinity;
-      for (const [x, z] of ring) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (z < minZ) minZ = z;
-        if (z > maxZ) maxZ = z;
-      }
-      const spanX = Math.max(0.5, maxX - minX);
-      const spanZ = Math.max(0.5, maxZ - minZ);
-      const baseDim = Math.max(128, Math.min(512, Math.round(Math.max(spanX, spanZ) * 12)));
-      let cw: number;
-      let ch: number;
-      if (spanX >= spanZ) {
-        cw = baseDim;
-        ch = Math.max(96, Math.round((baseDim * spanZ) / spanX));
-      } else {
-        ch = baseDim;
-        cw = Math.max(96, Math.round((baseDim * spanX) / spanZ));
-      }
+      const box = orientedBounds(ring);
+      if (!box) continue;
+      const alongLen = Math.max(0.5, box.maxAlong - box.minAlong);
+      const acrossLen = Math.max(0.5, box.maxAcross - box.minAcross);
+      const baseDim = Math.max(128, Math.min(512, Math.round(Math.max(alongLen, acrossLen) * 12)));
+      // Canvas: горизонталь — длинная сторона катка, вертикаль — короткая.
+      const cw = baseDim;
+      const ch = Math.max(96, Math.round((baseDim * acrossLen) / alongLen));
       const tex = new THREE.CanvasTexture(drawIceCanvas(cw, ch, rink.hockey, rink.seed + ri * 7919));
       tex.colorSpace = THREE.SRGBColorSpace;
       const mat = new THREE.MeshBasicMaterial({
@@ -5908,7 +5961,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
       });
       this.dynamicTextures.push(tex);
       this.dynamicMaterials.push(mat);
-      const geo = buildIceGeometry(ring, minX, minZ, spanX, spanZ);
+      const geo = buildIceGeometry(ring, box);
       this.rinkGeometries.push(geo);
       const ice = new THREE.Mesh(geo, mat);
       ice.position.y = ICE_Y;
