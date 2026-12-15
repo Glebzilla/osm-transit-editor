@@ -1200,3 +1200,32 @@ footer {
 @media (max-width: 700px) {
   .run-board .rb-dots i { width: 7px; height: 7px; }
 }
+
+/* Быстрый переход: координаты или город в режиме просмотра */
+.quick-jump { margin-top: 10px; }
+.quick-jump-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 5px;
+}
+.quick-jump-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.quick-jump-row button {
+  white-space: nowrap;
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.quick-jump-status {
+  margin-top: 4px;
+  min-height: 12px;
+  font-size: 10px;
+  color: var(--muted);
+  line-height: 1.35;
+  word-break: break-word;
+}
+.quick-jump-status.error { color: var(--danger); }

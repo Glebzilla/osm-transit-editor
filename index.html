@@ -41,6 +41,15 @@
 
       <label class="follow" title="Следить за картой и само подгружать данные OSM вокруг — в том числе впереди автобуса во время записи"><input type="checkbox" id="follow" checked /> Следить за картой</label>
 
+      <section class="quick-jump" data-modes="view">
+        <label>Быстрый переход</label>
+        <div class="quick-jump-row">
+          <input id="quick-jump-input" type="text" placeholder="Координаты или город" spellcheck="false" autocomplete="off" title="Вставьте координаты (55.75, 49.10; 55°45′N 49°11′E; ссылка OSM/Google/Яндекс) или название города" />
+          <button id="quick-jump-go" type="button">Перейти</button>
+        </div>
+        <div id="quick-jump-status" class="quick-jump-status"></div>
+      </section>
+
       <section class="bbox-holder" aria-hidden="true">
         <div class="bbox">
           <input id="west" value="49.100" aria-label="west" />

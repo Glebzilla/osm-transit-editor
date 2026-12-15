@@ -281,6 +281,132 @@ let prefetchBusy = false;
 let lastPrefetchAt = 0;
 let lastPrefetchCenter: [number, number] | null = null;
 
+interface GeoPoint { lat: number; lon: number; }
+
+function validLatLon(lat: number, lon: number): GeoPoint | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { lat, lon };
+}
+
+function latLonFromPair(a: number, b: number): GeoPoint | null {
+  if (Math.abs(a) <= 90 && Math.abs(b) <= 180) return validLatLon(a, b);
+  if (Math.abs(a) <= 180 && Math.abs(b) <= 90) return validLatLon(b, a);
+  return null;
+}
+
+function dmsToDecimal(deg: number, min: number, sec: number, hemi: string): number {
+  let value = Math.abs(deg) + (min || 0) / 60 + (sec || 0) / 3600;
+  if (deg < 0) value = -value;
+  if (hemi === 'S' || hemi === 'W' || hemi === 'Ю' || hemi === 'З') value = -Math.abs(value);
+  return value;
+}
+
+/** Разбор координат из строки: десятичные, DMS, ссылки OSM/Google/Яндекс, полушария. */
+function parseGeoInput(raw: string): GeoPoint | null {
+  const text = raw.trim();
+  if (!text) return null;
+  // Ссылки: наш/OSM хеш #zoom/lat/lon или #map=zoom/lat/lon
+  let m = text.match(/#(?:map=)?[\d.]+\/(-?\d+(?:[.,]\d+)?)\/(-?\d+(?:[.,]\d+)?)/);
+  if (m) return validLatLon(+m[1].replace(',', '.'), +m[2].replace(',', '.'));
+  // OSM ?mlat=..&mlon=..
+  const mlat = text.match(/[?&]mlat=(-?\d+(?:\.\d+)?)/);
+  const mlon = text.match(/[?&]mlon=(-?\d+(?:\.\d+)?)/);
+  if (mlat && mlon) return validLatLon(+mlat[1], +mlon[1]);
+  // Google Maps @lat,lon
+  m = text.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+  if (m) return validLatLon(+m[1], +m[2]);
+  // Яндекс ll=lon,lat / pt=lon,lat
+  m = text.match(/(?:[?&](?:ll|pt)=)(-?\d+(?:\.\d+)?)(?:%2C|,)(-?\d+(?:\.\d+)?)/i);
+  if (m) return validLatLon(+m[2], +m[1]);
+  // Градусы-минуты-секунды: 55°45'23.8"N 49°11'19.7"E (в т.ч. С/Ю/В/З)
+  const dms = text.match(/(\d{1,3})\s*°\s*(?:(\d{1,2})\s*['′’]?\s*)?(?:(\d{1,2}(?:[.,]\d+)?)\s*["″”]?\s*)?([NSEWСЮВЗ])?[\s,;]*(\d{1,3})\s*°\s*(?:(\d{1,2})\s*['′’]?\s*)?(?:(\d{1,2}(?:[.,]\d+)?)\s*["″”]?\s*)?([NSEWСЮВЗ])?/i);
+  if (dms) {
+    const ha = (dms[4] || '').toUpperCase();
+    const hb = (dms[8] || '').toUpperCase();
+    const a = dmsToDecimal(+dms[1], +(dms[2] || 0), +(String(dms[3] || '0').replace(',', '.')), ha);
+    const b = dmsToDecimal(+dms[5], +(dms[6] || 0), +(String(dms[7] || '0').replace(',', '.')), hb);
+    const aLon = ['E', 'W', 'В', 'З'].includes(ha);
+    const bLon = ['E', 'W', 'В', 'З'].includes(hb);
+    if (aLon && !bLon) return validLatLon(b, a);
+    if (bLon && !aLon) return validLatLon(a, b);
+    return latLonFromPair(a, b);
+  }
+  // Градусы с буквами полушарий: 55.7566N 49.1888E
+  m = text.match(/^(-?\d+(?:\.\d+)?)\s*([NSСЮ])\s*[,;\s]+\s*(-?\d+(?:\.\d+)?)\s*([EWВЗ])$/i);
+  if (m) return validLatLon(
+    dmsToDecimal(+m[1], 0, 0, m[2].toUpperCase()),
+    dmsToDecimal(+m[3], 0, 0, m[4].toUpperCase()),
+  );
+  // Пара чисел с точкой: "55.7566, 49.1888" / "55.7566 49.1888"
+  m = text.match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]+\s*(-?\d+(?:\.\d+)?)$/);
+  if (m) return latLonFromPair(+m[1], +m[2]);
+  // Пара чисел с десятичной запятой: "55,7566 49,1888" / "55,7566; 49,1888"
+  m = text.match(/^(-?\d{1,3},\d+)\s*[;\s]+\s*(-?\d{1,3},\d+)$/);
+  if (m) return latLonFromPair(+m[1].replace(',', '.'), +m[2].replace(',', '.'));
+  return null;
+}
+
+/** Быстрый переход: координаты в любом формате или поиск по названию (Nominatim). */
+async function quickJump(): Promise<void> {
+  const input = document.getElementById('quick-jump-input') as HTMLInputElement | null;
+  const statusEl = document.getElementById('quick-jump-status');
+  if (!input || !statusEl) return;
+  const text = input.value.trim();
+  if (!text) {
+    statusEl.textContent = '';
+    statusEl.classList.remove('error');
+    return;
+  }
+  const setMsg = (msg: string, error = false): void => {
+    statusEl.textContent = msg;
+    statusEl.classList.toggle('error', error);
+  };
+  const geo = parseGeoInput(text);
+  if (geo) {
+    const zoom = Math.max(map.getZoom(), 17);
+    suppressFollowUntil = Date.now() + 1500;
+    map.flyTo({ center: [geo.lon, geo.lat], zoom, duration: 900 });
+    setMsg('Переход: ' + geo.lat.toFixed(5) + ', ' + geo.lon.toFixed(5));
+    input.blur();
+    return;
+  }
+  setMsg('Поиск «' + text + '»…');
+  try {
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=ru&q='
+      + encodeURIComponent(text);
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[] }>;
+    const hit = Array.isArray(list) ? list[0] : null;
+    if (!hit || !hit.lat || !hit.lon) {
+      setMsg('Не найдено: ' + text, true);
+      return;
+    }
+    const lat = Number(hit.lat);
+    const lon = Number(hit.lon);
+    suppressFollowUntil = Date.now() + 1500;
+    const bb = hit.boundingbox;
+    if (bb && bb.length === 4) {
+      const south = Number(bb[0]);
+      const north = Number(bb[1]);
+      const west = Number(bb[2]);
+      const east = Number(bb[3]);
+      if ([south, north, west, east].every(Number.isFinite) && north > south && east > west) {
+        map.fitBounds([[west, south], [east, north]], { padding: 40, maxZoom: 15.5, duration: 900 });
+      } else {
+        map.flyTo({ center: [lon, lat], zoom: 14, duration: 900 });
+      }
+    } else {
+      map.flyTo({ center: [lon, lat], zoom: 14, duration: 900 });
+    }
+    setMsg('Найдено: ' + (hit.display_name || text));
+    input.blur();
+  } catch (error) {
+    setMsg('Ошибка поиска: ' + (error instanceof Error ? error.message : String(error)), true);
+  }
+}
+
 interface JunctionCandidate {
   id: string;
   parent?: string;
@@ -4324,6 +4450,15 @@ function bindUi(): void {
     });
   }
   applyViewSpeed();
+  const quickInput = document.getElementById('quick-jump-input') as HTMLInputElement | null;
+  quickInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void quickJump();
+    }
+  });
+  (document.getElementById('quick-jump-go') as HTMLButtonElement | null)
+    ?.addEventListener('click', () => void quickJump());
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.speed-chip'))) {
     chip.addEventListener('click', () => {
       const value = Number(chip.dataset.speed) || 4;
