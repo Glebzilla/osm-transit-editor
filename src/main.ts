@@ -769,6 +769,19 @@ function groupsInView(): RouteGroup[] {
   });
 }
 
+/** Ключ для поиска по номеру/ref: нижний регистр, ё→е, латиница-двойники и кириллица в одном виде. */
+function routeSearchKey(value: string): string {
+  const map: Record<string, string> = {
+    а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', у: 'y', х: 'x',
+    к: 'k', м: 'm', т: 't', н: 'h', в: 'b', і: 'i', ј: 'j',
+  };
+  return value.toLowerCase().replace(/ё/g, 'е').replace(/[аеорсухкмтнвіј]/g, (ch) => map[ch] ?? ch);
+}
+/** То же без пробелов и тире: «А 6» и «а6», «10 а» и «10а» ищутся одинаково. */
+function routeSearchCompact(value: string): string {
+  return routeSearchKey(value).replace(/[\s\-–—]+/g, '');
+}
+
 function updateRoutePanel(): void {
   syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
@@ -777,13 +790,33 @@ function updateRoutePanel(): void {
   const transitOpts = allGroups.filter(isTransitGroup);
   const inView = groupsInView().filter(isTransitGroup);
   const selectedInView = selectedRouteKey;
-  const query = routeQuery.trim().toLowerCase();
-  const base = (routeFilterAll ? transitOpts : inView).filter((group) => {
+  const query = routeSearchKey(routeQuery.trim());
+  const queryCompact = routeSearchCompact(routeQuery);
+  // При поиске ищем по всем загруженным маршрутам ОТ, даже если включён фильтр
+  // «только видимые»: иначе номер маршрута за пределами экрана не находится.
+  const source = query ? transitOpts : (routeFilterAll ? transitOpts : inView);
+  const rankOf = (group: RouteGroup): number => {
+    const ref = routeSearchKey(group.ref ?? '');
+    const label = routeSearchKey(group.label ?? '');
+    const refC = routeSearchCompact(group.ref ?? '');
+    const labelC = routeSearchCompact(group.label ?? '');
+    if (String(group.relation.id) === query) return 0;
+    if (ref === query || label === query || refC === queryCompact || labelC === queryCompact) return 0;
+    if (ref.startsWith(query) || label.startsWith(query) || refC.startsWith(queryCompact) || labelC.startsWith(queryCompact)) return 1;
+    return 2;
+  };
+  const base = source.filter((group) => {
     if (!query) return true;
-    return [group.label, group.name, group.ref, group.relation.tags.from, group.relation.tags.to]
-      .some((value) => (value ?? '').toLowerCase().includes(query));
+    return [group.label, group.name, group.ref, group.relation.tags.from, group.relation.tags.to, String(group.relation.id)]
+      .some((value) => routeSearchKey(value ?? '').includes(query) || routeSearchCompact(value ?? '').includes(queryCompact));
   });
-  base.sort((left, right) => routeCollator.compare(left.label || left.name, right.label || right.name));
+  base.sort((left, right) => {
+    if (query) {
+      const diff = rankOf(left) - rankOf(right);
+      if (diff !== 0) return diff;
+    }
+    return routeCollator.compare(left.label || left.name, right.label || right.name);
+  });
   const groups = base.slice();
   const selectedGroupItem = selectedRouteKey
     ? allGroups.find((group) => group.key === selectedRouteKey) ?? null
@@ -4396,17 +4429,31 @@ function bindUi(): void {
       updateRoutePanel();
       return;
     }
-    if (/^\d{5,}$/.test(raw)) {
-      void loadRoute(Number(raw));
-      return;
+    const needle = routeSearchKey(raw);
+    const needleCompact = routeSearchCompact(raw);
+    const groups = visibleGroups().filter(isTransitGroup);
+    // Номер отношения, который уже загружен, — просто выбираем, без запроса в OSM.
+    if (/^\d+$/.test(raw)) {
+      const loaded = groups.find((group) => String(group.relation.id) === raw);
+      if (loaded) {
+        selectRoute(loaded.key, true);
+        return;
+      }
+      if (/^\d{5,}$/.test(raw)) {
+        void loadRoute(Number(raw));
+        return;
+      }
     }
-    const needle = raw.toLowerCase();
-    const groups = visibleGroups();
-    const exact = groups.find((group) => group.label.toLowerCase() === needle
-      || group.ref.toLowerCase() === needle);
-    const partial = groups.find((group) => group.label.toLowerCase().includes(needle)
-      || group.ref.toLowerCase().includes(needle)
-      || group.name.toLowerCase().includes(needle));
+    const exact = groups.find((group) => {
+      const ref = routeSearchKey(group.ref ?? '');
+      const label = routeSearchKey(group.label ?? '');
+      return ref === needle || label === needle
+        || routeSearchCompact(group.ref ?? '') === needleCompact
+        || routeSearchCompact(group.label ?? '') === needleCompact;
+    });
+    const partial = groups.find((group) => [group.label, group.ref, group.name, String(group.relation.id)]
+      .some((value) => routeSearchKey(value ?? '').includes(needle)
+        || routeSearchCompact(value ?? '').includes(needleCompact)));
     const match = exact ?? partial;
     if (!match) {
       setStatus('Маршрут «' + raw + '» не найден среди загруженных', 'error');
