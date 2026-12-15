@@ -1117,6 +1117,14 @@ footer {
   box-shadow: 0 0 0 1px rgba(140, 245, 189, 0.25) inset;
 }
 #panel.minimized .xmas-toggle { display: none; }
+.xmas-toggle:disabled,
+.xmas-toggle.season-off {
+  opacity: 0.22;
+  filter: grayscale(1);
+  cursor: default;
+  border-color: #2c3a31;
+  background: #18201a;
+}
 @media (max-width: 700px) {
   .xmas-toggle { width: 34px; height: 32px; font-size: 18px; }
 }

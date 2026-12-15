@@ -66,18 +66,42 @@ function setSignalsVisible(on: boolean): void {
 
 // Новогодний слой (ёлки, катки, лыжни): включён по умолчанию, кнопка 🎄 в шапке панели.
 const XMAS_ENABLED_KEY = 'otc.xmas';
-let xmasEnabled = true;
-try { xmasEnabled = localStorage.getItem(XMAS_ENABLED_KEY) !== '0'; } catch { /* приватный режим */ }
-function setXmasEnabled(on: boolean): void {
+/** Зимний сезон (декабрь–февраль): новогодний слой доступен только в это время. */
+function isWinterSeason(date = new Date()): boolean {
+  const month = date.getMonth();
+  return month === 11 || month === 0 || month === 1;
+}
+const xmasSeason = isWinterSeason();
+let xmasPref = true;
+try { xmasPref = localStorage.getItem(XMAS_ENABLED_KEY) !== '0'; } catch { /* приватный режим */ }
+let xmasEnabled = xmasSeason && xmasPref;
+function applyXmasVisible(on: boolean, persist: boolean): void {
   xmasEnabled = on;
-  try { localStorage.setItem(XMAS_ENABLED_KEY, on ? '1' : '0'); } catch { /* не критично */ }
-  const button = document.getElementById('xmas-toggle');
+  if (persist) {
+    try { localStorage.setItem(XMAS_ENABLED_KEY, on ? '1' : '0'); } catch { /* не критично */ }
+  }
+  const button = document.getElementById('xmas-toggle') as HTMLButtonElement | null;
   button?.classList.toggle('active', on);
+  button?.classList.toggle('season-off', !xmasSeason);
   button?.setAttribute('aria-pressed', String(on));
+  if (button) {
+    button.disabled = !xmasSeason;
+    button.title = xmasSeason
+      ? 'Новогодние объекты: ёлки, катки, лыжни'
+      : 'Новогодние объекты: показываются только зимой (декабрь–февраль)';
+  }
   xmas3d.setVisible(on);
   if (map.getLayer('xmas-3d')) {
     map.setLayoutProperty('xmas-3d', 'visibility', on ? 'visible' : 'none');
   }
+}
+function setXmasEnabled(on: boolean): void {
+  // Не зимой слой всегда выключен, кнопка неактивна; сохранённую зимнюю настройку не трогаем.
+  if (!xmasSeason) {
+    applyXmasVisible(false, false);
+    return;
+  }
+  applyXmasVisible(on, true);
 }
 const statusEl = document.getElementById('status') as HTMLDivElement;
 const followEl = document.getElementById('follow') as HTMLInputElement;
@@ -5389,6 +5413,9 @@ map.on('moveend', () => {
 
 map.on('load', () => {
   initLayers(map);
+  // Светофоры, знаки, зебры и стоп-линии — обычные слои MapLibre. Добавляем их
+  // ДО 3D-слоёв (транспорт, маршруты, ёлки), чтобы разметка не рисовалась поверх машин.
+  signals3d.attach(map);
   map.addLayer(xmas3d);
   setXmasEnabled(xmasEnabled);
   map.addLayer(routes3d);
@@ -5402,7 +5429,6 @@ map.on('load', () => {
   if (map.getLayer('route-labels')) map.moveLayer('route-labels');
   if (map.getLayer('bus-3d')) map.moveLayer('bus-3d');
   map.addLayer(bus3d);
-  signals3d.attach(map);
   const roadsChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="roads"]');
   setSignalsVisible(roadsChip ? roadsChip.classList.contains('active') : true);
   bindUi();
