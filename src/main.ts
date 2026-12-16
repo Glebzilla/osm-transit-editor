@@ -5904,8 +5904,13 @@ function bindUi(): void {
       }));
       const stop = nearestStop([...stopCandidates, ...createdCandidates], event.lngLat.lng, event.lngLat.lat, 45);
       startStopCandidate = stop;
-      if (stop) setStart([stop.lon, stop.lat], stop.label);
-      else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
+      if (stop) {
+        setStart([stop.lon, stop.lat], stop.label);
+      } else {
+        const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
+        if (snap) setStart([snap.lon, snap.lat], 'точка на дороге');
+        else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
+      }
       pickingStart = false;
       updateActiveStop(map, null);
       map.getCanvas().style.cursor = '';
@@ -6038,14 +6043,20 @@ function bindUi(): void {
       return;
     }
     if (pickingStart) {
-      const candidate = nearestStop(stopCandidates, event.lngLat.lng, event.lngLat.lat, 45);
-      const platformPt = candidate?.platform ? platformPoint(data, candidate.platform) : null;
-      updateActiveStop(
-        map,
-        candidate ? [candidate.lon, candidate.lat] : null,
-        platformPt,
-      );
-      map.getCanvas().style.cursor = candidate ? 'pointer' : 'crosshair';
+      const lng = event.lngLat.lng;
+      const lat = event.lngLat.lat;
+      const candidate = nearestStop(stopCandidates, lng, lat, 45);
+      if (candidate) {
+        // Рядом остановка — подсвечиваем её (и платформу), как при выборе остановки.
+        const platformPt = candidate.platform ? platformPoint(data, candidate.platform) : null;
+        updateActiveStop(map, [candidate.lon, candidate.lat], platformPt);
+        map.getCanvas().style.cursor = 'pointer';
+        return;
+      }
+      // Иначе — жёлтый шарик-призрак, прилипающий к ближайшей дороге (или прямо под курсором).
+      const snap = snapToWay(data, lng, lat, 60);
+      updateActiveStop(map, snap ? [snap.lon, snap.lat] : [lng, lat], null);
+      map.getCanvas().style.cursor = 'crosshair';
       return;
     }
     // Режим «Транспорт»: при наведении на модельку показываем её маршрут.
