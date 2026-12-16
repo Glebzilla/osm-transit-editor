@@ -6196,8 +6196,9 @@ export class Xmas3DLayer implements CustomLayerInterface {
       players.push({
         mesh: makeFigure(kind),
         kind,
-        ampX: 0.48 + rng.next() * 0.16,
-        ampZ: 0.44 + rng.next() * 0.16,
+        // На смешанном катке хоккеисты держатся ближе к центру, чтобы не мешать фигуристам в углу.
+        ampX: rink.skating ? 0.34 + rng.next() * 0.12 : 0.48 + rng.next() * 0.16,
+        ampZ: rink.skating ? 0.32 + rng.next() * 0.12 : 0.44 + rng.next() * 0.16,
         w1: 0.6 + rng.next() * 0.75,
         w2: 0.7 + rng.next() * 0.85,
         p1: rng.next() * Math.PI * 2,
@@ -6228,17 +6229,17 @@ export class Xmas3DLayer implements CustomLayerInterface {
     if (rink.hockey && rink.skating) {
       const crowdRng = makeRng((rink.seed ^ 0x6c8e9cf5) >>> 0);
       const corner = ((rink.seed % 4) * Math.PI / 2) + 0.45;
-      crowdX = cx + ax * 0.62 * Math.cos(corner);
-      crowdZ = cz + az * 0.62 * Math.sin(corner);
+      crowdX = cx + ax * 0.78 * Math.cos(corner);
+      crowdZ = cz + az * 0.78 * Math.sin(corner);
       const crowdCount = compact ? 2 : 4;
       for (let i = 0; i < crowdCount; i++) {
         const kind: FigureKind = i % 3 === 0 ? 'figureSkater' : i % 3 === 1 ? 'ballerina' : 'skater';
         figureCrowd.push({
           mesh: makeFigure(kind),
           kind,
-          ox: (crowdRng.next() - 0.5) * ax * 0.2,
-          oz: (crowdRng.next() - 0.5) * az * 0.2,
-          amp: 0.05 + crowdRng.next() * 0.07,
+          ox: (crowdRng.next() - 0.5) * ax * 0.09,
+          oz: (crowdRng.next() - 0.5) * az * 0.09,
+          amp: 0.03 + crowdRng.next() * 0.035,
           speed: 0.55 + crowdRng.next() * 0.5,
           phase: crowdRng.next() * Math.PI * 2,
           dir: crowdRng.next() < 0.5 ? -1 : 1,
