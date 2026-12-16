@@ -4069,6 +4069,10 @@ interface RouteRun {
   liveryBody?: string;
   /** roundtrip=yes: после конца маршрута продолжаем с начала бесконечно. */
   loop?: boolean;
+  /** Дистанции-границы между связными кусками: там «телепорт» на следующий кусок. */
+  teleports?: number[];
+  teleportIndex?: number;
+  teleportHoldUntil?: number;
 }
 
 /** Тип транспорта по группе маршрута: троллейбус, трамвай, электробус или автобус. */
@@ -4163,36 +4167,46 @@ function distancePointToLineMeters(point: LonLat, line: LonLat[]): number {
 function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | null {
   const rawLines = routeLines(group.relation, data).filter((line) => line.length >= 2);
   if (rawLines.length === 0) return null;
-  let chosen = rawLines[0];
+  let startIndex = 0;
   if (rawLines.length > 1) {
     if (preferPoint) {
       let bestDist = Infinity;
-      for (const line of rawLines) {
-        const d = distancePointToLineMeters(preferPoint, line);
+      for (let index = 0; index < rawLines.length; index++) {
+        const d = distancePointToLineMeters(preferPoint, rawLines[index]);
         if (d < bestDist) {
           bestDist = d;
-          chosen = line;
+          startIndex = index;
         }
       }
     } else {
       let bestLen = -1;
-      for (const line of rawLines) {
+      for (let index = 0; index < rawLines.length; index++) {
         let len = 0;
-        for (let i = 1; i < line.length; i++) len += distanceMeters(line[i - 1], line[i]);
+        for (let i = 1; i < rawLines[index].length; i++) len += distanceMeters(rawLines[index][i - 1], rawLines[index][i]);
         if (len > bestLen) {
           bestLen = len;
-          chosen = line;
+          startIndex = index;
         }
       }
     }
   }
-  const coords: [number, number][] = chosen.map((point) => [point[0], point[1]]);
-  if (coords.length < 2) return null;
-  const cum: number[] = [0];
-  for (let i = 1; i < coords.length; i++) {
-    cum.push(cum[i - 1] + distanceMeters(coords[i - 1], coords[i]));
+  // Куски идут по порядку, начиная с выбранного; между несвязными кусками —
+  // нулевая дистанция-граница (телепорт), без прямой линии-перемычки.
+  const ordered = [...rawLines.slice(startIndex), ...rawLines.slice(0, startIndex)];
+  const coords: [number, number][] = [];
+  const cum: number[] = [];
+  const teleports: number[] = [];
+  let total = 0;
+  for (let li = 0; li < ordered.length; li++) {
+    const line = ordered[li];
+    for (let p = 0; p < line.length; p++) {
+      if (p === 0 && li > 0) teleports.push(total);
+      if (p > 0) total += distanceMeters(line[p - 1], line[p]);
+      coords.push([line[p][0], line[p][1]]);
+      cum.push(total);
+    }
   }
-  const total = cum[cum.length - 1];
+  if (coords.length < 2) return null;
   const stops: RunStop[] = [];
   for (const member of group.relation.members) {
     if (member.type !== 'node' || !isStopRole(member.role)) continue;
@@ -4213,6 +4227,8 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
     coords,
     cum,
     total,
+    teleports,
+    teleportIndex: 0,
     stops: unique,
     distance: 0,
     paused: false,
@@ -4222,6 +4238,31 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
     last: 0,
     speed: 80,
   };
+}
+
+/** Сбросить курсор следующей границы-телепорта по текущей дистанции. */
+function resetTeleportCursor(run: RouteRun): void {
+  const teleports = run.teleports ?? [];
+  const index = teleports.findIndex((boundary) => boundary > run.distance + 0.01);
+  run.teleportIndex = index < 0 ? teleports.length : index;
+  run.teleportHoldUntil = 0;
+}
+
+let teleportFlashTimer: number | undefined;
+function flashTeleport(): void {
+  let el = document.getElementById('teleport-flash');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'teleport-flash';
+    el.className = 'teleport-flash';
+    el.textContent = '⚡';
+    document.body.appendChild(el);
+  }
+  el.classList.remove('show');
+  void (el as HTMLElement).offsetWidth;
+  el.classList.add('show');
+  window.clearTimeout(teleportFlashTimer);
+  teleportFlashTimer = window.setTimeout(() => el?.classList.remove('show'), 480);
 }
 
 function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number; heading: number } {
@@ -4542,6 +4583,20 @@ function runFrame(now: number): void {
   const dt = run.last ? Math.min(0.1, (now - run.last) / 1000) : 0;
   run.last = now;
   if (!run.paused && !run.manualPaused) {
+    if (run.teleportHoldUntil) {
+      if (now < run.teleportHoldUntil) {
+        updateRunBoard();
+        run.raf = requestAnimationFrame(runFrame);
+        return;
+      }
+      run.teleportHoldUntil = 0;
+      // Появляемся уже в начале следующего связного куска.
+      run.distance += 0.2;
+      run.atStop = false;
+      const ni = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
+      run.next = ni < 0 ? run.stops.length : ni;
+      setDriveStatus('⚡ Телепорт · едем дальше');
+    }
     const nextStop = run.stops[run.next];
     let speed = run.speed;
     // автопросмотр: перед остановкой притормаживаем, у остановки — короткая пауза
@@ -4554,6 +4609,23 @@ function runFrame(now: number): void {
       else { run.holdUntil = 0; setDriveStatus('Автопросмотр · едем по маршруту'); }
     }
     run.distance += speed * dt;
+    const teleports = run.teleports ?? [];
+    const teleportIndex = run.teleportIndex ?? 0;
+    if (teleportIndex < teleports.length && run.distance > teleports[teleportIndex]) {
+      // Дошли до конца связного куска — эффект телепорта на следующий кусок.
+      run.distance = teleports[teleportIndex];
+      run.teleportIndex = teleportIndex + 1;
+      run.teleportHoldUntil = now + 450;
+      run.atStop = false;
+      hideRunGo();
+      flashTeleport();
+      updateBus(map, null, null, 0);
+      bus3d.setBus(null, null, 0, null);
+      setDriveStatus('⚡ Телепорт на следующий участок…');
+      updateRunBoard();
+      run.raf = requestAnimationFrame(runFrame);
+      return;
+    }
     if (nextStop && run.distance >= nextStop.distance) {
       run.distance = nextStop.distance;
       if (routeAuto) {
@@ -4572,6 +4644,7 @@ function runFrame(now: number): void {
         run.distance %= run.total;
         run.next = 0;
         run.atStop = false;
+        resetTeleportCursor(run);
         hideRunGo();
         setDriveStatus('Круг завершён · едем дальше');
       } else {
@@ -4641,6 +4714,7 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
     fromDistance = projectDistance(run.coords, run.cum, [center.lng, center.lat]);
   }
   run.distance = Math.max(0, Math.min(run.total, fromDistance));
+  resetTeleportCursor(run);
   if (figureRun && map.getZoom() < 21.4) {
     // Фигурка ~1.8–2.5 м: приближаем камеру, чтобы её было видно.
     const startPose = pointOnRun(run, run.distance);
@@ -4704,6 +4778,7 @@ function runBack(): void {
   run.paused = false;
   run.atStop = false;
   run.manualPaused = false;
+  resetTeleportCursor(run);
   document.getElementById('route-stop')?.classList.remove('active');
   setDriveStatus('Назад');
 }

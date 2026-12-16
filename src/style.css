@@ -1305,3 +1305,23 @@ footer {
   color: #fff;
 }
 .route-play:hover { background: #2b4a86; }
+
+/* Эффект телепорта при переходе на следующий связный кусок маршрута */
+.teleport-flash {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 80;
+  font-size: 64px;
+  line-height: 1;
+  color: #d9f4ff;
+  text-shadow: 0 0 22px #38cfff, 0 0 46px #2a8cff;
+  transform: translate(-50%, -50%) scale(0.5);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease-out, transform 0.22s ease-out;
+}
+.teleport-flash.show {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1.25);
+}
