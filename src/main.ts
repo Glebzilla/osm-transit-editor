@@ -1155,6 +1155,7 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
           chip.classList.add('active');
           chip.setAttribute('aria-pressed', 'true');
         }
+        saveModeChips();
       }
       const group = visibleGroups().find((entry) => entry.relation.id === id);
       if (group) selectRoute(group.key, false);
@@ -4845,7 +4846,77 @@ function clearRouteSelection(): void {
   setDriveStatus('Выбор маршрута снят');
 }
 
+const LAYER_CHIPS_KEY = 'otc.layers';
+const MODE_CHIPS_KEY = 'otc.modes';
+const FOLLOW_KEY = 'otc.follow';
+
+function saveLayerChips(): void {
+  const state: Record<string, boolean> = {};
+  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
+    const group = chip.dataset.layer;
+    if (group) state[group] = chip.classList.contains('active');
+  }
+  try { localStorage.setItem(LAYER_CHIPS_KEY, JSON.stringify(state)); } catch { /* ignore */ }
+}
+
+/** Восстановить чипы слоёв карты и применить их видимость к уже созданным слоям. */
+function restoreLayerChips(): void {
+  let saved: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LAYER_CHIPS_KEY) ?? '{}');
+    if (parsed && typeof parsed === 'object') saved = parsed as Record<string, unknown>;
+  } catch { /* ignore */ }
+  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
+    const group = chip.dataset.layer;
+    if (!group) continue;
+    const defaultOn = chip.classList.contains('active');
+    const stored = saved[group];
+    const on = typeof stored === 'boolean' ? stored : defaultOn;
+    chip.classList.toggle('active', on);
+    chip.setAttribute('aria-pressed', String(on));
+    if (group === 'routes') {
+      routesLayerOn = on;
+      applyViewLayers();
+      setGroupVisibility(map, 'routes', on);
+    } else {
+      setGroupVisibility(map, group, on);
+      if (group === 'roads') setSignalsVisible(on);
+    }
+  }
+}
+
+const CHIP_ROUTE_MODES: ReadonlySet<string> = new Set(['bus', 'tram', 'trolleybus', 'rail', 'bicycle', 'foot', 'horse', 'ski']);
+
+function saveModeChips(): void {
+  try { localStorage.setItem(MODE_CHIPS_KEY, JSON.stringify([...activeModes])); } catch { /* ignore */ }
+}
+
+function restoreModeChips(): void {
+  let saved: string[] | null = null;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(MODE_CHIPS_KEY) ?? 'null');
+    if (Array.isArray(parsed)) saved = parsed.map(String);
+  } catch { /* ignore */ }
+  if (!saved) return;
+  activeModes.clear();
+  for (const mode of saved) if (CHIP_ROUTE_MODES.has(mode)) activeModes.add(mode as RouteMode);
+  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-chip'))) {
+    const mode = chip.dataset.mode as RouteMode | undefined;
+    if (!mode) continue;
+    const on = activeModes.has(mode);
+    chip.classList.toggle('active', on);
+    chip.setAttribute('aria-pressed', String(on));
+  }
+}
+
 function bindUi(): void {
+  restoreLayerChips();
+  restoreModeChips();
+  try {
+    const savedFollow = localStorage.getItem(FOLLOW_KEY);
+    if (savedFollow === '0') followEl.checked = false;
+    else if (savedFollow === '1') followEl.checked = true;
+  } catch { /* ignore */ }
   setupCollapse();
   const loadButton = document.getElementById('load') as HTMLButtonElement;
   const kazanButton = document.getElementById('kazan') as HTMLButtonElement;
@@ -4870,6 +4941,7 @@ function bindUi(): void {
   });
 
   followEl.addEventListener('change', () => {
+    try { localStorage.setItem(FOLLOW_KEY, followEl.checked ? '1' : '0'); } catch { /* ignore */ }
     if (followEl.checked) {
       writeBBoxFromMap();
       scheduleAutoLoad();
@@ -4942,6 +5014,7 @@ function bindUi(): void {
         setGroupVisibility(map, group, on);
         if (group === 'roads') setSignalsVisible(on);
       }
+      saveLayerChips();
     });
   }
 
@@ -4953,6 +5026,7 @@ function bindUi(): void {
       chip.classList.toggle('active', on);
       chip.setAttribute('aria-pressed', String(on));
       if (on) activeModes.add(mode); else activeModes.delete(mode);
+      saveModeChips();
       render();
     });
   }
