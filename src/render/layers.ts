@@ -196,6 +196,22 @@ function cleanStreetName(value: string): string {
   return s;
 }
 
+/** Уровень OSM layer (с учётом bridge/tunnel, если тег не задан), ограниченный -2…2. */
+function osmLayerLevel(tags: Record<string, string>): number {
+  const raw = (tags.layer ?? '').trim().replace(',', '.');
+  if (raw !== '' && Number.isFinite(Number(raw))) {
+    return Math.max(-2, Math.min(2, Math.round(Number(raw))));
+  }
+  const bridge = (tags.bridge ?? '').trim().toLowerCase();
+  if (bridge && bridge !== 'no') return 1;
+  const tunnel = (tags.tunnel ?? '').trim().toLowerCase();
+  if (tunnel && tunnel !== 'no') return -1;
+  return 0;
+}
+
+/** Уровни отрисовки линейных объектов: ниже 0 — тоннели/подземные, выше — мосты. */
+const LINEAR_LEVELS = [-2, -1, 0, 1, 2] as const;
+
 /** Белая стрелка с тёмным контуром (указывает вверх) для слоя oneway-стрелок. */
 function addOnewayArrowImage(map: MapLibreMap): void {
   if (map.hasImage('road-oneway-arrow')) return;
@@ -305,24 +321,102 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
 
-  map.addLayer({
-    id: 'road-casing',
-    type: 'line',
-    source: 'roads',
-    paint: { 'line-color': '#11151c', 'line-width': ['+', ['*', ['get', 'width'], 1.7], 2], 'line-opacity': 0.7 },
-  });
-  map.addLayer({
-    id: 'roads',
-    type: 'line',
-    source: 'roads',
-    paint: {
-      'line-color': ['match', ['get', 'class'],
-        'motorway', '#f2b34b', 'trunk', '#f2c14b', 'primary', '#f0d060',
-        'secondary', '#e8e8e8', 'tertiary', '#d8dde6', '#b9c0cc'],
-      'line-width': ['*', ['get', 'width'], 1.7],
-      'line-opacity': 0.92,
-    },
-  });
+  const roadColor = ['match', ['get', 'class'],
+    'motorway', '#f2b34b', 'trunk', '#f2c14b', 'primary', '#f0d060',
+    'secondary', '#e8e8e8', 'tertiary', '#d8dde6', '#b9c0cc'] as unknown as any;
+  const pedestrianColor = ['match', ['get', 'class'],
+    'footway', '#9fe8ff',
+    'pedestrian', '#ffd166',
+    'cycleway', '#78e08f',
+    'bridleway', '#d9b38c',
+    'steps', '#ffb86b',
+    'path', '#c8f7c5',
+    'track', '#d8c08f',
+    'corridor', '#d7dfe9',
+    '#b8c4d4'] as unknown as any;
+  // Линейные слои рисуются по уровням OSM layer: сначала подземные/тоннели,
+  // затем обычные, затем мосты и эстакады; так пешеходный мост (layer=1)
+  // оказывается поверх железной дороги, а тоннель — под дорогами.
+  for (const level of LINEAR_LEVELS) {
+    const onlyLevel = ['==', ['get', 'level'], level] as unknown as any;
+    map.addLayer({
+      id: 'road-casing-' + level,
+      type: 'line',
+      source: 'roads',
+      filter: onlyLevel,
+      paint: { 'line-color': '#11151c', 'line-width': ['+', ['*', ['get', 'width'], 1.7], 2], 'line-opacity': 0.7 },
+    });
+    map.addLayer({
+      id: 'roads-' + level,
+      type: 'line',
+      source: 'roads',
+      filter: onlyLevel,
+      paint: {
+        'line-color': roadColor,
+        'line-width': ['*', ['get', 'width'], 1.7],
+        'line-opacity': 0.92,
+      },
+    });
+    map.addLayer({
+      id: 'pedestrian-casing-' + level,
+      type: 'line',
+      source: 'pedestrian',
+      filter: onlyLevel,
+      layout: { visibility: 'none' },
+      paint: {
+        'line-color': '#0b0e13',
+        'line-width': ['+', ['*', ['get', 'width'], 1.55], 1.3],
+        'line-opacity': 0.5,
+      },
+    });
+    map.addLayer({
+      id: 'pedestrian-paths-' + level,
+      type: 'line',
+      source: 'pedestrian',
+      filter: ['all', onlyLevel, ['==', ['get', 'dashed'], 0]] as unknown as any,
+      layout: { visibility: 'none' },
+      paint: {
+        'line-color': pedestrianColor,
+        'line-width': ['*', ['get', 'width'], 1.6],
+        'line-opacity': 0.95,
+      },
+    });
+    map.addLayer({
+      id: 'pedestrian-dashed-' + level,
+      type: 'line',
+      source: 'pedestrian',
+      filter: ['all', onlyLevel, ['==', ['get', 'dashed'], 1]] as unknown as any,
+      layout: { visibility: 'none' },
+      paint: {
+        'line-color': pedestrianColor,
+        'line-width': ['*', ['get', 'width'], 1.6],
+        'line-dasharray': [2.2, 1.8],
+        'line-opacity': 0.95,
+      },
+    });
+    map.addLayer({
+      id: 'rail-casing-' + level,
+      type: 'line',
+      source: 'rail',
+      filter: onlyLevel,
+      paint: {
+        'line-color': '#0b0e13',
+        'line-width': 6,
+        'line-opacity': 0.85,
+      },
+    });
+    map.addLayer({
+      id: 'rail-' + level,
+      type: 'line',
+      source: 'rail',
+      filter: onlyLevel,
+      paint: {
+        'line-color': '#7df9ff',
+        'line-width': 3.5,
+        'line-dasharray': [3, 2],
+      },
+    });
+  }
   map.addLayer({
     id: 'road-oneway-arrows',
     type: 'symbol',
@@ -339,72 +433,6 @@ export function initLayers(map: MapLibreMap): void {
     },
     paint: {
       'icon-opacity': 0.95,
-    },
-  });
-  const pedestrianColor = ['match', ['get', 'class'],
-    'footway', '#9fe8ff',
-    'pedestrian', '#ffd166',
-    'cycleway', '#78e08f',
-    'bridleway', '#d9b38c',
-    'steps', '#ffb86b',
-    'path', '#c8f7c5',
-    'track', '#d8c08f',
-    'corridor', '#d7dfe9',
-    '#b8c4d4'] as unknown as any;
-  map.addLayer({
-    id: 'pedestrian-casing',
-    type: 'line',
-    source: 'pedestrian',
-    layout: { visibility: 'none' },
-    paint: {
-      'line-color': '#0b0e13',
-      'line-width': ['+', ['*', ['get', 'width'], 1.55], 1.3],
-      'line-opacity': 0.5,
-    },
-  });
-  map.addLayer({
-    id: 'pedestrian-paths',
-    type: 'line',
-    source: 'pedestrian',
-    filter: ['==', ['get', 'dashed'], 0],
-    layout: { visibility: 'none' },
-    paint: {
-      'line-color': pedestrianColor,
-      'line-width': ['*', ['get', 'width'], 1.6],
-      'line-opacity': 0.95,
-    },
-  });
-  map.addLayer({
-    id: 'pedestrian-dashed',
-    type: 'line',
-    source: 'pedestrian',
-    filter: ['==', ['get', 'dashed'], 1],
-    layout: { visibility: 'none' },
-    paint: {
-      'line-color': pedestrianColor,
-      'line-width': ['*', ['get', 'width'], 1.6],
-      'line-dasharray': [2.2, 1.8],
-      'line-opacity': 0.95,
-    },
-  });
-  map.addLayer({
-    id: 'rail-casing',
-    type: 'line',
-    source: 'rail',
-    paint: {
-      'line-color': '#0b0e13',
-      'line-width': 6,
-      'line-opacity': 0.85,
-    },
-  });
-  map.addLayer({
-    id: 'rail',
-    type: 'line',
-    source: 'rail',
-    paint: {
-      'line-color': '#7df9ff',
-      'line-width': 3.5,
-      'line-dasharray': [3, 2],
     },
   });
 
@@ -939,7 +967,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
           : highway === 'tertiary_link' ? 3.5
           : highway === 'residential' ? 3.2
           : 2.5;
-        feature.properties = { ...feature.properties, class: highway, width };
+        feature.properties = { ...feature.properties, class: highway, width, level: osmLayerLevel(way.tags) };
         roads.features.push(feature);
         const dir = onewayDirection(way.tags);
         if (dir !== 0 && feature.geometry.type === 'LineString') {
@@ -956,6 +984,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
           class: highway,
           width: pedSpec.width,
           dashed: pedSpec.dashed ? 1 : 0,
+          level: osmLayerLevel(way.tags),
         };
         pedestrian.features.push(feature);
       }
@@ -963,7 +992,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
     if (railway && ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(railway)) {
       const feature = wayFeature(way, data);
       if (feature) {
-        feature.properties = { ...feature.properties, class: railway };
+        feature.properties = { ...feature.properties, class: railway, level: osmLayerLevel(way.tags) };
         rail.features.push(feature);
       }
     }
@@ -1245,8 +1274,12 @@ export function updateRouteLabels(map: MapLibreMap, data: OsmData, groups: Route
 
 export function setGroupVisibility(map: MapLibreMap, group: string, visible: boolean): void {
   const ids: Record<string, string[]> = {
-    roads: ['buildings-fill', 'buildings-line', 'road-casing', 'roads', 'road-oneway-arrows', 'road-labels', 'rail-casing', 'rail'],
-    foot: ['pedestrian-casing', 'pedestrian-paths', 'pedestrian-dashed'],
+    roads: [
+      'buildings-fill', 'buildings-line',
+      ...LINEAR_LEVELS.flatMap((level) => ['road-casing-' + level, 'roads-' + level, 'rail-casing-' + level, 'rail-' + level]),
+      'road-oneway-arrows', 'road-labels',
+    ],
+    foot: LINEAR_LEVELS.flatMap((level) => ['pedestrian-casing-' + level, 'pedestrian-paths-' + level, 'pedestrian-dashed-' + level]),
     addresses: ['addresses', 'address-labels'],
     stops: ['platform-fill', 'platform-line', 'stops', 'stop-labels'],
     routes: ['route-hit', 'route-labels', 'junction-arrows'],
