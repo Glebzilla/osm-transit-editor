@@ -3696,18 +3696,29 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
   };
   const startWay = data.ways.get(next.ways[0]);
   const startPoint = next.path[0];
-  if (startWay && cutNeeded(startWay, data, startPoint)) {
+  const startProjection = startWay ? cutNeeded(startWay, data, startPoint) : null;
+  if (startWay && startProjection) {
     addRequest(startWay.id, startPoint, 'start');
   }
   const finishWay = data.ways.get(next.ways[next.ways.length - 1]);
   const finishPoint = next.path[next.path.length - 1];
-  if (finishWay && cutNeeded(finishWay, data, finishPoint)) {
+  const finishProjection = finishWay ? cutNeeded(finishWay, data, finishPoint) : null;
+  if (finishWay && finishProjection) {
     addRequest(finishWay.id, finishPoint, 'finish');
   }
 
   // Какие вершины каждого way реально пройдены записанным путём: сопоставляем
   // отрезки пути с последовательными узлами way (в любом направлении).
   const usedNodes = new Map<number, Set<number>>();
+  const markUsed = (wayId: number, indices: number[]): void => {
+    let set = usedNodes.get(wayId);
+    if (!set) { set = new Set<number>(); usedNodes.set(wayId, set); }
+    for (const index of indices) set.add(index);
+  };
+  // Старт/финиш в середине сегмента: этот сегмент тоже считается пройденным,
+  // иначе соседняя вершина нарезала бы лишний кусок way.
+  if (startWay && startProjection) markUsed(startWay.id, [startProjection.segment, startProjection.segment + 1]);
+  if (finishWay && finishProjection) markUsed(finishWay.id, [finishProjection.segment, finishProjection.segment + 1]);
   for (const wayId of next.ways) {
     const way = data.ways.get(wayId);
     if (!way || way.nodes.length < 3) continue;
