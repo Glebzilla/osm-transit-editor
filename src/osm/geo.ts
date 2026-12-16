@@ -302,10 +302,12 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
     if (!mode) continue;
     const ref = relation.tags.ref ?? '';
     const name = relation.tags.name ?? ('Маршрут ' + (ref || relation.id));
-    const key = mode + ':' + (ref || name || relation.id);
-    if (groups.has(key)) continue;
+    // Рельсовые/автобусные маршруты часто заданы двумя отношениями (туда и обратно)
+    // с одинаковыми mode и ref — оба должны быть видны и выбираемы.
+    const baseKey = mode + ':' + (ref || name || relation.id);
+    const key = groups.has(baseKey) ? baseKey + '#' + relation.id : baseKey;
     const osmColors = routeOsmColors(relation);
-    const colors = osmColors.length > 0 ? osmColors : [routeColor(key)];
+    const colors = osmColors.length > 0 ? osmColors : [routeColor(baseKey)];
     const bulbFromTag = parseOsmBulbColors(relation.tags['colour:route_bulb']);
     const bulbRaw = bulbFromTag.length > 0 ? bulbFromTag : parseOsmBulbColors(relation.tags.colour);
     // Сколько цветов в теге — столько фонарей: 1 — один по центру, 2 — два по краям.
