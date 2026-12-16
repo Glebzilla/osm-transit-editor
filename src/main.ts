@@ -6,7 +6,7 @@ import trolleybusFaceUrl from './assets/faces/trolleybus.png';
 import tramFaceUrl from './assets/faces/tram.png';
 import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { BBox, LonLat, OsmData, OsmNode, OsmRelation } from './osm/types';
+import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
@@ -4841,10 +4841,40 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
     if (!set) { set = new Set<number>(); usedNodes.set(wayId, set); }
     for (const index of indices) set.add(index);
   };
-  // Старт/финиш в середине сегмента: этот сегмент тоже считается пройденным,
-  // иначе соседняя вершина нарезала бы лишний кусок way.
-  if (startWay && startProjection) markUsed(startWay.id, [startProjection.segment, startProjection.segment + 1]);
-  if (finishWay && finishProjection) markUsed(finishWay.id, [finishProjection.segment, finishProjection.segment + 1]);
+  // Если старт/финиш в середине сегмента way — отмечаем только ту вершину,
+  // к которой реально едем (а не оба конца сегмента, иначе лишний разрез).
+  const markPartialVertex = (way: OsmWay, point: LonLat, neighbor: LonLat | null): void => {
+    if (!neighbor) return;
+    const nodeAt = (id: number): OsmNode | undefined => data.nodes.get(id);
+    // Если точка старта/финиша совпадает с вершиной way — её покроют обычные сегменты.
+    for (const id of way.nodes) {
+      const node = nodeAt(id);
+      if (node && distanceMeters(point, [node.lon, node.lat]) <= 1.0) return;
+    }
+    let bestIndex = -1;
+    let bestDist = 1.5;
+    for (let i = 0; i < way.nodes.length; i++) {
+      const node = nodeAt(way.nodes[i]);
+      if (!node) continue;
+      const d = distanceMeters(neighbor, [node.lon, node.lat]);
+      if (d <= bestDist) { bestDist = d; bestIndex = i; }
+    }
+    if (bestIndex >= 0) markUsed(way.id, [bestIndex]);
+  };
+  if (startWay && startProjection) {
+    let neighbor: LonLat | null = null;
+    for (let i = 1; i < next.path.length; i++) {
+      if (distanceMeters(startPoint, next.path[i]) > 0.5) { neighbor = next.path[i]; break; }
+    }
+    markPartialVertex(startWay, startPoint, neighbor);
+  }
+  if (finishWay && finishProjection) {
+    let neighbor: LonLat | null = null;
+    for (let i = next.path.length - 2; i >= 0; i--) {
+      if (distanceMeters(finishPoint, next.path[i]) > 0.5) { neighbor = next.path[i]; break; }
+    }
+    markPartialVertex(finishWay, finishPoint, neighbor);
+  }
   for (const wayId of next.ways) {
     const way = data.ways.get(wayId);
     if (!way || way.nodes.length < 3) continue;
@@ -4879,8 +4909,10 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
       const node = data.nodes.get(way.nodes[index]);
       if (node) addRequest(wayId, [node.lon, node.lat], 'way');
     };
-    if (min > 0 && min < last) cutAt(min);
-    if (max > 0 && max < last) cutAt(max);
+    // На стартовом/финишном way границы уже заданы резкой старта/финиша:
+    // не режем соседнюю вершину (иначе появляется лишний обрезок).
+    if (min > 0 && min < last && wayId !== startWay?.id) cutAt(min);
+    if (max > 0 && max < last && wayId !== finishWay?.id) cutAt(max);
   }
   return requests;
 }
