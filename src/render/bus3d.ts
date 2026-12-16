@@ -58,6 +58,31 @@ function labelTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Белая надпись «ЭТО ЭЛЕКТРОБУС» на бортах электробуса (прозрачный фон, лёгкая тёмная обводка для читаемости на светлом кузове). */
+function sideLetteringTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 1024, 128);
+    ctx.font = 'bold 78px "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const spaced = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+    if ('letterSpacing' in spaced) spaced.letterSpacing = '6px';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(10, 14, 20, 0.35)';
+    ctx.strokeText('ЭТО ЭЛЕКТРОБУС', 512, 68);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('ЭТО ЭЛЕКТРОБУС', 512, 68);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 // ===== 3D-фигурки из палочек для вело/пеших/конных маршрутов =====
 interface FigureLimb {
   group: THREE.Group;
@@ -348,6 +373,10 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private modelDetailMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   private modelGeometries = new Map<string, { body: THREE.BufferGeometry; details: THREE.BufferGeometry }>();
   private modelKey = '';
+  /** Белые надписи «ЭТО ЭЛЕКТРОБУС» на левом и правом бортах (только у электробуса). */
+  private sideLettering: THREE.Mesh[] = [];
+  private sideTex: THREE.CanvasTexture;
+  private sideMat: THREE.MeshBasicMaterial;
   /** Цветные шарики-фонари спереди (если у маршрута есть теги цветов). */
   private ballOrbs: THREE.Mesh[] = [];
   /** 3D-фигурки не-ОТ маршрутов: велосипед, пешеход, турист, конь. */
@@ -384,6 +413,30 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.modelBody.frustumCulled = false;
     this.modelDetails.frustumCulled = false;
     this.holder.add(this.modelBody, this.modelDetails);
+
+    // Надпись на бортах электробуса: два плоских «декаля» чуть снаружи кузова,
+    // ниже окон, читаются с обеих сторон (local X — вбок, Z — вперёд).
+    this.sideTex = sideLetteringTexture();
+    this.sideMat = new THREE.MeshBasicMaterial({
+      map: this.sideTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    const sideGeo = new THREE.PlaneGeometry(6.8, 0.85);
+    for (const side of [-1, 1]) {
+      const mesh = new THREE.Mesh(sideGeo, this.sideMat);
+      mesh.position.set(side * 1.262, 1.25, 0);
+      mesh.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      mesh.renderOrder = 5;
+      mesh.visible = false;
+      this.holder.add(mesh);
+      this.sideLettering.push(mesh);
+    }
 
     // 3D-фигурки из палочек для вело/пеших/конных маршрутов.
     const bike = buildBikeFigure();
@@ -454,6 +507,9 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.modelGeometries.clear();
     this.modelBodyMat.dispose();
     this.modelDetailMat.dispose();
+    this.sideTex.dispose();
+    this.sideMat.dispose();
+    this.sideLettering[0]?.geometry.dispose();
   }
 
   /** Показать детали для транспорта в точке; null — убрать. */
@@ -481,6 +537,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.root.visible = transport || figure;
     this.modelBody.visible = transport;
     this.modelDetails.visible = transport;
+    for (const mesh of this.sideLettering) mesh.visible = vehicle === 'ebus';
     if (transport) {
       const modelKind: TransitKind = vehicle === 'trolleybus' ? 'trolleybus'
         : vehicle === 'tram' || vehicle === 'rail' ? (vehicle === 'rail' ? 'rail' : 'tram')
@@ -521,15 +578,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.root.scale.setScalar(unit);
     this.holder.rotation.y = heading * Math.PI / 180;
 
-    this.label.visible = vehicle === 'ebus';
-    if (this.label.visible) {
-      const p = MercatorCoordinate.fromLngLat([lon, lat], 5.2);
-      this.label.position.set(p.x - this.origin.x, p.y - this.origin.y, p.z - this.origin.z);
-      this.labelUnit = unit;
-      const w = 10.5 * unit;
-      const h = w * (160 / 640);
-      this.label.scale.set(w, h, 1);
-    }
+    // Билборд над крышей больше не используем: надпись теперь белыми буквами на бортах.
+    this.label.visible = false;
     // Шарики-фонари: только если у маршрута есть цветовые теги (colour / colour:route_bulb).
     // Один цвет — один шарик по центру; два (включая повторы) — два по краям.
     const palette = (colors ?? []).slice(0, 2);
