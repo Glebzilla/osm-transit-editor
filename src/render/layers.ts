@@ -79,16 +79,38 @@ async function looksLikePlaceholder(bitmap: ImageBitmap): Promise<boolean> {
   }
 }
 
+/** Слушатель плохой скорости спутниковых тайлов (для авто-переключения на вектор). */
+let esriHealthListener: ((slow: boolean) => void) | null = null;
+export function setEsriTileHealthListener(listener: ((slow: boolean) => void) | null): void {
+  esriHealthListener = listener;
+}
+let esriSlowEvents = 0;
+let esriLastSlowReport = 0;
+function reportEsriSpeed(ok: boolean, ms: number): void {
+  if (!ok || ms > 4500) {
+    esriSlowEvents += 1;
+    if (esriSlowEvents >= 2 && Date.now() - esriLastSlowReport > 10000) {
+      esriLastSlowReport = Date.now();
+      esriSlowEvents = 0;
+      esriHealthListener?.(true);
+    }
+  } else {
+    esriSlowEvents = Math.max(0, esriSlowEvents - 1);
+  }
+}
+
 function esriTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<EsriTile | null> {
   const key = z + '/' + x + '/' + y;
   let pending = esriTileCache.get(key);
   if (!pending) {
     pending = (async (): Promise<EsriTile | null> => {
+      const started = performance.now();
       try {
         const res = await fetch(ESRI_TILE_URL + '/' + z + '/' + y + '/' + x, { signal });
-        if (!res.ok) return null;
+        if (!res.ok) { reportEsriSpeed(false, 0); return null; }
         const buf = await res.arrayBuffer();
-        if (buf.byteLength === 0) return null;
+        if (buf.byteLength === 0) { reportEsriSpeed(false, 0); return null; }
+        reportEsriSpeed(true, performance.now() - started);
         // маленькие ответы могут быть заглушкой — проверяем по цвету
         if (buf.byteLength <= 6000) {
           const type = res.headers.get('content-type') || 'image/jpeg';
@@ -100,6 +122,7 @@ function esriTile(z: number, x: number, y: number, signal?: AbortSignal): Promis
         }
         return { buf, placeholder: false };
       } catch {
+        reportEsriSpeed(false, 0);
         return null;
       }
     })();
@@ -297,8 +320,30 @@ function onewayArrowFeatures(coords: LonLat[], direction: number): Feature[] {
 
 export function initLayers(map: MapLibreMap): void {
   addOnewayArrowImage(map);
-  for (const id of ['roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road']) addSource(map, id);
+  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road']) addSource(map, id);
 
+  // Векторная подложка из уже загруженных данных OSM (включается кнопкой/автоматически при медленном спутнике).
+  map.addLayer({
+    id: 'vector-bg',
+    type: 'background',
+    layout: { visibility: 'none' },
+    paint: { 'background-color': '#101722' },
+  });
+  map.addLayer({
+    id: 'vector-land',
+    type: 'fill',
+    source: 'basemap-land',
+    layout: { visibility: 'none' },
+    paint: {
+      'fill-color': ['match', ['get', 'kind'],
+        'water', '#163a55',
+        'green', '#1c3a2a',
+        'pitch', '#2c4d36',
+        'urban', '#1b2433',
+        '#1a2130'] as unknown as any,
+      'fill-opacity': 0.95,
+    },
+  });
   map.addLayer({
     id: 'buildings-fill',
     type: 'fill',
@@ -944,6 +989,43 @@ export interface DataEdits {
   selectedPlatform?: { type: 'node' | 'way'; id: number } | null;
 }
 
+function landKindForTags(tags: Record<string, string>): 'water' | 'green' | 'pitch' | 'urban' | null {
+  const natural = tags.natural ?? '';
+  const water = tags.water ?? '';
+  const landuse = tags.landuse ?? '';
+  const leisure = tags.leisure ?? '';
+  if (natural === 'water' || water || landuse === 'reservoir' || tags.waterway === 'riverbank') return 'water';
+  if (leisure === 'pitch' || leisure === 'stadium') return 'pitch';
+  if (leisure === 'park' || leisure === 'garden' || leisure === 'nature_reserve' || leisure === 'recreation_ground'
+    || leisure === 'village_green' || leisure === 'common' || leisure === 'golf_course'
+    || landuse === 'grass' || landuse === 'forest' || landuse === 'meadow' || landuse === 'recreation_ground'
+    || landuse === 'village_green' || landuse === 'cemetery' || landuse === 'orchard' || landuse === 'allotments'
+    || natural === 'wood' || natural === 'scrub' || natural === 'grassland' || natural === 'wetland' || natural === 'heath') return 'green';
+  if (landuse === 'residential' || landuse === 'commercial' || landuse === 'industrial' || landuse === 'retail'
+    || landuse === 'construction' || landuse === 'military') return 'urban';
+  return null;
+}
+
+/** Переключить подложку: спутник Esri или векторная карта из данных OSM. */
+export function setBasemapVector(map: MapLibreMap, vector: boolean): void {
+  const setVis = (id: string, visible: boolean): void => {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+  };
+  setVis('satellite', !vector);
+  setVis('vector-bg', vector);
+  setVis('vector-land', vector);
+  if (map.getLayer('buildings-fill')) {
+    map.setPaintProperty('buildings-fill', 'fill-color', vector ? '#2a3548' : '#d7d2c4');
+    map.setPaintProperty('buildings-fill', 'fill-opacity', vector ? 0.92 : 0.12);
+  }
+  if (map.getLayer('buildings-line')) {
+    map.setPaintProperty('buildings-line', 'line-color', vector ? '#5b73a0' : '#ffcf6a');
+    map.setPaintProperty('buildings-line', 'line-width', vector ? 1.1 : 1.7);
+    map.setPaintProperty('buildings-line', 'line-opacity', vector ? 0.9 : 0.95);
+  }
+  map.triggerRepaint();
+}
+
 export function updateData(
   map: MapLibreMap,
   data: OsmData,
@@ -963,6 +1045,7 @@ export function updateData(
   const addresses: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const stops: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const platforms: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const basemapLand: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
   for (const way of data.ways.values()) {
     const highway = way.tags.highway;
@@ -1007,6 +1090,19 @@ export function updateData(
       if (feature) {
         feature.properties = { ...feature.properties, class: railway, level: osmLayerLevel(way.tags) };
         rail.features.push(feature);
+      }
+    }
+
+    // Векторная подложка: вода, зелень, площадки и кварталы из обычных замкнутых way.
+    const landKind = landKindForTags(way.tags);
+    if (landKind) {
+      const coords = wayCoords(way, data);
+      if (coords.length >= 4 && isClosed(coords)) {
+        basemapLand.features.push({
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [coords] },
+          properties: { id: way.id, kind: landKind },
+        });
       }
     }
 
@@ -1126,6 +1222,7 @@ export function updateData(
   setData(map, 'roads', roads);
   setData(map, 'road-oneway-arrows', arrows);
   setData(map, 'pedestrian', pedestrian);
+  setData(map, 'basemap-land', basemapLand);
   if (!skipBuildings) setData(map, 'buildings', buildings);
   setData(map, 'rail', rail);
   setData(map, 'addresses', addresses);

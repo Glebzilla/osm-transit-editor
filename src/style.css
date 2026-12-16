@@ -1620,3 +1620,8 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 @media (max-width: 700px) { .tip-toast { bottom: 12px; padding: 8px 10px; gap: 8px; } .tip-body { font-size: 11px; } }
 body:not(.pro-ui) #panel header h1 { font-family: "Courier New", monospace; color: #ffd45c; text-shadow: 0 0 8px rgba(255, 205, 90, 0.45); }
 body:not(.pro-ui) #info-panel .info-title { color: #ffd45c; font-family: "Courier New", monospace; }
+
+.basemap-switch { display: flex; gap: 4px; margin: 8px 0 2px; }
+.basemap-btn { flex: 1; padding: 5px 6px; border: 1px solid var(--border); border-radius: 7px; background: #1a1e26; color: var(--muted); font-size: 10px; cursor: pointer; white-space: nowrap; }
+.basemap-btn:hover { color: var(--text); border-color: #465066; }
+.basemap-btn.active { background: #23385f; border-color: #365487; color: #fff; }

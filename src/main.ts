@@ -10,7 +10,7 @@ import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './osm/
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { baseStyle, initEsriImageryProtocol, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
@@ -92,6 +92,32 @@ function setRptEnabled(on: boolean): void {
     ? 'Экспериментально: PTv3 (Refined Public Transport) включён — новые остановки создаются одной нодой, маршрут экспортируется без дублей stop_position/platform'
     : 'Экспериментальный режим PTv3 (Refined Public Transport) выключен');
 }
+// Подложка карты: спутник Esri или векторная карта из уже загруженных данных OSM.
+const BASEMAP_KEY = 'otc.basemap';
+let basemapPref: 'satellite' | 'vector' = 'satellite';
+try { if (localStorage.getItem(BASEMAP_KEY) === 'vector') basemapPref = 'vector'; } catch { /* приватный режим */ }
+let basemapEffective: 'satellite' | 'vector' = basemapPref;
+let basemapAutoSwitched = false;
+function applyBasemapUi(): void {
+  setBasemapVector(map, basemapEffective === 'vector');
+  const sat = document.getElementById('basemap-sat');
+  const vec = document.getElementById('basemap-vec');
+  sat?.classList.toggle('active', basemapEffective === 'satellite');
+  vec?.classList.toggle('active', basemapEffective === 'vector');
+  sat?.setAttribute('aria-pressed', String(basemapEffective === 'satellite'));
+  vec?.setAttribute('aria-pressed', String(basemapEffective === 'vector'));
+}
+function setBasemapMode(mode: 'satellite' | 'vector'): void {
+  basemapAutoSwitched = true;
+  basemapEffective = mode;
+  basemapPref = mode;
+  try { localStorage.setItem(BASEMAP_KEY, mode); } catch { /* не критично */ }
+  applyBasemapUi();
+  setStatus(mode === 'vector'
+    ? 'Векторная подложка из данных OSM'
+    : 'Спутниковая подложка Esri');
+}
+
 function stopModeForRpt(tags: Record<string, string>): string {
   const railway = (tags.railway ?? '').toLowerCase();
   if (railway === 'tram' || tags.tram === 'yes' || railway === 'tram_stop') return 'tram';
@@ -6568,6 +6594,16 @@ function bindUi(): void {
   document.getElementById('start-road')?.addEventListener('click', () => {
     hideStartModal();
     beginPickStart('road');
+  });
+  document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapMode('satellite'));
+  document.getElementById('basemap-vec')?.addEventListener('click', () => setBasemapMode('vector'));
+  applyBasemapUi();
+  setEsriTileHealthListener((slow) => {
+    if (!slow || basemapEffective === 'vector' || basemapAutoSwitched) return;
+    basemapAutoSwitched = true;
+    basemapEffective = 'vector';
+    applyBasemapUi();
+    showTip('vector-fallback', 'Медленный спутник', 'Спутниковые тайлы грузятся медленно — включена векторная карта из уже загруженных данных OSM. Переключить можно кнопками «Спутник» / «Вектор».');
   });
   document.getElementById('tip-close')?.addEventListener('click', () => hideTip());
   document.getElementById('stop-card-close')?.addEventListener('click', () => closeStopCard());
