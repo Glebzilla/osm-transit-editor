@@ -6164,8 +6164,9 @@ export class Xmas3DLayer implements CustomLayerInterface {
       return;
     }
 
-    // Хоккейная коробка: игроков по площади — от 8 на дворовой коробке до 20 на большой.
-    const n = Math.max(8, Math.min(20, Math.round(mainArea / 95)));
+    // Хоккейная коробка: по правилам на льду по 6 игроков от команды (5 полевых + вратарь),
+    // то есть не больше 12; на маленькой дворовой коробке — 6–8.
+    const n = Math.max(6, Math.min(12, Math.round(mainArea / 160)));
     const rng = makeRng((rink.seed ^ 0x9e3779b9) >>> 0);
     interface Player {
       mesh: THREE.Mesh;
