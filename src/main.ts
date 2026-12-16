@@ -2921,10 +2921,14 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   const mapX = (v: number): number => dx + v * scale;
   const mapY = (v: number): number => dy + v * scale;
   const [bx0, by0, bx1, by1] = spec.board;
-  const bx = mapX(bx0);
-  const by = mapY(by0);
-  const bw = (bx1 - bx0) * scale;
-  const bh = (by1 - by0) * scale;
+  // Табло не привязываем к ширине кузова (особенно узкого трамвая): задаём
+  // минимальный читаемый размер на холсте, центрируя по исходному табло.
+  const boardCx = mapX((bx0 + bx1) / 2);
+  const boardCy = mapY((by0 + by1) / 2);
+  const bw = Math.max((bx1 - bx0) * scale, Math.min(220, W - 44));
+  const bh = Math.max((by1 - by0) * scale, 78);
+  const bx = boardCx - bw / 2;
+  const by = boardCy - bh / 2;
   // Крупное табло: тёмная рамка, внутренний экран.
   ctx.fillStyle = '#05080c';
   pixelPanel(ctx, Math.round(bx - 4), Math.round(by - 4), Math.round(bw + 8), Math.round(bh + 8), 5);
