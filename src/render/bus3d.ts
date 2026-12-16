@@ -327,14 +327,13 @@ interface DriverFigure {
   legs: THREE.Group[];
 }
 
-/** Водитель в форме/жилете: простая гладкая фигурка без пересекающихся слоёв. */
+/** Водитель в светлом жилете: простая фигурка без тёмного туловища и пересекающихся слоёв. */
 function buildDriverFigure(): DriverFigure {
-  const pants = '#1e2a3d';
-  const jacket = '#27406b';
+  const pants = '#2d3f5b';
   const vest = '#d7e64a';
   const skin = '#e8b98a';
-  const capColor = '#16233d';
-  const shoe = '#14171d';
+  const capColor = '#1b2c49';
+  const shoe = '#1b1f27';
   const mats = new Map<string, THREE.MeshLambertMaterial>();
   const mat = (color: string): THREE.MeshLambertMaterial => {
     let m = mats.get(color);
@@ -373,8 +372,8 @@ function buildDriverFigure(): DriverFigure {
   for (const side of [-1, 1]) {
     const leg = new THREE.Group();
     leg.position.set(side * 0.09, 0.92, 0);
-    leg.add(smoothRod([0, 0, 0], [0, -0.45, 0], 0.074, pants));
-    leg.add(smoothRod([0, -0.45, 0], [0, -0.85, 0.012], 0.06, pants));
+    leg.add(smoothRod([0, 0, 0], [0, -0.45, 0], 0.076, pants));
+    leg.add(smoothRod([0, -0.45, 0], [0, -0.85, 0.012], 0.062, pants));
     const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.075, 0.25), mat(shoe));
     boot.position.set(0, -0.875, 0.065);
     leg.add(boot);
@@ -384,14 +383,14 @@ function buildDriverFigure(): DriverFigure {
 
   const torso = new THREE.Group();
   torso.position.set(0, 0.92, 0);
-  // Один цельный тёмно-синий китель.
-  torso.add(capsule(0.16, 0.32, 0, 0.30, 0, jacket));
-  // Жилет — отдельный цилиндр чуть шире кителя: поверхности не пересекаются, мерцания нет.
-  const vestMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.176, 0.176, 0.30, 18), mat(vest));
-  vestMesh.position.set(0, 0.27, 0);
-  torso.add(vestMesh);
-  // Воротник-стойка и голова.
-  torso.add(smoothRod([0, 0.59, 0], [0, 0.67, 0], 0.052, jacket));
+  // Всё туловище — один светлый жилет-капсула, без тёмного кителя под ним.
+  torso.add(capsule(0.168, 0.28, 0, 0.29, 0, vest));
+  // Тонкая светоотражающая полоса-поясок поверх жилета того же радиуса не пересекается:
+  // чуть шире, только в средней части.
+  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.175, 0.045, 18), mat('#eef2f7'));
+  stripe.position.set(0, 0.27, 0);
+  torso.add(stripe);
+  torso.add(smoothRod([0, 0.59, 0], [0, 0.68, 0], 0.052, skin));
   torso.add(sphere(0.145, 0, 0.79, 0.01, skin));
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(0.152, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
@@ -406,10 +405,10 @@ function buildDriverFigure(): DriverFigure {
   const arms: THREE.Group[] = [];
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();
-    arm.position.set(side * 0.195, 0.49, 0);
-    // Плечо и рукав — капсулы, примыкающие к кителю без щели.
-    arm.add(sphere(0.07, 0, 0, 0, jacket));
-    arm.add(capsule(0.058, 0.32, 0, -0.245, 0, jacket));
+    arm.position.set(side * 0.205, 0.49, 0);
+    // Рукава того же светлого жилета, плечи примыкают без щели.
+    arm.add(sphere(0.072, 0, 0, 0, vest));
+    arm.add(capsule(0.058, 0.32, 0, -0.245, 0, vest));
     arm.add(sphere(0.056, 0, -0.515, 0, skin));
     torso.add(arm);
     arms.push(arm);
