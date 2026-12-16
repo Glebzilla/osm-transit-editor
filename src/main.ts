@@ -219,6 +219,8 @@ let wizardBulbs: string[] = [];
 let wizardStep: 0 | 1 | 2 = 0;
 let wizardAfter: (() => void) | null = null;
 let wizardShowTitle = false;
+let wizardEbusType = 'OC';
+let wizardWireType = 'IMC';
 let resumeDraftDirectly = false;
 let pendingStart = false;
 let addStopMode = false;
@@ -3065,6 +3067,10 @@ function renderWizard(): void {
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-kind'))) {
     btn.classList.toggle('active', btn.dataset.routeKind === wizardKind);
   }
+  document.getElementById('wizard-ebus-type')?.classList.toggle('hidden', wizardKind !== 'ebus');
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-ebus-type]'))) {
+    btn.classList.toggle('active', btn.dataset.ebusType === wizardEbusType);
+  }
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-bulb-count-btn'))) {
     btn.classList.toggle('active', Number(btn.dataset.bulbCount) === wizardBulbCount);
   }
@@ -3090,6 +3096,8 @@ function openRouteWizard(after?: () => void): void {
   wizardAfter = after ?? null;
   wizardKind = 'bus';
   wizardRef = '';
+  wizardEbusType = 'OC';
+  wizardWireType = 'IMC';
   wizardBulbCount = 0;
   wizardBulbs = [];
   wizardStep = 0;
@@ -3153,6 +3161,7 @@ function applyNewRouteConfig(): void {
   const field = routeFieldInput('ref');
   if (field) field.value = ref;
   setRouteTagValue('electric_bus', wizardKind === 'ebus' ? 'yes' : '');
+  setRouteTagValue('electric_bus:type', wizardKind === 'ebus' ? wizardEbusType : '');
   const bulbs = wizardBulbCount > 0 ? wizardBulbs.slice(0, wizardBulbCount) : [];
   setRouteTagValue('colour:route_bulb', bulbs.join(';'));
   refreshRouteTagPlaceholders();
@@ -3348,7 +3357,7 @@ function applyWayTag(wayId: number, key: string, value: string): void {
 /** Спецтеги маршрута-троллейбуса с увеличенным автономным ходом (как у маршрута 11 в Казани). */
 function applyWirelessTrolleybusTags(): void {
   setRouteTagValue('electric_bus', 'yes');
-  setRouteTagValue('electric_bus:type', 'IMC');
+  setRouteTagValue('electric_bus:type', wizardWireType);
   if (!routeTagValue('description')) {
     setRouteTagValue('description', 'Маршрут обслуживается троллейбусами с увеличенным автономным ходом');
   }
@@ -3363,6 +3372,9 @@ async function askTrolleyWire(wayId: number): Promise<boolean> {
   if (title) {
     const name = way?.tags.name || way?.tags.ref || ('way ' + wayId);
     title.textContent = 'Улица «' + name + '» (way ' + wayId + ') без контактной сети. Добавить троллейбусные провода?';
+  }
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-wire-type]'))) {
+    btn.classList.toggle('active', btn.dataset.wireType === wizardWireType);
   }
   wirePromptPause = true;
   modal.classList.remove('hidden');
@@ -6190,6 +6202,20 @@ function bindUi(): void {
   document.getElementById('welcome-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) hideWelcome();
   });
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-ebus-type]'))) {
+    btn.addEventListener('click', () => {
+      wizardEbusType = btn.dataset.ebusType ?? 'OC';
+      renderWizard();
+    });
+  }
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-wire-type]'))) {
+    btn.addEventListener('click', () => {
+      wizardWireType = btn.dataset.wireType ?? 'IMC';
+      for (const other of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-wire-type]'))) {
+        other.classList.toggle('active', other === btn);
+      }
+    });
+  }
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-kind'))) {
     btn.addEventListener('click', () => {
       const kind = btn.dataset.routeKind as NewRouteKind | undefined;

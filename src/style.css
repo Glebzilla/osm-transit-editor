@@ -1535,3 +1535,8 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .splash-hint { color: var(--muted); font-size: 11px; opacity: 0.8; }
 @keyframes splash-slide { from { transform: translateX(-20%); } to { transform: translateX(170%); } }
 @media (max-width: 700px) { .splash-led { font-size: 24px; } #splash h1 { font-size: 21px; } }
+
+.wizard-ebus-type { margin-top: 8px; }
+.wizard-type-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.wizard-type-btn { padding: 4px 8px; border: 1px solid var(--border); border-radius: 7px; background: #1a1f29; color: var(--muted); font-size: 11px; cursor: pointer; }
+.wizard-type-btn.active { border-color: #4f7fe0; background: #23385f; color: #fff; }

@@ -400,6 +400,15 @@
             <button type="button" class="wizard-kind" data-route-kind="trolleybus"><b>Тб</b><span>Троллейбус</span></button>
             <button type="button" class="wizard-kind" data-route-kind="tram"><b>Т</b><span>Трамвай</span></button>
           </div>
+          <div id="wizard-ebus-type" class="wizard-ebus-type hidden">
+            <span class="wizard-bulb-caption">electric_bus:type</span>
+            <div class="wizard-type-buttons">
+              <button type="button" class="wizard-type-btn" data-ebus-type="IMC">IMC</button>
+              <button type="button" class="wizard-type-btn active" data-ebus-type="OC">OC</button>
+              <button type="button" class="wizard-type-btn" data-ebus-type="ONC">ONC</button>
+              <button type="button" class="wizard-type-btn" data-ebus-type="OC;ONC">OC;ONC</button>
+            </div>
+          </div>
         </div>
         <div id="wizard-step-ref" class="hidden">
           <p class="start-modal-hint">Номер маршрута — цифры или номер с буквами (например, 6 или 12а). Он загорится на табло.</p>
@@ -435,6 +444,15 @@
       <div class="split-card start-card">
         <h3 id="wire-title">Здесь нет троллейбусных проводов</h3>
         <p id="wire-text" class="start-modal-hint"></p>
+        <div class="wizard-ebus-type">
+          <span class="wizard-bulb-caption">electric_bus:type для маршрута</span>
+          <div class="wizard-type-buttons wire-type-buttons">
+            <button type="button" class="wizard-type-btn active" data-wire-type="IMC">IMC</button>
+            <button type="button" class="wizard-type-btn" data-wire-type="OC">OC</button>
+            <button type="button" class="wizard-type-btn" data-wire-type="ONC">ONC</button>
+            <button type="button" class="wizard-type-btn" data-wire-type="OC;ONC">OC;ONC</button>
+          </div>
+        </div>
         <button type="button" id="wire-add" class="start-choice primary-choice"><b>⚡ Добавить провода</b><span>тег trolley_wire=yes на эту улицу</span></button>
         <button type="button" id="wire-skip" class="start-choice"><b>🔋 Без проводов</b><span>участок на аккумуляторах · trolley_wire=no</span></button>
       </div>
