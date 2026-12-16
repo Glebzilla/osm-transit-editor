@@ -4221,6 +4221,10 @@ interface RouteRun {
   loop?: boolean;
   /** Круглый маршрут: стоянка на конечной уже отработана (водитель размялся). */
   terminalLayover?: boolean;
+  /** Линейный маршрут: когда закончить разминку на конечной и убрать транспорт с карты. */
+  terminalHideAt?: number;
+  /** Транспорт уже скрыт после разминки на конечной (вернётся при «назад»). */
+  vehicleHidden?: boolean;
   /** Дистанции-границы между связными кусками: там «телепорт» на следующий кусок. */
   teleports?: number[];
   teleportIndex?: number;
@@ -4843,6 +4847,11 @@ function runFrame(now: number): void {
       }
     }
   }
+  if (run.vehicleHidden) {
+    updateRunBoard();
+    run.raf = requestAnimationFrame(runFrame);
+    return;
+  }
   const pose = pointOnRun(run, run.distance);
   const figureRun = isFigureVehicle(run.vehicle);
   // Конечная: на паузе/в конце маршрута водитель выходит из машины и разминается рядом.
@@ -4851,6 +4860,26 @@ function runFrame(now: number): void {
   const atRouteEnd = run.distance >= run.total - 0.5;
   const terminalBreak = (run.paused || (run.holdUntil ?? 0) > now)
     && (atTerminalStop || atTerminalHold || atRouteEnd);
+  if (terminalBreak && !run.loop) {
+    if (!run.terminalHideAt) run.terminalHideAt = now + 5000;
+    if (now >= run.terminalHideAt) {
+      // Линейный маршрут: водитель размялся — транспорт уезжает с карты (как будто в депо).
+      run.vehicleHidden = true;
+      run.paused = true;
+      run.atStop = false;
+      run.holdUntil = 0;
+      run.distance = run.total;
+      run.next = run.stops.length;
+      hideRunGo();
+      bus3d.setBus(null, null, 0, null);
+      setDriveStatus('Конец маршрута');
+      updateRunBoard();
+      run.raf = requestAnimationFrame(runFrame);
+      return;
+    }
+  } else if (!terminalBreak) {
+    run.terminalHideAt = 0;
+  }
   bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak);
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   if (!run.paused && !run.manualPaused) prefetchDriveArea([pose.lon, pose.lat], pose.heading);
@@ -4971,6 +5000,8 @@ function runBack(): void {
   run.paused = false;
   run.atStop = false;
   run.manualPaused = false;
+  run.vehicleHidden = false;
+  run.terminalHideAt = 0;
   resetTeleportCursor(run);
   document.getElementById('route-stop')?.classList.remove('active');
   setDriveStatus('Назад');
