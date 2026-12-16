@@ -397,6 +397,18 @@
         </div>
       </div>
     </div>
+    <div id="finish-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="finish-title">
+      <div class="split-card start-card wizard-card">
+        <h3 id="finish-title">Маршрут записан</h3>
+        <canvas id="finish-face" class="route-face" width="360" height="240" aria-label="Морда транспорта"></canvas>
+        <p id="finish-summary" class="start-modal-hint"></p>
+        <button type="button" id="finish-export" class="start-choice primary-choice"><b>💾 Экспортировать .osm</b><span>файл для JOSM (way разрежутся при необходимости)</span></button>
+        <button type="button" id="finish-continue" class="start-choice"><b>▶ Продолжить поездку</b><span>вернуться к записи с последней точки</span></button>
+        <div class="actions split-actions">
+          <button type="button" id="finish-close">Закрыть</button>
+        </div>
+      </div>
+    </div>
     <div id="continue-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="continue-modal-title">
       <div class="split-card start-card">
         <h3 id="continue-modal-title">Продолжить маршрут?</h3>

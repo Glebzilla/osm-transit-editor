@@ -216,6 +216,7 @@ let wizardBulbCount: 0 | 1 | 2 = 0;
 let wizardBulbs: string[] = [];
 let wizardStep: 0 | 1 | 2 = 0;
 let wizardAfter: (() => void) | null = null;
+let resumeDraftDirectly = false;
 let pendingStart = false;
 let addStopMode = false;
 let pendingStop: { lon: number; lat: number; mode: CreatedStop['mode']; wayId: number } | null = null;
@@ -2857,6 +2858,10 @@ function getRouteFaceImage(kind: NewRouteKind): HTMLImageElement {
     img.onload = () => {
       const modal = document.getElementById('route-wizard');
       if (modal && !modal.classList.contains('hidden')) drawRouteFace();
+      const finishModal = document.getElementById('finish-modal');
+      if (finishModal && !finishModal.classList.contains('hidden')) {
+        drawRouteFace(document.getElementById('finish-face') as HTMLCanvasElement | null);
+      }
     };
     img.src = ROUTE_FACE_SPECS[kind].url;
     routeFaceImages.set(kind, img);
@@ -2873,8 +2878,8 @@ function pixelPanel(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
  * Морда транспорта из пиксельного спрайта + крупное динамическое LED-табло:
  * на нём горит тип и ref, а по бокам светятся выбранные цвета фонарей.
  */
-function drawRouteFace(): void {
-  const canvas = document.getElementById('route-face') as HTMLCanvasElement | null;
+function drawRouteFace(target?: HTMLCanvasElement | null): void {
+  const canvas = target ?? (document.getElementById('route-face') as HTMLCanvasElement | null);
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -3109,6 +3114,44 @@ function showWelcome(): void {
 }
 function hideWelcome(): void {
   document.getElementById('welcome-modal')?.classList.add('hidden');
+}
+
+function syncFaceFromRoute(): void {
+  wizardKind = newRouteKind ?? recordingKind();
+  const ref = routeFieldValue('ref') || routeTagValue('ref');
+  if (ref) wizardRef = ref;
+  const raw = routeTagValue('colour:route_bulb');
+  const tokens = raw.split(/[;|,]/).map((part) => part.trim().toLowerCase()).filter(Boolean);
+  if (tokens.length === 0) {
+    wizardBulbCount = 0;
+    wizardBulbs = [];
+    return;
+  }
+  wizardBulbCount = tokens.length >= 2 ? 2 : 1;
+  wizardBulbs = tokens.slice(0, 2).map((token, index) => {
+    if (WIZARD_BULB_PALETTE.some((item) => item.token === token)) return token;
+    const match = WIZARD_BULB_PALETTE.find((item) => item.hex.toLowerCase() === token);
+    return match ? match.token : index === 0 ? 'yellow' : 'blue';
+  });
+}
+
+function openFinishModal(): void {
+  if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) return;
+  syncFaceFromRoute();
+  const summary = document.getElementById('finish-summary');
+  if (summary) {
+    const kindLabel = wizardKind === 'trolleybus' ? 'Троллейбус' : wizardKind === 'tram' ? 'Трамвай' : wizardKind === 'ebus' ? 'Электробус' : 'Автобус';
+    const from = routeFieldValue('from');
+    const to = routeFieldValue('to');
+    summary.textContent = kindLabel + ' · № ' + (wizardRef || routeFieldValue('ref') || 'без номера')
+      + ' · членов маршрута: ' + draft.stops.length + ' · ways: ' + draft.ways.length
+      + (from || to ? ' · ' + from + ' → ' + to : '');
+  }
+  document.getElementById('finish-modal')?.classList.remove('hidden');
+  drawRouteFace(document.getElementById('finish-face') as HTMLCanvasElement | null);
+}
+function closeFinishModal(): void {
+  document.getElementById('finish-modal')?.classList.add('hidden');
 }
 
 let draftModalResolve: ((choice: 'continue' | 'new' | 'cancel') => void) | null = null;
@@ -3860,9 +3903,14 @@ async function startDrive(): Promise<void> {
   const canContinue = !driving && !!draft && draft.ways.length > 0 && draft.path.length > 0;
   let continueDraft = false;
   if (canContinue) {
-    const choice = await askDraftChoice(draft!.ways.length, draft!.stops.length);
-    if (choice === 'cancel') return;
-    continueDraft = choice === 'continue';
+    if (resumeDraftDirectly) {
+      resumeDraftDirectly = false;
+      continueDraft = true;
+    } else {
+      const choice = await askDraftChoice(draft!.ways.length, draft!.stops.length);
+      if (choice === 'cancel') return;
+      continueDraft = choice === 'continue';
+    }
   }
   let initialDraft: RouteDraft | undefined;
   let start = startPoint;
@@ -3936,7 +3984,7 @@ async function startDrive(): Promise<void> {
           draftSnapshot = { ways: next.ways.length, stops: next.stops.length };
         }
       },
-      onFinished: () => stopDrive('Маршрут завершён'),
+      onFinished: () => stopDrive('Маршрут завершён', true),
     }, initialDraft);
     drive.setDoubleStep(doubleStep);
     if (!continueDraft && startStopCandidate) {
@@ -3967,7 +4015,7 @@ async function startDrive(): Promise<void> {
   }
 }
 
-function stopDrive(message = 'Маршрут остановлен'): void {
+function stopDrive(message = 'Маршрут остановлен', offerFinish = false): void {
   if (!driving && !drive) return;
   driving = false;
   routes3d.setRecordDim(false);
@@ -3993,6 +4041,7 @@ function stopDrive(message = 'Маршрут остановлен'): void {
     savedCamera = null;
   }
   setDriveStatus(message);
+  if (offerFinish) openFinishModal();
 }
 
 interface RouteTagRow {
@@ -5937,7 +5986,20 @@ function bindUi(): void {
   (document.getElementById('drive-start') as HTMLButtonElement)
     .addEventListener('click', () => void startDrive());
   (document.getElementById('drive-stop') as HTMLButtonElement)
-    .addEventListener('click', () => stopDrive());
+    .addEventListener('click', () => stopDrive('Маршрут остановлен', true));
+  document.getElementById('finish-close')?.addEventListener('click', () => closeFinishModal());
+  document.getElementById('finish-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeFinishModal();
+  });
+  document.getElementById('finish-continue')?.addEventListener('click', () => {
+    closeFinishModal();
+    resumeDraftDirectly = true;
+    void startDrive();
+  });
+  document.getElementById('finish-export')?.addEventListener('click', () => {
+    closeFinishModal();
+    void exportAll();
+  });
   (document.getElementById('export-route') as HTMLButtonElement)
     .addEventListener('click', () => void exportAll());
   (document.getElementById('split-modal-ok') as HTMLButtonElement)
@@ -6818,6 +6880,11 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !document.getElementById('finish-modal')?.classList.contains('hidden')) {
+      closeFinishModal();
+      event.preventDefault();
+      return;
+    }
     if (event.key === 'Escape' && !document.getElementById('route-wizard')?.classList.contains('hidden')) {
       closeRouteWizard();
       event.preventDefault();
