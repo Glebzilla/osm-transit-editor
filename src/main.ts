@@ -1,5 +1,9 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
+import busFaceUrl from './assets/faces/bus.png';
+import ebusFaceUrl from './assets/faces/ebus.png';
+import trolleybusFaceUrl from './assets/faces/trolleybus.png';
+import tramFaceUrl from './assets/faces/tram.png';
 import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, LonLat, OsmData, OsmNode, OsmRelation } from './osm/types';
@@ -2831,92 +2835,146 @@ function normalizeWizardBulbs(): void {
   wizardBulbs = wizardBulbs.slice(0, wizardBulbCount);
 }
 
-/** Пиксельная морда транспорта: LED-табло с типом и номером, цветные фонари по бокам. */
+/** Спрайты морд из пиксельного парка; координаты табло и фонарей — в пикселях исходного спрайта. */
+const ROUTE_FACE_SPECS: Record<NewRouteKind, {
+  url: string;
+  w: number;
+  h: number;
+  board: [number, number, number, number];
+  lamps: [[number, number], [number, number]];
+}> = {
+  bus: { url: busFaceUrl, w: 475, h: 490, board: [113, 40, 360, 160], lamps: [[102, 82], [370, 82]] },
+  ebus: { url: ebusFaceUrl, w: 471, h: 516, board: [105, 68, 363, 178], lamps: [[95, 117], [375, 116]] },
+  trolleybus: { url: trolleybusFaceUrl, w: 480, h: 607, board: [119, 165, 361, 287], lamps: [[108, 214], [372, 214]] },
+  tram: { url: tramFaceUrl, w: 432, h: 634, board: [123, 180, 308, 302], lamps: [[113, 229], [318, 229]] },
+};
+const routeFaceImages = new Map<NewRouteKind, HTMLImageElement>();
+function getRouteFaceImage(kind: NewRouteKind): HTMLImageElement {
+  let img = routeFaceImages.get(kind);
+  if (!img) {
+    img = new Image();
+    img.onload = () => {
+      const modal = document.getElementById('route-wizard');
+      if (modal && !modal.classList.contains('hidden')) drawRouteFace();
+    };
+    img.src = ROUTE_FACE_SPECS[kind].url;
+    routeFaceImages.set(kind, img);
+  }
+  return img;
+}
+function pixelPanel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, cut: number): void {
+  const c = Math.max(1, Math.round(cut));
+  ctx.fillRect(x + c, y, w - 2 * c, h);
+  ctx.fillRect(x, y + c, w, h - 2 * c);
+}
+
+/**
+ * Морда транспорта из пиксельного спрайта + крупное динамическое LED-табло:
+ * на нём горит тип и ref, а по бокам светятся выбранные цвета фонарей.
+ */
 function drawRouteFace(): void {
   const canvas = document.getElementById('route-face') as HTMLCanvasElement | null;
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const off = document.createElement('canvas');
-  off.width = 120;
-  off.height = 54;
-  const c = off.getContext('2d');
-  if (!c) return;
-  const px = (x: number, y: number, w: number, h: number, color: string): void => {
-    c.fillStyle = color;
-    c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
-  };
-  c.fillStyle = '#0b0f16';
-  c.fillRect(0, 0, 120, 54);
-  for (let y = 0; y < 54; y += 6) {
-    c.fillStyle = 'rgba(255,255,255,0.025)';
-    c.fillRect(0, y, 120, 1);
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#0b0f16';
+  ctx.fillRect(0, 0, W, H);
+  for (let y = 0; y < H; y += 8) {
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    ctx.fillRect(0, y, W, 1);
   }
-  let body = '#f2c14b';
-  let shade = '#b98625';
-  let x0 = 12;
-  let x1 = 108;
-  const y0 = 11;
-  const y1 = 51;
-  if (wizardKind === 'ebus') { body = '#2f7cf6'; shade = '#1c4fa8'; }
-  else if (wizardKind === 'trolleybus') { body = '#e8eef5'; shade = '#a9b6c8'; x0 = 14; x1 = 106; }
-  else if (wizardKind === 'tram') { body = '#e0483e'; shade = '#9e2a25'; x0 = 30; x1 = 90; }
-  if (wizardKind === 'tram') {
-    px(52, 3, 2, 8, '#9aa7b8'); px(58, 3, 8, 2, '#9aa7b8'); px(64, 4, 2, 7, '#9aa7b8');
-    px(50, 10, 10, 2, shade); px(60, 10, 10, 2, shade);
-  } else if (wizardKind === 'trolleybus') {
-    px(40, 4, 2, 7, '#8794a8'); px(78, 4, 2, 7, '#8794a8');
-    px(34, 3, 8, 2, '#65758c'); px(78, 3, 8, 2, '#65758c');
+  const spec = ROUTE_FACE_SPECS[wizardKind];
+  const img = getRouteFaceImage(wizardKind);
+  const scale = Math.min((W - 16) / spec.w, (H - 12) / spec.h);
+  const dw = spec.w * scale;
+  const dh = spec.h * scale;
+  const dx = (W - dw) / 2;
+  const dy = H - dh - 4;
+  if (img.complete && img.naturalWidth > 0) {
+    ctx.drawImage(img, dx, dy, dw, dh);
   }
-  // Кузов с пиксельно скруглёнными углами.
-  px(x0 + 2, y0, x1 - x0 - 4, y1 - y0, body);
-  px(x0, y0 + 2, x1 - x0, y1 - y0 - 2, body);
-  px(x0, y1 - 4, x1 - x0, 4, shade);
-  px(x0 + 2, y0, x1 - x0 - 4, 2, 'rgba(255,255,255,0.25)');
-  // Тёмная полоса стекла/табло.
-  px(x0 + 5, y0 + 5, x1 - x0 - 10, 15, '#131b28');
-  const panelW = wizardKind === 'tram' ? 38 : 46;
-  const panelX = Math.round((120 - panelW) / 2);
-  const panelY = y0 + 7;
-  const panelH = 10;
-  px(panelX, panelY, panelW, panelH, '#0b1108');
-  px(panelX + 1, panelY + 1, panelW - 2, panelH - 2, '#18220f');
-  const chosen = wizardBulbs.slice(0, wizardBulbCount);
-  const hexFor = (token: string): string => WIZARD_BULB_PALETTE.find((item) => item.token === token)?.hex ?? '#ffd43b';
-  if (wizardBulbCount > 0 && chosen.length > 0) {
-    const leftColor = hexFor(chosen[0]);
-    const rightColor = hexFor(chosen[wizardBulbCount >= 2 && chosen[1] ? 1 : 0]);
-    const lampY = y0 + 9;
-    px(panelX - 9, lampY, 5, 5, '#0a0d12');
-    px(panelX - 8, lampY + 1, 3, 3, leftColor);
-    px(panelX + panelW + 4, lampY, 5, 5, '#0a0d12');
-    px(panelX + panelW + 5, lampY + 1, 3, 3, rightColor);
-  }
+  const mapX = (v: number): number => dx + v * scale;
+  const mapY = (v: number): number => dy + v * scale;
+  const [bx0, by0, bx1, by1] = spec.board;
+  const bx = mapX(bx0);
+  const by = mapY(by0);
+  const bw = (bx1 - bx0) * scale;
+  const bh = (by1 - by0) * scale;
+  // Крупное табло: тёмная рамка, внутренний экран.
+  ctx.fillStyle = '#05080c';
+  pixelPanel(ctx, Math.round(bx - 4), Math.round(by - 4), Math.round(bw + 8), Math.round(bh + 8), 5);
+  ctx.fillStyle = '#0e1711';
+  pixelPanel(ctx, Math.round(bx), Math.round(by), Math.round(bw), Math.round(bh), 4);
+  ctx.fillStyle = '#152112';
+  pixelPanel(ctx, Math.round(bx + 3), Math.round(by + 3), Math.round(bw - 6), Math.round(bh - 6), 3);
+  // Пиксельный LED-текст: рисуем в маленьком буфере и растягиваем без сглаживания.
   const typeLetter = wizardKind === 'trolleybus' ? 'Тб' : wizardKind === 'tram' ? 'Т' : 'А';
   const display = typeLetter + ' ' + (wizardRef.trim() || '—');
-  c.save();
-  c.fillStyle = '#ffd166';
-  c.font = 'bold 9px "Courier New", monospace';
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  c.fillText(display, 60, panelY + panelH / 2 + 0.5, panelW - 4);
-  c.restore();
-  if (wizardKind === 'ebus') {
-    px(58, y0 + 26, 3, 3, '#ffe066');
-    px(56, y0 + 29, 5, 2, '#ffe066');
-    px(58, y0 + 31, 2, 3, '#ffe066');
+  const lw = Math.max(24, Math.round(bw / 2.1));
+  const lh = Math.max(12, Math.round(bh / 2.1));
+  const small = document.createElement('canvas');
+  small.width = lw;
+  small.height = lh;
+  const sc = small.getContext('2d');
+  if (sc) {
+    sc.imageSmoothingEnabled = false;
+    sc.fillStyle = '#152112';
+    sc.fillRect(0, 0, lw, lh);
+    let fs = Math.max(8, Math.floor(lh * 0.62));
+    sc.font = 'bold ' + fs + 'px "Courier New", monospace';
+    const measured = sc.measureText(display).width;
+    if (measured > lw - 4 && measured > 0) {
+      fs = Math.max(7, Math.floor(fs * (lw - 4) / measured));
+      sc.font = 'bold ' + fs + 'px "Courier New", monospace';
+    }
+    sc.textAlign = 'center';
+    sc.textBaseline = 'middle';
+    sc.fillStyle = '#ffd45c';
+    sc.fillText(display, lw / 2, lh / 2 + 1, lw - 4);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(small, Math.round(bx + 4), Math.round(by + 4), Math.round(bw - 8), Math.round(bh - 8));
   }
-  const lightY = y1 - 12;
-  px(x0 + 5, lightY, 5, 4, '#fff3b0');
-  px(x1 - 10, lightY, 5, 4, '#fff3b0');
-  px(x0 + 6, lightY + 1, 3, 2, '#ffffff');
-  px(x1 - 9, lightY + 1, 3, 2, '#ffffff');
-  for (let row = 0; row < 3; row++) px(52, y1 - 14 + row * 3, 16, 1, 'rgba(0,0,0,0.35)');
-  ctx.imageSmoothingEnabled = false;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(off, 0, 0, 120, 54, 0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = 'rgba(0,0,0,0.12)';
-  for (let y = 0; y < canvas.height; y += 6) ctx.fillRect(0, y, canvas.width, 2);
+  // Лёгкие строки развёртки, как у диодного табло.
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  for (let ly = by + 6; ly < by + bh - 4; ly += 4) ctx.fillRect(bx + 4, Math.round(ly), bw - 8, 1);
+  // Цветные фонари по бокам табло (на месте родных фар спрайта).
+  const chosen = wizardBulbs.slice(0, wizardBulbCount);
+  if (wizardBulbCount > 0 && chosen.length > 0) {
+    const hexFor = (token: string): string => WIZARD_BULB_PALETTE.find((item) => item.token === token)?.hex ?? '#ffd43b';
+    const leftColor = hexFor(chosen[0]);
+    const rightColor = hexFor(chosen[wizardBulbCount >= 2 && chosen[1] ? 1 : 0]);
+    const size = Math.max(9, Math.round(21 * scale));
+    const lampY = by + Math.min(bh * 0.3, size + 6);
+    const drawLamp = (lx: number, color: string): void => {
+      const ly = lampY;
+      ctx.save();
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 9;
+      ctx.fillStyle = '#070b11';
+      ctx.fillRect(Math.round(lx - size / 2 - 2), Math.round(ly - size / 2 - 2), size + 4, size + 4);
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(lx - size / 2), Math.round(ly - size / 2), size, size);
+      ctx.fillStyle = 'rgba(255,255,255,0.7)';
+      const glint = Math.max(2, Math.round(size / 3));
+      ctx.fillRect(Math.round(lx - size / 2 + 1), Math.round(ly - size / 2 + 1), glint, glint);
+      ctx.restore();
+    };
+    // Фонари вплотную к бокам табло, чтобы цвет был хорошо виден.
+    drawLamp(bx - size / 2 - 4, leftColor);
+    drawLamp(bx + bw + size / 2 + 4, rightColor);
+  }
+  // Мягкое свечение табло.
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const glow = ctx.createRadialGradient(bx + bw / 2, by + bh / 2, 4, bx + bw / 2, by + bh / 2, Math.max(bw, bh) * 0.75);
+  glow.addColorStop(0, 'rgba(255,205,90,0.14)');
+  glow.addColorStop(1, 'rgba(255,205,90,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(bx - 20, by - 20, bw + 40, bh + 40);
+  ctx.restore();
 }
 
 function ensureWizardPalette(): void {
