@@ -2827,12 +2827,13 @@ function normalizeWizardBulbs(): void {
     wizardBulbs = [];
     return;
   }
-  const defaults = ['yellow', 'blue', 'red', 'green', 'white', 'orange'];
-  while (wizardBulbs.length < wizardBulbCount) {
-    const next = defaults.find((token) => !wizardBulbs.includes(token)) ?? 'yellow';
-    wizardBulbs.push(next);
+  const first = wizardBulbs[0] ?? 'yellow';
+  if (wizardBulbCount === 1) {
+    wizardBulbs = [first];
+    return;
   }
-  wizardBulbs = wizardBulbs.slice(0, wizardBulbCount);
+  const second = wizardBulbs[1] ?? (['blue', 'red', 'green', 'white', 'orange'].find((token) => token !== first) ?? 'blue');
+  wizardBulbs = [first, second];
 }
 
 /** Спрайты морд из пиксельного парка; координаты табло и фонарей — в пикселях исходного спрайта. */
@@ -2978,16 +2979,21 @@ function drawRouteFace(): void {
 }
 
 function ensureWizardPalette(): void {
-  const palette = document.getElementById('wizard-bulb-palette');
-  if (!palette || palette.children.length > 0) return;
-  for (const color of WIZARD_BULB_PALETTE) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'wizard-bulb-swatch';
-    btn.dataset.token = color.token;
-    btn.title = color.label;
-    btn.style.background = color.hex;
-    palette.appendChild(btn);
+  const containers = [
+    document.getElementById('wizard-bulb-palette'),
+    ...Array.from(document.querySelectorAll<HTMLElement>('#wizard-bulb-pair .wizard-palette')),
+  ].filter((item): item is HTMLElement => !!item);
+  for (const palette of containers) {
+    if (palette.children.length > 0) continue;
+    for (const color of WIZARD_BULB_PALETTE) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'wizard-bulb-swatch';
+      btn.dataset.token = color.token;
+      btn.title = color.label;
+      btn.style.background = color.hex;
+      palette.appendChild(btn);
+    }
   }
 }
 
@@ -3001,11 +3007,15 @@ function renderWizard(): void {
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-bulb-count-btn'))) {
     btn.classList.toggle('active', Number(btn.dataset.bulbCount) === wizardBulbCount);
   }
-  const palette = document.getElementById('wizard-bulb-palette');
-  if (palette) palette.classList.toggle('hidden', wizardBulbCount === 0);
+  const single = document.getElementById('wizard-bulb-palette');
+  if (single) single.classList.toggle('hidden', wizardBulbCount !== 1);
+  const pair = document.getElementById('wizard-bulb-pair');
+  if (pair) pair.classList.toggle('hidden', wizardBulbCount !== 2);
   for (const swatch of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-bulb-swatch'))) {
     const token = swatch.dataset.token ?? '';
-    swatch.classList.toggle('picked', wizardBulbCount > 0 && wizardBulbs.slice(0, wizardBulbCount).includes(token));
+    const slotEl = swatch.closest<HTMLElement>('[data-bulb-slot]');
+    const slot = slotEl ? Number(slotEl.dataset.bulbSlot) : 0;
+    swatch.classList.toggle('picked', wizardBulbCount > 0 && wizardBulbs[slot] === token);
   }
   const input = document.getElementById('wizard-ref') as HTMLInputElement | null;
   if (input && input.value !== wizardRef) input.value = wizardRef;
@@ -3032,16 +3042,13 @@ function closeRouteWizard(): void {
   wizardAfter = null;
 }
 
-function pickWizardBulb(token: string): void {
+function pickWizardBulb(token: string, slot = 0): void {
   if (wizardBulbCount === 0) return;
   if (wizardBulbCount === 1) {
     wizardBulbs = [token];
-  } else if (wizardBulbs.includes(token)) {
-    wizardBulbs = wizardBulbs.filter((item) => item !== token);
-  } else if (wizardBulbs.length < 2) {
-    wizardBulbs.push(token);
   } else {
-    wizardBulbs = [wizardBulbs[1], token];
+    normalizeWizardBulbs();
+    wizardBulbs[slot === 1 ? 1 : 0] = token;
   }
   renderWizard();
 }
@@ -5899,10 +5906,15 @@ function bindUi(): void {
       renderWizard();
     });
   }
-  document.getElementById('wizard-bulb-palette')?.addEventListener('click', (event) => {
+  const onBulbSwatch = (event: Event): void => {
     const btn = (event.target as HTMLElement).closest('.wizard-bulb-swatch') as HTMLButtonElement | null;
-    if (btn?.dataset.token) pickWizardBulb(btn.dataset.token);
-  });
+    if (!btn?.dataset.token) return;
+    const slotEl = btn.closest<HTMLElement>('[data-bulb-slot]');
+    const slot = slotEl ? Number(slotEl.dataset.bulbSlot) : 0;
+    pickWizardBulb(btn.dataset.token, slot);
+  };
+  document.getElementById('wizard-bulb-palette')?.addEventListener('click', onBulbSwatch);
+  document.getElementById('wizard-bulb-pair')?.addEventListener('click', onBulbSwatch);
   document.getElementById('wizard-next')?.addEventListener('click', () => wizardNext());
   document.getElementById('wizard-back')?.addEventListener('click', () => wizardBack());
   document.getElementById('wizard-cancel')?.addEventListener('click', () => closeRouteWizard());

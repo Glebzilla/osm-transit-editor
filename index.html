@@ -379,7 +379,16 @@
             <button type="button" class="wizard-bulb-count-btn" data-bulb-count="2">Два цвета</button>
           </div>
           <div id="wizard-bulb-palette" class="wizard-palette hidden"></div>
-          <div id="wizard-bulb-picked" class="wizard-bulb-picked"></div>
+          <div id="wizard-bulb-pair" class="wizard-bulb-pair hidden">
+            <div class="wizard-bulb-side">
+              <span class="wizard-bulb-caption">Левый фонарь</span>
+              <div class="wizard-palette" data-bulb-slot="0"></div>
+            </div>
+            <div class="wizard-bulb-side">
+              <span class="wizard-bulb-caption">Правый фонарь</span>
+              <div class="wizard-palette" data-bulb-slot="1"></div>
+            </div>
+          </div>
         </div>
         <div class="actions split-actions wizard-actions">
           <button type="button" id="wizard-cancel">Отмена</button>

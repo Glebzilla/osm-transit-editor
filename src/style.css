@@ -1479,3 +1479,8 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .wizard-bulb-swatch.picked { border-color: #fff; box-shadow: 0 0 0 2px #4f7fe0, 0 0 8px rgba(120, 180, 255, 0.5); }
 .wizard-bulb-picked { min-height: 20px; font-size: 11px; color: var(--muted); }
 .wizard-actions { justify-content: space-between; }
+
+.wizard-bulb-pair { display: flex; flex-wrap: wrap; gap: 12px 18px; margin: 4px 0; }
+.wizard-bulb-side { flex: 1 1 160px; }
+.wizard-bulb-caption { display: block; margin-bottom: 4px; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.wizard-bulb-side .wizard-palette { margin: 0; }
