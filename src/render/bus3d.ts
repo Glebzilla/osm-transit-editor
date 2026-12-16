@@ -435,7 +435,9 @@ export class BusExtrasLayer implements CustomLayerInterface {
     for (const side of [-1, 1]) {
       const mesh = new THREE.Mesh(sideGeo, this.sideMat);
       // Надпись крупная, поверх окон и кузова, как на реальных московских электробусах.
-      mesh.position.set(side * 1.262, 1.75, 0);
+      // Боковая полоса окон выступает до |x|=1.35, поэтому декаль чуть снаружи неё,
+      // иначе окна перекрывают буквы.
+      mesh.position.set(side * 1.37, 1.75, 0);
       // Разворот подобран так, чтобы снаружи с каждой стороны текст читался слева направо.
       mesh.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
       mesh.renderOrder = 5;
