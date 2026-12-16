@@ -221,6 +221,12 @@ let wizardAfter: (() => void) | null = null;
 let wizardShowTitle = false;
 let wizardEbusType = 'OC';
 let wizardWireType = 'IMC';
+const EBUS_TYPE_INFO: Record<string, string> = {
+  IMC: 'IMC (In-Motion Charging) — динамическая подзарядка в движении под контактной сетью; на участках без проводов едет на батарее (ТУАХ).',
+  OC: 'OC (Opportunity Charging) — ультрабыстрая подзарядка на маршруте: 5–20 минут на конечных или узловых остановках.',
+  ONC: 'ONC (Overnight Charging) — ночная зарядка в парке 4–12 часов; тяжёлая батарея на всю смену.',
+  'OC;ONC': 'OC;ONC — сочетание подзарядки на маршруте и ночной зарядки в парке.',
+};
 let resumeDraftDirectly = false;
 let pendingStart = false;
 let addStopMode = false;
@@ -3071,6 +3077,8 @@ function renderWizard(): void {
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-ebus-type]'))) {
     btn.classList.toggle('active', btn.dataset.ebusType === wizardEbusType);
   }
+  const ebusHint = document.getElementById('wizard-ebus-type-hint');
+  if (ebusHint) ebusHint.textContent = EBUS_TYPE_INFO[wizardEbusType] ?? '';
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-bulb-count-btn'))) {
     btn.classList.toggle('active', Number(btn.dataset.bulbCount) === wizardBulbCount);
   }
@@ -3376,6 +3384,8 @@ async function askTrolleyWire(wayId: number): Promise<boolean> {
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-wire-type]'))) {
     btn.classList.toggle('active', btn.dataset.wireType === wizardWireType);
   }
+  const wireHint = document.getElementById('wire-type-hint');
+  if (wireHint) wireHint.textContent = EBUS_TYPE_INFO[wizardWireType] ?? '';
   wirePromptPause = true;
   modal.classList.remove('hidden');
   (document.getElementById('wire-add') as HTMLButtonElement | null)?.focus();
@@ -6214,6 +6224,8 @@ function bindUi(): void {
       for (const other of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-wire-type]'))) {
         other.classList.toggle('active', other === btn);
       }
+      const hint = document.getElementById('wire-type-hint');
+      if (hint) hint.textContent = EBUS_TYPE_INFO[wizardWireType] ?? '';
     });
   }
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-kind'))) {

@@ -403,11 +403,12 @@
           <div id="wizard-ebus-type" class="wizard-ebus-type hidden">
             <span class="wizard-bulb-caption">electric_bus:type</span>
             <div class="wizard-type-buttons">
-              <button type="button" class="wizard-type-btn" data-ebus-type="IMC">IMC</button>
-              <button type="button" class="wizard-type-btn active" data-ebus-type="OC">OC</button>
-              <button type="button" class="wizard-type-btn" data-ebus-type="ONC">ONC</button>
-              <button type="button" class="wizard-type-btn" data-ebus-type="OC;ONC">OC;ONC</button>
+              <button type="button" class="wizard-type-btn" data-ebus-type="IMC" title="In-Motion Charging — подзарядка в движении под контактной сетью">IMC</button>
+              <button type="button" class="wizard-type-btn active" data-ebus-type="OC" title="Opportunity Charging — ультрабыстрая подзарядка на маршруте">OC</button>
+              <button type="button" class="wizard-type-btn" data-ebus-type="ONC" title="Overnight Charging — ночная зарядка в парке">ONC</button>
+              <button type="button" class="wizard-type-btn" data-ebus-type="OC;ONC" title="Opportunity + Overnight Charging">OC;ONC</button>
             </div>
+            <div id="wizard-ebus-type-hint" class="wizard-type-hint"></div>
           </div>
         </div>
         <div id="wizard-step-ref" class="hidden">
@@ -447,11 +448,12 @@
         <div class="wizard-ebus-type">
           <span class="wizard-bulb-caption">electric_bus:type для маршрута</span>
           <div class="wizard-type-buttons wire-type-buttons">
-            <button type="button" class="wizard-type-btn active" data-wire-type="IMC">IMC</button>
-            <button type="button" class="wizard-type-btn" data-wire-type="OC">OC</button>
-            <button type="button" class="wizard-type-btn" data-wire-type="ONC">ONC</button>
-            <button type="button" class="wizard-type-btn" data-wire-type="OC;ONC">OC;ONC</button>
+            <button type="button" class="wizard-type-btn active" data-wire-type="IMC" title="In-Motion Charging — подзарядка в движении под контактной сетью">IMC</button>
+            <button type="button" class="wizard-type-btn" data-wire-type="OC" title="Opportunity Charging — ультрабыстрая подзарядка на маршруте">OC</button>
+            <button type="button" class="wizard-type-btn" data-wire-type="ONC" title="Overnight Charging — ночная зарядка в парке">ONC</button>
+            <button type="button" class="wizard-type-btn" data-wire-type="OC;ONC" title="Opportunity + Overnight Charging">OC;ONC</button>
           </div>
+          <div id="wire-type-hint" class="wizard-type-hint"></div>
         </div>
         <button type="button" id="wire-add" class="start-choice primary-choice"><b>⚡ Добавить провода</b><span>тег trolley_wire=yes на эту улицу</span></button>
         <button type="button" id="wire-skip" class="start-choice"><b>🔋 Без проводов</b><span>участок на аккумуляторах · trolley_wire=no</span></button>
