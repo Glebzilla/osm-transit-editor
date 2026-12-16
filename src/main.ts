@@ -6,7 +6,7 @@ import type { BBox, LonLat, OsmData, OsmNode, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { baseStyle, initEsriImageryProtocol, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { baseStyle, initEsriImageryProtocol, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
@@ -3234,7 +3234,6 @@ async function startDrive(): Promise<void> {
     refreshStopCandidates();
     drive = new DriveController(graph, stopCandidates, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
-        updateBus(map, position[0], position[1], heading);
         bus3d.setBus(position[0], position[1], heading, driveMode === 'rail' ? 'tram' : 'bus');
         prefetchDriveArea([position[0], position[1]], heading);
         if (driving) {
@@ -3298,7 +3297,6 @@ async function startDrive(): Promise<void> {
   } catch (error) {
     driving = false;
     bus3d.setBus(null, null, 0, null);
-    updateBus(map, null, null, 0);
     setDriveStatus('Не удалось начать: ' + (error instanceof Error ? error.message : String(error)));
   }
 }
@@ -3310,7 +3308,6 @@ function stopDrive(message = 'Маршрут остановлен'): void {
   drive?.stop();
   drive = null;
   bus3d.setBus(null, null, 0, null);
-  updateBus(map, null, null, 0);
   updateCurrentRoad(map, null);
   updateActiveStop(map, null);
   updateHoverRoad(map, null);
@@ -4687,7 +4684,6 @@ function runFrame(now: number): void {
       run.atStop = false;
       hideRunGo();
       flashTeleport();
-      updateBus(map, null, null, 0);
       bus3d.setBus(null, null, 0, null);
       setDriveStatus('⚡ Телепорт на следующий участок…');
       updateRunBoard();
@@ -4726,9 +4722,7 @@ function runFrame(now: number): void {
   }
   const pose = pointOnRun(run, run.distance);
   const figureRun = isFigureVehicle(run.vehicle);
-  if (figureRun) updateBus(map, null, null, 0);
-  else updateBus(map, pose.lon, pose.lat, pose.heading, run.liveryBody);
-  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []));
+  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody);
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   if (!run.paused && !run.manualPaused) prefetchDriveArea([pose.lon, pose.lat], pose.heading);
   updateRunBoard();
@@ -4743,7 +4737,6 @@ function stopRouteRun(message = true): void {
   hideRunGo();
   updateRunBoard();
   bus3d.setBus(null, null, 0, null);
-  updateBus(map, null, null, 0);
   if (message) setDriveStatus('Запуск остановлен');
   updateRunButtons();
 }

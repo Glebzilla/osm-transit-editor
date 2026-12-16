@@ -340,6 +340,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private label: THREE.Mesh;
   private labelTex: THREE.CanvasTexture;
   private labelUnit = 1;
+  /** Кузов автобуса/троллейбуса/трамвая: в том же three-слое, что шарики и рога, — без отставания. */
+  private hull: THREE.Mesh;
   /** Цветные шарики-фонари спереди (если у маршрута есть теги цветов). */
   private ballOrbs: THREE.Mesh[] = [];
   /** 3D-фигурки не-ОТ маршрутов: велосипед, пешеход, турист, конь. */
@@ -367,6 +369,15 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.scene.add(this.root);
     // Объёмное освещение для 3D-фигурок (Lambert): верх светлее, низ темнее — виден объём.
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x4a5261, 1.25));
+
+    // Кузов: те же размеры, что у прежнего fill-extrusion (2.5 × 3 × 12 м, от земли).
+    this.hull = new THREE.Mesh(
+      new THREE.BoxGeometry(2.5, 3, 12),
+      new THREE.MeshLambertMaterial({ color: 0xf2c14b }),
+    );
+    this.hull.position.set(0, 1.5, 0);
+    this.hull.visible = false;
+    this.holder.add(this.hull);
 
     const dark = new THREE.MeshBasicMaterial({ color: 0x242932 });
     const metal = new THREE.MeshBasicMaterial({ color: 0x4d5563 });
@@ -470,6 +481,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     heading: number,
     vehicle: VehicleKind | null = null,
     colors: string[] = [],
+    bodyColor?: string,
   ): void {
     if (lon === null || lat === null || vehicle === null) {
       this.root.visible = false;
@@ -481,8 +493,13 @@ export class BusExtrasLayer implements CustomLayerInterface {
     const m = MercatorCoordinate.fromLngLat([lon, lat], 0);
     const unit = m.meterInMercatorCoordinateUnits();
     const figure = isFigureVehicle(vehicle);
+    const transport = vehicle === 'bus' || vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail' || vehicle === 'ebus';
     const extras = vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail';
-    this.root.visible = extras || figure;
+    this.hull.visible = transport;
+    if (transport) {
+      (this.hull.material as THREE.MeshLambertMaterial).color.set(bodyColor || '#f2c14b');
+    }
+    this.root.visible = transport || figure;
     this.trolley.visible = vehicle === 'trolleybus';
     this.tram.visible = vehicle === 'tram' || vehicle === 'rail';
     this.bikeModel.visible = vehicle === 'bike';
@@ -531,7 +548,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
       this.ballOrbs[i].position.x = x;
       (this.ballOrbs[i].material as THREE.MeshBasicMaterial).color.set(palette[i]);
     }
-    this.root.visible = extras || figure || palette.length > 0;
+    this.root.visible = transport || extras || figure || palette.length > 0;
     this.map?.triggerRepaint();
   }
 
