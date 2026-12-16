@@ -373,7 +373,7 @@ function redoLast(): void {
   refreshAfterChange();
   setDriveStatus('Повторено: ' + entry.label);
 }
-let driveSpeed = 10;
+let driveSpeed = 4;
 let prefetchBaseTimer: number | undefined;
 let prefetchFullTimer: number | undefined;
 const surroundingsPrefetcher = new SurroundingsPrefetcher({
@@ -606,13 +606,13 @@ function setMode(mode: UiMode): void {
 
 // Вид в режиме «Просмотр»: цветные линии всех маршрутов или модели транспорта.
 const VIEW_SPEED_KEY = 'otc.viewSpeed';
-let viewSpeed = 10;
+let viewSpeed = 4;
 try {
   const stored = Number(localStorage.getItem(VIEW_SPEED_KEY));
   if (stored === 1 || stored === 4 || stored === 10) viewSpeed = stored;
 } catch { /* приватный режим */ }
 
-/** Скорость просмотра: ×1 — медленно, ×4 — средне, ×10 — как было (по умолчанию). */
+/** Скорость просмотра: ×1 — медленно, ×4 — средне (по умолчанию), ×10 — быстро. */
 function applyViewSpeed(): void {
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.view-speed-chip'))) {
     chip.classList.toggle('active', Number(chip.dataset.speed) === viewSpeed);
