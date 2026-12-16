@@ -83,6 +83,8 @@ export class Routes3DLayer implements CustomLayerInterface {
   private visible = true;
   private selectedKey: string | null = null;
   private dimOthers = false;
+  /** Идёт запись маршрута: чужие маршруты приглушаются, чтобы не мешать рисовать. */
+  private recordDim = false;
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     this.map = map;
@@ -129,6 +131,13 @@ export class Routes3DLayer implements CustomLayerInterface {
   setSelected(key: string | null, dimOthers = false): void {
     this.selectedKey = key;
     this.dimOthers = dimOthers;
+    this.applyStyle();
+    this.map?.triggerRepaint();
+  }
+
+  /** Во время записи приглушить чужие маршруты (они остаются видны для ориентира). */
+  setRecordDim(dim: boolean): void {
+    this.recordDim = dim;
     this.applyStyle();
     this.map?.triggerRepaint();
   }
@@ -182,8 +191,14 @@ export class Routes3DLayer implements CustomLayerInterface {
       const selected = entry.key === this.selectedKey;
       const dimmed = this.dimOthers && this.selectedKey !== null && !selected;
       const base = entry.baseWidth;
-      entry.material.linewidth = selected ? (base >= 4 ? base * 1.625 : base * 1.6) : base;
-      entry.material.opacity = selected ? 1 : dimmed ? 0.18 : entry.baseOpacity;
+      if (this.recordDim) {
+        // Во время рисования чужие маршруты — тонкие и полупрозрачные, но видны.
+        entry.material.linewidth = selected ? (base >= 4 ? base * 1.25 : base * 1.2) : Math.max(1.2, base * 0.6);
+        entry.material.opacity = selected ? 0.65 : 0.14;
+      } else {
+        entry.material.linewidth = selected ? (base >= 4 ? base * 1.625 : base * 1.6) : base;
+        entry.material.opacity = selected ? 1 : dimmed ? 0.18 : entry.baseOpacity;
+      }
       entry.material.transparent = true;
     }
   }

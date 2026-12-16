@@ -3542,6 +3542,7 @@ async function startDrive(): Promise<void> {
   }
   updateStart(map, null);
   driving = true;
+  routes3d.setRecordDim(true);
   draftSnapshot = null;
 
   try {
@@ -3622,6 +3623,7 @@ async function startDrive(): Promise<void> {
     frameId = requestAnimationFrame(driveLoop);
   } catch (error) {
     driving = false;
+    routes3d.setRecordDim(false);
     bus3d.setBus(null, null, 0, null);
     setDriveStatus('Не удалось начать: ' + (error instanceof Error ? error.message : String(error)));
   }
@@ -3630,6 +3632,7 @@ async function startDrive(): Promise<void> {
 function stopDrive(message = 'Маршрут остановлен'): void {
   if (!driving && !drive) return;
   driving = false;
+  routes3d.setRecordDim(false);
   cancelAnimationFrame(frameId);
   drive?.stop();
   drive = null;
@@ -6571,6 +6574,9 @@ map.on('load', () => {
   if (map.getLayer('route-labels')) map.moveLayer('route-labels');
   if (map.getLayer('bus-3d')) map.moveLayer('bus-3d');
   map.addLayer(bus3d);
+  // Подсветка улицы на развилке — поверх 3D-маршрутов и моделей, чтобы выбор был чётким.
+  if (map.getLayer('hover-road')) map.moveLayer('hover-road');
+  if (map.getLayer('hover-road-casing')) map.moveLayer('hover-road-casing', 'hover-road');
   const roadsChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="roads"]');
   setSignalsVisible(roadsChip ? roadsChip.classList.contains('active') : true);
   bindUi();

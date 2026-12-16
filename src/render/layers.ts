@@ -658,11 +658,18 @@ export function initLayers(map: MapLibreMap): void {
   });
 
   map.addLayer({
+    id: 'hover-road-casing',
+    type: 'line',
+    source: 'hover-road',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#0b1220', 'line-width': 17, 'line-opacity': 0.9 },
+  });
+  map.addLayer({
     id: 'hover-road',
     type: 'line',
     source: 'hover-road',
     layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#8cf5bd', 'line-width': 9, 'line-opacity': 0.85 },
+    paint: { 'line-color': '#7df9ff', 'line-width': 10, 'line-opacity': 1 },
   });
   map.addLayer({
     id: 'draft-route-casing',
