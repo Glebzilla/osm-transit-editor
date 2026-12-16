@@ -225,8 +225,7 @@ function distanceKm(aLat: number, aLon: number, bLat: number, bLon: number): num
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-function cityByTags(group: RouteGroup): CityLivery | null {
-  const tags = group.relation.tags;
+function cityByTagRecord(tags: Record<string, string>): CityLivery | null {
   // Только сеть/оператор: в названии маршрута часто встречаются чужие топонимы
   // («Курский вокзал» в Москве и т. п.), по имени города определять нельзя.
   const meta = [tags.network, tags.operator, tags['network:short'], tags['operator:short']]
@@ -236,6 +235,9 @@ function cityByTags(group: RouteGroup): CityLivery | null {
     if (city.aliases.some((alias) => meta.includes(alias))) return city;
   }
   return null;
+}
+function cityByTags(group: RouteGroup): CityLivery | null {
+  return cityByTagRecord(group.relation.tags);
 }
 
 function cityByPoint(point: LonLat): CityLivery | null {
@@ -263,6 +265,15 @@ function liveryModeFor(group: RouteGroup): LiveryMode | null {
     return parts.includes('subway') ? 'subway' : 'rail';
   }
   return null;
+}
+
+/** Ливрея по виду транспорта и точке/тегам (для записи нового маршрута без готовой группы). */
+export function liveryForKind(mode: LiveryMode, point?: LonLat | null, tags?: Record<string, string>): VehicleLivery {
+  const city = (tags ? cityByTagRecord(tags) : null) ?? (point ? cityByPoint(point) : null);
+  if (!city) return { body: DEFAULT_COLORS[mode] };
+  const body = city.colors[mode] ?? DEFAULT_COLORS[mode];
+  const roof = city.roofs?.[mode];
+  return roof ? { body, roof } : { body };
 }
 
 /** Ливрея транспортного средства для маршрута: цвет кузова (и крыши) по городу и виду. */

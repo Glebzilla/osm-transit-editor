@@ -16,7 +16,7 @@ import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
-import { liveryForGroup } from './render/livery';
+import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
@@ -4337,10 +4337,11 @@ async function startDrive(): Promise<void> {
         const vehicle: VehicleKind = kind === 'tram' ? 'tram'
           : kind === 'trolleybus' ? 'trolleybus'
             : kind === 'ebus' ? 'ebus' : 'bus';
-        const bodyColor = kind === 'ebus' ? '#2f7cf6'
-          : kind === 'trolleybus' ? '#e8eef5'
-            : kind === 'tram' ? '#e0483e' : '#f2c14b';
-        bus3d.setBus(position[0], position[1], heading, vehicle, [], bodyColor);
+        // Ливрея по городу: Москва — синие, Казань — красные автобусы и т. д.
+        const liveryMode = kind === 'trolleybus' ? 'trolleybus' : kind === 'tram' ? 'tram' : 'bus';
+        const cityTags = selectedGroup()?.relation.tags ?? routeTagsObject();
+        const livery = liveryForKind(liveryMode, [position[0], position[1]], cityTags);
+        bus3d.setBus(position[0], position[1], heading, vehicle, [], livery.body, livery.roof);
         prefetchDriveArea([position[0], position[1]], heading);
         if (driving) {
           map.jumpTo({ center: [position[0], position[1]], bearing: heading });
