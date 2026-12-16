@@ -3345,6 +3345,16 @@ function applyWayTag(wayId: number, key: string, value: string): void {
     editedWays.set(wayId, { ...nextTags });
   });
 }
+/** Спецтеги маршрута-троллейбуса с увеличенным автономным ходом (как у маршрута 11 в Казани). */
+function applyWirelessTrolleybusTags(): void {
+  setRouteTagValue('electric_bus', 'yes');
+  setRouteTagValue('electric_bus:type', 'IMC');
+  if (!routeTagValue('description')) {
+    setRouteTagValue('description', 'Маршрут обслуживается троллейбусами с увеличенным автономным ходом');
+  }
+  refreshRouteTagPlaceholders();
+}
+
 async function askTrolleyWire(wayId: number): Promise<boolean> {
   const modal = document.getElementById('wire-modal');
   if (!modal) return false;
@@ -3380,7 +3390,8 @@ function maybeCheckTrolleyWires(wayId: number): void {
     } else {
       // Участок без контактной сети (троллейбус на аккумуляторах, как в Казани у зоопарка).
       applyWayTag(wayId, 'trolley_wire', 'no');
-      setDriveStatus('Участок без проводов: way ' + wayId + ' · trolley_wire=no');
+      applyWirelessTrolleybusTags();
+      setDriveStatus('Участок без проводов: way ' + wayId + ' · маршрут помечен electric_bus=yes, electric_bus:type=IMC');
     }
   });
 }
