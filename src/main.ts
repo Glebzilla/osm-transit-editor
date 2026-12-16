@@ -200,6 +200,8 @@ let pickingStart = false;
 type StartPickKind = 'existing' | 'road' | 'new';
 let startPickKind: StartPickKind = 'road';
 let pendingNewStartStop: SnapResult | null = null;
+/** Как в прошлый раз выбирали старт — чтобы не спрашивать заново «существующая или новая». */
+let lastStartPickMode: 'existing' | 'new' = 'existing';
 let pendingStart = false;
 let addStopMode = false;
 let pendingStop: { lon: number; lat: number; mode: CreatedStop['mode']; wayId: number } | null = null;
@@ -2663,8 +2665,15 @@ function backToStartChoice(): void {
 /** Спросить, с чего начать новый маршрут: существующая остановка или новая. */
 function openStartChoice(autoStart: boolean): void {
   if (driving) return;
+  stopPickingStart();
   pendingStart = autoStart;
   pendingNewStartStop = null;
+  // Старт уже выбран — не спрашиваем снова «существующая или новая»,
+  // а сразу даём перевыбрать его в том же режиме.
+  if (!autoStart && startPoint) {
+    beginPickStart(lastStartPickMode);
+    return;
+  }
   const modal = document.getElementById('start-modal');
   if (!modal) {
     beginPickStart('existing');
@@ -2757,6 +2766,7 @@ function createNewStartStop(): void {
     lat: created.lat,
   };
   startPlatformCandidate = null;
+  lastStartPickMode = 'new';
   setStart([created.lon, created.lat], created.name);
   if (pendingStart) {
     pendingStart = false;
@@ -3471,6 +3481,15 @@ async function startDrive(): Promise<void> {
     return;
   }
   if (!startPoint) {
+    if (pickingStart) {
+      // Уже выбираем старт — не открываем вопрос заново, только напоминаем, что кликнуть.
+      setDriveStatus(startPickKind === 'new'
+        ? 'Кликните по дороге или рельсам — поставим новую остановку'
+        : startPickKind === 'existing'
+          ? 'Кликните по существующей остановке или платформе на карте'
+          : 'Кликните по остановке, платформе или дороге — откуда начать');
+      return;
+    }
     openStartChoice(true);
     return;
   }
@@ -6133,6 +6152,7 @@ function bindUi(): void {
       if (pick?.kind === 'stop' && pick.stop) {
         startStopCandidate = pick.stop;
         startPlatformCandidate = null;
+        lastStartPickMode = 'existing';
         setStart([pick.lon, pick.lat], pick.label);
         finishStartPick();
         return;
@@ -6140,6 +6160,7 @@ function bindUi(): void {
       if (pick?.kind === 'platform' && pick.platform) {
         startStopCandidate = null;
         startPlatformCandidate = pick.platform;
+        lastStartPickMode = 'existing';
         setStart([pick.lon, pick.lat], pick.label);
         finishStartPick();
         return;
