@@ -974,6 +974,7 @@ function updateRoutePanel(): void {
         const node = data.nodes.get(member.ref);
         const row = document.createElement('div');
         row.className = 'row' + (node ? ' clickable' : '');
+        row.dataset.stopNode = String(member.ref);
         const label = document.createElement('span');
         label.textContent = '• ' + (node?.tags.name || node?.tags.ref || ('node ' + member.ref));
         row.appendChild(label);
@@ -1002,29 +1003,8 @@ function updateRoutePanel(): void {
     }
   }
 
-  const changes = document.getElementById('route-changes') as HTMLDivElement;
-  changes.textContent = '';
-  if (!draft) {
-    changes.textContent = 'Записанного маршрута пока нет.';
-  } else {
-    const summary = document.createElement('div');
-    summary.textContent = 'way: ' + draft.ways.length + ' · членов: ' + draft.stops.length;
-    changes.appendChild(summary);
-    for (let i = 0; i < draft.stops.length; i++) {
-      const stop = draft.stops[i];
-      const row = document.createElement('div');
-      row.className = 'row stop-row';
-      const label = document.createElement('span');
-      label.textContent = '• ' + memberRole(stop) + ': ' + stop.label;
-      const remove = document.createElement('button');
-      remove.className = 'stop-remove';
-      remove.textContent = '×';
-      remove.title = 'Убрать из маршрута';
-      remove.addEventListener('click', () => removeDraftMember(i));
-      row.append(label, remove);
-      changes.appendChild(row);
-    }
-  }
+  stopHighlightKey = '';
+  syncBoardStopList();
 }
 
 function render(): void {
@@ -4179,6 +4159,9 @@ function hideRunGo(): void {
 }
 
 let runBoardKey = '';
+/** Узел остановки, которую сейчас показывает табло (для подсветки в списке остановок). */
+let boardStopNodeId: number | null = null;
+let stopHighlightKey = '';
 let followJumping = false;
 
 /** Слежение за едущей моделькой в режиме «Транспорт» (захват кликом). */
@@ -4345,11 +4328,13 @@ function updateRunBoard(): void {
   const run = routeRun;
   const follow = run ? null : fleetFollow;
   if (!run && !follow) {
+    boardStopNodeId = null;
     if (runBoardKey !== '') {
       runBoardKey = '';
       board.classList.add('hidden');
       board.textContent = '';
     }
+    syncBoardStopList();
     return;
   }
   let atEnd = false;
@@ -4376,15 +4361,20 @@ function updateRunBoard(): void {
     nextName = nextIdx >= 0 ? run.stops[nextIdx]?.name ?? '' : '';
     if (!nextName && atEnd) nextName = 'конец маршрута';
     stateTag = atStopNow ? 's' : 'm';
+    boardStopNodeId = run.stops[curIdx]?.nodeId ?? null;
   } else if (follow) {
     // Как в одиночном просмотре маршрута: главная строка — следующая (предстоящая) остановка,
     // вторая — та, что после неё, а не уже проеханная.
     curName = follow.next?.name ?? '';
     nextName = follow.next2?.name ?? '';
+    boardStopNodeId = follow.next?.nodeId ?? null;
   }
   const group = selectedGroup() ?? (follow ? visibleGroups().find((entry) => entry.key === follow.key) ?? null : null);
   const key = [run ? 'r' : 'f', group?.key ?? follow?.key ?? '', group?.label ?? '', group?.color ?? '', (group?.colors ?? []).join(','), curName, nextName, atEnd ? '1' : '0', stateTag].join('\u0001');
-  if (key === runBoardKey) return;
+  if (key === runBoardKey) {
+    syncBoardStopList();
+    return;
+  }
   runBoardKey = key;
   board.textContent = '';
   board.classList.remove('hidden');
@@ -4416,6 +4406,30 @@ function updateRunBoard(): void {
     board.append(dots);
   }
   board.append(box);
+  syncBoardStopList();
+}
+
+/** Подсветить в списке остановок ту, что показывает табло, и прокрутить список к ней. */
+function syncBoardStopList(): void {
+  const box = document.getElementById('route-stops');
+  if (!box) return;
+  const key = (selectedRouteKey ?? '') + '|' + (boardStopNodeId ?? '');
+  if (key === stopHighlightKey) return;
+  stopHighlightKey = key;
+  let current: HTMLElement | null = null;
+  for (const row of Array.from(box.querySelectorAll<HTMLElement>('.row[data-stop-node]'))) {
+    const active = boardStopNodeId !== null && row.dataset.stopNode === String(boardStopNodeId);
+    row.classList.toggle('current', active);
+    if (active) current = row;
+  }
+  if (!current) return;
+  const boxRect = box.getBoundingClientRect();
+  const rowRect = current.getBoundingClientRect();
+  if (rowRect.top < boxRect.top + 2 || rowRect.bottom > boxRect.bottom - 2) {
+    const target = box.scrollTop + (rowRect.top - boxRect.top) - (boxRect.height - rowRect.height) / 2;
+    if (typeof box.scrollTo === 'function') box.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+    else box.scrollTop = Math.max(0, target);
+  }
 }
 
 function runFrame(now: number): void {

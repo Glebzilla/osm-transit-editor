@@ -372,7 +372,7 @@ footer {
 .route-item .name { color: var(--text); }
 .route-item .dir { color: var(--muted); font-size: 10px; }
 
-#route-meta, #route-changes {
+#route-meta {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.45;
@@ -441,7 +441,12 @@ footer {
   font-size: 11px;
   line-height: 1.4;
 }
-.route-stops .row { margin-bottom: 1px; }
+.route-stops .row { margin-bottom: 1px; padding: 1px 4px; border-radius: 4px; }
+.route-stops .row.current {
+  background: #20345a;
+  color: #fff;
+}
+.route-stops .row.current .stop-run { background: #365487; border-color: #4f7fe0; }
 
 .route-stops .row.clickable {
   cursor: pointer;
