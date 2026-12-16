@@ -336,12 +336,13 @@ export class DriveController {
     this.wrongWay = this.direction === -1 ? oneway : reverseOnly;
     if (this.draft.ways.length === 0) {
       this.draft.ways = [this.edge.wayId];
+      // Путь начинается ровно в точке старта (она может быть в середине ребра)
+      // и идёт к тому концу ребра, куда выбрано направление — без заезда
+      // назад к противоположному концу.
       const coords = this.edge.coords;
-      const index = Math.max(0, Math.min(coords.length - 1, Math.round(this.progress * (coords.length - 1))));
-      const tail = this.direction === 1
-        ? coords.slice(index)
-        : coords.slice(0, index + 1).reverse();
-      this.draft.path = [this.position(), ...tail];
+      const end = this.direction === 1 ? coords[coords.length - 1] : coords[0];
+      const position = this.position();
+      this.draft.path = distanceMeters(position, end) > 0.05 ? [position, end] : [position];
       this.history.push({ edge: this.edge, wayAdded: true, pathStart: 0, stopsStart: 0 });
     }
     this.callbacks.onDraft(this.snapshot());

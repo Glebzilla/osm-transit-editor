@@ -44,11 +44,15 @@ export function defaultStopTags(stop: CreatedStop): Record<string, string> {
 
 /** Теги новой платформы-узла по умолчанию. */
 export function defaultPlatformTags(name: string, mode?: string): Record<string, string> {
-  return {
+  const modeKey = MODE_TAG[mode ?? 'bus'] ?? 'bus';
+  const tags: Record<string, string> = {
     public_transport: 'platform',
     name,
-    [MODE_TAG[mode ?? 'bus'] ?? 'bus']: 'yes',
+    [modeKey]: 'yes',
   };
+  // Как у пресета остановки в iD: автобусная/троллейбусная платформа — ещё и highway=bus_stop.
+  if (modeKey === 'bus' || modeKey === 'trolleybus') tags.highway = 'bus_stop';
+  return tags;
 }
 
 /** Теги нового отношения stop_area по умолчанию. */
