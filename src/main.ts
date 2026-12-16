@@ -5970,7 +5970,9 @@ function bindUi(): void {
         }
       }
     }
-    const route = routeAt({ x: event.point.x, y: event.point.y });
+    // В «Транспорте» линии скрыты — невидимые route-hit не должны ловить курсор,
+    // подсказка только у моделилек (и отдельно у ёлок ниже).
+    const route = fleetActive() && !driving && !routeRun ? null : routeAt({ x: event.point.x, y: event.point.y });
     if (!route) {
       const xmas = xmasEnabled ? xmas3d.pick(event.lngLat.lng, event.lngLat.lat) : null;
       if (!xmas) {
