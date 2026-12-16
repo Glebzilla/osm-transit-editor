@@ -6060,16 +6060,16 @@ export class Xmas3DLayer implements CustomLayerInterface {
     const ph2 = ((rink.seed >>> 7) % 6283) / 1000;
     const ph3 = ((rink.seed >>> 14) % 6283) / 1000;
 
-    // Больше льда — больше народа: ~1 фигурка на 120 м², от 3 (пятачок) до 16.
+    // Больше льда — больше народа: ~1 фигурка на 65 м², от 4 (пятачок) до 30.
     const rngR = makeRng((rink.seed ^ 0x51ed270b) >>> 0);
-    const baseCount = compact ? 3 : 4;
+    const baseCount = compact ? 4 : 6;
 
     if (!rink.hockey) {
       const skater = makeFigure('skater');
       const figSk = makeFigure('figureSkater');
       const ballerina = compact ? null : makeFigure('ballerina');
       const snowman = makeFigure('snowman');
-      const totalPeople = Math.max(baseCount, Math.min(16, Math.round(mainArea / 120)));
+      const totalPeople = Math.max(baseCount, Math.min(30, Math.round(mainArea / 65)));
       interface ExtraSkater {
         mesh: THREE.Mesh;
         kind: FigureKind;
@@ -6164,8 +6164,8 @@ export class Xmas3DLayer implements CustomLayerInterface {
       return;
     }
 
-    // Хоккейная коробка: игроков по площади — от 6 на дворовой коробке до 12 на большой.
-    const n = Math.max(6, Math.min(12, Math.round(mainArea / 160)));
+    // Хоккейная коробка: игроков по площади — от 8 на дворовой коробке до 20 на большой.
+    const n = Math.max(8, Math.min(20, Math.round(mainArea / 95)));
     const rng = makeRng((rink.seed ^ 0x9e3779b9) >>> 0);
     interface Player {
       mesh: THREE.Mesh;
