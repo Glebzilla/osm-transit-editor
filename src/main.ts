@@ -19,7 +19,7 @@ import { Signals3DLayer } from './render/signals3d';
 import { liveryForGroup } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
-import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type SnapResult, type StopCandidate } from './route/stops';
+import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
 import { buildDisabledRoutesOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
@@ -193,6 +193,11 @@ let drive: DriveController | null = null;
 let driving = false;
 let wirePromptPause = false;
 const trolleyChecked = new Set<number>();
+/** Стартовая остановка без платформы: ждём клик по карте, где поставить новую платформу. */
+let pickingStartPlatformFor: StopCandidate | null = null;
+/** Платформа, созданная/выбранная для старта: добавим её в маршрут при запуске. */
+let preparedStartPlatform: PlatformCandidate | null = null;
+let startPairPlatformToAdd: PlatformCandidate | null = null;
 let draft: RouteDraft | null = null;
 let frameId = 0;
 let lastFrame = 0;
@@ -3341,6 +3346,117 @@ function closeFinishModal(): void {
   document.getElementById('finish-modal')?.classList.add('hidden');
 }
 
+let pairModalResolve: ((choice: 'primary' | 'skip' | 'cancel') => void) | null = null;
+function closePairModal(choice: 'primary' | 'skip' | 'cancel'): void {
+  document.getElementById('pair-modal')?.classList.add('hidden');
+  const resolve = pairModalResolve;
+  pairModalResolve = null;
+  resolve?.(choice);
+}
+function askPairModal(opts: {
+  title: string; text: string;
+  primaryLabel: string; primarySub: string;
+  skipLabel: string; skipSub: string;
+}): Promise<'primary' | 'skip' | 'cancel'> {
+  const modal = document.getElementById('pair-modal');
+  if (!modal) return Promise.resolve('skip');
+  (document.getElementById('pair-title') as HTMLElement).textContent = opts.title;
+  (document.getElementById('pair-text') as HTMLElement).textContent = opts.text;
+  const primary = document.getElementById('pair-primary') as HTMLButtonElement;
+  const skip = document.getElementById('pair-skip') as HTMLButtonElement;
+  primary.querySelector('b')!.textContent = opts.primaryLabel;
+  primary.querySelector('span')!.textContent = opts.primarySub;
+  skip.querySelector('b')!.textContent = opts.skipLabel;
+  skip.querySelector('span')!.textContent = opts.skipSub;
+  modal.classList.remove('hidden');
+  primary.focus();
+  return new Promise((resolve) => { pairModalResolve = resolve; });
+}
+function stopInStopArea(stopId: number): boolean {
+  for (const rel of data.relations.values()) {
+    if (rel.tags.public_transport !== 'stop_area') continue;
+    if (rel.members.some((member) => member.type === 'node' && member.ref === stopId)) return true;
+  }
+  return newAreas.some((area) => area.stopId === stopId);
+}
+function createStartArea(name: string, stopId: number, platform: PlatformRef): void {
+  const area: StopAreaDraft = {
+    id: nextAreaId--,
+    name,
+    stopId,
+    platformType: platform.type,
+    platformId: platform.id,
+  };
+  newAreas.push(area);
+  pushHistory('отношение остановки «' + name + '»', () => {
+    const index = newAreas.indexOf(area);
+    if (index >= 0) newAreas.splice(index, 1);
+  }, () => {
+    newAreas.push(area);
+  });
+}
+function findStartPlatform(stop: StopCandidate): PlatformCandidate | null {
+  const ref = stop.platform;
+  if (!ref) return null;
+  if (ref.type === 'node' && ref.id < 0) {
+    const created = createdPlatforms.find((item) => item.tempId === ref.id);
+    return created ? { ref: { type: 'node', id: created.tempId }, label: created.name, lon: created.lon, lat: created.lat } : null;
+  }
+  return platformCandidates.find((item) => item.ref.type === ref.type && item.ref.id === ref.id) ?? null;
+}
+/** Перед стартом: предложить добавить/создать платформу и stop_area для стартовой остановки. */
+async function resolveStartPair(): Promise<'cancel' | { platform: PlatformCandidate | null }> {
+  if (preparedStartPlatform) {
+    const platform = preparedStartPlatform;
+    preparedStartPlatform = null;
+    return { platform };
+  }
+  const stop = startStopCandidate;
+  if (!stop) return { platform: null };
+  const pair = findStartPlatform(stop);
+  if (pair) {
+    const choice = await askPairModal({
+      title: 'Добавить платформу?',
+      text: 'У остановки «' + stop.label + '» есть платформа «' + pair.label + '». Добавить её в маршрут вместе с остановкой?',
+      primaryLabel: '▭ Добавить платформу',
+      primarySub: 'в маршрут попадут остановка и платформа',
+      skipLabel: 'Только остановка',
+      skipSub: 'без платформы',
+    });
+    if (choice === 'cancel') return 'cancel';
+    if (choice === 'skip') return { platform: null };
+    if (!stopInStopArea(stop.node.id)) {
+      const areaChoice = await askPairModal({
+        title: 'Создать отношение остановки?',
+        text: 'Остановка «' + stop.label + '» и её платформа не входят в stop_area. Создать отношение остановки?',
+        primaryLabel: 'Создать stop_area',
+        primarySub: 'связать остановку и платформу',
+        skipLabel: 'Без отношения',
+        skipSub: 'оставить как есть',
+      });
+      if (areaChoice === 'cancel') return 'cancel';
+      if (areaChoice === 'primary') createStartArea(stop.label, stop.node.id, pair.ref);
+    }
+    return { platform: pair };
+  }
+  const choice = await askPairModal({
+    title: 'У остановки нет платформы',
+    text: 'У остановки «' + stop.label + '» не нашлось пары-платформы. Создать платформу и поставить её на карте?',
+    primaryLabel: '➕ Создать платформу',
+    primarySub: 'кликните на карте, где она находится',
+    skipLabel: 'Без платформы',
+    skipSub: 'продолжить только с остановкой',
+  });
+  if (choice === 'cancel') return 'cancel';
+  if (choice === 'skip') return { platform: null };
+  pickingStartPlatformFor = stop;
+  startPairPlatformToAdd = null;
+  updateActiveStop(map, null, null);
+  map.getCanvas().style.cursor = 'crosshair';
+  setDriveStatus('Кликните на карте, где поставить платформу для «' + stop.label + '»');
+  return 'cancel';
+}
+
 let wireModalResolve: ((add: boolean) => void) | null = null;
 function closeWireModal(add: boolean): void {
   document.getElementById('wire-modal')?.classList.add('hidden');
@@ -4182,6 +4298,12 @@ async function startDrive(): Promise<void> {
     initialDraft = draft;
     start = draft.path[draft.path.length - 1];
   }
+  startPairPlatformToAdd = null;
+  if (!continueDraft) {
+    const pairResult = await resolveStartPair();
+    if (pairResult === 'cancel') return;
+    startPairPlatformToAdd = pairResult.platform;
+  }
   const center = map.getCenter();
   savedCamera = {
     center: [center.lng, center.lat],
@@ -4211,7 +4333,14 @@ async function startDrive(): Promise<void> {
     const stopsForDrive = stopCandidates.filter((stop) => stopAllowedForKind(stop, kind));
     drive = new DriveController(graph, stopsForDrive, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
-        bus3d.setBus(position[0], position[1], heading, driveMode === 'rail' ? 'tram' : 'bus');
+        const kind = recordingKind();
+        const vehicle: VehicleKind = kind === 'tram' ? 'tram'
+          : kind === 'trolleybus' ? 'trolleybus'
+            : kind === 'ebus' ? 'ebus' : 'bus';
+        const bodyColor = kind === 'ebus' ? '#2f7cf6'
+          : kind === 'trolleybus' ? '#e8eef5'
+            : kind === 'tram' ? '#e0483e' : '#f2c14b';
+        bus3d.setBus(position[0], position[1], heading, vehicle, [], bodyColor);
         prefetchDriveArea([position[0], position[1]], heading);
         if (driving) {
           map.jumpTo({ center: [position[0], position[1]], bearing: heading });
@@ -4259,6 +4388,10 @@ async function startDrive(): Promise<void> {
     if (!continueDraft && startStopCandidate) {
       const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
       drive.addInitialStop(startStopCandidate, createdRef);
+      if (startPairPlatformToAdd) {
+        drive.addInitialPlatform(startPairPlatformToAdd);
+        startPairPlatformToAdd = null;
+      }
     } else if (!continueDraft && startPlatformCandidate) {
       drive.addInitialPlatform(startPlatformCandidate);
     }
@@ -6178,6 +6311,12 @@ function bindUi(): void {
     hideStartModal();
     beginPickStart('road');
   });
+  document.getElementById('pair-primary')?.addEventListener('click', () => closePairModal('primary'));
+  document.getElementById('pair-skip')?.addEventListener('click', () => closePairModal('skip'));
+  document.getElementById('pair-cancel')?.addEventListener('click', () => closePairModal('cancel'));
+  document.getElementById('pair-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closePairModal('cancel');
+  });
   document.getElementById('wire-add')?.addEventListener('click', () => closeWireModal(true));
   document.getElementById('wire-skip')?.addEventListener('click', () => closeWireModal(false));
   document.getElementById('welcome-stay')?.addEventListener('click', () => showWelcomeActions());
@@ -6576,6 +6715,44 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (pickingStartPlatformFor) {
+      const stop = pickingStartPlatformFor;
+      const lon = event.lngLat.lng;
+      const lat = event.lngLat.lat;
+      const platform: CreatedPlatformNode = {
+        tempId: nextPlatformId--,
+        lon,
+        lat,
+        name: stop.label,
+        stopId: stop.node.id,
+      };
+      if (rptEnabled) platform.tags = refinedPlatformTags(stop.label, stopModeForRpt(stop.node.tags));
+      createdPlatforms.push(platform);
+      const area: StopAreaDraft = {
+        id: nextAreaId--,
+        name: stop.label,
+        stopId: stop.node.id,
+        platformType: 'node',
+        platformId: platform.tempId,
+      };
+      newAreas.push(area);
+      pushHistory('платформа для «' + stop.label + '»', () => {
+        const i = createdPlatforms.indexOf(platform);
+        if (i >= 0) createdPlatforms.splice(i, 1);
+        const j = newAreas.indexOf(area);
+        if (j >= 0) newAreas.splice(j, 1);
+      });
+      pickingStartPlatformFor = null;
+      updateActiveStop(map, null, null);
+      map.getCanvas().style.cursor = '';
+      renderCreatedStops();
+      refreshStopCandidates();
+      render();
+      preparedStartPlatform = { ref: { type: 'node', id: platform.tempId }, label: platform.name, lon, lat };
+      setDriveStatus('Платформа для «' + stop.label + '» создана');
+      void startDrive();
+      return;
+    }
     if (addMemberMode) {
       const member = memberAtClick(event.lngLat.lng, event.lngLat.lat);
       setAddMemberMode(false);
@@ -7080,6 +7257,11 @@ function bindUi(): void {
     );
   };
   map.on('mousemove', (event) => {
+    if (pickingStartPlatformFor) {
+      updateActiveStop(map, null, [event.lngLat.lng, event.lngLat.lat]);
+      map.getCanvas().style.cursor = 'crosshair';
+      return;
+    }
     if (uiMode === 'stops' && !driving) {
       if (addStopMode) {
         // Призрак остановки («шарик») следует за курсором и прилипает к дороге/рельсам.
@@ -7193,6 +7375,18 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    if (pairModalResolve) {
+      if (event.key === 'Escape') closePairModal('cancel');
+      return;
+    }
+    if (event.key === 'Escape' && pickingStartPlatformFor) {
+      pickingStartPlatformFor = null;
+      updateActiveStop(map, null, null);
+      map.getCanvas().style.cursor = '';
+      setDriveStatus('Создание платформы отменено');
+      event.preventDefault();
+      return;
+    }
     if (wireModalResolve) {
       if (event.key === 'Escape') closeWireModal(false);
       return;
