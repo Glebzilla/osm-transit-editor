@@ -113,6 +113,8 @@ interface RinkItem {
   key: string;
   kind: 'node' | 'way' | 'relation';
   hockey: boolean;
+  /** Есть ли катание (фигуристы) — например sport=ice_hockey;ice_skating. */
+  skating: boolean;
   name: string;
   location: string;
   seed: number;
@@ -472,6 +474,14 @@ function isHockeyRink(tags: Record<string, string>): boolean {
   return name.includes('хоккей') || name.includes('коробка');
 }
 
+/** Катание на коньках (фигуристы) как вид использования катка. */
+function isSkatingRink(tags: Record<string, string>): boolean {
+  const sport = (tags.sport ?? '').toLowerCase();
+  if (sport.includes('skating')) return true;
+  if ((tags.ice_skating ?? '').trim().toLowerCase() === 'yes') return true;
+  return tags.leisure === 'ice_rink';
+}
+
 /** piste:type=ice_skate (в т. ч. в составном значении через ;). */
 function isPisteIceSkate(tags: Record<string, string>): boolean {
   const raw = (tags['piste:type'] ?? '').toLowerCase();
@@ -520,6 +530,7 @@ function makeRink(
     rings,
     circle,
     hockey: isHockeyRink(tags),
+    skating: isSkatingRink(tags),
     name: (tags['xmas:name'] ?? tags.name ?? '').trim(),
     location: (tags['xmas:location'] ?? '').trim(),
     seed: hashString(key),
@@ -3949,7 +3960,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
         lon: rink.lon,
         lat: rink.lat,
         radius,
-        title: rink.hockey ? '🏒 Хоккейная коробка' : '⛸️ Каток',
+        title: rink.hockey ? (rink.skating ? '🏒⛸️ Хоккейная коробка и каток' : '🏒 Хоккейная коробка') : '⛸️ Каток',
         name: rink.name,
         location: rink.location,
         rings,
@@ -6198,6 +6209,43 @@ export class Xmas3DLayer implements CustomLayerInterface {
       const p = players[i];
       return [cx + ax * p.ampX * Math.sin(p.w1 * t + p.p1), cz + az * p.ampZ * Math.sin(p.w2 * t + p.p2)];
     };
+    // Если у катка указано и катание (sport=ice_hockey;ice_skating) — фигуристы
+    // катаются отдельной кучкой сбоку/в углу, подальше от хоккеистов в центре.
+    interface RinkCrowd {
+      mesh: THREE.Mesh;
+      kind: FigureKind;
+      ox: number;
+      oz: number;
+      amp: number;
+      speed: number;
+      phase: number;
+      dir: number;
+      spin: number;
+    }
+    const figureCrowd: RinkCrowd[] = [];
+    let crowdX = cx;
+    let crowdZ = cz;
+    if (rink.hockey && rink.skating) {
+      const crowdRng = makeRng((rink.seed ^ 0x6c8e9cf5) >>> 0);
+      const corner = ((rink.seed % 4) * Math.PI / 2) + 0.45;
+      crowdX = cx + ax * 0.62 * Math.cos(corner);
+      crowdZ = cz + az * 0.62 * Math.sin(corner);
+      const crowdCount = compact ? 2 : 4;
+      for (let i = 0; i < crowdCount; i++) {
+        const kind: FigureKind = i % 3 === 0 ? 'figureSkater' : i % 3 === 1 ? 'ballerina' : 'skater';
+        figureCrowd.push({
+          mesh: makeFigure(kind),
+          kind,
+          ox: (crowdRng.next() - 0.5) * ax * 0.2,
+          oz: (crowdRng.next() - 0.5) * az * 0.2,
+          amp: 0.05 + crowdRng.next() * 0.07,
+          speed: 0.55 + crowdRng.next() * 0.5,
+          phase: crowdRng.next() * Math.PI * 2,
+          dir: crowdRng.next() < 0.5 ? -1 : 1,
+          spin: 3.0 + crowdRng.next() * 1.5,
+        });
+      }
+    }
     const puck = new THREE.Mesh(GEO.disc, this.solid(0x14161c));
     puck.scale.set(0.36, 1, 0.36);
     puck.renderOrder = 4;
@@ -6241,6 +6289,18 @@ export class Xmas3DLayer implements CustomLayerInterface {
         pz = cz + (pz - cz) * (0.93 / rr);
       }
       puck.position.set(px, ICE_Y + 0.02, pz);
+      // Фигуристы отдельной кучкой в стороне от хоккейной игры.
+      for (const f of figureCrowd) {
+        const a = t * f.speed * f.dir + f.phase;
+        const fx = crowdX + f.ox + Math.cos(a) * ax * f.amp;
+        const fz = crowdZ + f.oz + Math.sin(a) * az * f.amp;
+        if (f.kind === 'figureSkater') {
+          const spin = Math.cos(t * f.spin + f.phase);
+          place(f.mesh, fx, fz, f.kind, (spin >= 0 ? 1 : -1) * (0.2 + 0.8 * Math.abs(spin)));
+        } else {
+          place(f.mesh, fx, fz, f.kind, Math.cos(a) >= 0 ? 1 : -1);
+        }
+      }
     };
     up(performance.now() / 1000);
     this.rinkAnims.push(up);
