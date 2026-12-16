@@ -178,11 +178,21 @@ function rewriteRelation(
   a: OsmWay,
   b: OsmWay,
   warnings: string[],
+  ways: Map<number, OsmWay>,
 ): OsmRelation | null {
   const type = relation.tags.type ?? '';
+  // Узлы via: как via-узлы, так и все узлы via-way (в ограничении может быть
+  // как узел, так и один/несколько путей via).
   const viaNodes = new Set<number>();
-  for (const member of relation.members) {
-    if (member.type === 'node' && member.role === 'via') viaNodes.add(member.ref);
+  if (type === 'restriction') {
+    for (const member of relation.members) {
+      if (member.role !== 'via') continue;
+      if (member.type === 'node') viaNodes.add(member.ref);
+      if (member.type === 'way') {
+        const viaWay = ways.get(member.ref);
+        if (viaWay) for (const nodeId of viaWay.nodes) viaNodes.add(nodeId);
+      }
+    }
   }
   let changed = false;
   const members: OsmMember[] = [];
@@ -196,22 +206,25 @@ function rewriteRelation(
       members.push({ type: 'way', ref: a.id, role: member.role });
       members.push({ type: 'way', ref: b.id, role: member.role });
     };
-    // В ограничении from/to нужна только половина, примыкающая к via-узлу.
-    if (type === 'restriction' && (member.role === 'from' || member.role === 'to') && viaNodes.size > 0) {
-      const aTouches = a.nodes.some((id) => viaNodes.has(id));
-      const bTouches = b.nodes.some((id) => viaNodes.has(id));
-      if (aTouches) members.push({ type: 'way', ref: a.id, role: member.role });
-      if (bTouches) members.push({ type: 'way', ref: b.id, role: member.role });
-      if (!aTouches && !bTouches) {
-        warnings.push('отношение ' + relation.id + ': via-узел не на way ' + cutId + ' — оставлены обе половины');
+    // from/to в ограничении: оставляем ту половину, которая примыкает к via
+    // (к via-узлу или к via-пути), иначе ограничение перестанет работать.
+    if (type === 'restriction' && (member.role === 'from' || member.role === 'to')) {
+      if (viaNodes.size > 0) {
+        const aTouches = a.nodes.some((id) => viaNodes.has(id));
+        const bTouches = b.nodes.some((id) => viaNodes.has(id));
+        if (aTouches) members.push({ type: 'way', ref: a.id, role: member.role });
+        if (bTouches) members.push({ type: 'way', ref: b.id, role: member.role });
+        if (!aTouches && !bTouches) {
+          warnings.push('отношение ' + relation.id + ': from/to не примыкает к via — оставлены обе половины');
+          both();
+        }
+      } else {
+        warnings.push('отношение ' + relation.id + ': нет via — оставлены обе половины');
         both();
       }
     } else {
-      // Ограничение с via-путём (без via-узла) — примыкание не определить,
-      // поэтому безопаснее оставить обе половины и сказать об этом.
-      if (type === 'restriction' && (member.role === 'from' || member.role === 'to') && viaNodes.size === 0) {
-        warnings.push('отношение ' + relation.id + ': нет via-узла — оставлены обе половины');
-      }
+      // Для via-пути при резке сохраняем оба куска: цепочка from → via → to
+      // остаётся непрерывной (куски встают на место исходного via подряд).
       both();
     }
   }
@@ -294,19 +307,6 @@ export async function buildSplitPlan(
   const relations = collected.relations;
   const loaded = collected.loaded;
   const cutWays = new Set(wayIds);
-
-  // way в роли via у restriction резать нельзя: вторая половина выпадет из via.
-  for (const relation of relations.values()) {
-    if (relation.tags.type !== 'restriction') continue;
-    const via = relation.members.find((member) =>
-      member.type === 'way' && member.role === 'via' && cutWays.has(member.ref));
-    if (via) {
-      return {
-        error: 'way ' + via.ref + ' — via в ограничении #' + relation.id
-          + '; разрезать его нельзя, иначе ограничение сломается',
-      };
-    }
-  }
 
   const affected = new Map<number, AffectedRelation>();
   for (const relation of relations.values()) {
@@ -410,7 +410,7 @@ export async function buildSplitPlan(
     // Переписываем отношения, где встречается именно этот кусок: при второй
     // резке это уже половина с отрицательным id, выгруженная в первом шаге.
     for (const [id, relation] of relations) {
-      const next = rewriteRelation(relation, piece.id, a, b, warnings);
+      const next = rewriteRelation(relation, piece.id, a, b, warnings, ways);
       if (!next) continue;
       relations.set(id, next);
       modified.add(id);
