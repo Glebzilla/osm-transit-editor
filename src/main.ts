@@ -3943,12 +3943,7 @@ async function startDrive(): Promise<void> {
       const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
       drive.addInitialStop(startStopCandidate, createdRef);
     } else if (!continueDraft && startPlatformCandidate) {
-      drive.insertMember(0, {
-        stopId: startPlatformCandidate.ref.id,
-        role: 'platform',
-        platform: startPlatformCandidate.ref,
-        label: startPlatformCandidate.label,
-      });
+      drive.addInitialPlatform(startPlatformCandidate);
     }
     const startWay = data.ways.get(drive.startWayId());
     if (startWay && cutNeeded(startWay, data, drive.startPosition())) {

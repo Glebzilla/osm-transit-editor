@@ -568,6 +568,26 @@ export class DriveController {
       created,
     });
     this.passed.set(key, [stop.lon, stop.lat]);
+    // Парная платформа стартовой остановки тоже не должна сразу спрашиваться повторно.
+    if (stop.platform) {
+      const linked = this.platforms.find((item) => platformKey(item.ref) === platformKey(stop.platform!));
+      if (linked) this.passed.set(platformKey(linked.ref), [linked.lon, linked.lat]);
+    }
+    this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Старт выбран на платформе — сразу включаем её в маршрут и не спрашиваем про неё снова. */
+  addInitialPlatform(platform: PlatformCandidate): void {
+    const key = platformKey(platform.ref);
+    if (!this.draft.stops.some((item) => memberKey(item) === key)) {
+      this.draft.stops.push({
+        stopId: platform.ref.id,
+        role: 'platform',
+        platform: platform.ref,
+        label: platform.label,
+      });
+    }
+    this.passed.set(key, [platform.lon, platform.lat]);
     this.callbacks.onDraft(this.snapshot());
   }
 
