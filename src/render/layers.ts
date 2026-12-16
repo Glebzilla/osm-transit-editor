@@ -775,7 +775,7 @@ export function initLayers(map: MapLibreMap): void {
     filter: ['match', ['get', 'class'],
       ['city', 'town', 'village', 'hamlet'], true, false] as unknown as any,
     layout: {
-      'text-field': ['coalesce', ['get', 'name:ru'], ['get', 'name']] as unknown as any,
+      'text-field': ['get', 'name'] as unknown as any,
       'text-font': ['Noto Sans Regular'],
       'text-size': ['interpolate', ['linear'], ['zoom'],
         4, ['match', ['get', 'class'], 'city', 12, 'town', 9, 'village', 8, 'hamlet', 7, 9],
