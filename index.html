@@ -342,6 +342,52 @@
       <button id="stop-no" title="пропустить">✖</button>
     </div>
     <div id="route-tooltip" class="route-tooltip hidden"></div>
+    <div id="welcome-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+      <div class="split-card start-card">
+        <h3 id="welcome-title">Что будем делать?</h3>
+        <p class="start-modal-hint">Выберите действие — потом всё можно переключить в шапке.</p>
+        <button type="button" id="welcome-view" class="start-choice primary-choice"><b>👀 Посмотреть маршруты</b><span>карта, линии и модели транспорта</span></button>
+        <button type="button" id="welcome-new" class="start-choice"><b>✏️ Нарисовать новый маршрут</b><span>пошагово: тип транспорта, номер, фонари, старт</span></button>
+        <button type="button" id="welcome-stops" class="start-choice"><b>🚏 Изменить остановки</b><span>новые остановки, платформы, отношения</span></button>
+        <div class="actions split-actions">
+          <button type="button" id="welcome-close">Закрыть</button>
+        </div>
+      </div>
+    </div>
+    <div id="route-wizard" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
+      <div class="split-card start-card wizard-card">
+        <h3 id="wizard-title">Новый маршрут</h3>
+        <canvas id="route-face" class="route-face" width="360" height="160" aria-label="Морда транспорта"></canvas>
+        <div id="wizard-step-type">
+          <p class="start-modal-hint">Какой это транспорт? От этого зависит, какие остановки можно выбирать.</p>
+          <div class="wizard-kinds">
+            <button type="button" class="wizard-kind active" data-route-kind="bus"><b>А</b><span>Автобус</span></button>
+            <button type="button" class="wizard-kind" data-route-kind="ebus"><b>А⚡</b><span>Электробус</span></button>
+            <button type="button" class="wizard-kind" data-route-kind="trolleybus"><b>Тб</b><span>Троллейбус</span></button>
+            <button type="button" class="wizard-kind" data-route-kind="tram"><b>Т</b><span>Трамвай</span></button>
+          </div>
+        </div>
+        <div id="wizard-step-ref" class="hidden">
+          <p class="start-modal-hint">Номер маршрута — цифры или номер с буквами (например, 6 или 12а). Он загорится на табло.</p>
+          <input id="wizard-ref" type="text" maxlength="16" placeholder="номер, например 6 или 12а" autocomplete="off" />
+        </div>
+        <div id="wizard-step-bulbs" class="hidden">
+          <p class="start-modal-hint">Цвета фонарей по бокам табло — можно выбрать до двух (или без них).</p>
+          <div class="wizard-bulb-count">
+            <button type="button" class="wizard-bulb-count-btn active" data-bulb-count="0">Без фонарей</button>
+            <button type="button" class="wizard-bulb-count-btn" data-bulb-count="1">Один цвет</button>
+            <button type="button" class="wizard-bulb-count-btn" data-bulb-count="2">Два цвета</button>
+          </div>
+          <div id="wizard-bulb-palette" class="wizard-palette hidden"></div>
+          <div id="wizard-bulb-picked" class="wizard-bulb-picked"></div>
+        </div>
+        <div class="actions split-actions wizard-actions">
+          <button type="button" id="wizard-cancel">Отмена</button>
+          <button type="button" id="wizard-back" class="hidden">Назад</button>
+          <button type="button" id="wizard-next" class="primary">Далее</button>
+        </div>
+      </div>
+    </div>
     <div id="continue-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="continue-modal-title">
       <div class="split-card start-card">
         <h3 id="continue-modal-title">Продолжить маршрут?</h3>

@@ -1420,3 +1420,62 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .start-choice.primary-choice { border-color: #3b5f9e; background: #1d2b44; }
 .start-card input { width: 100%; box-sizing: border-box; padding: 8px 10px; font-size: 13px; }
 #start-new-view .split-actions { margin-top: 10px; }
+
+/* ===== Визард нового маршрута: пиксельная морда и LED-табло ===== */
+.wizard-card { width: min(460px, calc(100vw - 32px)); }
+.route-face {
+  width: 100%;
+  max-width: 360px;
+  margin: 2px auto 4px;
+  display: block;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 0 6px rgba(255, 205, 90, 0.35));
+  background: #10141c;
+  border: 1px solid #2a3242;
+  border-radius: 10px;
+}
+.wizard-kinds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.wizard-kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #1a1f29;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+}
+.wizard-kind b { font-size: 16px; min-width: 24px; color: #ffd166; text-shadow: 0 0 6px rgba(255, 209, 102, 0.7); }
+.wizard-kind:hover { border-color: #4f7fe0; background: #202b40; }
+.wizard-kind.active { border-color: #4f7fe0; background: #23385f; box-shadow: 0 0 0 1px rgba(120, 180, 255, 0.3) inset; }
+.wizard-bulb-count { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 6px; }
+.wizard-bulb-count-btn {
+  padding: 5px 8px;
+  font-size: 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #1a1f29;
+  color: var(--muted);
+  cursor: pointer;
+}
+.wizard-bulb-count-btn.active { border-color: #4f7fe0; background: #23385f; color: #fff; }
+.wizard-palette { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.wizard-bulb-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #2a3242;
+  cursor: pointer;
+  padding: 0;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.5);
+}
+.wizard-bulb-swatch.picked { border-color: #fff; box-shadow: 0 0 0 2px #4f7fe0, 0 0 8px rgba(120, 180, 255, 0.5); }
+.wizard-bulb-picked { min-height: 20px; font-size: 11px; color: var(--muted); }
+.wizard-actions { justify-content: space-between; }

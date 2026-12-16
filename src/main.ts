@@ -202,6 +202,16 @@ let startPickKind: StartPickKind = 'road';
 let pendingNewStartStop: SnapResult | null = null;
 /** Как в прошлый раз выбирали старт — чтобы не спрашивать заново «существующая или новая». */
 let lastStartPickMode: 'existing' | 'new' = 'existing';
+
+type NewRouteKind = 'bus' | 'ebus' | 'trolleybus' | 'tram';
+/** Тип транспорта нового маршрута, выбранный в стартовом визарде. */
+let newRouteKind: NewRouteKind | null = null;
+let wizardKind: NewRouteKind = 'bus';
+let wizardRef = '';
+let wizardBulbCount: 0 | 1 | 2 = 0;
+let wizardBulbs: string[] = [];
+let wizardStep: 0 | 1 | 2 = 0;
+let wizardAfter: (() => void) | null = null;
 let pendingStart = false;
 let addStopMode = false;
 let pendingStop: { lon: number; lat: number; mode: CreatedStop['mode']; wayId: number } | null = null;
@@ -785,8 +795,31 @@ function selectedGroup(): RouteGroup | null {
   return visibleGroups().find((group) => group.key === selectedRouteKey) ?? null;
 }
 
+function kindForGroupLike(group: RouteGroup | null): NewRouteKind {
+  if (!group) return newRouteKind ?? 'bus';
+  if (group.mode === 'trolleybus') return 'trolleybus';
+  if (group.mode === 'tram' || group.mode === 'rail') return 'tram';
+  const tags = group.relation.tags;
+  const text = (tags.name ?? '') + ' ' + (tags.ref ?? '') + ' ' + (tags.from ?? '') + ' ' + (tags.to ?? '');
+  if (tags.electric_bus === 'yes' || tags.bus === 'electric' || /электробус/i.test(text)) return 'ebus';
+  return 'bus';
+}
+/** Тип транспорта, для которого сейчас идёт выбор остановок/запись. */
+function recordingKind(): NewRouteKind {
+  if (newRouteKind) return newRouteKind;
+  return kindForGroupLike(selectedGroup());
+}
+/** Можно ли выбирать эту остановку для данного типа транспорта (платформы разрешены все). */
+function stopAllowedForKind(stop: StopCandidate, kind: NewRouteKind): boolean {
+  const t = stop.node.tags;
+  const railStop = t.railway === 'tram_stop' || t.railway === 'halt' || t.railway === 'station'
+    || t.railway === 'tram' || t.train === 'yes' || t.tram === 'yes' || t.subway === 'yes';
+  return kind === 'tram' ? railStop : !railStop;
+}
+
 function driveModeForSelection(): GraphMode {
   const group = selectedGroup();
+  if (newRouteKind) return newRouteKind === 'tram' ? 'rail' : 'road';
   return group && (group.mode === 'tram' || group.mode === 'rail') ? 'rail' : 'road';
 }
 
@@ -2629,18 +2662,20 @@ function startPickAt(lon: number, lat: number): StartPick | null {
       best = { kind: 'platform', label: platform.label, lon: platform.lon, lat: platform.lat, platform };
     }
   };
+  const kind = recordingKind();
   for (const created of createdStops) {
     seenStops.add(created.tempId);
-    considerStop({
-      node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: {} } as OsmNode,
+    const stop: StopCandidate = {
+      node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: created.tags ?? {} } as OsmNode,
       platform: created.platform ? { type: 'node', id: created.platform.tempId } : undefined,
       label: created.name,
       lon: created.lon,
       lat: created.lat,
-    });
+    };
+    if (stopAllowedForKind(stop, kind)) considerStop(stop);
   }
   for (const stop of stopCandidates) {
-    if (!seenStops.has(stop.node.id)) considerStop(stop);
+    if (!seenStops.has(stop.node.id) && stopAllowedForKind(stop, kind)) considerStop(stop);
   }
   for (const created of createdPlatforms) {
     seenPlatforms.add('node:' + created.tempId);
@@ -2772,6 +2807,243 @@ function createNewStartStop(): void {
     pendingStart = false;
     void startDrive();
   }
+}
+
+const WIZARD_BULB_PALETTE = [
+  { token: 'yellow', label: 'жёлтый', hex: '#ffd43b' },
+  { token: 'white', label: 'белый', hex: '#f2f5fa' },
+  { token: 'blue', label: 'синий', hex: '#4dabf7' },
+  { token: 'red', label: 'красный', hex: '#ff4d4f' },
+  { token: 'green', label: 'зелёный', hex: '#51cf66' },
+  { token: 'orange', label: 'оранжевый', hex: '#ff922b' },
+];
+
+function normalizeWizardBulbs(): void {
+  if (wizardBulbCount === 0) {
+    wizardBulbs = [];
+    return;
+  }
+  const defaults = ['yellow', 'blue', 'red', 'green', 'white', 'orange'];
+  while (wizardBulbs.length < wizardBulbCount) {
+    const next = defaults.find((token) => !wizardBulbs.includes(token)) ?? 'yellow';
+    wizardBulbs.push(next);
+  }
+  wizardBulbs = wizardBulbs.slice(0, wizardBulbCount);
+}
+
+/** Пиксельная морда транспорта: LED-табло с типом и номером, цветные фонари по бокам. */
+function drawRouteFace(): void {
+  const canvas = document.getElementById('route-face') as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const off = document.createElement('canvas');
+  off.width = 120;
+  off.height = 54;
+  const c = off.getContext('2d');
+  if (!c) return;
+  const px = (x: number, y: number, w: number, h: number, color: string): void => {
+    c.fillStyle = color;
+    c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  };
+  c.fillStyle = '#0b0f16';
+  c.fillRect(0, 0, 120, 54);
+  for (let y = 0; y < 54; y += 6) {
+    c.fillStyle = 'rgba(255,255,255,0.025)';
+    c.fillRect(0, y, 120, 1);
+  }
+  let body = '#f2c14b';
+  let shade = '#b98625';
+  let x0 = 12;
+  let x1 = 108;
+  const y0 = 11;
+  const y1 = 51;
+  if (wizardKind === 'ebus') { body = '#2f7cf6'; shade = '#1c4fa8'; }
+  else if (wizardKind === 'trolleybus') { body = '#e8eef5'; shade = '#a9b6c8'; x0 = 14; x1 = 106; }
+  else if (wizardKind === 'tram') { body = '#e0483e'; shade = '#9e2a25'; x0 = 30; x1 = 90; }
+  if (wizardKind === 'tram') {
+    px(52, 3, 2, 8, '#9aa7b8'); px(58, 3, 8, 2, '#9aa7b8'); px(64, 4, 2, 7, '#9aa7b8');
+    px(50, 10, 10, 2, shade); px(60, 10, 10, 2, shade);
+  } else if (wizardKind === 'trolleybus') {
+    px(40, 4, 2, 7, '#8794a8'); px(78, 4, 2, 7, '#8794a8');
+    px(34, 3, 8, 2, '#65758c'); px(78, 3, 8, 2, '#65758c');
+  }
+  // Кузов с пиксельно скруглёнными углами.
+  px(x0 + 2, y0, x1 - x0 - 4, y1 - y0, body);
+  px(x0, y0 + 2, x1 - x0, y1 - y0 - 2, body);
+  px(x0, y1 - 4, x1 - x0, 4, shade);
+  px(x0 + 2, y0, x1 - x0 - 4, 2, 'rgba(255,255,255,0.25)');
+  // Тёмная полоса стекла/табло.
+  px(x0 + 5, y0 + 5, x1 - x0 - 10, 15, '#131b28');
+  const panelW = wizardKind === 'tram' ? 38 : 46;
+  const panelX = Math.round((120 - panelW) / 2);
+  const panelY = y0 + 7;
+  const panelH = 10;
+  px(panelX, panelY, panelW, panelH, '#0b1108');
+  px(panelX + 1, panelY + 1, panelW - 2, panelH - 2, '#18220f');
+  const chosen = wizardBulbs.slice(0, wizardBulbCount);
+  const hexFor = (token: string): string => WIZARD_BULB_PALETTE.find((item) => item.token === token)?.hex ?? '#ffd43b';
+  if (wizardBulbCount > 0 && chosen.length > 0) {
+    const leftColor = hexFor(chosen[0]);
+    const rightColor = hexFor(chosen[wizardBulbCount >= 2 && chosen[1] ? 1 : 0]);
+    const lampY = y0 + 9;
+    px(panelX - 9, lampY, 5, 5, '#0a0d12');
+    px(panelX - 8, lampY + 1, 3, 3, leftColor);
+    px(panelX + panelW + 4, lampY, 5, 5, '#0a0d12');
+    px(panelX + panelW + 5, lampY + 1, 3, 3, rightColor);
+  }
+  const typeLetter = wizardKind === 'trolleybus' ? 'Тб' : wizardKind === 'tram' ? 'Т' : 'А';
+  const display = typeLetter + ' ' + (wizardRef.trim() || '—');
+  c.save();
+  c.fillStyle = '#ffd166';
+  c.font = 'bold 9px "Courier New", monospace';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText(display, 60, panelY + panelH / 2 + 0.5, panelW - 4);
+  c.restore();
+  if (wizardKind === 'ebus') {
+    px(58, y0 + 26, 3, 3, '#ffe066');
+    px(56, y0 + 29, 5, 2, '#ffe066');
+    px(58, y0 + 31, 2, 3, '#ffe066');
+  }
+  const lightY = y1 - 12;
+  px(x0 + 5, lightY, 5, 4, '#fff3b0');
+  px(x1 - 10, lightY, 5, 4, '#fff3b0');
+  px(x0 + 6, lightY + 1, 3, 2, '#ffffff');
+  px(x1 - 9, lightY + 1, 3, 2, '#ffffff');
+  for (let row = 0; row < 3; row++) px(52, y1 - 14 + row * 3, 16, 1, 'rgba(0,0,0,0.35)');
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(off, 0, 0, 120, 54, 0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  for (let y = 0; y < canvas.height; y += 6) ctx.fillRect(0, y, canvas.width, 2);
+}
+
+function ensureWizardPalette(): void {
+  const palette = document.getElementById('wizard-bulb-palette');
+  if (!palette || palette.children.length > 0) return;
+  for (const color of WIZARD_BULB_PALETTE) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wizard-bulb-swatch';
+    btn.dataset.token = color.token;
+    btn.title = color.label;
+    btn.style.background = color.hex;
+    palette.appendChild(btn);
+  }
+}
+
+function renderWizard(): void {
+  document.getElementById('wizard-step-type')?.classList.toggle('hidden', wizardStep !== 0);
+  document.getElementById('wizard-step-ref')?.classList.toggle('hidden', wizardStep !== 1);
+  document.getElementById('wizard-step-bulbs')?.classList.toggle('hidden', wizardStep !== 2);
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-kind'))) {
+    btn.classList.toggle('active', btn.dataset.routeKind === wizardKind);
+  }
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-bulb-count-btn'))) {
+    btn.classList.toggle('active', Number(btn.dataset.bulbCount) === wizardBulbCount);
+  }
+  const palette = document.getElementById('wizard-bulb-palette');
+  if (palette) palette.classList.toggle('hidden', wizardBulbCount === 0);
+  for (const swatch of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-bulb-swatch'))) {
+    const token = swatch.dataset.token ?? '';
+    swatch.classList.toggle('picked', wizardBulbCount > 0 && wizardBulbs.slice(0, wizardBulbCount).includes(token));
+  }
+  const input = document.getElementById('wizard-ref') as HTMLInputElement | null;
+  if (input && input.value !== wizardRef) input.value = wizardRef;
+  document.getElementById('wizard-back')?.classList.toggle('hidden', wizardStep === 0);
+  const next = document.getElementById('wizard-next');
+  if (next) next.textContent = wizardStep === 2 ? 'Готово' : 'Далее';
+  drawRouteFace();
+}
+
+function openRouteWizard(after?: () => void): void {
+  wizardAfter = after ?? null;
+  wizardKind = 'bus';
+  wizardRef = '';
+  wizardBulbCount = 0;
+  wizardBulbs = [];
+  wizardStep = 0;
+  ensureWizardPalette();
+  document.getElementById('route-wizard')?.classList.remove('hidden');
+  renderWizard();
+}
+
+function closeRouteWizard(): void {
+  document.getElementById('route-wizard')?.classList.add('hidden');
+  wizardAfter = null;
+}
+
+function pickWizardBulb(token: string): void {
+  if (wizardBulbCount === 0) return;
+  if (wizardBulbCount === 1) {
+    wizardBulbs = [token];
+  } else if (wizardBulbs.includes(token)) {
+    wizardBulbs = wizardBulbs.filter((item) => item !== token);
+  } else if (wizardBulbs.length < 2) {
+    wizardBulbs.push(token);
+  } else {
+    wizardBulbs = [wizardBulbs[1], token];
+  }
+  renderWizard();
+}
+
+function wizardNext(): void {
+  if (wizardStep === 0) {
+    wizardStep = 1;
+    renderWizard();
+    (document.getElementById('wizard-ref') as HTMLInputElement | null)?.focus();
+    return;
+  }
+  if (wizardStep === 1) {
+    const input = document.getElementById('wizard-ref') as HTMLInputElement | null;
+    wizardRef = (input?.value ?? wizardRef).trim();
+    if (!wizardRef) {
+      input?.focus();
+      return;
+    }
+    wizardStep = 2;
+    normalizeWizardBulbs();
+    renderWizard();
+    return;
+  }
+  finishRouteWizard();
+}
+
+function wizardBack(): void {
+  if (wizardStep === 0) return;
+  wizardStep = (wizardStep - 1) as 0 | 1 | 2;
+  renderWizard();
+}
+
+function applyNewRouteConfig(): void {
+  newRouteKind = wizardKind;
+  routeTagAuto = false;
+  const routeValue = wizardKind === 'trolleybus' ? 'trolleybus' : wizardKind === 'tram' ? 'tram' : 'bus';
+  setRouteTagValue('route', routeValue);
+  const ref = wizardRef.trim();
+  setRouteTagValue('ref', ref);
+  const field = routeFieldInput('ref');
+  if (field) field.value = ref;
+  setRouteTagValue('electric_bus', wizardKind === 'ebus' ? 'yes' : '');
+  const bulbs = wizardBulbCount > 0 ? wizardBulbs.slice(0, wizardBulbCount) : [];
+  setRouteTagValue('colour:route_bulb', bulbs.join(';'));
+  refreshRouteTagPlaceholders();
+}
+
+function finishRouteWizard(): void {
+  const after = wizardAfter;
+  document.getElementById('route-wizard')?.classList.add('hidden');
+  wizardAfter = null;
+  applyNewRouteConfig();
+  after?.();
+}
+
+function showWelcome(): void {
+  document.getElementById('welcome-modal')?.classList.remove('hidden');
+}
+function hideWelcome(): void {
+  document.getElementById('welcome-modal')?.classList.add('hidden');
 }
 
 let draftModalResolve: ((choice: 'continue' | 'new' | 'cancel') => void) | null = null;
@@ -3513,6 +3785,10 @@ async function startDrive(): Promise<void> {
           : 'Кликните по остановке, платформе или дороге — откуда начать');
       return;
     }
+    if (!draft && !selectedGroup() && !newRouteKind) {
+      openRouteWizard(() => openStartChoice(true));
+      return;
+    }
     openStartChoice(true);
     return;
   }
@@ -3552,7 +3828,9 @@ async function startDrive(): Promise<void> {
     autoToTag = true;
     prepareRouteTags(driveMode);
     refreshStopCandidates();
-    drive = new DriveController(graph, stopCandidates, platformCandidates, start, driveMode, {
+    const kind = recordingKind();
+    const stopsForDrive = stopCandidates.filter((stop) => stopAllowedForKind(stop, kind));
+    drive = new DriveController(graph, stopsForDrive, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
         bus3d.setBus(position[0], position[1], heading, driveMode === 'rail' ? 'tram' : 'bus');
         prefetchDriveArea([position[0], position[1]], heading);
@@ -5517,6 +5795,62 @@ function bindUi(): void {
     hideStartModal();
     beginPickStart('road');
   });
+  document.getElementById('welcome-view')?.addEventListener('click', () => {
+    hideWelcome();
+    setMode('view');
+  });
+  document.getElementById('welcome-stops')?.addEventListener('click', () => {
+    hideWelcome();
+    setMode('stops');
+  });
+  document.getElementById('welcome-new')?.addEventListener('click', () => {
+    hideWelcome();
+    setMode('route');
+    selectRoute(null);
+    setStart(null);
+    newRouteKind = null;
+    openRouteWizard(() => openStartChoice(true));
+  });
+  document.getElementById('welcome-close')?.addEventListener('click', () => hideWelcome());
+  document.getElementById('welcome-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) hideWelcome();
+  });
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-kind'))) {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.routeKind as NewRouteKind | undefined;
+      if (!kind) return;
+      wizardKind = kind;
+      renderWizard();
+    });
+  }
+  (document.getElementById('wizard-ref') as HTMLInputElement | null)?.addEventListener('input', (event) => {
+    wizardRef = (event.target as HTMLInputElement).value;
+    drawRouteFace();
+  });
+  (document.getElementById('wizard-ref') as HTMLInputElement | null)?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      wizardNext();
+    }
+  });
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-bulb-count-btn'))) {
+    btn.addEventListener('click', () => {
+      const count = Number(btn.dataset.bulbCount);
+      wizardBulbCount = count === 1 ? 1 : count === 2 ? 2 : 0;
+      normalizeWizardBulbs();
+      renderWizard();
+    });
+  }
+  document.getElementById('wizard-bulb-palette')?.addEventListener('click', (event) => {
+    const btn = (event.target as HTMLElement).closest('.wizard-bulb-swatch') as HTMLButtonElement | null;
+    if (btn?.dataset.token) pickWizardBulb(btn.dataset.token);
+  });
+  document.getElementById('wizard-next')?.addEventListener('click', () => wizardNext());
+  document.getElementById('wizard-back')?.addEventListener('click', () => wizardBack());
+  document.getElementById('wizard-cancel')?.addEventListener('click', () => closeRouteWizard());
+  document.getElementById('route-wizard')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeRouteWizard();
+  });
   document.getElementById('continue-continue')?.addEventListener('click', () => closeDraftModal('continue'));
   document.getElementById('continue-new')?.addEventListener('click', () => closeDraftModal('new'));
   document.getElementById('continue-cancel')?.addEventListener('click', () => closeDraftModal('cancel'));
@@ -6419,6 +6753,16 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !document.getElementById('route-wizard')?.classList.contains('hidden')) {
+      closeRouteWizard();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && !document.getElementById('welcome-modal')?.classList.contains('hidden')) {
+      hideWelcome();
+      event.preventDefault();
+      return;
+    }
     if (draftModalResolve) {
       if (event.key === 'Escape') closeDraftModal('cancel');
       return;
@@ -6598,6 +6942,7 @@ map.on('load', () => {
     writeBBox(KAZAN);
     void loadArea(KAZAN);
   }
+  if (!initialRelationLink) showWelcome();
 });
 
 // Отладочный доступ только в dev-сборке.
