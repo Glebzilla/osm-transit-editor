@@ -14,6 +14,18 @@ export const ROAD_CLASSES = [
   'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',
 ];
 
+/** Пешеходные, велосипедные и прочие немоторизованные пути (отдельный выключаемый слой). */
+export const PEDESTRIAN_CLASSES: Record<string, { width: number; dashed: boolean }> = {
+  footway: { width: 1.25, dashed: false },
+  pedestrian: { width: 2.2, dashed: false },
+  cycleway: { width: 1.35, dashed: false },
+  bridleway: { width: 1.15, dashed: false },
+  corridor: { width: 1.1, dashed: false },
+  path: { width: 1.05, dashed: true },
+  steps: { width: 1.25, dashed: true },
+  track: { width: 1.35, dashed: false },
+};
+
 /**
  * Снимки Esri: на больших зумах в части мест сервер отдаёт серую заглушку
  * «Map data not yet available». Тогда берём родительскую плитку с меньшего зума
@@ -269,7 +281,7 @@ function onewayArrowFeatures(coords: LonLat[], direction: number): Feature[] {
 
 export function initLayers(map: MapLibreMap): void {
   addOnewayArrowImage(map);
-  for (const id of ['roads', 'road-oneway-arrows', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road']) addSource(map, id);
+  for (const id of ['roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road']) addSource(map, id);
 
   map.addLayer({
     id: 'buildings-fill',
@@ -327,6 +339,52 @@ export function initLayers(map: MapLibreMap): void {
     },
     paint: {
       'icon-opacity': 0.95,
+    },
+  });
+  const pedestrianColor = ['match', ['get', 'class'],
+    'footway', '#9fe8ff',
+    'pedestrian', '#ffd166',
+    'cycleway', '#78e08f',
+    'bridleway', '#d9b38c',
+    'steps', '#ffb86b',
+    'path', '#c8f7c5',
+    'track', '#d8c08f',
+    'corridor', '#d7dfe9',
+    '#b8c4d4'] as unknown as any;
+  map.addLayer({
+    id: 'pedestrian-casing',
+    type: 'line',
+    source: 'pedestrian',
+    layout: { visibility: 'none' },
+    paint: {
+      'line-color': '#0b0e13',
+      'line-width': ['+', ['*', ['get', 'width'], 1.55], 1.3],
+      'line-opacity': 0.5,
+    },
+  });
+  map.addLayer({
+    id: 'pedestrian-paths',
+    type: 'line',
+    source: 'pedestrian',
+    filter: ['==', ['get', 'dashed'], 0],
+    layout: { visibility: 'none' },
+    paint: {
+      'line-color': pedestrianColor,
+      'line-width': ['*', ['get', 'width'], 1.6],
+      'line-opacity': 0.95,
+    },
+  });
+  map.addLayer({
+    id: 'pedestrian-dashed',
+    type: 'line',
+    source: 'pedestrian',
+    filter: ['==', ['get', 'dashed'], 1],
+    layout: { visibility: 'none' },
+    paint: {
+      'line-color': pedestrianColor,
+      'line-width': ['*', ['get', 'width'], 1.6],
+      'line-dasharray': [2.2, 1.8],
+      'line-opacity': 0.95,
     },
   });
   map.addLayer({
@@ -858,6 +916,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
     !!selectedPlatform && selectedPlatform.type === type && selectedPlatform.id === id;
   const roads: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const arrows: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const pedestrian: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const buildings: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const rail: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const addresses: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -886,6 +945,19 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
         if (dir !== 0 && feature.geometry.type === 'LineString') {
           arrows.features.push(...onewayArrowFeatures(feature.geometry.coordinates as LonLat[], dir));
         }
+      }
+    }
+    const pedSpec = highway ? PEDESTRIAN_CLASSES[highway] : undefined;
+    if (pedSpec) {
+      const feature = wayFeature(way, data);
+      if (feature) {
+        feature.properties = {
+          ...feature.properties,
+          class: highway,
+          width: pedSpec.width,
+          dashed: pedSpec.dashed ? 1 : 0,
+        };
+        pedestrian.features.push(feature);
       }
     }
     if (railway && ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(railway)) {
@@ -1011,6 +1083,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
 
   setData(map, 'roads', roads);
   setData(map, 'road-oneway-arrows', arrows);
+  setData(map, 'pedestrian', pedestrian);
   setData(map, 'buildings', buildings);
   setData(map, 'rail', rail);
   setData(map, 'addresses', addresses);
@@ -1173,6 +1246,7 @@ export function updateRouteLabels(map: MapLibreMap, data: OsmData, groups: Route
 export function setGroupVisibility(map: MapLibreMap, group: string, visible: boolean): void {
   const ids: Record<string, string[]> = {
     roads: ['buildings-fill', 'buildings-line', 'road-casing', 'roads', 'road-oneway-arrows', 'road-labels', 'rail-casing', 'rail'],
+    foot: ['pedestrian-casing', 'pedestrian-paths', 'pedestrian-dashed'],
     addresses: ['addresses', 'address-labels'],
     stops: ['platform-fill', 'platform-line', 'stops', 'stop-labels'],
     routes: ['route-hit', 'route-labels', 'junction-arrows'],
