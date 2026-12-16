@@ -106,7 +106,9 @@ interface SegmentRecord {
 const STOP_RADIUS = 28;
 /** Платформы часто стоят в стороне от полосы — берём шире. */
 const PLATFORM_RADIUS = 45;
-const SEGMENT_SPEED = 70;
+/** Базовая скорость ×1, м/с — общая шкала с просмотром маршрута (×1=8, ×4=32, ×10=80 м/с). */
+export const ROUTE_SPEED_BASE = 8;
+const SEGMENT_SPEED = ROUTE_SPEED_BASE;
 
 function interpolate(a: LonLat, b: LonLat, t: number): LonLat {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
@@ -117,7 +119,8 @@ function ease(t: number): number {
 }
 
 function segmentDuration(length: number, factor: number): number {
-  return Math.max(0.35, Math.min(2.5, length / (SEGMENT_SPEED * factor)));
+  // Без тесных ограничений: скорость должна совпадать с просмотром на том же множителе.
+  return Math.max(0.05, Math.min(60, length / (SEGMENT_SPEED * factor)));
 }
 
 function pointAlongCoords(coords: LonLat[], meters: number): LonLat {
@@ -430,7 +433,7 @@ export class DriveController {
     this.callbacks.onStop(null);
     this.near = null;
     this.rollbackTarget = this.direction === 1 ? 0 : 1;
-    this.duration = Math.max(0.25, Math.min(1.5,
+    this.duration = Math.max(0.05, Math.min(20,
       (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
   }
 

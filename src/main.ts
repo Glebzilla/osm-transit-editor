@@ -14,7 +14,7 @@ import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3
 import { Signals3DLayer } from './render/signals3d';
 import { liveryForGroup } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
-import { DriveController, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
+import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
 import { buildDisabledRoutesOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
@@ -615,7 +615,7 @@ function applyViewSpeed(): void {
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.view-speed-chip'))) {
     chip.classList.toggle('active', Number(chip.dataset.speed) === viewSpeed);
   }
-  if (routeRun) routeRun.speed = 8 * viewSpeed;
+  if (routeRun) routeRun.speed = ROUTE_SPEED_BASE * viewSpeed;
   fleet3d.setSpeedFactor(viewSpeed / 10);
 }
 
@@ -4776,7 +4776,7 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
   const figureRun = isFigureVehicle(run.vehicle);
   // У не-ОТ фигурок нет фонарей-шариков; для ОТ — colour:route_bulb (или colour) по порядку тега.
   run.colors = figureRun ? [] : (fresh.bulbColors ?? []).slice(0, 2);
-  run.speed = 8 * viewSpeed;
+  run.speed = ROUTE_SPEED_BASE * viewSpeed;
   if (fromCamera) {
     // Старт с ближайшей к центру экрана точки маршрута — не обязательно с начала.
     const center = map.getCenter();
