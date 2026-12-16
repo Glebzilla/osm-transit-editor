@@ -65,11 +65,26 @@ function tagsXml(tags: Record<string, string>, indent = '   '): string {
   return out;
 }
 
-export function buildRouteOsm(draft: RouteDraft, data: OsmData, meta: RouteMeta): string {
+export function buildRouteOsm(
+  draft: RouteDraft,
+  data: OsmData,
+  meta: RouteMeta,
+  extraWayIds?: Iterable<number>,
+): string {
   const nodeIds = new Set<number>();
   const wayIds = new Set<number>();
 
   for (const wayId of draft.ways) {
+    const way = data.ways.get(wayId);
+    if (!way) continue;
+    wayIds.add(wayId);
+    for (const nodeId of way.nodes) nodeIds.add(nodeId);
+  }
+  // При резке way в файл нужны и все остальные куски (в т. ч. неизменённый
+  // кусок исходного way и новые way), иначе изменённые отношения и JOSM
+  // получат ссылки на несуществующие объекты.
+  for (const wayId of extraWayIds ?? []) {
+    if (wayIds.has(wayId)) continue;
     const way = data.ways.get(wayId);
     if (!way) continue;
     wayIds.add(wayId);

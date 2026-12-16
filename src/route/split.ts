@@ -35,7 +35,7 @@ export interface WayProjection {
 export interface SplitRequest {
   wayId: number;
   point: LonLat;
-  end: 'start' | 'finish';
+  end: 'start' | 'finish' | 'way';
 }
 
 export interface AffectedRelation {
@@ -50,7 +50,7 @@ export interface AffectedRelation {
 }
 
 export interface SplitCut {
-  end: 'start' | 'finish';
+  end: 'start' | 'finish' | 'way';
   originalWayId: number;
   /** Какой именно кусок резали: исходный way или уже полученная половина. */
   cutWayId: number;
@@ -120,8 +120,18 @@ export function projectOnWay(way: OsmWay, data: OsmData, point: LonLat): WayProj
   return best;
 }
 
-/** Нужен ли в этой проекции новый узел: не конец сегмента и не существующая вершина. */
-export function needsCut(way: OsmWay, data: OsmData, projection: WayProjection): boolean {
+/** Индекс внутренней вершины way (не первого и не последнего узла), совпадающей с точкой; иначе null. */
+export function interiorVertexIndex(way: OsmWay, data: OsmData, point: LonLat): number | null {
+  for (let i = 1; i < way.nodes.length - 1; i++) {
+    const node = data.nodes.get(way.nodes[i]);
+    if (!node) continue;
+    if (distanceMeters(point, [node.lon, node.lat]) <= VERTEX_TOL) return i;
+  }
+  return null;
+}
+
+/** Нужен ли разрез посреди сегмента (точка не узел way). */
+export function needsSegmentCut(way: OsmWay, data: OsmData, projection: WayProjection): boolean {
   if (projection.t <= T_EPS || projection.t >= 1 - T_EPS) return false;
   const from = data.nodes.get(way.nodes[projection.segment]);
   const to = data.nodes.get(way.nodes[projection.segment + 1]);
@@ -129,6 +139,12 @@ export function needsCut(way: OsmWay, data: OsmData, projection: WayProjection):
   if (from && distanceMeters(point, [from.lon, from.lat]) <= VERTEX_TOL) return false;
   if (to && distanceMeters(point, [to.lon, to.lat]) <= VERTEX_TOL) return false;
   return true;
+}
+
+/** Нужно ли резать way в этой проекции: внутренняя вершина или середина сегмента. */
+export function needsCut(way: OsmWay, data: OsmData, projection: WayProjection): boolean {
+  if (interiorVertexIndex(way, data, [projection.lon, projection.lat]) !== null) return true;
+  return needsSegmentCut(way, data, projection);
 }
 
 /** Проекция, если в этой точке way придётся резать; иначе null. */
@@ -335,33 +351,57 @@ export async function buildSplitPlan(
       if (!projection) continue;
       if (!best || projection.distance < best.projection.distance) best = { piece, projection };
     }
-    if (!best || !needsCut(best.piece, work, best.projection)) continue;
+    if (!best) continue;
 
     const piece = best.piece;
     const projection = best.projection;
-    const k = projection.segment;
-    const node: OsmNode = {
-      type: 'node',
-      id: nextNodeId--,
-      version: 0,
-      lat: projection.lat,
-      lon: projection.lon,
-      tags: {},
-    };
-    nodes.set(node.id, node);
-
-    const a: OsmWay = {
-      ...piece,
-      nodes: [...piece.nodes.slice(0, k + 1), node.id],
-      tags: { ...piece.tags },
-    };
-    const b: OsmWay = {
-      type: 'way',
-      id: nextWayId--,
-      version: 0,
-      nodes: [node.id, ...piece.nodes.slice(k + 1)],
-      tags: { ...piece.tags },
-    };
+    const vertexIndex = interiorVertexIndex(piece, work, request.point);
+    let node: OsmNode;
+    let a: OsmWay;
+    let b: OsmWay;
+    if (vertexIndex !== null) {
+      // Разрез по существующей внутренней вершине way: новый узел не нужен,
+      // оба куска используют этот же узел.
+      const shared = nodes.get(piece.nodes[vertexIndex]);
+      if (!shared) continue;
+      node = shared;
+      a = {
+        ...piece,
+        nodes: piece.nodes.slice(0, vertexIndex + 1),
+        tags: { ...piece.tags },
+      };
+      b = {
+        type: 'way',
+        id: nextWayId--,
+        version: 0,
+        nodes: piece.nodes.slice(vertexIndex),
+        tags: { ...piece.tags },
+      };
+    } else {
+      if (!needsSegmentCut(piece, work, projection)) continue;
+      const k = projection.segment;
+      node = {
+        type: 'node',
+        id: nextNodeId--,
+        version: 0,
+        lat: projection.lat,
+        lon: projection.lon,
+        tags: {},
+      };
+      nodes.set(node.id, node);
+      a = {
+        ...piece,
+        nodes: [...piece.nodes.slice(0, k + 1), node.id],
+        tags: { ...piece.tags },
+      };
+      b = {
+        type: 'way',
+        id: nextWayId--,
+        version: 0,
+        nodes: [node.id, ...piece.nodes.slice(k + 1)],
+        tags: { ...piece.tags },
+      };
+    }
     const index = list.indexOf(piece);
     list.splice(index, 1, a, b);
     ways.set(a.id, a);
@@ -422,10 +462,11 @@ function pieceCovered(pieceId: number, data: OsmData, path: LonLat[]): { covered
       const t = (k + 0.5) / steps;
       const point: LonLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
       let near = false;
-      for (const p of path) {
-        let dx = (p[0] - point[0]) * 111320 * Math.cos((point[1] * Math.PI) / 180);
-        let dy = (p[1] - point[1]) * 110540;
-        if (Math.hypot(dx, dy) <= 3) { near = true; break; }
+      // Сравниваем с отрезками записанного пути (а не только с точками): путь
+      // идёт по рёбрам между вершинами way, а длинные сегменты могут не иметь
+      // промежуточных точек.
+      for (let j = 1; j < path.length; j++) {
+        if (pointToSegmentMeters(point, path[j - 1], path[j]) <= 1.0) { near = true; break; }
       }
       if (near) covered += segLen / steps;
     }
@@ -445,7 +486,7 @@ export function replaceDraftWays<T extends { ways: number[]; path: LonLat[] }>(d
     const used = parts.filter((piece) => {
       const { covered, length } = pieceCovered(piece, plan.data, draft.path);
       // обрезок у точки разреза тоже «касается» пути — требуем заметного покрытия
-      return covered >= Math.max(10, length * 0.2);
+      return covered >= Math.max(1.5, length * 0.5);
     });
     // если путь не задел ни один кусок — не теряем дорогу
     ways.push(...(used.length > 0 ? used : parts));

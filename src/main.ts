@@ -3594,19 +3594,68 @@ const splitLoader: RelationLoader = {
   relationFull: (id) => fetchRelationFull(id),
 };
 
-/** Точки старта и финиша, где way придётся резать. */
+/**
+ * Где way из черновика придётся резать: старт/финиш в середине way, а также
+ * любые way, от которых маршрут использует только часть (вход/выход на
+ * промежуточной вершине или поворот на другую дорогу).
+ */
 function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
   const requests: SplitRequest[] = [];
   if (next.path.length === 0 || next.ways.length === 0) return requests;
+  const addRequest = (wayId: number, point: LonLat, end: SplitRequest['end']): void => {
+    if (requests.some((req) => req.wayId === wayId && distanceMeters(req.point, point) < 0.75)) return;
+    requests.push({ wayId, point, end });
+  };
   const startWay = data.ways.get(next.ways[0]);
   const startPoint = next.path[0];
   if (startWay && cutNeeded(startWay, data, startPoint)) {
-    requests.push({ wayId: startWay.id, point: startPoint, end: 'start' });
+    addRequest(startWay.id, startPoint, 'start');
   }
   const finishWay = data.ways.get(next.ways[next.ways.length - 1]);
   const finishPoint = next.path[next.path.length - 1];
   if (finishWay && cutNeeded(finishWay, data, finishPoint)) {
-    requests.push({ wayId: finishWay.id, point: finishPoint, end: 'finish' });
+    addRequest(finishWay.id, finishPoint, 'finish');
+  }
+
+  // Какие вершины каждого way реально пройдены записанным путём: сопоставляем
+  // отрезки пути с последовательными узлами way (в любом направлении).
+  const usedNodes = new Map<number, Set<number>>();
+  for (const wayId of next.ways) {
+    const way = data.ways.get(wayId);
+    if (!way || way.nodes.length < 3) continue;
+    const coords = way.nodes.map((id) => {
+      const node = data.nodes.get(id);
+      return node ? [node.lon, node.lat] as LonLat : null;
+    });
+    let used = usedNodes.get(wayId);
+    for (let i = 1; i < next.path.length; i++) {
+      const a = next.path[i - 1];
+      const b = next.path[i];
+      for (let k = 1; k < coords.length; k++) {
+        const c0 = coords[k - 1];
+        const c1 = coords[k];
+        if (!c0 || !c1) continue;
+        const forward = distanceMeters(a, c0) <= 1.0 && distanceMeters(b, c1) <= 1.0;
+        const backward = distanceMeters(a, c1) <= 1.0 && distanceMeters(b, c0) <= 1.0;
+        if (!forward && !backward) continue;
+        if (!used) { used = new Set<number>(); usedNodes.set(wayId, used); }
+        used.add(k - 1);
+        used.add(k);
+      }
+    }
+  }
+  for (const [wayId, used] of usedNodes) {
+    const way = data.ways.get(wayId);
+    if (!way || used.size === 0) continue;
+    const min = Math.min(...used);
+    const max = Math.max(...used);
+    const last = way.nodes.length - 1;
+    const cutAt = (index: number): void => {
+      const node = data.nodes.get(way.nodes[index]);
+      if (node) addRequest(wayId, [node.lon, node.lat], 'way');
+    };
+    if (min > 0 && min < last) cutAt(min);
+    if (max > 0 && max < last) cutAt(max);
   }
   return requests;
 }
@@ -3656,9 +3705,9 @@ function askSplitConfirm(plan: SplitPlan): Promise<boolean> {
   const list = document.getElementById('split-modal-list') as HTMLDivElement | null;
   if (!modal || !text || !list) return Promise.resolve(true);
   const wayList = [...new Set(plan.cuts.map((cut) => cut.originalWayId))].join(', ');
-  text.textContent = 'Старт или финиш маршрута попал в середину way ' + wayList + '. '
-    + 'Чтобы маршрут был связным, при экспорте way будет разрезан на два (A и B, '
-    + 'теги сохранятся), а отношения, где он состоит членом, — переписаны на эти половины. '
+  text.textContent = 'Маршрут использует только часть way ' + wayList + '. '
+    + 'Чтобы маршрут был связным, при экспорте way будет разрезан (теги сохранятся), '
+    + 'а отношения, где он состоит членом, — переписаны на получившиеся куски. '
     + 'Затронуто отношений: ' + plan.affected.length + '.';
   list.textContent = '';
   if (plan.affected.length === 0) {
@@ -3707,9 +3756,8 @@ function updateSplitWarning(): void {
     hideSplitNotice();
     return;
   }
-  const what = requests.length > 1 ? 'Старт и финиш'
-    : requests[0].end === 'start' ? 'Старт' : 'Финиш';
-  const base = '⚠ ' + what + ' в середине way — при экспорте будет разрезано';
+  const wayCount = new Set(requests.map((request) => request.wayId)).size;
+  const base = '⚠ Маршрут использует только часть way (' + wayCount + ') — при экспорте будет разрезано';
   showSplitNotice(base);
   const seq = ++splitProbe;
   void (async () => {
@@ -3789,7 +3837,15 @@ async function exportAll(): Promise<void> {
     if (draft && draft.ways.length > 0) {
       const routeDraft = split ? replaceDraftWays(draft, split) : draft;
       const routeData = split ? split.data : data;
-      parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode)));
+      let extraWays: number[] | undefined;
+      if (split) {
+        const used = new Set(routeDraft.ways);
+        extraWays = [];
+        for (const pieces of split.replacements.values()) {
+          for (const id of pieces) if (!used.has(id)) extraWays.push(id);
+        }
+      }
+      parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode), extraWays));
     }
     if (split) {
       const relationXml = buildSplitOsm(split);
