@@ -237,6 +237,36 @@ export function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofH
   return { body, details };
 }
 
+/**
+ * Табличка над транспортом в общем просмотре: «А 6», «Тб 12» и т. п.
+ * Белые буквы с тёмной обводкой на прозрачном фоне; ширина ~1.7 ширины крыши.
+ */
+function routeLabelTexture(text: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 512, 160);
+    ctx.font = 'bold 92px "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 16;
+    ctx.strokeStyle = '#11151c';
+    ctx.strokeText(text, 256, 84, 470);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, 256, 84, 470);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 // ===== Плоские фигурки-спрайты: велосипедисты, пешеходы, всадники =====
 
 type Ctx = CanvasRenderingContext2D;
@@ -853,6 +883,8 @@ interface FleetVehicle {
   holder: THREE.Group;
   /** Плоский спрайт-билборд (только для вело/пеших/конных). */
   sprite?: THREE.Mesh;
+  /** Билборд с сокращённым названием маршрута над транспортом. */
+  label?: THREE.Mesh;
   /** Половина длины модельки для зоны захвата, м. */
   halfLength: number;
   /** Базовый масштаб кольца-подсветки относительно кольца транспорта. */
@@ -979,6 +1011,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
     color: 0xffe066, transparent: true, opacity: 0.9, side: THREE.DoubleSide,
   });
   private ballGeo = new THREE.SphereGeometry(1, 14, 10);
+  /** Таблички маршрутов над транспортом: геометрия общая, текстуры/материалы кэшируются по надписи. */
+  private labelGeo = new THREE.PlaneGeometry(1, 1);
+  private labelMats = new Map<string, THREE.MeshBasicMaterial>();
+  private labelTextures = new Map<string, THREE.CanvasTexture>();
   /** Кузов с небольшим сдвигом в глубину: детали (окна/крыша/колёса) всегда поверх него. */
   private bodyMat = new THREE.MeshBasicMaterial({
     vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
@@ -1008,6 +1044,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
     for (const tex of this.figureTextures.values()) tex.dispose();
     this.figureTextures.clear();
     this.planeGeo.dispose();
+    for (const mat of this.labelMats.values()) mat.dispose();
+    this.labelMats.clear();
+    for (const tex of this.labelTextures.values()) tex.dispose();
+    this.labelTextures.clear();
+    this.labelGeo.dispose();
     this.ballGeo.dispose();
     this.ringGeo.dispose();
     this.highlightMat.dispose();
@@ -1214,6 +1255,18 @@ export class Fleet3DLayer implements CustomLayerInterface {
             holder.add(this.ball(bulb[0], 0.7), this.ball(bulb[1], -0.7));
           }
         }
+        // Табличка с номером маршрута над транспортом (не над фигурками).
+        let label: THREE.Mesh | undefined;
+        if (!isFigureKind(kind)) {
+          label = new THREE.Mesh(this.labelGeo, this.labelMaterial(candidate.group.label));
+          label.frustumCulled = false;
+          label.renderOrder = 6;
+          // Ширина 4.2 м — примерно 1.7 ширины крыши (2.5 м), высота по пропорции текстуры.
+          label.scale.set(4.2, 1.3125, 1);
+          const above = kind === 'trolleybus' || kind === 'tram' || kind === 'rail' ? 6.45 : 3.85;
+          label.position.set(0, 0, above);
+          root.add(label);
+        }
         // Кольцо-подсветка лежит на земле (в локальных координатах root Z — вверх).
         const ring = new THREE.Mesh(this.ringGeo, this.highlightMat);
         ring.position.z = isFigureKind(kind) ? 0.15 : 0.3;
@@ -1236,6 +1289,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
           root,
           holder,
           sprite,
+          label,
           halfLength,
           ringScale,
           ring,
@@ -1254,6 +1308,23 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.updatePoses(this.startTime);
     this.applyFollowHighlight();
     this.syncAnimation();
+  }
+
+  private labelMaterial(text: string): THREE.MeshBasicMaterial {
+    let mat = this.labelMats.get(text);
+    if (!mat) {
+      const tex = routeLabelTexture(text);
+      this.labelTextures.set(text, tex);
+      mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      });
+      this.labelMats.set(text, mat);
+    }
+    return mat;
   }
 
   private geometryFor(kind: TransitKind, livery: VehicleLivery): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
@@ -1411,6 +1482,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     const basis = new THREE.Matrix4().makeBasis(right, up, back);
     const facing = new THREE.Quaternion().setFromRotationMatrix(basis);
     for (const vehicle of this.vehicles) {
+      if (vehicle.label) vehicle.label.quaternion.copy(facing);
       const sprite = vehicle.sprite;
       if (!sprite) continue;
       sprite.quaternion.copy(facing);
