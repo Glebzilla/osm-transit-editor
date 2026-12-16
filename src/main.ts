@@ -191,6 +191,8 @@ let stopCandidates: StopCandidate[] = [];
 let platformCandidates: PlatformCandidate[] = [];
 let drive: DriveController | null = null;
 let driving = false;
+let wirePromptPause = false;
+const trolleyChecked = new Set<number>();
 let draft: RouteDraft | null = null;
 let frameId = 0;
 let lastFrame = 0;
@@ -3322,6 +3324,67 @@ function closeFinishModal(): void {
   document.getElementById('finish-modal')?.classList.add('hidden');
 }
 
+let wireModalResolve: ((add: boolean) => void) | null = null;
+function closeWireModal(add: boolean): void {
+  document.getElementById('wire-modal')?.classList.add('hidden');
+  wirePromptPause = false;
+  const resolve = wireModalResolve;
+  wireModalResolve = null;
+  resolve?.(add);
+}
+function applyWayTag(wayId: number, key: string, value: string): void {
+  const way = data.ways.get(wayId);
+  if (!way) return;
+  const prev = editedWays.get(wayId);
+  const nextTags = { ...(prev ?? way.tags), [key]: value };
+  rememberTags(editedWays, wayId, nextTags, way.tags);
+  pushHistory('тег ' + key + '=' + value + ' на way ' + wayId, () => {
+    if (prev) editedWays.set(wayId, prev);
+    else editedWays.delete(wayId);
+  }, () => {
+    editedWays.set(wayId, { ...nextTags });
+  });
+}
+async function askTrolleyWire(wayId: number): Promise<boolean> {
+  const modal = document.getElementById('wire-modal');
+  if (!modal) return false;
+  const way = data.ways.get(wayId);
+  const title = document.getElementById('wire-text');
+  if (title) {
+    const name = way?.tags.name || way?.tags.ref || ('way ' + wayId);
+    title.textContent = 'Улица «' + name + '» (way ' + wayId + ') без контактной сети. Добавить троллейбусные провода?';
+  }
+  wirePromptPause = true;
+  modal.classList.remove('hidden');
+  (document.getElementById('wire-add') as HTMLButtonElement | null)?.focus();
+  return new Promise((resolve) => {
+    wireModalResolve = resolve;
+  });
+}
+function maybeCheckTrolleyWires(wayId: number): void {
+  if (recordingKind() !== 'trolleybus') return;
+  if (trolleyChecked.has(wayId)) return;
+  const way = data.ways.get(wayId);
+  if (!way) return;
+  const tags = editedWays.get(wayId) ?? way.tags;
+  const wire = (tags.trolley_wire ?? '').toLowerCase();
+  if (wire === 'yes' || wire === 'forward' || wire === 'backward' || wire === 'both' || tags.trolleybus === 'yes') {
+    trolleyChecked.add(wayId);
+    return;
+  }
+  trolleyChecked.add(wayId);
+  void askTrolleyWire(wayId).then((add) => {
+    if (add) {
+      applyWayTag(wayId, 'trolley_wire', 'yes');
+      setDriveStatus('Провода добавлены: way ' + wayId + ' · trolley_wire=yes');
+    } else {
+      // Участок без контактной сети (троллейбус на аккумуляторах, как в Казани у зоопарка).
+      applyWayTag(wayId, 'trolley_wire', 'no');
+      setDriveStatus('Участок без проводов: way ' + wayId + ' · trolley_wire=no');
+    }
+  });
+}
+
 let draftModalResolve: ((choice: 'continue' | 'new' | 'cancel') => void) | null = null;
 function closeDraftModal(choice: 'continue' | 'new' | 'cancel'): void {
   document.getElementById('continue-modal')?.classList.add('hidden');
@@ -3856,7 +3919,7 @@ function driveLoop(time: number): void {
   if (!driving || !drive) return;
   const dt = Math.min(0.05, Math.max(0, (time - lastFrame) / 1000));
   lastFrame = time;
-  drive.update(dt);
+  if (!wirePromptPause) drive.update(dt);
   // Контроллер сам встал на стыке way — показываем кружок «ехать».
   if (drive.expectingGo()) {
     const actions = document.getElementById('junction-actions');
@@ -4099,6 +4162,8 @@ async function startDrive(): Promise<void> {
   }
   updateStart(map, null);
   driving = true;
+  trolleyChecked.clear();
+  wirePromptPause = false;
   routes3d.setRecordDim(true);
   draftSnapshot = null;
 
@@ -4127,7 +4192,10 @@ async function startDrive(): Promise<void> {
         const platformPt = platformRef ? platformPoint(data, platformRef) : null;
         updateActiveStop(map, near && !isPlatform ? [near.lon, near.lat] : null, platformPt);
       },
-      onEdge: (edge) => updateCurrentRoad(map, edge ? edge.coords : null),
+      onEdge: (edge) => {
+      updateCurrentRoad(map, edge ? edge.coords : null);
+      if (edge) maybeCheckTrolleyWires(edge.wayId);
+    },
       ensureRoads: (node) => ensureNodeRoads(node),
       onDraft: (next) => {
         draft = next;
@@ -4190,6 +4258,9 @@ function stopDrive(message = 'Маршрут остановлен', offerFinish 
   cancelAnimationFrame(frameId);
   drive?.stop();
   drive = null;
+  if (wireModalResolve) closeWireModal(false);
+  wirePromptPause = false;
+  trolleyChecked.clear();
   bus3d.setBus(null, null, 0, null);
   updateCurrentRoad(map, null);
   updateActiveStop(map, null);
@@ -6072,6 +6143,8 @@ function bindUi(): void {
     hideStartModal();
     beginPickStart('road');
   });
+  document.getElementById('wire-add')?.addEventListener('click', () => closeWireModal(true));
+  document.getElementById('wire-skip')?.addEventListener('click', () => closeWireModal(false));
   document.getElementById('welcome-stay')?.addEventListener('click', () => showWelcomeActions());
   document.getElementById('welcome-other')?.addEventListener('click', () => {
     setWelcomeView('jump');
@@ -7069,6 +7142,10 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    if (wireModalResolve) {
+      if (event.key === 'Escape') closeWireModal(false);
+      return;
+    }
     if (event.key === 'Escape' && !document.getElementById('finish-modal')?.classList.contains('hidden')) {
       closeFinishModal();
       event.preventDefault();

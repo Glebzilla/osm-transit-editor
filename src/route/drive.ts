@@ -153,6 +153,24 @@ function projectOnEndpoints(a: LonLat, b: LonLat, point: LonLat): number {
   return Math.max(0, Math.min(1, t));
 }
 
+/** Параметр t проекции точки на прямую ребра без ограничения [0,1]. */
+function rawProjectionT(a: LonLat, b: LonLat, point: LonLat): number {
+  const latRad = (point[1] * Math.PI) / 180;
+  const mx = (lon: number): number => lon * 111320 * Math.cos(latRad);
+  const my = (lat: number): number => lat * 110540;
+  const ax = mx(a[0]);
+  const ay = my(a[1]);
+  const bx = mx(b[0]);
+  const by = my(b[1]);
+  const px = mx(point[0]);
+  const py = my(point[1]);
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return 0;
+  return ((px - ax) * dx + (py - ay) * dy) / len2;
+}
+
 function distanceToSegment(point: LonLat, a: LonLat, b: LonLat): number {
   const latRad = (point[1] * Math.PI) / 180;
   const mx = (lon: number): number => lon * 111320 * Math.cos(latRad);
@@ -785,13 +803,23 @@ export class DriveController {
     return routeMemberFor(near);
   }
 
-  /** Ближайшая остановка или платформа в радиусе стоянки. */
+  /** Ближайшая остановка или платформа в радиусе стоянки на текущем ребре. */
   private nearestNear(position: LonLat): NearStop | null {
     let best: NearStop | null = null;
     let bestDistance = Math.max(STOP_RADIUS, PLATFORM_RADIUS);
+    const edgeA = this.edge.coords[0];
+    const edgeB = this.edge.coords[this.edge.coords.length - 1];
+    // Остановка должна проецироваться внутрь текущего ребра: иначе автобус
+    // останавливался у конца предыдущего ребра, не доезжая до самой остановки на следующем.
+    const onCurrentEdge = (point: LonLat): boolean => {
+      const t = rawProjectionT(edgeA, edgeB, point);
+      return t >= -0.005 && t <= 1.005;
+    };
     for (const stop of this.stops) {
       if (this.passed.has(stopKey(stop.node.id))) continue;
-      const d = distanceMeters(position, [stop.lon, stop.lat]);
+      const stopPoint: LonLat = [stop.lon, stop.lat];
+      if (!onCurrentEdge(stopPoint)) continue;
+      const d = distanceMeters(position, stopPoint);
       if (d <= STOP_RADIUS && d < bestDistance) {
         bestDistance = d;
         best = {
@@ -806,7 +834,9 @@ export class DriveController {
     }
     for (const platform of this.platforms) {
       if (this.passed.has(platformKey(platform.ref))) continue;
-      const d = distanceMeters(position, [platform.lon, platform.lat]);
+      const platformPoint: LonLat = [platform.lon, platform.lat];
+      if (!onCurrentEdge(platformPoint)) continue;
+      const d = distanceMeters(position, platformPoint);
       if (d <= PLATFORM_RADIUS && d < bestDistance) {
         bestDistance = d;
         best = {
