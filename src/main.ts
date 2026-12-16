@@ -15,7 +15,7 @@ import { Signals3DLayer } from './render/signals3d';
 import { liveryForGroup } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
-import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
+import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type SnapResult, type StopCandidate } from './route/stops';
 import { buildDisabledRoutesOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
@@ -94,6 +94,28 @@ function stopModeForRpt(tags: Record<string, string>): string {
   if (railway || tags.train === 'yes' || tags.subway === 'yes') return 'rail';
   if (tags.trolleybus === 'yes') return 'trolleybus';
   return 'bus';
+}
+
+// Режим интерфейса: простой игровой (минимум кнопок, по умолчанию) и Pro (все поля/теги/слои/история).
+const PRO_UI_KEY = 'otc.uiPro';
+let proUi = false;
+try { proUi = localStorage.getItem(PRO_UI_KEY) === '1'; } catch { /* приватный режим */ }
+function syncProToggle(): void {
+  document.body.classList.toggle('pro-ui', proUi);
+  const button = document.getElementById('pro-toggle');
+  button?.classList.toggle('active', proUi);
+  button?.setAttribute('aria-pressed', String(proUi));
+  if (button) {
+    button.title = proUi
+      ? 'Pro-режим включён: все поля, теги, слои и история'
+      : 'Простой режим: минимум кнопок. Включите Pro для полей тегов, слоёв и истории';
+  }
+}
+function setProUi(on: boolean): void {
+  proUi = on;
+  try { localStorage.setItem(PRO_UI_KEY, on ? '1' : '0'); } catch { /* не критично */ }
+  syncProToggle();
+  setDriveStatus(on ? 'Pro-режим включён — все поля, теги, слои и история' : 'Простой режим — минимум кнопок');
 }
 
 // Новогодний слой (ёлки, катки, лыжни): включён по умолчанию, кнопка 🎄 в шапке панели.
@@ -175,6 +197,9 @@ let startStopCandidate: StopCandidate | null = null;
 /** Старт выбран на платформе (существующей или свежесозданной), а не на остановке. */
 let startPlatformCandidate: PlatformCandidate | null = null;
 let pickingStart = false;
+type StartPickKind = 'existing' | 'road' | 'new';
+let startPickKind: StartPickKind = 'road';
+let pendingNewStartStop: SnapResult | null = null;
 let pendingStart = false;
 let addStopMode = false;
 let pendingStop: { lon: number; lat: number; mode: CreatedStop['mode']; wayId: number } | null = null;
@@ -2625,12 +2650,118 @@ function startPickAt(lon: number, lat: number): StartPick | null {
   return best;
 }
 
-function beginPickStart(autoStart: boolean): void {
+function hideStartModal(): void {
+  document.getElementById('start-modal')?.classList.add('hidden');
+  document.getElementById('start-choice-view')?.classList.remove('hidden');
+  document.getElementById('start-new-view')?.classList.add('hidden');
+}
+function backToStartChoice(): void {
+  pendingNewStartStop = null;
+  document.getElementById('start-new-view')?.classList.add('hidden');
+  document.getElementById('start-choice-view')?.classList.remove('hidden');
+}
+/** Спросить, с чего начать новый маршрут: существующая остановка или новая. */
+function openStartChoice(autoStart: boolean): void {
+  if (driving) return;
+  pendingStart = autoStart;
+  pendingNewStartStop = null;
+  const modal = document.getElementById('start-modal');
+  if (!modal) {
+    beginPickStart('existing');
+    return;
+  }
+  document.getElementById('start-choice-view')?.classList.remove('hidden');
+  document.getElementById('start-new-view')?.classList.add('hidden');
+  modal.classList.remove('hidden');
+  (document.getElementById('start-existing') as HTMLButtonElement | null)?.focus();
+}
+function stopPickingStart(): void {
+  pickingStart = false;
+  startPickKind = 'road';
+  pendingNewStartStop = null;
+  updateActiveStop(map, null);
+  map.getCanvas().style.cursor = '';
+}
+function cancelStartModal(): void {
+  pendingStart = false;
+  stopPickingStart();
+  hideStartModal();
+  setDriveStatus(startPoint ? 'Старт: ' + startLabel : 'Выбор старта отменён');
+}
+function beginPickStart(kind: StartPickKind): void {
   if (driving) return;
   pickingStart = true;
-  pendingStart = autoStart;
-  setDriveStatus('Кликните по дороге или остановке — откуда начать');
+  startPickKind = kind;
+  setDriveStatus(kind === 'new'
+    ? 'Кликните по дороге или рельсам — поставим новую остановку и начнём с неё'
+    : kind === 'existing'
+      ? 'Кликните по существующей остановке или платформе на карте'
+      : 'Кликните по остановке, платформе или дороге — откуда начать');
   map.getCanvas().style.cursor = 'crosshair';
+}
+function finishStartPick(): void {
+  pickingStart = false;
+  startPickKind = 'road';
+  updateActiveStop(map, null);
+  map.getCanvas().style.cursor = '';
+  if (pendingStart) {
+    pendingStart = false;
+    void startDrive();
+  }
+}
+function openNewStartStopForm(snap: SnapResult): void {
+  pendingNewStartStop = snap;
+  document.getElementById('start-modal')?.classList.remove('hidden');
+  document.getElementById('start-choice-view')?.classList.add('hidden');
+  document.getElementById('start-new-view')?.classList.remove('hidden');
+  const coords = document.getElementById('start-new-coords');
+  if (coords) {
+    const modeLabel = snap.mode === 'tram' ? 'трамвай' : snap.mode === 'rail' ? 'ЖД' : snap.mode === 'trolleybus' ? 'троллейбус' : 'автобус';
+    coords.textContent = 'Место на дороге: ' + snap.lat.toFixed(5) + ', ' + snap.lon.toFixed(5) + ' · ' + modeLabel;
+  }
+  const input = document.getElementById('start-new-name') as HTMLInputElement | null;
+  if (input) {
+    input.value = '';
+    input.focus();
+  }
+}
+function createNewStartStop(): void {
+  const snap = pendingNewStartStop;
+  if (!snap) return;
+  const input = document.getElementById('start-new-name') as HTMLInputElement | null;
+  const name = (input?.value.trim()) || ('Новая остановка ' + (createdStops.length + 1));
+  const created: CreatedStop = {
+    tempId: nextTempId--,
+    lon: snap.lon,
+    lat: snap.lat,
+    name,
+    mode: snap.mode,
+  };
+  if (rptEnabled) created.tags = refinedStopTags(name, snap.mode);
+  createdStops.push(created);
+  pushHistory('остановка «' + name + '»', () => {
+    const index = createdStops.indexOf(created);
+    if (index >= 0) createdStops.splice(index, 1);
+  }, () => {
+    createdStops.push(created);
+  });
+  hideStartModal();
+  pendingNewStartStop = null;
+  renderCreatedStops();
+  updateNewStops(map, createdStops);
+  refreshStopCandidates();
+  startStopCandidate = {
+    node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: created.tags ?? {} } as OsmNode,
+    label: created.name,
+    lon: created.lon,
+    lat: created.lat,
+  };
+  startPlatformCandidate = null;
+  setStart([created.lon, created.lat], created.name);
+  if (pendingStart) {
+    pendingStart = false;
+    void startDrive();
+  }
 }
 
 function updateDriveControls(): void {
@@ -3340,7 +3471,7 @@ async function startDrive(): Promise<void> {
     return;
   }
   if (!startPoint) {
-    beginPickStart(true);
+    openStartChoice(true);
     return;
   }
   const canContinue = !driving && !!draft && draft.ways.length > 0 && draft.path.length > 0;
@@ -5199,6 +5330,8 @@ function restoreModeChips(): void {
 
 function bindUi(): void {
   syncRptToggle();
+  syncProToggle();
+  document.getElementById('pro-toggle')?.addEventListener('click', () => setProUi(!proUi));
   document.getElementById('rpt-toggle')?.addEventListener('click', () => setRptEnabled(!rptEnabled));
   restoreLayerChips();
   restoreModeChips();
@@ -5322,7 +5455,31 @@ function bindUi(): void {
   }
 
   (document.getElementById('pick-start') as HTMLButtonElement)
-    .addEventListener('click', () => beginPickStart(false));
+    .addEventListener('click', () => openStartChoice(false));
+  document.getElementById('start-existing')?.addEventListener('click', () => {
+    hideStartModal();
+    beginPickStart('existing');
+  });
+  document.getElementById('start-new')?.addEventListener('click', () => {
+    hideStartModal();
+    beginPickStart('new');
+  });
+  document.getElementById('start-road')?.addEventListener('click', () => {
+    hideStartModal();
+    beginPickStart('road');
+  });
+  document.getElementById('start-modal-cancel')?.addEventListener('click', () => cancelStartModal());
+  document.getElementById('start-new-cancel')?.addEventListener('click', () => backToStartChoice());
+  document.getElementById('start-new-save')?.addEventListener('click', () => createNewStartStop());
+  document.getElementById('start-new-name')?.addEventListener('keydown', (event) => {
+    if ((event as KeyboardEvent).key === 'Enter') {
+      event.preventDefault();
+      createNewStartStop();
+    }
+  });
+  document.getElementById('start-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) cancelStartModal();
+  });
   (document.getElementById('drive-start') as HTMLButtonElement)
     .addEventListener('click', () => void startDrive());
   (document.getElementById('drive-stop') as HTMLButtonElement)
@@ -5958,29 +6115,45 @@ function bindUi(): void {
       return;
     }
     if (pickingStart) {
-      const pick = startPickAt(event.lngLat.lng, event.lngLat.lat);
+      const lng = event.lngLat.lng;
+      const lat = event.lngLat.lat;
+      if (startPickKind === 'new') {
+        const snap = snapToWay(data, lng, lat, 60);
+        if (!snap) {
+          setDriveStatus('Рядом нет дороги или рельсов — кликните ближе к линии');
+          return;
+        }
+        pickingStart = false;
+        updateActiveStop(map, null);
+        map.getCanvas().style.cursor = '';
+        openNewStartStopForm(snap);
+        return;
+      }
+      const pick = startPickAt(lng, lat);
       if (pick?.kind === 'stop' && pick.stop) {
         startStopCandidate = pick.stop;
         startPlatformCandidate = null;
         setStart([pick.lon, pick.lat], pick.label);
-      } else if (pick?.kind === 'platform' && pick.platform) {
+        finishStartPick();
+        return;
+      }
+      if (pick?.kind === 'platform' && pick.platform) {
         startStopCandidate = null;
         startPlatformCandidate = pick.platform;
         setStart([pick.lon, pick.lat], pick.label);
-      } else {
+        finishStartPick();
+        return;
+      }
+      if (startPickKind === 'road') {
         startStopCandidate = null;
         startPlatformCandidate = null;
-        const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
+        const snap = snapToWay(data, lng, lat, 60);
         if (snap) setStart([snap.lon, snap.lat], 'точка на дороге');
-        else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
+        else setStart([lng, lat], 'точка на дороге');
+        finishStartPick();
+        return;
       }
-      pickingStart = false;
-      updateActiveStop(map, null);
-      map.getCanvas().style.cursor = '';
-      if (pendingStart) {
-        pendingStart = false;
-        void startDrive();
-      }
+      setDriveStatus('Кликните по существующей остановке или платформе');
       return;
     }
 
@@ -6108,6 +6281,13 @@ function bindUi(): void {
     if (pickingStart) {
       const lng = event.lngLat.lng;
       const lat = event.lngLat.lat;
+      if (startPickKind === 'new') {
+        // Новый старт: жёлтый шарик прилипает к дороге/рельсам, где встанет новая остановка.
+        const snap = snapToWay(data, lng, lat, 60);
+        updateActiveStop(map, snap ? [snap.lon, snap.lat] : null, null);
+        map.getCanvas().style.cursor = snap ? 'pointer' : 'crosshair';
+        return;
+      }
       const pick = startPickAt(lng, lat);
       if (pick?.kind === 'stop' && pick.stop) {
         // Остановка: жёлтый шарик (и зелёный у её платформы, если есть).
@@ -6124,6 +6304,11 @@ function bindUi(): void {
         // Платформа (существующая или свежесозданная): зелёный шарик.
         updateActiveStop(map, null, [pick.lon, pick.lat]);
         map.getCanvas().style.cursor = 'pointer';
+        return;
+      }
+      if (startPickKind === 'existing') {
+        updateActiveStop(map, null, null);
+        map.getCanvas().style.cursor = 'crosshair';
         return;
       }
       // Иначе — жёлтый шарик-призрак, прилипающий к ближайшей дороге (или прямо под курсором).
@@ -6180,6 +6365,18 @@ function bindUi(): void {
     // Пока открыто подтверждение резки, остальные горячие клавиши молчат.
     if (splitModalResolve) {
       if (event.key === 'Escape') closeSplitModal(false);
+      return;
+    }
+    const startModal = document.getElementById('start-modal');
+    if (event.key === 'Escape' && startModal && !startModal.classList.contains('hidden')) {
+      if (!document.getElementById('start-new-view')?.classList.contains('hidden')) backToStartChoice();
+      else cancelStartModal();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && pickingStart) {
+      cancelStartModal();
+      event.preventDefault();
       return;
     }
     if (event.target instanceof HTMLInputElement) return;

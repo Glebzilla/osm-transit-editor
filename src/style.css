@@ -1362,3 +1362,61 @@ footer {
   opacity: 1;
   transform: translate(-50%, -50%) scale(1.25);
 }
+
+/* ===== Pro-режим и простой игровой режим ===== */
+body:not(.pro-ui) .pro-only { display: none !important; }
+.pro-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid #4a4130;
+  background: #221f17;
+  color: #d8c48b;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.75;
+}
+.pro-toggle.active {
+  opacity: 1;
+  color: #fff;
+  border-color: #d9a441;
+  background: #4a3818;
+  box-shadow: 0 0 0 1px rgba(255, 210, 120, 0.3) inset;
+}
+#panel.minimized .pro-toggle { display: none; }
+@media (max-width: 700px) {
+  .pro-toggle { height: 32px; padding: 0 10px; font-size: 12px; }
+}
+
+/* Стартовый вопрос при рисовании нового маршрута */
+.start-card { width: min(420px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; }
+.start-card h3 { margin: 0 0 2px; font-size: 16px; }
+.start-modal-hint { margin: 0 0 4px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.start-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #1a1f29;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-size: 13px;
+}
+.start-choice b { font-size: 13px; }
+.start-choice span { color: var(--muted); font-size: 11px; }
+.start-choice:hover { border-color: #4f7fe0; background: #202b40; }
+.start-choice.primary-choice { border-color: #3b5f9e; background: #1d2b44; }
+.start-card input { width: 100%; box-sizing: border-box; padding: 8px 10px; font-size: 13px; }
+#start-new-view .split-actions { margin-top: 10px; }

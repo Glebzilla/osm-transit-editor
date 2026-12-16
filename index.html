@@ -16,7 +16,8 @@
           <p class="sub">M0–M2 · просмотр, запись маршрута, остановки <span class="alpha-badge" title="Ранняя версия: возможны ошибки и потеря черновика">alpha</span></p>
         </div>
         <div class="head-toggles">
-          <button id="rpt-toggle" type="button" class="rpt-toggle" title="Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform" aria-pressed="false">RPT (PTv3)</button>
+          <button id="pro-toggle" type="button" class="pro-toggle" title="Pro-режим: все поля, теги, слои и история" aria-pressed="false">Pro</button>
+          <button id="rpt-toggle" type="button" class="rpt-toggle pro-only" title="Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform" aria-pressed="false">RPT (PTv3)</button>
           <button id="xmas-toggle" type="button" class="xmas-toggle active" title="Новогодние объекты: ёлки, катки, лыжни" aria-pressed="true">🎄</button>
         </div>
       </header>
@@ -33,7 +34,7 @@
           <button type="button" class="view-fleet-btn active" data-view-fleet="lines" aria-pressed="true" title="Цветные 3D-линии всех видимых маршрутов">Линии</button>
           <button type="button" class="view-fleet-btn" data-view-fleet="fleet" aria-pressed="false" title="Модели транспорта едут по своим маршрутам; спереди цветные шарики — цвета маршрута из тегов OSM">Транспорт</button>
         </div>
-        <div class="view-fleet-hint">В режиме «Транспорт» модельки едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта (Москва — синий, Казань — красный, Минск — жёлтый и т. д.; для остальных — жёлтый). Шарики спереди — цвета из тега colour:route_bulb (или colour), слева направо при взгляде в лицо транспорту: один цвет — один шарик по центру, два (включая повторы вроде yellow;yellow) — два по краям; если тегов цвета нет, шариков нет.</div>
+        <div class="view-fleet-hint pro-only">В режиме «Транспорт» модельки едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта (Москва — синий, Казань — красный, Минск — жёлтый и т. д.; для остальных — жёлтый). Шарики спереди — цвета из тега colour:route_bulb (или colour), слева направо при взгляде в лицо транспорту: один цвет — один шарик по центру, два (включая повторы вроде yellow;yellow) — два по краям; если тегов цвета нет, шариков нет.</div>
         <div class="speed-row view-speed-row">
           <span>Скорость</span>
           <button type="button" class="view-speed-chip" data-speed="1">×1</button>
@@ -44,7 +45,7 @@
 
       <label class="follow" title="Следить за картой и само подгружать данные OSM вокруг — в том числе впереди автобуса во время записи"><input type="checkbox" id="follow" checked /> Следить за картой</label>
 
-      <section class="quick-jump" data-modes="view">
+      <section class="quick-jump pro-only" data-modes="view">
         <label>Быстрый переход</label>
         <div class="quick-jump-row">
           <input id="quick-jump-input" type="text" placeholder="Координаты или город" spellcheck="false" autocomplete="off" title="Вставьте координаты (55.75, 49.10; 55°45′N 49°11′E; ссылка OSM/Google/Яндекс) или название города" />
@@ -98,7 +99,7 @@
           <div id="stop-routes-title" class="stop-routes-title">Маршруты остановки</div>
           <div id="stop-routes" class="stop-routes-list"></div>
         </div>
-        <div id="stop-tags-block" class="stop-tags hidden">
+        <div id="stop-tags-block" class="stop-tags hidden pro-only">
           <div id="stop-tags-label" class="stop-tags-title">Теги</div>
           <div id="stop-tags" class="route-tags-list"></div>
           <div class="stop-tags-actions">
@@ -175,18 +176,18 @@
           <button class="speed-chip active" data-speed="4">×4</button>
           <button class="speed-chip" data-speed="10">×10</button>
         </div>
-        <div class="drive-hint">«Старт» → клик по дороге, затем «Поехали». Автобус едет сам до развилки. На развилке: W — прямо · A — налево · D — направо · S — откатиться назад · Space — включить/убрать остановку · W — ехать дальше · Esc — стоп</div>
+        <div class="drive-hint pro-only">«Старт» → клик по дороге, затем «Поехали». Автобус едет сам до развилки. На развилке: W — прямо · A — налево · D — направо · S — откатиться назад · Space — включить/убрать остановку · W — ехать дальше · Esc — стоп</div>
         <div id="junction" class="drive-overlay hidden"></div>
         <div id="stop-prompt" class="drive-overlay stop hidden"></div>
       </section>
 
       <section class="draft-members" data-modes="route">
         <label>Члены маршрута</label>
-        <button id="member-add" type="button" class="member-add" title="Добавить остановку или платформу кликом по карте">+ член</button>
+        <button id="member-add" type="button" class="member-add pro-only" title="Добавить остановку или платформу кликом по карте">+ член</button>
         <div id="draft-members"></div>
       </section>
 
-      <section class="route-tags" data-modes="route">
+      <section class="route-tags pro-only" data-modes="route">
         <label>Теги маршрута</label>
         <div id="route-tags" class="route-tags-list"></div>
         <datalist id="route-tag-keys">
@@ -242,7 +243,7 @@
         </div>
       </section>
 
-      <footer class="panel-footer">
+      <footer class="panel-footer pro-only">
         <a class="gh-link" href="https://github.com/Glebzilla/osm-transit-editor/blob/main/README.md" target="_blank" rel="noreferrer">README</a>
         <a class="gh-link" href="https://github.com/Glebzilla/osm-transit-editor/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">CHANGELOG</a>
         <span class="alpha-note">alpha · черновик не сохраняется между перезагрузками</span>
@@ -254,7 +255,7 @@
       <header>
         <span class="info-title">Данные</span>
       </header>
-      <section class="layers">
+      <section class="layers pro-only">
         <label>Слои карты</label>
         <div class="chips">
           <button class="layer-chip active" data-layer="roads" aria-pressed="true"><i class="swatch roads"></i>Дороги и рельсы</button>
@@ -305,7 +306,7 @@
           <h3 id="route-title">Маршрут не выбран</h3>
           <button id="route-clear" class="route-clear hidden" title="Снять выделение маршрута">×</button>
         </div>
-        <div id="route-meta"></div>
+        <div id="route-meta" class="pro-only"></div>
         <div id="route-stops" class="route-stops"></div>
         <div class="speed-row route-speed-row" data-modes="view">
           <span>Скорость</span>
@@ -320,13 +321,13 @@
           <button id="route-reset" title="Если идёт просмотр — остановить его; если просмотр не идёт — снять выделение с маршрута">Сброс</button>
           <button id="route-auto" title="Автопросмотр: автобус едет сам, притормаживая и делая паузу на остановках. Повторное нажатие — выключить" aria-pressed="false">авто</button>
         </div>
-        <div class="route-actions">
+        <div class="route-actions pro-only">
           <button id="route-edit" disabled title="Редактирование существующего маршрута — следующий этап (M4)">Редактировать</button>
           <button id="route-disable" title="Пометить маршрут как выключенный (disused:*) — уйдёт в экспорт изменений; повторное нажатие вернёт маршрут">Выключить</button>
           <button id="route-delete" title="Убрать маршрут с карты в этом сеансе (в OSM ничего не удаляется; после перезагрузки появится снова)">Удалить</button>
         </div>
       </section>
-      <section class="history">
+      <section class="history pro-only">
         <h3>История правок</h3>
         <div id="history-list" class="history-list"></div>
         <div class="history-actions">
@@ -341,6 +342,29 @@
       <button id="stop-no" title="пропустить">✖</button>
     </div>
     <div id="route-tooltip" class="route-tooltip hidden"></div>
+    <div id="start-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="start-modal-title">
+      <div class="split-card start-card">
+        <div id="start-choice-view">
+          <h3 id="start-modal-title">С чего начнём маршрут?</h3>
+          <p class="start-modal-hint">Выберите, как поставить старт: по существующей остановке или создать новую.</p>
+          <button type="button" id="start-existing" class="start-choice primary-choice"><b>🚏 Существующая остановка</b><span>кликните по ней или платформе на карте</span></button>
+          <button type="button" id="start-new" class="start-choice"><b>➕ Создать новую остановку</b><span>укажите место на дороге и введите название</span></button>
+          <button type="button" id="start-road" class="start-choice pro-only"><b>🛣 С дороги</b><span>просто клик по дороге (Pro)</span></button>
+          <div class="actions split-actions">
+            <button type="button" id="start-modal-cancel">Отмена</button>
+          </div>
+        </div>
+        <div id="start-new-view" class="hidden">
+          <h3>Новая остановка</h3>
+          <p id="start-new-coords" class="start-modal-hint"></p>
+          <input id="start-new-name" type="text" placeholder="Название остановки" autocomplete="off" />
+          <div class="actions split-actions">
+            <button type="button" id="start-new-cancel">Назад</button>
+            <button type="button" id="start-new-save" class="primary">Создать и начать</button>
+          </div>
+        </div>
+      </div>
+    </div>
     <div id="split-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="split-modal-title">
       <div class="split-card">
         <h3 id="split-modal-title">Разрезать way при экспорте</h3>
