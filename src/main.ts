@@ -15,7 +15,7 @@ import { liveryForGroup } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type StopCandidate } from './route/stops';
-import { buildDisabledRoutesOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -63,6 +63,36 @@ const signals3d = new Signals3DLayer();
 /** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость слоёв signals-3d). */
 function setSignalsVisible(on: boolean): void {
   signals3d.setVisible(on);
+}
+
+// Экспериментальный режим Refined Public Transport (PTv3): кнопка RPT в шапке.
+const RPT_ENABLED_KEY = 'otc.rpt';
+let rptEnabled = false;
+try { rptEnabled = localStorage.getItem(RPT_ENABLED_KEY) === '1'; } catch { /* приватный режим */ }
+function syncRptToggle(): void {
+  const button = document.getElementById('rpt-toggle');
+  button?.classList.toggle('active', rptEnabled);
+  button?.setAttribute('aria-pressed', String(rptEnabled));
+  if (button) {
+    button.title = rptEnabled
+      ? 'Экспериментально: Refined Public Transport включён (остановки — главные ноды highway=bus_stop/railway=tram_stop, маршрут без дублей)'
+      : 'Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform';
+  }
+}
+function setRptEnabled(on: boolean): void {
+  rptEnabled = on;
+  try { localStorage.setItem(RPT_ENABLED_KEY, on ? '1' : '0'); } catch { /* не критично */ }
+  syncRptToggle();
+  setDriveStatus(on
+    ? 'Экспериментально: Refined Public Transport включён — новые остановки создаются одной нодой, маршрут экспортируется без дублей stop_position/platform'
+    : 'Экспериментальный режим Refined Public Transport выключен');
+}
+function stopModeForRpt(tags: Record<string, string>): string {
+  const railway = (tags.railway ?? '').toLowerCase();
+  if (railway === 'tram' || tags.tram === 'yes' || railway === 'tram_stop') return 'tram';
+  if (railway || tags.train === 'yes' || tags.subway === 'yes') return 'rail';
+  if (tags.trolleybus === 'yes') return 'trolleybus';
+  return 'bus';
 }
 
 // Новогодний слой (ёлки, катки, лыжни): включён по умолчанию, кнопка 🎄 в шапке панели.
@@ -2513,6 +2543,7 @@ function saveStop(): void {
     name,
     mode: pendingStop.mode,
   };
+  if (rptEnabled) created.tags = refinedStopTags(name, pendingStop.mode);
   createdStops.push(created);
   pushHistory('остановка «' + name + '»', () => {
     const index = createdStops.indexOf(created);
@@ -3944,7 +3975,7 @@ async function exportAll(): Promise<void> {
           for (const id of pieces) if (!used.has(id)) extraWays.push(id);
         }
       }
-      parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode), extraWays));
+      parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode), extraWays, { refined: rptEnabled }));
     }
     if (split) {
       const relationXml = buildSplitOsm(split);
@@ -4973,6 +5004,8 @@ function restoreModeChips(): void {
 }
 
 function bindUi(): void {
+  syncRptToggle();
+  document.getElementById('rpt-toggle')?.addEventListener('click', () => setRptEnabled(!rptEnabled));
   restoreLayerChips();
   restoreModeChips();
   try {
@@ -5456,6 +5489,7 @@ function bindUi(): void {
         name: stop.label,
         stopId: stop.node.id,
       };
+      if (rptEnabled) platform.tags = refinedPlatformTags(stop.label, stopModeForRpt(stop.node.tags));
       createdPlatforms.push(platform);
       const area: StopAreaDraft = {
         id: nextAreaId--,
@@ -5570,6 +5604,7 @@ function bindUi(): void {
         tempId: nextPlatformId--,
         lon: event.lngLat.lng,
         lat: event.lngLat.lat,
+        ...(rptEnabled ? { tags: refinedPlatformTags(platformTarget.name, platformTarget.mode) } : {}),
       };
       platformTarget.areaId = nextAreaId--;
       const name = platformTarget.name;

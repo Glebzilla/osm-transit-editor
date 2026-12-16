@@ -55,6 +55,23 @@ export function defaultPlatformTags(name: string, mode?: string): Record<string,
   return tags;
 }
 
+/**
+ * Refined Public Transport (PTv3): главный объект остановки — одна нода.
+ * Автобус/троллейбус — highway=bus_stop, трамвай — railway=tram_stop,
+ * ЖД/электричка — railway=halt.
+ */
+export function refinedStopTags(name: string, mode?: string): Record<string, string> {
+  if (mode === 'tram') return { railway: 'tram_stop', name };
+  if (mode === 'rail') return { railway: 'halt', name };
+  return { highway: 'bus_stop', name };
+}
+
+/** Refined Public Transport: отдельная платформа (если она вообще есть). */
+export function refinedPlatformTags(name: string, mode?: string): Record<string, string> {
+  if (mode === 'tram' || mode === 'rail') return { railway: 'platform', name };
+  return { highway: 'platform', name };
+}
+
 /** Теги нового отношения stop_area по умолчанию. */
 export function defaultAreaTags(name: string): Record<string, string> {
   return { type: 'public_transport', public_transport: 'stop_area', name };
@@ -73,17 +90,22 @@ function tagsXml(tags: Record<string, string>, indent = '   '): string {
  * Порядок членов маршрута для читаемости: каждая остановка идёт со своей
  * платформой парой (stop → platform), пары — в порядке следования остановок.
  */
-function orderRouteStops(stops: RouteStop[]): RouteStop[] {
+interface StopPairGroup {
+  stop: RouteStop;
+  platform: RouteStop | null;
+}
+
+/** Разбить членов-остановки на пары «остановка + её платформа» (порядок остановок сохраняется). */
+function groupRouteStops(stops: RouteStop[]): { pairs: StopPairGroup[]; leftovers: RouteStop[] } {
   const stopsOnly = stops.filter((m) => (m.role ?? 'stop') !== 'platform');
   const platforms = stops.filter((m) => (m.role ?? 'stop') === 'platform');
-  if (platforms.length === 0) return stops.slice();
+  if (platforms.length === 0) return { pairs: stopsOnly.map((stop) => ({ stop, platform: null })), leftovers: [] };
   const originalIndex = new Map<RouteStop, number>();
   stops.forEach((m, i) => originalIndex.set(m, i));
   const norm = (s: string): string => s.trim().toLowerCase().replace(/ё/g, 'е');
   const used = new Set<RouteStop>();
-  const ordered: RouteStop[] = [];
+  const pairs: StopPairGroup[] = [];
   for (const stop of stopsOnly) {
-    ordered.push(stop);
     let match = platforms.find((p) => !used.has(p) && norm(p.label) === norm(stop.label));
     if (!match && stop.platform) {
       const ref = stop.platform;
@@ -106,13 +128,57 @@ function orderRouteStops(stops: RouteStop[]): RouteStop[] {
         }
       }
     }
-    if (match) {
-      used.add(match);
-      ordered.push(match);
+    if (match) used.add(match);
+    pairs.push({ stop, platform: match ?? null });
+  }
+  const leftovers = platforms.filter((p) => !used.has(p));
+  return { pairs, leftovers };
+}
+
+/** PTv2-порядок: stop → platform, пары идут по порядку остановок. */
+function orderRouteStops(stops: RouteStop[]): RouteStop[] {
+  const { pairs, leftovers } = groupRouteStops(stops);
+  const ordered: RouteStop[] = [];
+  for (const pair of pairs) {
+    ordered.push(pair.stop);
+    if (pair.platform) ordered.push(pair.platform);
+  }
+  ordered.push(...leftovers);
+  return ordered;
+}
+
+interface RouteMemberOut {
+  type: 'node' | 'way';
+  ref: number;
+  role: string;
+}
+
+/**
+ * Refined Public Transport: в отношении маршрута — по одному объекту на остановку
+ * (платформа, если она есть, иначе сама остановка); без дублирования stop_position+platform.
+ */
+function refinedRouteMembers(stops: RouteStop[]): RouteMemberOut[] {
+  const { pairs, leftovers } = groupRouteStops(stops);
+  const out: RouteMemberOut[] = [];
+  for (const { stop, platform } of pairs) {
+    if (platform) {
+      const ref = platform.platform ?? { type: 'node' as const, id: platform.stopId };
+      out.push({ type: ref.type, ref: ref.id, role: relationRole(platform, 'platform') });
+    } else if (stop.platform) {
+      out.push({ type: stop.platform.type, ref: stop.platform.id, role: relationRole(stop, 'platform') });
+    } else if ((stop.role ?? 'stop') === 'platform') {
+      const ref = stop.platform ?? { type: 'node' as const, id: stop.stopId };
+      out.push({ type: ref.type, ref: ref.id, role: relationRole(stop, 'platform') });
+    } else {
+      const ref = stop.created ? stop.created.tempId : stop.stopId;
+      out.push({ type: 'node', ref, role: relationRole(stop, 'stop') });
     }
   }
-  for (const p of platforms) if (!used.has(p)) ordered.push(p);
-  return ordered;
+  for (const platform of leftovers) {
+    const ref = platform.platform ?? { type: 'node' as const, id: platform.stopId };
+    out.push({ type: ref.type, ref: ref.id, role: relationRole(platform, 'platform') });
+  }
+  return out;
 }
 
 export function buildRouteOsm(
@@ -120,7 +186,9 @@ export function buildRouteOsm(
   data: OsmData,
   meta: RouteMeta,
   extraWayIds?: Iterable<number>,
+  options?: { refined?: boolean },
 ): string {
+  const refined = !!options?.refined;
   const nodeIds = new Set<number>();
   const wayIds = new Set<number>();
 
@@ -201,18 +269,25 @@ export function buildRouteOsm(
   }
 
   xml += '  <relation id="-1" version="0">\n';
-  for (const member of orderRouteStops(draft.stops)) {
-    if ((member.role ?? 'stop') === 'platform') {
-      const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
-      xml += '    <member type="' + ref.type + '" ref="' + ref.id + '" role="'
-        + relationRole(member, 'platform') + '"/>\n';
-      continue;
+  if (refined) {
+    for (const member of refinedRouteMembers(draft.stops)) {
+      xml += '    <member type="' + member.type + '" ref="' + member.ref + '" role="'
+        + member.role + '"/>\n';
     }
-    const stopRef = member.created ? member.created.tempId : member.stopId;
-    xml += '    <member type="node" ref="' + stopRef + '" role="' + relationRole(member, 'stop') + '"/>\n';
-    if (member.platform) {
-      xml += '    <member type="' + member.platform.type + '" ref="' + member.platform.id
-        + '" role="' + relationRole(member, 'platform') + '"/>\n';
+  } else {
+    for (const member of orderRouteStops(draft.stops)) {
+      if ((member.role ?? 'stop') === 'platform') {
+        const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
+        xml += '    <member type="' + ref.type + '" ref="' + ref.id + '" role="'
+          + relationRole(member, 'platform') + '"/>\n';
+        continue;
+      }
+      const stopRef = member.created ? member.created.tempId : member.stopId;
+      xml += '    <member type="node" ref="' + stopRef + '" role="' + relationRole(member, 'stop') + '"/>\n';
+      if (member.platform) {
+        xml += '    <member type="' + member.platform.type + '" ref="' + member.platform.id
+          + '" role="' + relationRole(member, 'platform') + '"/>\n';
+      }
     }
   }
   for (const wayId of draft.ways) {
@@ -235,6 +310,8 @@ export function buildRouteOsm(
     if (!name || !value || !value.trim()) continue;
     tags[name] = value;
   }
+  // В Refined PT тег public_transport:version не используется.
+  if (refined) delete tags['public_transport:version'];
   xml += tagsXml(tags, '    ');
   xml += '  </relation>\n</osm>\n';
   return xml;
