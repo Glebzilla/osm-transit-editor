@@ -5316,10 +5316,15 @@ function bindUi(): void {
   setRouteAuto(routeAuto);
   (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => toggleRunPause());
   (document.getElementById('route-reset') as HTMLButtonElement).addEventListener('click', () => {
-    // Сначала — остановить просмотр, если он идёт; ещё раз (без просмотра) — снять выделение
+    // Сначала — остановить просмотр/слежение, если оно идёт; ещё раз (без них) — снять выделение
     if (routeRun) {
       stopRouteRun(false);
       setDriveStatus('Просмотр остановлен · «Сброс» ещё раз — снять выделение маршрута');
+      return;
+    }
+    if (fleetFollow) {
+      releaseFleetFollow();
+      setDriveStatus('Слежение отпущено · маршрут остаётся выбранным · «Сброс» ещё раз — снять выделение');
       return;
     }
     clearRouteSelection();
@@ -5852,10 +5857,16 @@ function bindUi(): void {
         return;
       }
       if (fleetFollow) {
+        // Первый клик по пустому месту отпускает слежение, но оставляет маршрут выбранным.
         releaseFleetFollow();
+        setDriveStatus('Слежение отпущено · маршрут остаётся выбранным · ещё раз по пустому месту — снять выделение');
+        return;
+      }
+      // Следующий клик по пустому месту (уже без слежения) снимает выделение маршрута.
+      if (selectedRouteKey) {
         selectStop(null);
         selectRoute(null);
-        setDriveStatus('Слежение отпущено · выбор маршрута снят');
+        setDriveStatus('Выбор маршрута снят');
         return;
       }
     }
