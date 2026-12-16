@@ -1950,17 +1950,15 @@ function renderStopEdit(): void {
 function stopServingGroups(ids: Set<string>): RouteGroup[] {
   if (ids.size === 0) return [];
   const relations = [...data.relations.values()];
-  const byKey = new Map(groupRoutes(relations).map((group) => [group.key, group]));
+  // Сопоставляем по id отношения, а не по mode:ref — у маршрута может быть
+  // два направления с одинаковым ref (и разными ключами групп).
+  const byRelationId = new Map(groupRoutes(relations).map((group) => [group.relation.id, group]));
   const found = new Map<string, RouteGroup>();
   for (const rel of relations) {
-    const mode = routeMode(rel);
-    if (!mode || mode === 'bicycle' || mode === 'foot' || mode === 'horse') continue;
+    const group = byRelationId.get(rel.id);
+    if (!group || !TRANSIT_MODES.has(group.mode)) continue;
     if (!rel.members.some((member) => ids.has(member.type + ':' + member.ref))) continue;
-    const ref = rel.tags.ref ?? '';
-    const name = rel.tags.name ?? ('Маршрут ' + (ref || rel.id));
-    const key = mode + ':' + (ref || name || rel.id);
-    const group = byKey.get(key);
-    if (group) found.set(group.key, group);
+    found.set(group.key, group);
   }
   return [...found.values()].sort((a, b) => routeCollator.compare(a.label || a.name, b.label || b.name));
 }
@@ -2020,6 +2018,138 @@ function renderStopRoutes(): void {
     });
     list.appendChild(row);
   }
+}
+
+function closeStopCard(): void {
+  document.getElementById('stop-card-modal')?.classList.add('hidden');
+}
+function openStopCard(titleText: string, kindLabel: string, ids: Set<string>): void {
+  const modal = document.getElementById('stop-card-modal');
+  if (!modal) return;
+  const title = document.getElementById('stop-card-title');
+  const sub = document.getElementById('stop-card-sub');
+  const list = document.getElementById('stop-card-routes');
+  if (!title || !sub || !list) return;
+  title.textContent = titleText;
+  sub.textContent = kindLabel + ' · маршруты, которые здесь останавливаются';
+  list.textContent = '';
+  const groups = stopServingGroups(ids);
+  if (groups.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'stop-routes-empty';
+    empty.textContent = 'Среди загруженных маршрутов эта остановка не найдена';
+    list.appendChild(empty);
+  } else {
+    for (const group of groups) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'stop-route-item';
+      row.title = 'Выбрать маршрут ' + group.label;
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.setProperty('--dot', group.color);
+      const ref = document.createElement('span');
+      ref.className = 'ref';
+      ref.textContent = group.label;
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = group.name;
+      row.append(dot, ref, name);
+      row.addEventListener('click', () => {
+        closeStopCard();
+        selectRoute(group.key, false);
+        void ensureFullRelation(group.key);
+        setDriveStatus('Выбран маршрут «' + group.label + '»');
+      });
+      list.appendChild(row);
+    }
+  }
+  modal.classList.remove('hidden');
+}
+/** Клик по остановке/платформе в режиме просмотра: минимальная карточка со списком маршрутов. */
+function openStopCardAt(point: { x: number; y: number }): boolean {
+  const box: [[number, number], [number, number]] = [
+    [point.x - 16, point.y - 16],
+    [point.x + 16, point.y + 16],
+  ];
+  const pointLayers = ['stops', 'platform-points', 'new-stops-dot', 'new-platforms-dot'];
+  const candidates: { layer: string; feature: any; distance: number }[] = [];
+  for (const feature of map.queryRenderedFeatures(box, { layers: pointLayers })) {
+    const geom = feature.geometry;
+    if (!geom || geom.type !== 'Point') continue;
+    const pt = map.project(geom.coordinates as [number, number]);
+    const distance = Math.hypot(pt.x - point.x, pt.y - point.y);
+    if (distance <= 16) candidates.push({ layer: feature.layer.id, feature, distance });
+  }
+  candidates.sort((a, b) => a.distance - b.distance);
+  const best = candidates[0];
+  if (best) {
+    const id = Number(best.feature.properties?.id);
+    if (best.layer === 'stops') {
+      const stop = stopCandidates.find((item) => item.node.id === id) ?? null;
+      if (stop) {
+        const ids = new Set<string>(['node:' + stop.node.id]);
+        if (stop.platform) ids.add(stop.platform.type + ':' + stop.platform.id);
+        openStopCard((stop.label || 'Остановка'), 'Остановка', ids);
+        return true;
+      }
+    } else if (best.layer === 'platform-points') {
+      const geom = best.feature.geometry;
+      const name = String(best.feature.properties?.name ?? '') || ('Платформа ' + id);
+      const ref = { type: 'node' as const, id };
+      const ids = new Set<string>(['node:' + id]);
+      const linked = platformLinkedStop({ id, type: 'node', name, lon: geom.coordinates[0], lat: geom.coordinates[1] });
+      if (linked) {
+        ids.add('node:' + linked.node.id);
+        if (linked.platform) ids.add(linked.platform.type + ':' + linked.platform.id);
+      }
+      openStopCard(name, 'Платформа', ids);
+      return true;
+    } else if (best.layer === 'new-stops-dot') {
+      const created = createdStops.find((item) => item.tempId === id);
+      if (created) {
+        const ids = new Set<string>(['node:' + created.tempId]);
+        if (created.platform) ids.add('node:' + created.platform.tempId);
+        openStopCard(created.name, 'Новая остановка', ids);
+        return true;
+      }
+    } else if (best.layer === 'new-platforms-dot') {
+      const owner = createdStops.find((item) => item.platform && item.platform.tempId === id);
+      if (owner) {
+        openStopCard(owner.name, 'Новая платформа', new Set<string>(['node:' + owner.tempId, 'node:' + id]));
+        return true;
+      }
+      const draft = createdPlatforms.find((item) => item.tempId === id);
+      if (draft) {
+        openStopCard(draft.name, 'Новая платформа', new Set<string>(['node:' + draft.tempId, 'node:' + draft.stopId]));
+        return true;
+      }
+    }
+  }
+  // Платформа-линия / полигон.
+  const areaFeature = map.queryRenderedFeatures(box, { layers: ['platform-fill', 'platform-line'] })
+    .find((item) => Number.isFinite(Number(item.properties?.id)));
+  if (areaFeature) {
+    const id = Number(areaFeature.properties?.id);
+    const platform = platformCandidates.find((item) => item.ref.id === id) ?? null;
+    if (platform) {
+      const ids = new Set<string>([platform.ref.type + ':' + platform.ref.id]);
+      const linked = platformLinkedStop({
+        id: platform.ref.id,
+        type: platform.ref.type,
+        name: platform.label,
+        lon: platform.lon,
+        lat: platform.lat,
+      });
+      if (linked) {
+        ids.add('node:' + linked.node.id);
+        if (linked.platform) ids.add(linked.platform.type + ':' + linked.platform.id);
+      }
+      openStopCard(platform.label, 'Платформа', ids);
+      return true;
+    }
+  }
+  return false;
 }
 
 function renderStopEditFields(): void {
@@ -6369,6 +6499,10 @@ function bindUi(): void {
     hideStartModal();
     beginPickStart('road');
   });
+  document.getElementById('stop-card-close')?.addEventListener('click', () => closeStopCard());
+  document.getElementById('stop-card-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeStopCard();
+  });
   document.getElementById('pair-primary')?.addEventListener('click', () => closePairModal('primary'));
   document.getElementById('pair-skip')?.addEventListener('click', () => closePairModal('skip'));
   document.getElementById('pair-cancel')?.addEventListener('click', () => closePairModal('cancel'));
@@ -7261,6 +7395,11 @@ function bindUi(): void {
       }
     }
 
+    // В обычном просмотре клик по остановке/платформе открывает список её маршрутов
+    // (без редактирования — для правок есть раздел «Остановки»).
+    if (uiMode === 'view' && !driving && !routeRun && !fleetActive() && openStopCardAt(event.point)) {
+      return;
+    }
     // выбор маршрута кликом по линии: в просмотре всегда,
     // в редактировании — когда не идёт запись и не выбираем старт
     // в «Транспорте» линии скрыты: маршрут там выбирается кликом по модельке, а не по невидимой линии
@@ -7433,6 +7572,11 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !document.getElementById('stop-card-modal')?.classList.contains('hidden')) {
+      closeStopCard();
+      event.preventDefault();
+      return;
+    }
     if (pairModalResolve) {
       if (event.key === 'Escape') closePairModal('cancel');
       return;

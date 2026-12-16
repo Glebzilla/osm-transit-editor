@@ -1542,3 +1542,7 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .wizard-type-btn.active { border-color: #4f7fe0; background: #23385f; color: #fff; }
 
 .wizard-type-hint { margin-top: 4px; font-size: 10px; line-height: 1.35; color: var(--muted); }
+
+.stop-card-routes { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow: auto; }
+.stop-card-routes .stop-route-item { font-size: 12px; padding: 7px 8px; }
+.stop-card-routes .stop-route-item .name { white-space: normal; }
