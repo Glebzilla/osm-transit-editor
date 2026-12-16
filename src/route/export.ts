@@ -69,6 +69,52 @@ function tagsXml(tags: Record<string, string>, indent = '   '): string {
   return out;
 }
 
+/**
+ * Порядок членов маршрута для читаемости: каждая остановка идёт со своей
+ * платформой парой (stop → platform), пары — в порядке следования остановок.
+ */
+function orderRouteStops(stops: RouteStop[]): RouteStop[] {
+  const stopsOnly = stops.filter((m) => (m.role ?? 'stop') !== 'platform');
+  const platforms = stops.filter((m) => (m.role ?? 'stop') === 'platform');
+  if (platforms.length === 0) return stops.slice();
+  const originalIndex = new Map<RouteStop, number>();
+  stops.forEach((m, i) => originalIndex.set(m, i));
+  const norm = (s: string): string => s.trim().toLowerCase().replace(/ё/g, 'е');
+  const used = new Set<RouteStop>();
+  const ordered: RouteStop[] = [];
+  for (const stop of stopsOnly) {
+    ordered.push(stop);
+    let match = platforms.find((p) => !used.has(p) && norm(p.label) === norm(stop.label));
+    if (!match && stop.platform) {
+      const ref = stop.platform;
+      match = platforms.find((p) => {
+        if (used.has(p)) return false;
+        const pr = p.platform ?? { type: 'node' as const, id: p.stopId };
+        return pr.type === ref.type && pr.id === ref.id;
+      });
+    }
+    if (!match) {
+      // Имя платформы может отличаться — берём ближайшую по порядку записи.
+      const stopIdx = originalIndex.get(stop) ?? 0;
+      let bestDist = Infinity;
+      for (const p of platforms) {
+        if (used.has(p)) continue;
+        const d = Math.abs((originalIndex.get(p) ?? 0) - stopIdx);
+        if (d < bestDist) {
+          bestDist = d;
+          match = p;
+        }
+      }
+    }
+    if (match) {
+      used.add(match);
+      ordered.push(match);
+    }
+  }
+  for (const p of platforms) if (!used.has(p)) ordered.push(p);
+  return ordered;
+}
+
 export function buildRouteOsm(
   draft: RouteDraft,
   data: OsmData,
@@ -155,7 +201,7 @@ export function buildRouteOsm(
   }
 
   xml += '  <relation id="-1" version="0">\n';
-  for (const member of draft.stops) {
+  for (const member of orderRouteStops(draft.stops)) {
     if ((member.role ?? 'stop') === 'platform') {
       const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
       xml += '    <member type="' + ref.type + '" ref="' + ref.id + '" role="'

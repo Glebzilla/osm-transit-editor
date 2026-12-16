@@ -3645,12 +3645,54 @@ const splitLoader: RelationLoader = {
  * любые way, от которых маршрут использует только часть (вход/выход на
  * промежуточной вершине или поворот на другую дорогу).
  */
+function nearestDraftStopCutNode(point: LonLat): SplitRequest['cutNode'] {
+  if (!draft) return undefined;
+  let best: SplitRequest['cutNode'] = undefined;
+  let bestDist = 3.0;
+  for (const member of draft.stops) {
+    if ((member.role ?? 'stop') === 'platform') continue;
+    let id: number;
+    let lon: number;
+    let lat: number;
+    let version = 0;
+    let tags: Record<string, string> = {};
+    if (member.created) {
+      id = member.created.tempId;
+      lon = member.created.lon;
+      lat = member.created.lat;
+      tags = member.created.tags ?? defaultStopTags(member.created);
+    } else {
+      const created = createdStops.find((item) => item.tempId === member.stopId);
+      const node = data.nodes.get(member.stopId);
+      if (created) {
+        id = created.tempId;
+        lon = created.lon;
+        lat = created.lat;
+        tags = created.tags ?? defaultStopTags(created);
+      } else if (node) {
+        id = node.id;
+        lon = node.lon;
+        lat = node.lat;
+        version = node.version;
+        tags = node.tags;
+      } else continue;
+    }
+    const dist = distanceMeters(point, [lon, lat]);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = { id, lon, lat, version, tags: { ...tags } };
+    }
+  }
+  return best;
+}
+
 function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
   const requests: SplitRequest[] = [];
   if (next.path.length === 0 || next.ways.length === 0) return requests;
   const addRequest = (wayId: number, point: LonLat, end: SplitRequest['end']): void => {
     if (requests.some((req) => req.wayId === wayId && distanceMeters(req.point, point) < 0.75)) return;
-    requests.push({ wayId, point, end });
+    const cutNode = nearestDraftStopCutNode(point);
+    requests.push({ wayId, point, end, ...(cutNode ? { cutNode } : {}) });
   };
   const startWay = data.ways.get(next.ways[0]);
   const startPoint = next.path[0];

@@ -32,10 +32,21 @@ export interface WayProjection {
   distance: number;
 }
 
+/** Готовая нода (например, остановка), которую нужно вставить в way как точку разреза. */
+export interface SplitCutNode {
+  id: number;
+  lon: number;
+  lat: number;
+  version?: number;
+  tags?: Record<string, string>;
+}
+
 export interface SplitRequest {
   wayId: number;
   point: LonLat;
   end: 'start' | 'finish' | 'way';
+  /** Если разрез приходится на остановку — используем её же узел, а не создаём новый. */
+  cutNode?: SplitCutNode;
 }
 
 export interface AffectedRelation {
@@ -355,11 +366,45 @@ export async function buildSplitPlan(
 
     const piece = best.piece;
     const projection = best.projection;
-    const vertexIndex = interiorVertexIndex(piece, work, request.point);
+    const cutNode = request.cutNode;
+    if (cutNode) {
+      // Убедимся, что нода-остановка есть в рабочей копии данных.
+      if (!nodes.has(cutNode.id)) {
+        nodes.set(cutNode.id, {
+          type: 'node',
+          id: cutNode.id,
+          version: cutNode.version ?? 0,
+          lat: cutNode.lat,
+          lon: cutNode.lon,
+          tags: { ...(cutNode.tags ?? {}) },
+        });
+      }
+    }
+    // Если cutNode уже есть в way — это обычная резка по существующей вершине.
+    const cutNodeInWay = cutNode ? piece.nodes.indexOf(cutNode.id) : -1;
+    const vertexIndex = cutNodeInWay >= 0
+      ? (cutNodeInWay > 0 && cutNodeInWay < piece.nodes.length - 1 ? cutNodeInWay : null)
+      : interiorVertexIndex(piece, work, request.point);
     let node: OsmNode;
     let a: OsmWay;
     let b: OsmWay;
-    if (vertexIndex !== null) {
+    if (cutNode && cutNodeInWay < 0) {
+      // Вставляем ноду-остановку прямо в линию way как общую точку разреза.
+      const k = Math.max(0, Math.min(piece.nodes.length - 2, projection.segment));
+      node = nodes.get(cutNode.id)!;
+      a = {
+        ...piece,
+        nodes: [...piece.nodes.slice(0, k + 1), node.id],
+        tags: { ...piece.tags },
+      };
+      b = {
+        type: 'way',
+        id: nextWayId--,
+        version: 0,
+        nodes: [node.id, ...piece.nodes.slice(k + 1)],
+        tags: { ...piece.tags },
+      };
+    } else if (vertexIndex !== null) {
       // Разрез по существующей внутренней вершине way: новый узел не нужен,
       // оба куска используют этот же узел.
       const shared = nodes.get(piece.nodes[vertexIndex]);
