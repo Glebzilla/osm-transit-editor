@@ -1566,3 +1566,57 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .loc-toggle:hover { border-color: #4f7fe0; background: #22345a; }
 #panel.minimized .loc-toggle { display: none; }
 @media (max-width: 700px) { .loc-toggle { width: 34px; height: 32px; font-size: 18px; } }
+
+/* ===== Игровой стиль карточек, визарда и подсказок ===== */
+.split-card.start-card {
+  border: 2px solid #2b3e5e;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #101723, #0b0f16);
+  box-shadow: 0 0 0 2px #060a12, 0 0 30px rgba(80, 140, 255, 0.16), 0 18px 48px rgba(0, 0, 0, 0.6);
+}
+.split-card.start-card h3 {
+  font-family: "Courier New", monospace;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #ffd45c;
+  text-shadow: 0 0 8px rgba(255, 205, 90, 0.55);
+}
+.start-choice {
+  border: 2px solid #26344d;
+  border-radius: 8px;
+  background: #121a28;
+  box-shadow: 0 2px 0 #060a12;
+  transition: transform 0.08s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.start-choice:hover { border-color: #4f7fe0; background: #1a2a45; }
+.start-choice:active { transform: translateY(1px); }
+.start-choice.primary-choice { border-color: #3f6ab8; background: #1a2c4a; box-shadow: 0 0 14px rgba(80, 140, 255, 0.18), 0 2px 0 #060a12; }
+.wizard-progress { display: flex; flex-direction: column; gap: 4px; margin: 0 0 4px; }
+#wizard-step-label { font-size: 11px; color: #9fb7d8; letter-spacing: 0.04em; }
+.wizard-progress-bar { height: 5px; border-radius: 999px; background: #172233; overflow: hidden; }
+.wizard-progress-bar i { display: block; height: 100%; width: 33.33%; border-radius: inherit; background: linear-gradient(90deg, #ffd45c, #7df9ff); box-shadow: 0 0 8px rgba(125, 249, 255, 0.5); transition: width 0.25s ease; }
+.tip-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(520px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 2px solid #3f6ab8;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #142238, #0b111c);
+  box-shadow: 0 0 0 2px #060a12, 0 0 24px rgba(80, 140, 255, 0.28);
+  color: var(--text);
+}
+.tip-toast.hidden { display: none; }
+.tip-icon { font-size: 20px; flex: 0 0 auto; filter: drop-shadow(0 0 6px rgba(255, 220, 120, 0.7)); }
+.tip-body { flex: 1; min-width: 0; font-size: 12px; line-height: 1.4; }
+.tip-body b { display: block; color: #ffd45c; font-family: "Courier New", monospace; font-size: 12px; margin-bottom: 2px; }
+#tip-close { flex: 0 0 auto; padding: 6px 10px; font-size: 11px; border-radius: 7px; border: 1px solid #3f6ab8; background: #1a2c4a; color: #fff; cursor: pointer; }
+@media (max-width: 700px) { .tip-toast { bottom: 12px; padding: 8px 10px; gap: 8px; } .tip-body { font-size: 11px; } }
+body:not(.pro-ui) #panel header h1 { font-family: "Courier New", monospace; color: #ffd45c; text-shadow: 0 0 8px rgba(255, 205, 90, 0.45); }
+body:not(.pro-ui) #info-panel .info-title { color: #ffd45c; font-family: "Courier New", monospace; }

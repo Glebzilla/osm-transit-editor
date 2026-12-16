@@ -122,6 +122,36 @@ function setProUi(on: boolean): void {
   setDriveStatus(on ? 'Pro-режим включён — все поля, теги, слои и история' : 'Простой режим — минимум кнопок');
 }
 
+// Обучающие всплывающие подсказки (показываются один раз каждую).
+const TIPS_KEY = 'otc.tips';
+const shownTips = new Set<string>();
+try {
+  const saved = JSON.parse(localStorage.getItem(TIPS_KEY) ?? '[]');
+  if (Array.isArray(saved)) for (const item of saved) if (typeof item === 'string') shownTips.add(item);
+} catch { /* приватный режим */ }
+let tipTimer: number | undefined;
+function hideTip(): void {
+  document.getElementById('tip-toast')?.classList.add('hidden');
+  if (tipTimer !== undefined) {
+    window.clearTimeout(tipTimer);
+    tipTimer = undefined;
+  }
+}
+function showTip(id: string, title: string, text: string): void {
+  if (shownTips.has(id)) return;
+  shownTips.add(id);
+  try { localStorage.setItem(TIPS_KEY, JSON.stringify([...shownTips])); } catch { /* не критично */ }
+  const toast = document.getElementById('tip-toast');
+  if (!toast) return;
+  const titleEl = document.getElementById('tip-title');
+  const textEl = document.getElementById('tip-text');
+  if (titleEl) titleEl.textContent = title;
+  if (textEl) textEl.textContent = text;
+  toast.classList.remove('hidden');
+  if (tipTimer !== undefined) window.clearTimeout(tipTimer);
+  tipTimer = window.setTimeout(hideTip, 9000);
+}
+
 // Новогодний слой (ёлки, катки, лыжни): включён по умолчанию, кнопка 🎄 в шапке панели.
 const XMAS_ENABLED_KEY = 'otc.xmas';
 /** Зимний сезон (декабрь–февраль): новогодний слой доступен только в это время. */
@@ -1212,8 +1242,11 @@ function render(): void {
     + [...data.ways.values()].filter((w) => !!w.tags['addr:housenumber']).length;
   const stops = [...data.nodes.values()].filter((n) =>
     n.tags['public_transport'] === 'stop_position' || n.tags.highway === 'bus_stop' || n.tags.railway === 'tram_stop').length;
-  setStatus('Дорог: ' + roads + ' · рельсов: ' + rails + ' · адресов: ' + addresses
-    + ' · остановок: ' + stops + ' · маршрутов: ' + groups.filter(isTransitGroup).length);
+  const transitCount = groups.filter(isTransitGroup).length;
+  setStatus(proUi
+    ? 'Дорог: ' + roads + ' · рельсов: ' + rails + ' · адресов: ' + addresses
+      + ' · остановок: ' + stops + ' · маршрутов: ' + transitCount
+    : 'На карте маршрутов: ' + transitCount + ' · остановок: ' + stops);
   updateRoutePanel();
   if (uiMode === 'stops') renderStopRoutes();
 }
@@ -3231,6 +3264,14 @@ function renderWizard(): void {
   document.getElementById('wizard-step-type')?.classList.toggle('hidden', wizardStep !== 0);
   document.getElementById('wizard-step-ref')?.classList.toggle('hidden', wizardStep !== 1);
   document.getElementById('wizard-step-bulbs')?.classList.toggle('hidden', wizardStep !== 2);
+  const stepLabel = document.getElementById('wizard-step-label');
+  if (stepLabel) {
+    stepLabel.textContent = wizardStep === 0 ? 'Шаг 1 из 3 · Тип транспорта'
+      : wizardStep === 1 ? 'Шаг 2 из 3 · Номер маршрута'
+        : 'Шаг 3 из 3 · Фонари';
+  }
+  const fill = document.getElementById('wizard-progress-fill');
+  if (fill) fill.style.width = ((wizardStep + 1) / 3 * 100).toFixed(1) + '%';
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.wizard-kind'))) {
     btn.classList.toggle('active', btn.dataset.routeKind === wizardKind);
   }
@@ -3501,6 +3542,7 @@ function openFinishModal(): void {
   }
   document.getElementById('finish-modal')?.classList.remove('hidden');
   drawRouteFace(document.getElementById('finish-face') as HTMLCanvasElement | null);
+  showTip('finish', 'Маршрут записан', 'Нажмите «Экспортировать .osm», чтобы сохранить файл для OSM, или продолжите поездку.');
 }
 function closeFinishModal(): void {
   document.getElementById('finish-modal')?.classList.add('hidden');
@@ -3775,6 +3817,25 @@ function renderDraftMembers(): void {
     empty.className = 'empty';
     empty.textContent = 'Пока пусто: выберите старт и проедьте маршрут.';
     box.appendChild(empty);
+    return;
+  }
+  if (!proUi) {
+    // Простой режим: только понятный список остановок без технических кнопок и списка way.
+    const state = document.createElement('div');
+    state.className = 'row muted';
+    state.textContent = driving ? 'Запись идёт' : 'Запись остановлена';
+    box.appendChild(state);
+    const heading = document.createElement('div');
+    heading.className = 'row muted';
+    heading.textContent = 'Остановки маршрута: ' + draft.stops.length;
+    box.appendChild(heading);
+    draft.stops.forEach((stop, index) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const role = (stop.role ?? 'stop') === 'platform' ? 'платформа' : 'остановка';
+      row.textContent = (index + 1) + '. ' + liveDraftMemberLabel(stop) + ' · ' + role;
+      box.appendChild(row);
+    });
     return;
   }
   const state = document.createElement('div');
@@ -4141,8 +4202,9 @@ function updateDriveStatus(): void {
     setDriveStatus(driving ? 'Маршрут записывается…' : 'Маршрут не начат');
     return;
   }
-  setDriveStatus('Маршрут: way ' + draft.ways.length + ' · членов ' + draft.stops.length
-    + (driving ? ' · в пути' : ''));
+  setDriveStatus(proUi
+    ? 'Маршрут: way ' + draft.ways.length + ' · членов ' + draft.stops.length + (driving ? ' · в пути' : '')
+    : (driving ? 'Запись идёт' : 'Запись остановлена') + ' · остановок в маршруте: ' + draft.stops.length);
 }
 
 function showJunction(options: TurnOption[] | null): void {
@@ -4199,6 +4261,7 @@ function showStop(near: NearStop | null): void {
   actions.classList.remove('hidden');
   setDriveStatus((near.kind === 'platform' ? 'Платформа «' : 'Остановка «') + near.label
     + '»: ✔ включить · ✖ пропустить');
+  showTip('stop', 'Остановка на пути', '✔ — включить в маршрут, ✖ — пропустить. После выбора нажмите W, чтобы ехать дальше.');
 }
 
 /** После ✔/✖ стоим на месте: кружок W на дороге впереди начинает движение. */
@@ -4568,6 +4631,7 @@ async function startDrive(): Promise<void> {
     // Кружки выбора направления — после создания контроллера: до него
     // startEnds() ещё пуст и кнопки не появлялись.
     showStartChoice();
+    showTip('drive', 'Вы за рулём', 'Автобус едет сам до перекрёстка. W — прямо, A — налево, D — направо, S — назад. На остановке Space — включить или пропустить.');
     lastFrame = performance.now();
     frameId = requestAnimationFrame(driveLoop);
   } catch (error) {
@@ -6180,6 +6244,7 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
   updateRunButtons();
   document.getElementById('route-stop')?.classList.remove('active');
   setDriveStatus('Едем по маршруту «' + fresh.label + '» · «Пауза» или Esc — пауза/выход');
+  showTip('viewer', 'Просмотр маршрута', 'Табло сверху показывает текущую и следующую остановку. Кнопки в панели справа — назад, вперёд, пауза и сброс.');
   run.raf = requestAnimationFrame(runFrame);
 }
 
@@ -6504,6 +6569,7 @@ function bindUi(): void {
     hideStartModal();
     beginPickStart('road');
   });
+  document.getElementById('tip-close')?.addEventListener('click', () => hideTip());
   document.getElementById('stop-card-close')?.addEventListener('click', () => closeStopCard());
   document.getElementById('stop-card-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeStopCard();
@@ -6549,10 +6615,12 @@ function bindUi(): void {
   document.getElementById('welcome-view')?.addEventListener('click', () => {
     hideWelcome();
     setMode('view');
+    showTip('view', 'Просмотр', 'Кликните по линии маршрута или по остановке на карте — откроется карточка с информацией.');
   });
   document.getElementById('welcome-stops')?.addEventListener('click', () => {
     hideWelcome();
     setMode('stops');
+    showTip('stops', 'Остановки', 'Кликните по остановке или платформе на карте, чтобы изменить её или создать отношение.');
   });
   document.getElementById('welcome-new')?.addEventListener('click', () => {
     hideWelcome();
