@@ -327,12 +327,11 @@ interface DriverFigure {
   legs: THREE.Group[];
 }
 
-/** Водитель в форме/жилете: упрощённая гладкая фигурка, чтобы на конечной выйти и размяться. */
+/** Водитель в форме/жилете: простая гладкая фигурка без пересекающихся слоёв. */
 function buildDriverFigure(): DriverFigure {
   const pants = '#1e2a3d';
   const jacket = '#27406b';
   const vest = '#d7e64a';
-  const stripe = '#e8edf4';
   const skin = '#e8b98a';
   const capColor = '#16233d';
   const shoe = '#14171d';
@@ -346,7 +345,7 @@ function buildDriverFigure(): DriverFigure {
     return m;
   };
   const capsule = (radius: number, length: number, x: number, y: number, z: number, color: string): THREE.Mesh => {
-    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 5, 12), mat(color));
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 6, 14), mat(color));
     mesh.position.set(x, y, z);
     return mesh;
   };
@@ -358,13 +357,13 @@ function buildDriverFigure(): DriverFigure {
     const vb = new THREE.Vector3(...c);
     const dir = new THREE.Vector3().subVectors(vb, va);
     const len = Math.max(0.01, dir.length());
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 10), mat(color));
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 12), mat(color));
     mesh.position.copy(va).addScaledVector(dir, 0.5);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
     return mesh;
   };
   const sphere = (radius: number, x: number, y: number, z: number, color: string): THREE.Mesh => {
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 14, 10), mat(color));
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12), mat(color));
     mesh.position.set(x, y, z);
     return mesh;
   };
@@ -373,43 +372,45 @@ function buildDriverFigure(): DriverFigure {
   const legs: THREE.Group[] = [];
   for (const side of [-1, 1]) {
     const leg = new THREE.Group();
-    leg.position.set(side * 0.095, 0.93, 0);
-    leg.add(smoothRod([0, 0, 0], [0, -0.46, 0], 0.07, pants));
-    leg.add(smoothRod([0, -0.46, 0], [0, -0.86, 0.015], 0.055, pants));
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.075, 0.25), mat(shoe));
-    boot.position.set(0, -0.885, 0.07);
+    leg.position.set(side * 0.09, 0.92, 0);
+    leg.add(smoothRod([0, 0, 0], [0, -0.45, 0], 0.074, pants));
+    leg.add(smoothRod([0, -0.45, 0], [0, -0.85, 0.012], 0.06, pants));
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.075, 0.25), mat(shoe));
+    boot.position.set(0, -0.875, 0.065);
     leg.add(boot);
     group.add(leg);
     legs.push(leg);
   }
 
   const torso = new THREE.Group();
-  torso.position.set(0, 0.93, 0);
-  // Тёмно-синий китель и яркий жилет поверх него.
-  torso.add(capsule(0.165, 0.30, 0, 0.29, 0, jacket));
-  torso.add(capsule(0.174, 0.17, 0, 0.25, 0, vest));
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.177, 0.177, 0.045, 14, 1, true), mat(stripe));
-  band.position.set(0, 0.27, 0);
-  torso.add(band);
-  torso.add(smoothRod([0, 0.58, 0], [0, 0.66, 0], 0.052, skin));
-  torso.add(sphere(0.145, 0, 0.78, 0.01, skin));
-  // Кепка: купол и короткий козырёк.
+  torso.position.set(0, 0.92, 0);
+  // Один цельный тёмно-синий китель.
+  torso.add(capsule(0.16, 0.32, 0, 0.30, 0, jacket));
+  // Жилет — отдельный цилиндр чуть шире кителя: поверхности не пересекаются, мерцания нет.
+  const vestMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.176, 0.176, 0.30, 18), mat(vest));
+  vestMesh.position.set(0, 0.27, 0);
+  torso.add(vestMesh);
+  // Воротник-стойка и голова.
+  torso.add(smoothRod([0, 0.59, 0], [0, 0.67, 0], 0.052, jacket));
+  torso.add(sphere(0.145, 0, 0.79, 0.01, skin));
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(0.152, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    new THREE.SphereGeometry(0.152, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
     mat(capColor),
   );
-  dome.position.set(0, 0.815, 0.005);
+  dome.position.set(0, 0.825, 0.005);
   torso.add(dome);
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.028, 0.14), mat(capColor));
-  visor.position.set(0, 0.815, 0.135);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.026, 0.14), mat(capColor));
+  visor.position.set(0, 0.825, 0.135);
   torso.add(visor);
 
   const arms: THREE.Group[] = [];
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();
-    arm.position.set(side * 0.235, 0.5, 0);
-    arm.add(smoothRod([0, 0, 0], [0, -0.5, 0], 0.06, jacket));
-    arm.add(sphere(0.062, 0, -0.54, 0, skin));
+    arm.position.set(side * 0.195, 0.49, 0);
+    // Плечо и рукав — капсулы, примыкающие к кителю без щели.
+    arm.add(sphere(0.07, 0, 0, 0, jacket));
+    arm.add(capsule(0.058, 0.32, 0, -0.245, 0, jacket));
+    arm.add(sphere(0.056, 0, -0.515, 0, skin));
     torso.add(arm);
     arms.push(arm);
   }
