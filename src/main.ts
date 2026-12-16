@@ -1655,6 +1655,8 @@ function applyStopTags(): void {
   if (!target) return;
   target.setTags(stopTagsFromRows());
   updateExportButton();
+  // Если у остановки/платформы поменяли имя, авто-теги from/to маршрута должны обновиться.
+  updateAutoRouteTags();
 }
 
 /** Правка одного поля: в историю попадает весь набор тегов до/после. */
@@ -1671,11 +1673,13 @@ function commitStopTags(field: string): void {
     target.setTags({ ...before });
     stopTagsTargetKey = null;
     updateExportButton();
+    updateAutoRouteTags();
     renderStopTags();
   }, () => {
     target.setTags({ ...after });
     stopTagsTargetKey = null;
     updateExportButton();
+    updateAutoRouteTags();
     renderStopTags();
   });
 }
@@ -2561,7 +2565,7 @@ function renderDraftMembers(): void {
     num.textContent = (index + 1) + '.';
     const label = document.createElement('span');
     label.className = 'member-label';
-    label.textContent = stop.label;
+    label.textContent = liveDraftMemberLabel(stop);
     const ref = stop.created
       ? { type: 'node' as const, id: stop.created.tempId }
       : ((stop.role ?? 'stop') === 'platform'
@@ -3535,11 +3539,41 @@ function applyAutoRouteField(key: 'from' | 'to', value: string): void {
   setRouteTagValue(key, value);
 }
 
+/** Актуальное имя члена маршрута: с учётом правки тегов name/ref остановки или платформы. */
+function liveDraftMemberLabel(member: RouteStop): string {
+  if (member.created) {
+    return member.created.tags?.name?.trim() || member.created.name || member.label;
+  }
+  const role = member.role ?? 'stop';
+  if (role === 'platform') {
+    const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
+    if (ref.id < 0) {
+      const cp = createdPlatforms.find((item) => item.tempId === ref.id);
+      if (cp) return cp.tags?.name?.trim() || cp.name || member.label;
+    }
+    const tags = ref.type === 'node'
+      ? (editedNodes.get(ref.id) ?? data.nodes.get(ref.id)?.tags)
+      : (editedWays.get(ref.id) ?? data.ways.get(ref.id)?.tags);
+    return tags?.name?.trim() || tags?.ref?.trim() || member.label;
+  }
+  if (member.stopId < 0) {
+    const cs = createdStops.find((item) => item.tempId === member.stopId);
+    if (cs) return cs.tags?.name?.trim() || cs.name || member.label;
+  }
+  const tags = editedNodes.get(member.stopId) ?? data.nodes.get(member.stopId)?.tags;
+  return tags?.name?.trim() || tags?.ref?.trim() || member.label;
+}
+
 /** from/to по первому и последнему члену маршрута, если их не вводили руками. */
 function updateAutoRouteTags(): void {
-  if (!draft || draft.stops.length === 0) return;
-  if (autoFromTag) applyAutoRouteField('from', draft.stops[0].label);
-  if (autoToTag) applyAutoRouteField('to', draft.stops[draft.stops.length - 1].label);
+  if (!draft) return;
+  if (draft.stops.length === 0) {
+    if (autoFromTag) applyAutoRouteField('from', '');
+    if (autoToTag) applyAutoRouteField('to', '');
+    return;
+  }
+  if (autoFromTag) applyAutoRouteField('from', liveDraftMemberLabel(draft.stops[0]));
+  if (autoToTag) applyAutoRouteField('to', liveDraftMemberLabel(draft.stops[draft.stops.length - 1]));
 }
 
 function routeExportMeta(mode: GraphMode): RouteMeta {
