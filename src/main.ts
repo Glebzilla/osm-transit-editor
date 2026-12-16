@@ -3164,11 +3164,114 @@ function finishRouteWizard(): void {
   after?.();
 }
 
+function setWelcomeView(view: 'location' | 'jump' | 'actions'): void {
+  document.getElementById('welcome-location-view')?.classList.toggle('hidden', view !== 'location');
+  document.getElementById('welcome-jump-view')?.classList.toggle('hidden', view !== 'jump');
+  document.getElementById('welcome-actions-view')?.classList.toggle('hidden', view !== 'actions');
+}
+function showWelcomeActions(): void {
+  setWelcomeView('actions');
+}
+async function updateWelcomeLocation(): Promise<void> {
+  const textEl = document.getElementById('welcome-location-text');
+  if (!textEl) return;
+  const center = map.getCenter();
+  const lat = center.lat;
+  const lon = center.lng;
+  textEl.textContent = 'Определяем город…';
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 6000);
+    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=ru&lat='
+      + lat.toFixed(6) + '&lon=' + lon.toFixed(6);
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+    window.clearTimeout(timer);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json() as {
+      address?: Record<string, string>;
+      display_name?: string;
+    };
+    const addr = data.address ?? {};
+    const city = addr.city || addr.town || addr.village || addr.municipality || addr.county || '';
+    const rawRegion = addr.state || addr.region || addr.county || '';
+    // Nominatim для Татарстана отдаёт просто «Татарстан» — добавляем «Республика».
+    const region = rawRegion === 'Татарстан' ? 'Республика Татарстан' : rawRegion;
+    if (city) {
+      textEl.textContent = 'Вы находитесь в городе ' + city + (region && region !== city ? ', ' + region : '')
+        + '. Остаться здесь или перейти в другую локацию?';
+    } else {
+      textEl.textContent = 'Вы находитесь в точке ' + lat.toFixed(5) + ', ' + lon.toFixed(5)
+        + '. Остаться здесь или перейти в другую локацию?';
+    }
+  } catch {
+    textEl.textContent = 'Вы находитесь в точке ' + lat.toFixed(5) + ', ' + lon.toFixed(5)
+      + '. Остаться здесь или перейти в другую локацию?';
+  }
+}
 function showWelcome(): void {
+  setWelcomeView('location');
   document.getElementById('welcome-modal')?.classList.remove('hidden');
+  void updateWelcomeLocation();
 }
 function hideWelcome(): void {
   document.getElementById('welcome-modal')?.classList.add('hidden');
+}
+async function welcomeJump(): Promise<void> {
+  const input = document.getElementById('welcome-jump-input') as HTMLInputElement | null;
+  const statusEl = document.getElementById('welcome-jump-status');
+  if (!input || !statusEl) return;
+  const text = input.value.trim();
+  if (!text) {
+    statusEl.textContent = 'Введите город, адрес или координаты';
+    statusEl.classList.add('error');
+    return;
+  }
+  const setMsg = (msg: string, error = false): void => {
+    statusEl.textContent = msg;
+    statusEl.classList.toggle('error', error);
+  };
+  const geo = parseGeoInput(text);
+  if (geo) {
+    suppressFollowUntil = Date.now() + 1500;
+    map.flyTo({ center: [geo.lon, geo.lat], zoom: Math.max(map.getZoom(), 17), duration: 900 });
+    setMsg('Переход: ' + geo.lat.toFixed(5) + ', ' + geo.lon.toFixed(5));
+    setWelcomeView('actions');
+    return;
+  }
+  setMsg('Поиск «' + text + '»…');
+  try {
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=ru&q='
+      + encodeURIComponent(text);
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[] }>;
+    const hit = Array.isArray(list) ? list[0] : null;
+    if (!hit || !hit.lat || !hit.lon) {
+      setMsg('Не найдено: ' + text, true);
+      return;
+    }
+    const lat = Number(hit.lat);
+    const lon = Number(hit.lon);
+    suppressFollowUntil = Date.now() + 1500;
+    const bb = hit.boundingbox;
+    if (bb && bb.length === 4) {
+      const south = Number(bb[0]);
+      const north = Number(bb[1]);
+      const west = Number(bb[2]);
+      const east = Number(bb[3]);
+      if ([south, north, west, east].every(Number.isFinite) && north > south && east > west) {
+        map.fitBounds([[west, south], [east, north]], { padding: 40, maxZoom: 15.5, duration: 900 });
+      } else {
+        map.flyTo({ center: [lon, lat], zoom: 14, duration: 900 });
+      }
+    } else {
+      map.flyTo({ center: [lon, lat], zoom: 14, duration: 900 });
+    }
+    setMsg('Найдено: ' + (hit.display_name || text));
+    setWelcomeView('actions');
+  } catch (error) {
+    setMsg('Ошибка поиска: ' + (error instanceof Error ? error.message : String(error)), true);
+  }
 }
 
 function syncFaceFromRoute(): void {
@@ -5962,6 +6065,20 @@ function bindUi(): void {
     hideStartModal();
     beginPickStart('road');
   });
+  document.getElementById('welcome-stay')?.addEventListener('click', () => showWelcomeActions());
+  document.getElementById('welcome-other')?.addEventListener('click', () => {
+    setWelcomeView('jump');
+    (document.getElementById('welcome-jump-input') as HTMLInputElement | null)?.focus();
+  });
+  document.getElementById('welcome-jump-back')?.addEventListener('click', () => setWelcomeView('location'));
+  document.getElementById('welcome-jump-go')?.addEventListener('click', () => void welcomeJump());
+  (document.getElementById('welcome-jump-input') as HTMLInputElement | null)?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void welcomeJump();
+    }
+  });
+  document.getElementById('welcome-close-actions')?.addEventListener('click', () => hideWelcome());
   document.getElementById('welcome-view')?.addEventListener('click', () => {
     hideWelcome();
     setMode('view');
@@ -6949,7 +7066,8 @@ function bindUi(): void {
       return;
     }
     if (event.key === 'Escape' && !document.getElementById('welcome-modal')?.classList.contains('hidden')) {
-      hideWelcome();
+      if (!document.getElementById('welcome-jump-view')?.classList.contains('hidden')) setWelcomeView('location');
+      else hideWelcome();
       event.preventDefault();
       return;
     }

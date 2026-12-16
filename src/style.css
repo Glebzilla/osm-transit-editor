@@ -1486,3 +1486,5 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .wizard-bulb-side .wizard-palette { margin: 0; }
 
 .finish-name { margin: 2px 0 2px; font-size: 14px; font-weight: 700; color: var(--text); line-height: 1.3; }
+
+#welcome-jump-input { width: 100%; box-sizing: border-box; padding: 8px 10px; font-size: 13px; }
