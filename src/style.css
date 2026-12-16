@@ -346,6 +346,7 @@ footer {
 }
 
 .route-item {
+  position: relative;
   display: grid;
   grid-template-columns: 10px 44px 1fr;
   gap: 6px;
@@ -1625,3 +1626,12 @@ body:not(.pro-ui) #info-panel .info-title { color: #ffd45c; font-family: "Courie
 .basemap-btn { flex: 1; padding: 5px 6px; border: 1px solid var(--border); border-radius: 7px; background: #1a1e26; color: var(--muted); font-size: 10px; cursor: pointer; white-space: nowrap; }
 .basemap-btn:hover { color: var(--text); border-color: #465066; }
 .basemap-btn.active { background: #23385f; border-color: #365487; color: #fff; }
+
+.route-item.pinned { background: rgba(35, 56, 95, 0.42); border-color: #2c456e; }
+.route-item.pinned::after { content: '✓'; position: absolute; top: 7px; right: 8px; color: #ffd45c; font-size: 11px; font-weight: 700; text-shadow: 0 0 5px rgba(255, 205, 90, 0.5); }
+
+.route-pins-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #1c2330; background: #182233; font-size: 10px; line-height: 1.35; color: #a9b8d4; }
+.route-pins-bar.hidden { display: none; }
+.route-pins-bar button { flex: none; padding: 3px 8px; border: 1px solid #365487; border-radius: 6px; background: #23385f; color: #fff; font-size: 10px; cursor: pointer; white-space: nowrap; }
+.route-pins-bar button:hover { background: #2c4678; }
+.route-pins-bar button.hidden { display: none; }

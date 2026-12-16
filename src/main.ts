@@ -240,6 +240,8 @@ let suppressFollowUntil = 0;
 let lastLoadedBBox: BBox | null = null;
 const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'bicycle', 'foot', 'horse', 'ski']);
 let selectedRouteKey: string | null = null;
+/** Маршруты, выбранные для одновременного показа на карте в режиме «Просмотр». */
+const viewPinnedRoutes = new Set<string>();
 const fullRelations = new Set<number>();
 const loadedAreas: BBox[] = [];
 let graph: RoadGraph | null = null;
@@ -691,6 +693,10 @@ function nearestJunctionCandidate(point: [number, number]): { candidate: Junctio
 function setMode(mode: UiMode): void {
   const wasFollowing = !!fleetFollow;
   uiMode = mode;
+  if (mode === 'view' && selectedRouteKey && !viewPinnedRoutes.has(selectedRouteKey)) {
+    viewPinnedRoutes.clear();
+    viewPinnedRoutes.add(selectedRouteKey);
+  }
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
     button.classList.toggle('active', button.dataset.mode === mode);
   }
@@ -948,9 +954,9 @@ function segmentDistance(point: { x: number; y: number }, a: { x: number; y: num
 function routeAt(point: { x: number; y: number }): RouteGroup | null {
   let best: RouteGroup | null = null;
   let bestDistance = 14;
-  // Когда в просмотре выбран один маршрут, невидимые остальные не должны ловить клик.
-  const hitGroups = uiMode === 'view' && selectedRouteKey
-    ? visibleGroups().filter((group) => group.key === selectedRouteKey)
+  // Когда в просмотре выбраны маршруты, остальные невидимые не должны ловить клик.
+  const hitGroups = uiMode === 'view' && viewPinnedRoutes.size > 0
+    ? visibleGroups().filter((group) => viewPinnedRoutes.has(group.key))
     : visibleGroups();
   for (const group of hitGroups) {
     if (disabledRoutes.has(group.relation.id)) continue;
@@ -975,10 +981,36 @@ function routeAt(point: { x: number; y: number }): RouteGroup | null {
 }
 
 
+/** Режим просмотра: включить/выключить маршрут в наборе показываемых на карте. */
+function toggleViewPinnedRoute(key: string, fit = false): void {
+  if (viewPinnedRoutes.has(key)) {
+    viewPinnedRoutes.delete(key);
+    if (selectedRouteKey === key) {
+      const next = [...viewPinnedRoutes][viewPinnedRoutes.size - 1] ?? null;
+      selectRoute(next, false);
+    } else {
+      render();
+      updateRoutePanel();
+    }
+    return;
+  }
+  viewPinnedRoutes.add(key);
+  selectRoute(key, fit);
+  void ensureFullRelation(key);
+}
+
 function selectRoute(key: string | null, fit = false): void {
   // Выбрали другой маршрут (или сняли выбор) — слежение за прежней моделькой отпускаем.
   if (fleetFollow && fleetFollow.key !== key) releaseFleetFollow(false);
   selectedRouteKey = key;
+  if (key === null) {
+    viewPinnedRoutes.clear();
+  } else if (uiMode === 'view' && !viewPinnedRoutes.has(key)) {
+    // Выбор из поиска/ссылки/карты заменяет набор выбранных маршрутов одним,
+    // а добавление второго кликом по списку сохраняет уже выбранные.
+    viewPinnedRoutes.clear();
+    viewPinnedRoutes.add(key);
+  }
   if (key) {
     const chosen = visibleGroups().find((group) => group.key === key);
     if (chosen) {
@@ -1110,10 +1142,25 @@ function updateRoutePanel(): void {
     empty.textContent = 'Нет видимых маршрутов';
     list.appendChild(empty);
   }
+  const pinsBar = document.getElementById('route-pins-bar');
+  if (pinsBar) {
+    const showPins = uiMode === 'view' && groups.length > 0;
+    pinsBar.classList.toggle('hidden', !showPins);
+    const info = document.getElementById('route-pins-info');
+    if (info) {
+      info.textContent = viewPinnedRoutes.size > 0
+        ? 'На карте: ' + viewPinnedRoutes.size + ' / ' + groups.length + ' · клик добавляет/убирает'
+        : 'Клик по маршруту — показать на карте (можно 2–3)';
+    }
+    const clearBtn = document.getElementById('route-pins-clear');
+    if (clearBtn) clearBtn.classList.toggle('hidden', viewPinnedRoutes.size === 0);
+  }
   for (const group of groups) {
     const row = document.createElement('div');
     const isOff = disabledRoutes.has(group.relation.id);
-    row.className = 'route-item' + (group.key === selectedRouteKey ? ' active' : '') + (isOff ? ' disabled' : '');
+    row.className = 'route-item' + (group.key === selectedRouteKey ? ' active' : '')
+      + (uiMode === 'view' && viewPinnedRoutes.has(group.key) ? ' pinned' : '')
+      + (isOff ? ' disabled' : '');
     row.dataset.key = group.key;
     const dot = document.createElement('span');
     dot.className = 'dot';
@@ -1133,8 +1180,12 @@ function updateRoutePanel(): void {
     info.appendChild(dir);
     row.append(dot, ref, info);
     row.addEventListener('click', () => {
-      selectRoute(group.key, true);
-      void ensureFullRelation(group.key);
+      if (uiMode === 'view') {
+        toggleViewPinnedRoute(group.key, true);
+      } else {
+        selectRoute(group.key, true);
+        void ensureFullRelation(group.key);
+      }
     });
     list.appendChild(row);
   }
@@ -1236,12 +1287,18 @@ function updateRoutePanel(): void {
 
 function render(): void {
   const groups = visibleGroups();
+  // Убираем из выбранных для показа маршруты, которых больше нет среди видимых
+  // (сменили область/фильтр/режим): иначе они вечно «оставались» в наборе и резали карту.
+  if (viewPinnedRoutes.size > 0) {
+    const keys = new Set(groups.map((group) => group.key));
+    for (const key of [...viewPinnedRoutes]) if (!keys.has(key)) viewPinnedRoutes.delete(key);
+  }
   const allDrawGroups = groups.filter((group) => !disabledRoutes.has(group.relation.id));
-  // В режиме просмотра выбранный маршрут остаётся один: остальные не рисуются
-  // (линии, подписи, транспорт), пока выбор не снят. В редактировании все видны приглушённо.
-  const isolateSelected = uiMode === 'view' && selectedRouteKey !== null;
+  // В режиме просмотра рисуем только выбранные (можно несколько) маршруты;
+  // если ничего не выбрано — все. В редактировании все видны приглушённо.
+  const isolateSelected = uiMode === 'view' && viewPinnedRoutes.size > 0;
   const drawGroups = isolateSelected
-    ? allDrawGroups.filter((group) => group.key === selectedRouteKey)
+    ? allDrawGroups.filter((group) => viewPinnedRoutes.has(group.key))
     : allDrawGroups;
   // подсвечиваем ровно один объект: либо выбранную платформу, либо ничего
   const activePlatform = selectedExistingPlatform
@@ -6607,6 +6664,11 @@ function bindUi(): void {
   document.getElementById('start-road')?.addEventListener('click', () => {
     hideStartModal();
     beginPickStart('road');
+  });
+  document.getElementById('route-pins-clear')?.addEventListener('click', () => {
+    viewPinnedRoutes.clear();
+    selectRoute(null);
+    setDriveStatus('Показаны все маршруты');
   });
   document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapMode('satellite'));
   document.getElementById('basemap-vec')?.addEventListener('click', () => setBasemapMode('vector'));
