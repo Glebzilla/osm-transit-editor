@@ -716,7 +716,10 @@ function setMode(mode: UiMode): void {
     if (driving) stopDrive();
   }
   renderDraftMembers();
-  if (map.getLayer(routes3d.id)) applyViewLayers();
+  if (map.getLayer(routes3d.id)) {
+    render();
+    applyViewLayers();
+  }
   if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
   try { localStorage.setItem('otc.mode', mode); } catch { /* ignore */ }
   syncRelationUrl();
@@ -945,7 +948,11 @@ function segmentDistance(point: { x: number; y: number }, a: { x: number; y: num
 function routeAt(point: { x: number; y: number }): RouteGroup | null {
   let best: RouteGroup | null = null;
   let bestDistance = 14;
-  for (const group of visibleGroups()) {
+  // Когда в просмотре выбран один маршрут, невидимые остальные не должны ловить клик.
+  const hitGroups = uiMode === 'view' && selectedRouteKey
+    ? visibleGroups().filter((group) => group.key === selectedRouteKey)
+    : visibleGroups();
+  for (const group of hitGroups) {
     if (disabledRoutes.has(group.relation.id)) continue;
     const altitude = 0.5 + group.slot * 0.3;
     for (const line of routeLines(group.relation, data)) {
@@ -1229,7 +1236,13 @@ function updateRoutePanel(): void {
 
 function render(): void {
   const groups = visibleGroups();
-  const drawGroups = groups.filter((group) => !disabledRoutes.has(group.relation.id));
+  const allDrawGroups = groups.filter((group) => !disabledRoutes.has(group.relation.id));
+  // В режиме просмотра выбранный маршрут остаётся один: остальные не рисуются
+  // (линии, подписи, транспорт), пока выбор не снят. В редактировании все видны приглушённо.
+  const isolateSelected = uiMode === 'view' && selectedRouteKey !== null;
+  const drawGroups = isolateSelected
+    ? allDrawGroups.filter((group) => group.key === selectedRouteKey)
+    : allDrawGroups;
   // подсвечиваем ровно один объект: либо выбранную платформу, либо ничего
   const activePlatform = selectedExistingPlatform
     ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
