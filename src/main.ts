@@ -65,7 +65,7 @@ function setSignalsVisible(on: boolean): void {
   signals3d.setVisible(on);
 }
 
-// Экспериментальный режим Refined Public Transport (PTv3): кнопка RPT в шапке.
+// Экспериментальный режим Refined Public Transport (в обиходе PTv3): кнопка PTv3 в шапке.
 const RPT_ENABLED_KEY = 'otc.rpt';
 let rptEnabled = false;
 try { rptEnabled = localStorage.getItem(RPT_ENABLED_KEY) === '1'; } catch { /* приватный режим */ }
@@ -75,8 +75,8 @@ function syncRptToggle(): void {
   button?.setAttribute('aria-pressed', String(rptEnabled));
   if (button) {
     button.title = rptEnabled
-      ? 'Экспериментально: Refined Public Transport включён (остановки — главные ноды highway=bus_stop/railway=tram_stop, маршрут без дублей)'
-      : 'Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform';
+      ? 'Экспериментально: PTv3 / Refined Public Transport включён (остановки — главные ноды highway=bus_stop/railway=tram_stop, маршрут без дублей)'
+      : 'Экспериментально: PTv3 (Refined Public Transport) — одна остановка = одна нода, без дублей stop_position/platform';
   }
 }
 function setRptEnabled(on: boolean): void {
@@ -84,8 +84,8 @@ function setRptEnabled(on: boolean): void {
   try { localStorage.setItem(RPT_ENABLED_KEY, on ? '1' : '0'); } catch { /* не критично */ }
   syncRptToggle();
   setDriveStatus(on
-    ? 'Экспериментально: Refined Public Transport включён — новые остановки создаются одной нодой, маршрут экспортируется без дублей stop_position/platform'
-    : 'Экспериментальный режим Refined Public Transport выключен');
+    ? 'Экспериментально: PTv3 (Refined Public Transport) включён — новые остановки создаются одной нодой, маршрут экспортируется без дублей stop_position/platform'
+    : 'Экспериментальный режим PTv3 (Refined Public Transport) выключен');
 }
 function stopModeForRpt(tags: Record<string, string>): string {
   const railway = (tags.railway ?? '').toLowerCase();
