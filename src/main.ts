@@ -209,6 +209,47 @@ function positionStopActions(): void {
 }
 type UiMode = 'view' | 'route' | 'stops';
 let uiMode: UiMode = 'view';
+
+/** Ссылка на отношение в адресе: ?rel=15678293&mode=edit (или ?edit=… / ?view=…). */
+function relationLinkFromUrl(): { id: number; mode: UiMode } | null {
+  const params = new URLSearchParams(window.location.search);
+  const editAlias = params.get('edit');
+  const viewAlias = params.get('view');
+  const relParam = params.get('rel');
+  let raw: string | null = null;
+  let mode: UiMode = 'view';
+  if (editAlias && /^\d+$/.test(editAlias)) {
+    raw = editAlias;
+    mode = 'route';
+  } else if (viewAlias && /^\d+$/.test(viewAlias)) {
+    raw = viewAlias;
+    mode = 'view';
+  } else if (relParam && /^\d+$/.test(relParam)) {
+    raw = relParam;
+    const explicit = (params.get('mode') ?? '').toLowerCase();
+    mode = explicit === 'edit' || explicit === 'route' ? 'route' : explicit === 'stops' ? 'stops' : 'view';
+  }
+  return raw === null ? null : { id: Number(raw), mode };
+}
+const initialRelationLink = relationLinkFromUrl();
+let syncUrlReady = false;
+
+/** Держать в адресной строке ?rel=<id>&mode=view|edit|stops для выбранного маршрута. */
+function syncRelationUrl(): void {
+  if (!syncUrlReady) return;
+  const url = new URL(window.location.href);
+  url.searchParams.delete('view');
+  url.searchParams.delete('edit');
+  const group = selectedRouteKey ? visibleGroups().find((entry) => entry.key === selectedRouteKey) ?? null : null;
+  if (group) {
+    url.searchParams.set('rel', String(group.relation.id));
+    url.searchParams.set('mode', uiMode === 'route' ? 'edit' : uiMode);
+  } else {
+    url.searchParams.delete('rel');
+    url.searchParams.delete('mode');
+  }
+  if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+}
 let routeFilterAll = false;
 let routeQuery = '';
 const routeCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
@@ -524,6 +565,7 @@ function setMode(mode: UiMode): void {
   if (map.getLayer(routes3d.id)) applyViewLayers();
   if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
   try { localStorage.setItem('otc.mode', mode); } catch { /* ignore */ }
+  syncRelationUrl();
 }
 
 // Вид в режиме «Просмотр»: цветные линии всех маршрутов или модели транспорта.
@@ -767,6 +809,7 @@ function selectRoute(key: string | null, fit = false): void {
   render();
   updateRoutePanel();
   updateRunButtons();
+  syncRelationUrl();
   if (fit && key) {
     const group = visibleGroups().find((entry) => entry.key === key);
     if (group) {
@@ -1091,7 +1134,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
   }
 }
 
-async function loadRoute(id: number): Promise<void> {
+async function loadRoute(id: number, fitView = true): Promise<void> {
   setStatus('Загрузка relation ' + id + '…', 'loading');
   try {
     const loaded = await fetchRelationFull(id);
@@ -1103,13 +1146,25 @@ async function loadRoute(id: number): Promise<void> {
     render();
     const relation = data.relations.get(id);
     if (relation) {
+      // Если тип маршрута был выключен чипом — включаем, чтобы маршрут был виден/выбираем.
+      const mode = routeMode(relation);
+      if (mode && !activeModes.has(mode)) {
+        activeModes.add(mode);
+        const chip = document.querySelector<HTMLButtonElement>('.mode-chip[data-mode="' + mode + '"]');
+        if (chip) {
+          chip.classList.add('active');
+          chip.setAttribute('aria-pressed', 'true');
+        }
+      }
+      const group = visibleGroups().find((entry) => entry.relation.id === id);
+      if (group) selectRoute(group.key, false);
       const stopMember = relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
       const stopNode = stopMember ? data.nodes.get(stopMember.ref) : null;
       if (stopNode) {
         setStart([stopNode.lon, stopNode.lat], stopNode.tags.name || 'первая остановка');
       }
       const bounds = routeBounds([relation], data);
-      if (bounds) {
+      if (fitView && bounds) {
         suppressFollowUntil = Date.now() + 1800;
         map.fitBounds([[bounds.west, bounds.south], [bounds.east, bounds.north]], {
           padding: 80, pitch: 55, bearing: -24, duration: 600,
@@ -4078,11 +4133,60 @@ function projectDistance(coords: [number, number][], cum: number[], point: [numb
   return bestDistance;
 }
 
-function buildRun(group: RouteGroup): RouteRun | null {
-  const coords: [number, number][] = [];
-  for (const line of routeLines(group.relation, data)) {
-    for (const point of line) coords.push(point as [number, number]);
+function distancePointToLineMeters(point: LonLat, line: LonLat[]): number {
+  const latRad = (point[1] * Math.PI) / 180;
+  const kx = 111320 * Math.cos(latRad);
+  const ky = 110540;
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const ax = (line[i - 1][0] - point[0]) * kx;
+    const ay = (line[i - 1][1] - point[1]) * ky;
+    const bx = (line[i][0] - point[0]) * kx;
+    const by = (line[i][1] - point[1]) * ky;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? -(ax * dx + ay * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(ax + dx * t, ay + dy * t);
+    if (d < best) best = d;
   }
+  return best;
+}
+
+/**
+ * Маршрут для одиночного просмотра. Если отношение состоит из нескольких
+ * несвязных кусков (дырки/разрывы в OSM), берём ОДИН связный кусок — ближайший
+ * к точке старта, иначе самый длинный; иначе моделька «срезала бы углы»,
+ * прыгая по прямой между концами разных кусков.
+ */
+function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | null {
+  const rawLines = routeLines(group.relation, data).filter((line) => line.length >= 2);
+  if (rawLines.length === 0) return null;
+  let chosen = rawLines[0];
+  if (rawLines.length > 1) {
+    if (preferPoint) {
+      let bestDist = Infinity;
+      for (const line of rawLines) {
+        const d = distancePointToLineMeters(preferPoint, line);
+        if (d < bestDist) {
+          bestDist = d;
+          chosen = line;
+        }
+      }
+    } else {
+      let bestLen = -1;
+      for (const line of rawLines) {
+        let len = 0;
+        for (let i = 1; i < line.length; i++) len += distanceMeters(line[i - 1], line[i]);
+        if (len > bestLen) {
+          bestLen = len;
+          chosen = line;
+        }
+      }
+    }
+  }
+  const coords: [number, number][] = chosen.map((point) => [point[0], point[1]]);
   if (coords.length < 2) return null;
   const cum: number[] = [0];
   for (let i = 1; i < coords.length; i++) {
@@ -4502,7 +4606,7 @@ function stopRouteRun(message = true): void {
   updateRunButtons();
 }
 
-async function startRouteRun(fromDistance = 0, fromCamera = false): Promise<void> {
+async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: LonLat | null): Promise<void> {
   const group = selectedGroup();
   if (!group) {
     setDriveStatus('Сначала выберите маршрут');
@@ -4515,7 +4619,10 @@ async function startRouteRun(fromDistance = 0, fromCamera = false): Promise<void
   setDriveStatus('Загружаем линию маршрута…');
   await ensureFullRelation(group.key);
   const fresh = selectedGroup() ?? group;
-  const run = buildRun(fresh);
+  const preferPoint: LonLat | null = fromCamera
+    ? [map.getCenter().lng, map.getCenter().lat]
+    : (hintPoint ?? null);
+  const run = buildRun(fresh, preferPoint);
   if (!run) {
     setDriveStatus('Не удалось построить линию маршрута');
     return;
@@ -4606,10 +4713,12 @@ async function startRunFromStop(nodeId: number): Promise<void> {
   if (!group) return;
   await ensureFullRelation(group.key);
   const fresh = selectedGroup() ?? group;
-  const run = buildRun(fresh);
+  const node = data.nodes.get(nodeId);
+  const hint: LonLat | null = node ? [node.lon, node.lat] : null;
+  const run = buildRun(fresh, hint);
   if (!run) return;
   const stop = run.stops.find((item) => item.nodeId === nodeId);
-  void startRouteRun(stop ? stop.distance : 0);
+  void startRouteRun(stop ? stop.distance : 0, false, hint);
 }
 
 function updateRunButtons(): void {
@@ -4637,6 +4746,7 @@ function deleteSelectedRoute(): void {
   selectedRouteKey = null;
   render();
   updateRoutePanel();
+  syncRelationUrl();
   setDriveStatus('Маршрут #' + group.relation.id + ' убран с карты');
 }
 
@@ -5675,8 +5785,17 @@ map.on('load', () => {
   const roadsChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="roads"]');
   setSignalsVisible(roadsChip ? roadsChip.classList.contains('active') : true);
   bindUi();
+  syncUrlReady = true;
   const hadHash = /^#\d/.test(window.location.hash);
-  if (hadHash) {
+  if (initialRelationLink) {
+    // Ссылка на отношение: ?rel=ID&mode=edit / ?edit=ID / ?view=ID
+    setMode(initialRelationLink.mode);
+    if (hadHash) {
+      writeBBoxFromMap();
+      scheduleAutoLoad();
+    }
+    void loadRoute(initialRelationLink.id, !hadHash);
+  } else if (hadHash) {
     // вид задан ссылкой — грузим то, что видно, а не Казань по умолчанию
     writeBBoxFromMap();
     scheduleAutoLoad();
