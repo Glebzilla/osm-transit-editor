@@ -58,24 +58,28 @@ function labelTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Белая надпись «ЭТО ЭЛЕКТРОБУС» на бортах электробуса (прозрачный фон, лёгкая тёмная обводка для читаемости на светлом кузове). */
+/**
+ * Белая надпись «Это электробус.» на бортах электробуса — как на московских
+ * электробусах: тонкий шрифт, строчные буквы, точка в конце, поверх окон и кузова.
+ * Прозрачный фон + мягкая тень, чтобы читалась и на светлой ливрее.
+ */
 function sideLetteringTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
-  canvas.height = 128;
+  canvas.height = 160;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 1024, 128);
-    ctx.font = 'bold 78px "Segoe UI", Arial, sans-serif';
+    ctx.clearRect(0, 0, 1024, 160);
+    ctx.font = '300 144px "Segoe UI", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const spaced = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
-    if ('letterSpacing' in spaced) spaced.letterSpacing = '6px';
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = 'rgba(10, 14, 20, 0.35)';
-    ctx.strokeText('ЭТО ЭЛЕКТРОБУС', 512, 68);
+    if ('letterSpacing' in spaced) spaced.letterSpacing = '2px';
+    ctx.shadowColor = 'rgba(8, 12, 18, 0.5)';
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 2;
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('ЭТО ЭЛЕКТРОБУС', 512, 68);
+    ctx.fillText('Это электробус.', 512, 84, 992);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -427,11 +431,13 @@ export class BusExtrasLayer implements CustomLayerInterface {
       toneMapped: false,
       side: THREE.DoubleSide,
     });
-    const sideGeo = new THREE.PlaneGeometry(6.8, 0.85);
+    const sideGeo = new THREE.PlaneGeometry(8.2, 1.28);
     for (const side of [-1, 1]) {
       const mesh = new THREE.Mesh(sideGeo, this.sideMat);
-      mesh.position.set(side * 1.262, 1.25, 0);
-      mesh.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      // Надпись крупная, поверх окон и кузова, как на реальных московских электробусах.
+      mesh.position.set(side * 1.262, 1.75, 0);
+      // Разворот подобран так, чтобы снаружи с каждой стороны текст читался слева направо.
+      mesh.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
       mesh.renderOrder = 5;
       mesh.visible = false;
       this.holder.add(mesh);
