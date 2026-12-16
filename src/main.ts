@@ -5,6 +5,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, LonLat, OsmData, OsmNode, OsmRelation } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
+import { SurroundingsPrefetcher } from './osm/prefetch';
 import { baseStyle, initEsriImageryProtocol, initLayers, setGroupVisibility, showJunctionArrows, updateActiveStop, updateBus, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
@@ -373,9 +374,11 @@ function redoLast(): void {
   setDriveStatus('Повторено: ' + entry.label);
 }
 let driveSpeed = 10;
-let prefetchBusy = false;
-let lastPrefetchAt = 0;
-let lastPrefetchCenter: [number, number] | null = null;
+const surroundingsPrefetcher = new SurroundingsPrefetcher({
+  concurrency: 4,
+  onTile: (loaded, tile) => applyDrivePrefetch(loaded, tile.bbox),
+  onError: (tile, error) => console.warn('surroundings prefetch failed', tile.key, error),
+});
 
 interface GeoPoint { lat: number; lon: number; }
 
@@ -1141,6 +1144,9 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     lastLoadedBBox = bbox;
     loadedAreas.length = 0;
     loadedAreas.push(bbox);
+    // Старые тайлы окружения отменяем: они от предыдущей области.
+    surroundingsPrefetcher.reset();
+    surroundingsPrefetcher.markAreaCovered(bbox);
     setStart(null);
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && routeMode(r) !== null)
@@ -3100,19 +3106,23 @@ function bboxContains(bbox: BBox, lon: number, lat: number): boolean {
 
 async function ensureNodeRoads(node: GraphNode): Promise<void> {
   if (loadedAreas.some((bbox) => bboxContains(bbox, node.lon, node.lat))) return;
-  const half = 0.004;
+  // Небольшой bbox вокруг узла: OSM API отдаёт большие области десятки секунд,
+  // а для развилки достаточно соседних way (они приходят целиком со всеми нодами).
+  const halfLon = 0.0015;
+  const halfLat = 0.00125;
   const bbox: BBox = {
-    west: node.lon - half,
-    south: node.lat - half,
-    east: node.lon + half,
-    north: node.lat + half,
+    west: node.lon - halfLon,
+    south: node.lat - halfLat,
+    east: node.lon + halfLon,
+    north: node.lat + halfLat,
   };
   if (driving) setDriveStatus('Подгружаем дороги у развилки…');
   try {
-    const loaded = await fetchBBox(bbox);
+    const loaded = await fetchBBox(bbox, { timeoutMs: 15000 });
     mergeData(data, loaded);
     graph?.addData(loaded);
     loadedAreas.push(bbox);
+    surroundingsPrefetcher.markAreaCovered(bbox);
     refreshStopCandidates();
     render();
   } catch (error) {
@@ -3137,47 +3147,12 @@ function applyDrivePrefetch(loaded: OsmData, bbox: BBox): void {
 }
 
 /**
- * Подгружает кусок OSM вокруг автобуса (впереди по курсу) и добавляет новые way в граф.
- * Когда включена галочка «Следить за картой» — чаще и мельче, чтобы дома и дороги
- * не отставали от автобуса; если на кусок жалуется API (слишком много объектов),
- * пробуем кусок поменьше прямо вокруг автобуса.
+ * Подгружает окружение вокруг автобуса/модельки: тайлы впереди по курсу качаются
+ * параллельно и применяются по мере прихода (см. SurroundingsPrefetcher).
+ * Большой bbox OSM API отдаёт десятки секунд, поэтому только маленькие тайлы.
  */
 function prefetchDriveArea(position: [number, number], heading: number): void {
-  if (!driving || !graph || prefetchBusy) return;
-  const follow = followEl.checked;
-  if (lastPrefetchCenter && distanceMeters(lastPrefetchCenter, position) < (follow ? 120 : 280)) return;
-  const now = Date.now();
-  if (now - lastPrefetchAt < (follow ? 900 : 2000)) return;
-  lastPrefetchAt = now;
-  lastPrefetchCenter = position;
-  const ahead = movePoint(position, heading, 350);
-  const half = 0.004;
-  const bbox: BBox = {
-    west: ahead[0] - half,
-    south: ahead[1] - half,
-    east: ahead[0] + half,
-    north: ahead[1] + half,
-  };
-  prefetchBusy = true;
-  void fetchBBox(bbox).then((loaded) => {
-    applyDrivePrefetch(loaded, bbox);
-  }).catch((error) => {
-    console.warn('drive prefetch failed', error);
-    const small = 0.002;
-    const fallback: BBox = {
-      west: position[0] - small,
-      south: position[1] - small,
-      east: position[0] + small,
-      north: position[1] + small,
-    };
-    return fetchBBox(fallback).then((loaded) => {
-      applyDrivePrefetch(loaded, fallback);
-    }).catch((error2) => {
-      console.warn('drive prefetch fallback failed', error2);
-    });
-  }).finally(() => {
-    prefetchBusy = false;
-  });
+  surroundingsPrefetcher.requestCorridor(position, heading);
 }
 
 function showStartChoice(): void {
@@ -3314,9 +3289,6 @@ async function startDrive(): Promise<void> {
     }
     drive.setSpeedFactor(driveSpeed);
     updateDriveControls();
-    // первый кусок впереди подгружаем сразу, не дожидаясь 280 м пути
-    lastPrefetchCenter = null;
-    lastPrefetchAt = 0;
     map.jumpTo({ pitch: 65, zoom: 18.8 });
     // Кружки выбора направления — после создания контроллера: до него
     // startEnds() ещё пуст и кнопки не появлялись.
@@ -4557,6 +4529,7 @@ function followFrame(): void {
   } finally {
     followJumping = false;
   }
+  if (!routeRun) prefetchDriveArea([state.lon, state.lat], follow.lastHeading);
   updateRunBoard();
   follow.raf = requestAnimationFrame(followFrame);
 }
@@ -4757,6 +4730,7 @@ function runFrame(now: number): void {
   else updateBus(map, pose.lon, pose.lat, pose.heading, run.liveryBody);
   bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []));
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
+  if (!run.paused && !run.manualPaused) prefetchDriveArea([pose.lon, pose.lat], pose.heading);
   updateRunBoard();
   run.raf = requestAnimationFrame(runFrame);
 }

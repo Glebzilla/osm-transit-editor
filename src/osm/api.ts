@@ -6,9 +6,9 @@ const API = 'https://api.openstreetmap.org/api/0.6';
 /** Сколько ждать ответа OSM API, прежде чем сдаться (медленный интернет). */
 const REQUEST_TIMEOUT_MS = 60000;
 
-async function getXml(url: string): Promise<string> {
+async function getXml(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<string> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
       headers: { Accept: 'application/xml' },
@@ -24,7 +24,7 @@ async function getXml(url: string): Promise<string> {
     return await response.text();
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error('OSM API не ответил за ' + Math.round(REQUEST_TIMEOUT_MS / 1000) + ' с — попробуйте ещё раз');
+      throw new Error('OSM API не ответил за ' + Math.round(timeoutMs / 1000) + ' с — попробуйте ещё раз');
     }
     throw error;
   } finally {
@@ -32,10 +32,10 @@ async function getXml(url: string): Promise<string> {
   }
 }
 
-export async function fetchBBox(bbox: BBox): Promise<OsmData> {
+export async function fetchBBox(bbox: BBox, options?: { timeoutMs?: number }): Promise<OsmData> {
   const { west, south, east, north } = bbox;
   const url = API + '/map?bbox=' + [west, south, east, north].join(',');
-  return parseOsmXml(await getXml(url));
+  return parseOsmXml(await getXml(url, options?.timeoutMs));
 }
 
 export async function fetchRelationFull(id: number): Promise<OsmData> {

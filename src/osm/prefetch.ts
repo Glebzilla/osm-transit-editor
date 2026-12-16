@@ -1,0 +1,204 @@
+import { fetchBBox } from './api';
+import type { BBox, LonLat, OsmData } from './types';
+import { distanceMeters } from './types';
+
+/**
+ * Размер тайла подгрузки окружения в градусах: примерно 190×280 м на широте Казани.
+ * Большой bbox OSM API обрабатывает очень долго (минуты), мелкие тайлы отвечают
+ * за секунду и позволяют показывать окружение постепенно, по мере прихода.
+ */
+export const PREFETCH_TILE_LON = 0.003;
+export const PREFETCH_TILE_LAT = 0.0025;
+const TILE_TIMEOUT_MS = 15000;
+const REQUEST_INTERVAL_MS = 350;
+
+export interface PrefetchTile {
+  ix: number;
+  iy: number;
+  key: string;
+  bbox: BBox;
+}
+
+export function prefetchTile(ix: number, iy: number): PrefetchTile {
+  const west = ix * PREFETCH_TILE_LON;
+  const east = (ix + 1) * PREFETCH_TILE_LON;
+  const south = iy * PREFETCH_TILE_LAT;
+  const north = (iy + 1) * PREFETCH_TILE_LAT;
+  return { ix, iy, key: ix + ',' + iy, bbox: { west, south, east, north } };
+}
+
+/** Все тайлы, пересекающие bbox. */
+export function prefetchTilesInBBox(bbox: BBox): PrefetchTile[] {
+  const tiles: PrefetchTile[] = [];
+  const minIx = Math.floor(bbox.west / PREFETCH_TILE_LON);
+  const maxIx = Math.floor((bbox.east - 1e-12) / PREFETCH_TILE_LON);
+  const minIy = Math.floor(bbox.south / PREFETCH_TILE_LAT);
+  const maxIy = Math.floor((bbox.north - 1e-12) / PREFETCH_TILE_LAT);
+  for (let iy = minIy; iy <= maxIy; iy++) {
+    for (let ix = minIx; ix <= maxIx; ix++) tiles.push(prefetchTile(ix, iy));
+  }
+  return tiles;
+}
+
+export function movePointMeters(point: LonLat, heading: number, meters: number): LonLat {
+  const rad = (heading * Math.PI) / 180;
+  const dLon = (Math.sin(rad) * meters) / (111320 * Math.cos((point[1] * Math.PI) / 180));
+  const dLat = (Math.cos(rad) * meters) / 110540;
+  return [point[0] + dLon, point[1] + dLat];
+}
+
+/** Коридор вокруг позиции: немного позади, далеко вперёд по курсу и с запасом по бокам. */
+export function lookaheadBBox(position: LonLat, heading: number): BBox {
+  const rad = (heading * Math.PI) / 180;
+  const fx = Math.sin(rad);
+  const fy = Math.cos(rad);
+  // «вправо» от курса: при heading=0 (север) это восток
+  const rx = Math.cos(rad);
+  const ry = -Math.sin(rad);
+  const mLon = 111320 * Math.cos((position[1] * Math.PI) / 180);
+  const mLat = 110540;
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  // вперёд от -150 м (чуть позади) до 950 м, по бокам ±340 м
+  for (const fwd of [-150, 950]) {
+    for (const right of [-340, 340]) {
+      const eastM = fx * fwd + rx * right;
+      const northM = fy * fwd + ry * right;
+      const lon = position[0] + eastM / mLon;
+      const lat = position[1] + northM / mLat;
+      if (lon < west) west = lon;
+      if (lon > east) east = lon;
+      if (lat < south) south = lat;
+      if (lat > north) north = lat;
+    }
+  }
+  return { west, south, east, north };
+}
+
+export interface PrefetcherOptions {
+  concurrency?: number;
+  onTile: (loaded: OsmData, tile: PrefetchTile) => void;
+  onError?: (tile: PrefetchTile, error: unknown) => void;
+  onProgress?: () => void;
+}
+
+interface QueueEntry {
+  tile: PrefetchTile;
+  priority: number;
+}
+
+/**
+ * Очередь тайлов окружения: качает несколько тайлов параллельно, не запрашивает
+ * уже загруженное, сначала берёт тайлы ближе к автобусу/впереди по курсу.
+ * При смене основной области (loadArea) reset() отбрасывает старые результаты.
+ */
+export class SurroundingsPrefetcher {
+  private readonly concurrency: number;
+  private readonly onTile: PrefetcherOptions['onTile'];
+  private readonly onError: PrefetcherOptions['onError'];
+  private readonly onProgress: PrefetcherOptions['onProgress'];
+  private generation = 0;
+  private covered = new Set<string>();
+  private queued = new Map<string, QueueEntry>();
+  private inFlight = new Set<string>();
+  private failedUntil = new Map<string, number>();
+  private failures = new Map<string, number>();
+  private active = 0;
+  private lastRequestAt = 0;
+
+  constructor(options: PrefetcherOptions) {
+    this.concurrency = Math.max(1, options.concurrency ?? 4);
+    this.onTile = options.onTile;
+    this.onError = options.onError;
+    this.onProgress = options.onProgress;
+    this.lastRequestAt = 0;
+  }
+
+  reset(): void {
+    this.generation += 1;
+    this.covered.clear();
+    this.queued.clear();
+    this.inFlight.clear();
+    this.failedUntil.clear();
+    this.failures.clear();
+    this.active = 0;
+    this.lastRequestAt = 0;
+  }
+
+  /** Отметить тайлы, целиком покрытые уже загруженной областью: их скачивать не нужно. */
+  markAreaCovered(bbox: BBox): void {
+    for (const tile of prefetchTilesInBBox(bbox)) {
+      const b = tile.bbox;
+      if (b.west >= bbox.west - 1e-9 && b.east <= bbox.east + 1e-9
+        && b.south >= bbox.south - 1e-9 && b.north <= bbox.north + 1e-9) {
+        this.covered.add(tile.key);
+      }
+    }
+  }
+
+  /** Поставить в очередь тайлы вокруг позиции и впереди по курсу. */
+  requestCorridor(position: LonLat, heading: number): void {
+    const now = Date.now();
+    if (now - this.lastRequestAt < REQUEST_INTERVAL_MS) return;
+    this.lastRequestAt = now;
+    const bbox = lookaheadBBox(position, heading);
+    const target = movePointMeters(position, heading, 300);
+    const tiles = prefetchTilesInBBox(bbox);
+    for (const tile of tiles) {
+      if (this.covered.has(tile.key) || this.inFlight.has(tile.key)) continue;
+      const failedAt = this.failedUntil.get(tile.key);
+      if (failedAt !== undefined && failedAt > now) continue;
+      const center: LonLat = [(tile.bbox.west + tile.bbox.east) / 2, (tile.bbox.south + tile.bbox.north) / 2];
+      this.queued.set(tile.key, { tile, priority: distanceMeters(target, center) });
+    }
+    this.pump();
+    this.onProgress?.();
+  }
+
+  /** Сколько тайлов ещё в очереди или качается. */
+  pendingCount(): number {
+    return this.queued.size + this.inFlight.size;
+  }
+
+  private pump(): void {
+    while (this.active < this.concurrency && this.queued.size > 0) {
+      let bestKey = '';
+      let best: QueueEntry | null = null;
+      for (const [key, entry] of this.queued) {
+        if (!best || entry.priority < best.priority) {
+          best = entry;
+          bestKey = key;
+        }
+      }
+      if (!best) break;
+      this.queued.delete(bestKey);
+      if (this.covered.has(bestKey) || this.inFlight.has(bestKey)) continue;
+      const tile = best.tile;
+      const generation = this.generation;
+      this.inFlight.add(tile.key);
+      this.active += 1;
+      fetchBBox(tile.bbox, { timeoutMs: TILE_TIMEOUT_MS }).then((loaded) => {
+        if (generation !== this.generation) return;
+        this.covered.add(tile.key);
+        this.failures.delete(tile.key);
+        this.onTile(loaded, tile);
+      }).catch((error) => {
+        if (generation !== this.generation) return;
+        const attempts = (this.failures.get(tile.key) ?? 0) + 1;
+        this.failures.set(tile.key, attempts);
+        // Повторяем позже: 5, 10, 20… секунд, чтобы не долбить API при 429/сбоях.
+        const cooldown = Math.min(60000, 5000 * 2 ** (attempts - 1));
+        this.failedUntil.set(tile.key, Date.now() + cooldown);
+        this.onError?.(tile, error);
+      }).finally(() => {
+        if (generation !== this.generation) return;
+        this.inFlight.delete(tile.key);
+        this.active -= 1;
+        this.onProgress?.();
+        this.pump();
+      });
+    }
+  }
+}
