@@ -4219,6 +4219,8 @@ interface RouteRun {
   liveryRoof?: string;
   /** roundtrip=yes: после конца маршрута продолжаем с начала бесконечно. */
   loop?: boolean;
+  /** Круглый маршрут: стоянка на конечной уже отработана (водитель размялся). */
+  terminalLayover?: boolean;
   /** Дистанции-границы между связными кусками: там «телепорт» на следующий кусок. */
   teleports?: number[];
   teleportIndex?: number;
@@ -4811,10 +4813,24 @@ function runFrame(now: number): void {
       }
     } else if (run.distance >= run.total) {
       if (run.loop && run.total > 0) {
-        // Круговой маршрут (roundtrip=yes): едем следующий круг без остановки.
+        if (!run.terminalLayover) {
+          // Круговой маршрут: на конечной тоже делаем стоянку — водитель выходит размяться.
+          run.distance = run.total;
+          run.next = run.stops.length;
+          run.atStop = false;
+          run.terminalLayover = true;
+          run.holdUntil = now + 5000;
+          hideRunGo();
+          setDriveStatus('Конечная · водитель разминается');
+          updateRunBoard();
+          run.raf = requestAnimationFrame(runFrame);
+          return;
+        }
+        // Стоянка закончилась — едем следующий круг.
         run.distance %= run.total;
         run.next = 0;
         run.atStop = false;
+        run.terminalLayover = false;
         resetTeleportCursor(run);
         hideRunGo();
         setDriveStatus('Круг завершён · едем дальше');
@@ -4833,8 +4849,7 @@ function runFrame(now: number): void {
   const atTerminalStop = run.atStop && run.next >= run.stops.length - 1;
   const atTerminalHold = (run.holdUntil ?? 0) > now && run.next >= run.stops.length;
   const atRouteEnd = run.distance >= run.total - 0.5;
-  const terminalBreak = !run.loop
-    && (run.paused || (run.holdUntil ?? 0) > now || atRouteEnd)
+  const terminalBreak = (run.paused || (run.holdUntil ?? 0) > now)
     && (atTerminalStop || atTerminalHold || atRouteEnd);
   bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak);
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
