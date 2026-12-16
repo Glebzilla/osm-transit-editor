@@ -69,7 +69,8 @@ const CITIES: CityLivery[] = [
     aliases: ['казан'],
     center: [55.7963, 49.1064],
     radiusKm: 40,
-    colors: { bus: '#d63f36' },
+    // Автобусы красные, троллейбусы бирюзовые.
+    colors: { bus: '#d63f36', trolleybus: '#25b8cb' },
   },
   {
     id: 'ekaterinburg',
