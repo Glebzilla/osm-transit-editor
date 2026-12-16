@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
+import { buildVehicleGeometry, type TransitKind } from './fleet3d';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 
@@ -335,13 +336,18 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private root = new THREE.Group();
   private body = new THREE.Group();
   private holder = new THREE.Group();
-  private trolley = new THREE.Group();
-  private tram = new THREE.Group();
   private label: THREE.Mesh;
   private labelTex: THREE.CanvasTexture;
   private labelUnit = 1;
-  /** Кузов автобуса/троллейбуса/трамвая: в том же three-слое, что шарики и рога, — без отставания. */
-  private hull: THREE.Mesh;
+  /** Модель транспорта как в «Транспорте»: кузов + окна/крыша/рога/токоприёмник (vertex colors). */
+  private modelBody: THREE.Mesh;
+  private modelDetails: THREE.Mesh;
+  private modelBodyMat = new THREE.MeshBasicMaterial({
+    vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  });
+  private modelDetailMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  private modelGeometries = new Map<string, { body: THREE.BufferGeometry; details: THREE.BufferGeometry }>();
+  private modelKey = '';
   /** Цветные шарики-фонари спереди (если у маршрута есть теги цветов). */
   private ballOrbs: THREE.Mesh[] = [];
   /** 3D-фигурки не-ОТ маршрутов: велосипед, пешеход, турист, конь. */
@@ -365,50 +371,19 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.body.rotation.x = Math.PI / 2;
     this.root.add(this.body);
     this.body.add(this.holder);
-    this.holder.add(this.trolley, this.tram);
     this.scene.add(this.root);
     // Объёмное освещение для 3D-фигурок (Lambert): верх светлее, низ темнее — виден объём.
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x4a5261, 1.25));
 
-    // Кузов: те же размеры, что у прежнего fill-extrusion (2.5 × 3 × 12 м, от земли).
-    this.hull = new THREE.Mesh(
-      new THREE.BoxGeometry(2.5, 3, 12),
-      new THREE.MeshLambertMaterial({ color: 0xf2c14b }),
-    );
-    this.hull.position.set(0, 1.5, 0);
-    this.hull.visible = false;
-    this.holder.add(this.hull);
-
-    const dark = new THREE.MeshBasicMaterial({ color: 0x242932 });
-    const metal = new THREE.MeshBasicMaterial({ color: 0x4d5563 });
-    const shoe = new THREE.MeshBasicMaterial({ color: 0x11141a });
-
-    // Троллейбус: два «рога» сзади на крыше, наклонены назад-вверх, с башмаками.
-    for (const side of [-1, 1]) {
-      const x = side * 0.55;
-      const base = new THREE.Vector3(x, 3.02, -2.4);
-      const tip = new THREE.Vector3(x, 5.85, -5.4);
-      this.trolley.add(rod(base, tip, 0.065, dark));
-      const shoeDir = new THREE.Vector3(0, 0, 0.32);
-      this.trolley.add(rod(tip.clone().sub(shoeDir), tip.clone().add(shoeDir), 0.1, shoe));
-      // подкос у основания
-      this.trolley.add(rod(new THREE.Vector3(x, 3.02, -1.4), new THREE.Vector3(x, 4.05, -3.5), 0.04, metal));
-    }
-
-    // Трамвай: токоприёмник-«бабочка» на крыше с контактной штангой поперёк.
-    // Развёрнут назад: основание ближе к передней части крыши, бугель уходит к задней.
-    for (const side of [-1, 1]) {
-      const x = side * 0.42;
-      this.tram.add(rod(new THREE.Vector3(x, 3.04, 0.9), new THREE.Vector3(x, 4.35, -0.15), 0.055, metal));
-      this.tram.add(rod(new THREE.Vector3(x, 4.35, -0.15), new THREE.Vector3(x, 5.3, -1.05), 0.055, metal));
-    }
-    this.tram.add(rod(new THREE.Vector3(-0.62, 3.05, 0.9), new THREE.Vector3(0.62, 3.05, 0.9), 0.07, dark));
-    this.tram.add(rod(new THREE.Vector3(-1.02, 5.32, -1.05), new THREE.Vector3(1.02, 5.32, -1.05), 0.09, dark));
-    this.tram.add(rod(new THREE.Vector3(-1.02, 5.32, -1.05), new THREE.Vector3(-0.9, 5.05, -1.32), 0.07, shoe));
-    this.tram.add(rod(new THREE.Vector3(1.02, 5.32, -1.05), new THREE.Vector3(0.9, 5.05, -1.32), 0.07, shoe));
-
-    this.trolley.visible = false;
-    this.tram.visible = false;
+    // Модель транспорта (кузов + окна/крыша/рога/токоприёмник) — та же геометрия,
+    // что у моделек в общем режиме «Транспорт», в том же three-слое с шариками.
+    this.modelBody = new THREE.Mesh(new THREE.BufferGeometry(), this.modelBodyMat);
+    this.modelDetails = new THREE.Mesh(new THREE.BufferGeometry(), this.modelDetailMat);
+    this.modelBody.visible = false;
+    this.modelDetails.visible = false;
+    this.modelBody.frustumCulled = false;
+    this.modelDetails.frustumCulled = false;
+    this.holder.add(this.modelBody, this.modelDetails);
 
     // 3D-фигурки из палочек для вело/пеших/конных маршрутов.
     const bike = buildBikeFigure();
@@ -438,8 +413,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
     const ballGeo = new THREE.SphereGeometry(1, 14, 10);
     for (let i = 0; i < 2; i++) {
       const orb = new THREE.Mesh(ballGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      orb.scale.setScalar(0.58);
-      orb.position.set(0, 2.25, 6.85);
+      orb.scale.setScalar(0.62);
+      orb.position.set(0, 2.3, 6.9);
       orb.visible = false;
       this.holder.add(orb);
       this.ballOrbs.push(orb);
@@ -472,6 +447,13 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.renderer?.dispose();
     this.labelTex.dispose();
     (this.label.geometry as THREE.BufferGeometry).dispose();
+    for (const geo of this.modelGeometries.values()) {
+      geo.body.dispose();
+      geo.details.dispose();
+    }
+    this.modelGeometries.clear();
+    this.modelBodyMat.dispose();
+    this.modelDetailMat.dispose();
   }
 
   /** Показать детали для транспорта в точке; null — убрать. */
@@ -482,6 +464,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     vehicle: VehicleKind | null = null,
     colors: string[] = [],
     bodyColor?: string,
+    roofColor?: string,
   ): void {
     if (lon === null || lat === null || vehicle === null) {
       this.root.visible = false;
@@ -495,13 +478,26 @@ export class BusExtrasLayer implements CustomLayerInterface {
     const figure = isFigureVehicle(vehicle);
     const transport = vehicle === 'bus' || vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail' || vehicle === 'ebus';
     const extras = vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail';
-    this.hull.visible = transport;
-    if (transport) {
-      (this.hull.material as THREE.MeshLambertMaterial).color.set(bodyColor || '#f2c14b');
-    }
     this.root.visible = transport || figure;
-    this.trolley.visible = vehicle === 'trolleybus';
-    this.tram.visible = vehicle === 'tram' || vehicle === 'rail';
+    this.modelBody.visible = transport;
+    this.modelDetails.visible = transport;
+    if (transport) {
+      const modelKind: TransitKind = vehicle === 'trolleybus' ? 'trolleybus'
+        : vehicle === 'tram' || vehicle === 'rail' ? (vehicle === 'rail' ? 'rail' : 'tram')
+          : 'bus';
+      const color = bodyColor || '#f2c14b';
+      const key = modelKind + '|' + color + '|' + (roofColor ?? '');
+      let geo = this.modelGeometries.get(key);
+      if (!geo) {
+        geo = buildVehicleGeometry(modelKind, color, roofColor);
+        this.modelGeometries.set(key, geo);
+      }
+      if (this.modelKey !== key) {
+        this.modelBody.geometry = geo.body;
+        this.modelDetails.geometry = geo.details;
+        this.modelKey = key;
+      }
+    }
     this.bikeModel.visible = vehicle === 'bike';
     if (vehicle === 'walker') {
       const now = performance.now();
@@ -539,7 +535,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     const palette = (colors ?? []).slice(0, 2);
     // Порядок цветов — слева направо при взгляде в лицо: слева для наблюдателя
     // это локальный +X (машина смотрит на север, наблюдатель — на юг).
-    const xs = palette.length === 1 ? [0, 0] : [0.62, -0.62];
+    const xs = palette.length === 1 ? [0, 0] : [0.7, -0.7];
     for (let i = 0; i < 2; i++) {
       const show = i < palette.length;
       this.ballOrbs[i].visible = show;

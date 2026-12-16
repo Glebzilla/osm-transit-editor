@@ -4215,6 +4215,8 @@ interface RouteRun {
   colors?: string[];
   /** Цвет кузова по ливрее города/вида транспорта. */
   liveryBody?: string;
+  /** Цвет крыши по ливрее (если задан). */
+  liveryRoof?: string;
   /** roundtrip=yes: после конца маршрута продолжаем с начала бесконечно. */
   loop?: boolean;
   /** Дистанции-границы между связными кусками: там «телепорт» на следующий кусок. */
@@ -4806,7 +4808,7 @@ function runFrame(now: number): void {
   }
   const pose = pointOnRun(run, run.distance);
   const figureRun = isFigureVehicle(run.vehicle);
-  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody);
+  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof);
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   if (!run.paused && !run.manualPaused) prefetchDriveArea([pose.lon, pose.lat], pose.heading);
   updateRunBoard();
@@ -4849,7 +4851,9 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
   run.vehicle = vehicleForGroup(fresh);
   const roundtrip = (fresh.relation.tags.roundtrip ?? '').trim().toLowerCase();
   run.loop = roundtrip === 'yes' || roundtrip === 'true' || roundtrip === '1';
-  run.liveryBody = liveryForGroup(fresh, run.coords[0] ?? null).body;
+  const livery = liveryForGroup(fresh, run.coords[0] ?? null);
+  run.liveryBody = livery.body;
+  run.liveryRoof = livery.roof;
   const figureRun = isFigureVehicle(run.vehicle);
   // У не-ОТ фигурок нет фонарей-шариков; для ОТ — colour:route_bulb (или colour) по порядку тега.
   run.colors = figureRun ? [] : (fresh.bulbColors ?? []).slice(0, 2);

@@ -41,7 +41,7 @@ const BODY_HALF_LENGTH = 6;
 /** Подъём ступней/колёс фигурки над землёй, м (чтобы не тонули в подложке). */
 const SPRITE_LIFT = 0.25;
 
-type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail';
+export type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail';
 type FigureKind =
   | 'bike-road' | 'bike-mtb' | 'bike-city' | 'bike-courier'
   | 'foot-hiker' | 'foot-walker' | 'foot-dog'
@@ -187,7 +187,7 @@ function rod(
  * кузова (у кузова polygonOffset), поэтому на любом устройстве и ракурсе нет
  * z-fighting — чёрные окна/крыша не «моргают» сквозь цветной кузов.
  */
-function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: string): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
+export function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: string): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
   const roofColor: THREE.ColorRepresentation = roofHex ?? new THREE.Color(bodyColor).multiplyScalar(0.78);
   const bodyParts: THREE.BufferGeometry[] = [
     // корпус ~12 × 2.5 × 3 м
