@@ -269,6 +269,14 @@ export class DriveController {
 
   setSpeedFactor(factor: number): void {
     this.speedFactor = Math.max(0.5, Math.min(20, factor));
+    // Скорость меняется сразу, а не только на следующем сегменте: пересчитываем
+    // длительность текущего движения с сохранением уже пройденной позиции.
+    if (this.state === 'moving') {
+      this.duration = segmentDuration(this.edge.length, this.speedFactor);
+    } else if (this.state === 'rollback') {
+      this.duration = Math.max(0.05, Math.min(20,
+        (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
+    }
   }
 
   awaitingStart(): boolean {
