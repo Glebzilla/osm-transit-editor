@@ -5887,6 +5887,37 @@ function bindUi(): void {
     tooltip.classList.add('hidden');
     if (!pickingStart) map.getCanvas().style.cursor = '';
   };
+  /** Подсказка маршрута: номер, название и направление «откуда → куда». */
+  const showRouteTooltip = (group: RouteGroup, x: number, y: number): void => {
+    tooltip.textContent = '';
+    const head = document.createElement('b');
+    head.textContent = group.label;
+    tooltip.appendChild(head);
+    const name = document.createElement('div');
+    name.textContent = group.name;
+    tooltip.appendChild(name);
+    const from = group.relation.tags.from ?? '';
+    const to = group.relation.tags.to ?? '';
+    if (from || to) {
+      const dir = document.createElement('div');
+      dir.textContent = from + ' → ' + to;
+      tooltip.appendChild(dir);
+    }
+    tooltip.style.left = Math.min(window.innerWidth - 280, x + 16) + 'px';
+    tooltip.style.top = Math.min(window.innerHeight - 90, y + 16) + 'px';
+    tooltip.classList.remove('hidden');
+    map.getCanvas().style.cursor = 'pointer';
+  };
+  /** Поиск едущей модельки под курсором (режим «Транспорт»). */
+  const fleetPickAtEvent = (event: { point: { x: number; y: number }; originalEvent?: unknown }): FleetPick | null => {
+    if (!fleetActive() || driving || routeRun) return null;
+    const native = event.originalEvent as MouseEvent | undefined;
+    const rect = map.getCanvas().getBoundingClientRect();
+    return fleet3d.pickVehicle(
+      native ? native.clientX : event.point.x + rect.left,
+      native ? native.clientY : event.point.y + rect.top,
+    );
+  };
   map.on('mousemove', (event) => {
     if (uiMode === 'stops' && !driving) {
       if (addStopMode) {
@@ -5928,6 +5959,17 @@ function bindUi(): void {
       map.getCanvas().style.cursor = candidate ? 'pointer' : 'crosshair';
       return;
     }
+    // Режим «Транспорт»: при наведении на модельку показываем её маршрут.
+    if (fleetActive() && !driving && !routeRun) {
+      const vehicle = fleetPickAtEvent(event);
+      if (vehicle) {
+        const group = visibleGroups().find((entry) => entry.key === vehicle.key) ?? null;
+        if (group) {
+          showRouteTooltip(group, event.point.x, event.point.y);
+          return;
+        }
+      }
+    }
     const route = routeAt({ x: event.point.x, y: event.point.y });
     if (!route) {
       const xmas = xmasEnabled ? xmas3d.pick(event.lngLat.lng, event.lngLat.lat) : null;
@@ -5955,24 +5997,7 @@ function bindUi(): void {
       map.getCanvas().style.cursor = '';
       return;
     }
-    tooltip.textContent = '';
-    const head = document.createElement('b');
-    head.textContent = route.label;
-    tooltip.appendChild(head);
-    const name = document.createElement('div');
-    name.textContent = route.name;
-    tooltip.appendChild(name);
-    const from = route.relation.tags.from ?? '';
-    const to = route.relation.tags.to ?? '';
-    if (from || to) {
-      const dir = document.createElement('div');
-      dir.textContent = from + ' → ' + to;
-      tooltip.appendChild(dir);
-    }
-    tooltip.style.left = Math.min(window.innerWidth - 280, event.point.x + 16) + 'px';
-    tooltip.style.top = Math.min(window.innerHeight - 90, event.point.y + 16) + 'px';
-    tooltip.classList.remove('hidden');
-    map.getCanvas().style.cursor = 'pointer';
+    showRouteTooltip(route, event.point.x, event.point.y);
   });
   map.on('mouseout', hideTooltip);
 
