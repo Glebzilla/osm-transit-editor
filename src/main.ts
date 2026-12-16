@@ -172,6 +172,8 @@ let savedCamera: { center: [number, number]; bearing: number; pitch: number; zoo
 let startPoint: [number, number] | null = null;
 let startLabel = 'старт';
 let startStopCandidate: StopCandidate | null = null;
+/** Старт выбран на платформе (существующей или свежесозданной), а не на остановке. */
+let startPlatformCandidate: PlatformCandidate | null = null;
 let pickingStart = false;
 let pendingStart = false;
 let addStopMode = false;
@@ -1264,7 +1266,10 @@ function rollbackDrive(): void {
 }
 
 function setStart(point: [number, number] | null, label = 'старт'): void {
-  if (!point) startStopCandidate = null;
+  if (!point) {
+    startStopCandidate = null;
+    startPlatformCandidate = null;
+  }
   startPoint = point;
   startLabel = label;
   updateStart(map, point, label);
@@ -2567,6 +2572,59 @@ function saveStop(): void {
   setDriveStatus('Остановка «' + name + '» добавлена в черновик (всего новых: ' + createdStops.length + ')');
 }
 
+interface StartPick {
+  kind: 'stop' | 'platform';
+  label: string;
+  lon: number;
+  lat: number;
+  stop?: StopCandidate;
+  platform?: PlatformCandidate;
+}
+
+/** Ближайшая остановка или платформа (существующая/свежесозданная) для выбора старта. */
+function startPickAt(lon: number, lat: number): StartPick | null {
+  const point: [number, number] = [lon, lat];
+  let best: StartPick | null = null;
+  let bestDistance = 45;
+  const seenStops = new Set<number>();
+  const seenPlatforms = new Set<string>();
+  const considerStop = (stop: StopCandidate): void => {
+    const d = distanceMeters(point, [stop.lon, stop.lat]);
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = { kind: 'stop', label: stop.label, lon: stop.lon, lat: stop.lat, stop };
+    }
+  };
+  const considerPlatform = (platform: PlatformCandidate): void => {
+    const d = distanceMeters(point, [platform.lon, platform.lat]);
+    if (d < bestDistance) {
+      bestDistance = d;
+      best = { kind: 'platform', label: platform.label, lon: platform.lon, lat: platform.lat, platform };
+    }
+  };
+  for (const created of createdStops) {
+    seenStops.add(created.tempId);
+    considerStop({
+      node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: {} } as OsmNode,
+      platform: created.platform ? { type: 'node', id: created.platform.tempId } : undefined,
+      label: created.name,
+      lon: created.lon,
+      lat: created.lat,
+    });
+  }
+  for (const stop of stopCandidates) {
+    if (!seenStops.has(stop.node.id)) considerStop(stop);
+  }
+  for (const created of createdPlatforms) {
+    seenPlatforms.add('node:' + created.tempId);
+    considerPlatform({ ref: { type: 'node', id: created.tempId }, label: created.name, lon: created.lon, lat: created.lat });
+  }
+  for (const platform of platformCandidates) {
+    if (!seenPlatforms.has(platform.ref.type + ':' + platform.ref.id)) considerPlatform(platform);
+  }
+  return best;
+}
+
 function beginPickStart(autoStart: boolean): void {
   if (driving) return;
   pickingStart = true;
@@ -2618,10 +2676,10 @@ function renderDraftMembers(): void {
   if (!box) return;
   box.textContent = '';
   if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) {
-    if (startStopCandidate) {
+    if (startStopCandidate || startPlatformCandidate) {
       const row = document.createElement('div');
       row.className = 'row';
-      row.textContent = 'Старт: ' + startStopCandidate.label;
+      row.textContent = 'Старт: ' + (startStopCandidate?.label ?? startPlatformCandidate?.label ?? '');
       box.appendChild(row);
       const hint = document.createElement('div');
       hint.className = 'row muted';
@@ -3363,6 +3421,13 @@ async function startDrive(): Promise<void> {
     if (!continueDraft && startStopCandidate) {
       const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
       drive.addInitialStop(startStopCandidate, createdRef);
+    } else if (!continueDraft && startPlatformCandidate) {
+      drive.insertMember(0, {
+        stopId: startPlatformCandidate.ref.id,
+        role: 'platform',
+        platform: startPlatformCandidate.ref,
+        label: startPlatformCandidate.label,
+      });
     }
     const startWay = data.ways.get(drive.startWayId());
     if (startWay && cutNeeded(startWay, data, drive.startPosition())) {
@@ -5893,20 +5958,18 @@ function bindUi(): void {
       return;
     }
     if (pickingStart) {
-      const createdCandidates: StopCandidate[] = createdStops.map((created) => ({
-        node: {
-          type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: {},
-        },
-        platform: created.platform ? { type: 'node', id: created.platform.tempId } : undefined,
-        label: created.name,
-        lon: created.lon,
-        lat: created.lat,
-      }));
-      const stop = nearestStop([...stopCandidates, ...createdCandidates], event.lngLat.lng, event.lngLat.lat, 45);
-      startStopCandidate = stop;
-      if (stop) {
-        setStart([stop.lon, stop.lat], stop.label);
+      const pick = startPickAt(event.lngLat.lng, event.lngLat.lat);
+      if (pick?.kind === 'stop' && pick.stop) {
+        startStopCandidate = pick.stop;
+        startPlatformCandidate = null;
+        setStart([pick.lon, pick.lat], pick.label);
+      } else if (pick?.kind === 'platform' && pick.platform) {
+        startStopCandidate = null;
+        startPlatformCandidate = pick.platform;
+        setStart([pick.lon, pick.lat], pick.label);
       } else {
+        startStopCandidate = null;
+        startPlatformCandidate = null;
         const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
         if (snap) setStart([snap.lon, snap.lat], 'точка на дороге');
         else setStart([event.lngLat.lng, event.lngLat.lat], 'точка на дороге');
@@ -6045,11 +6108,21 @@ function bindUi(): void {
     if (pickingStart) {
       const lng = event.lngLat.lng;
       const lat = event.lngLat.lat;
-      const candidate = nearestStop(stopCandidates, lng, lat, 45);
-      if (candidate) {
-        // Рядом остановка — подсвечиваем её (и платформу), как при выборе остановки.
-        const platformPt = candidate.platform ? platformPoint(data, candidate.platform) : null;
-        updateActiveStop(map, [candidate.lon, candidate.lat], platformPt);
+      const pick = startPickAt(lng, lat);
+      if (pick?.kind === 'stop' && pick.stop) {
+        // Остановка: жёлтый шарик (и зелёный у её платформы, если есть).
+        const ref = pick.stop.platform;
+        const createdPlatform = ref && ref.type === 'node' ? createdPlatforms.find((item) => item.tempId === ref.id) : undefined;
+        const platformPt = ref
+          ? (createdPlatform ? [createdPlatform.lon, createdPlatform.lat] as [number, number] : platformPoint(data, ref))
+          : null;
+        updateActiveStop(map, [pick.lon, pick.lat], platformPt);
+        map.getCanvas().style.cursor = 'pointer';
+        return;
+      }
+      if (pick?.kind === 'platform') {
+        // Платформа (существующая или свежесозданная): зелёный шарик.
+        updateActiveStop(map, null, [pick.lon, pick.lat]);
         map.getCanvas().style.cursor = 'pointer';
         return;
       }
