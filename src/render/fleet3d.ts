@@ -5,6 +5,7 @@ import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import { routeLines, type RouteGroup } from '../osm/geo';
 import { liveryForGroup, type VehicleLivery } from './livery';
+import { createEbusSideMaterial, createEbusSideTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y } from './ebus';
 
 /**
  * Слой «Транспорт» для режима «Просмотр»: вместо линий по каждому видимому
@@ -99,6 +100,15 @@ function vehicleKindForGroup(group: RouteGroup, index: number): VehicleKind {
     return figureKindFor(group, index);
   }
   return 'bus';
+}
+
+/** Электробус определяется по тем же тегам, что и в одиночном просмотре. */
+function isElectricBusGroup(group: RouteGroup): boolean {
+  if (group.mode !== 'bus') return false;
+  const tags = group.relation.tags;
+  if (tags.electric_bus === 'yes' || tags.bus === 'electric') return true;
+  const text = (tags.name ?? '') + ' ' + (tags.ref ?? '') + ' ' + (tags.from ?? '') + ' ' + (tags.to ?? '');
+  return /электробус/i.test(text);
 }
 
 function speedForKind(kind: VehicleKind): number {
@@ -1015,6 +1025,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private labelGeo = new THREE.PlaneGeometry(1, 1);
   private labelMats = new Map<string, THREE.MeshBasicMaterial>();
   private labelTextures = new Map<string, THREE.CanvasTexture>();
+  /** Боковая надпись «Это электробус.» для электробусов в общем просмотре. */
+  private ebusSideTex = createEbusSideTexture();
+  private ebusSideMat = createEbusSideMaterial(this.ebusSideTex);
+  private ebusSideGeo = new THREE.PlaneGeometry(EBUS_SIDE_WIDTH, EBUS_SIDE_HEIGHT);
   /** Кузов с небольшим сдвигом в глубину: детали (окна/крыша/колёса) всегда поверх него. */
   private bodyMat = new THREE.MeshBasicMaterial({
     vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
@@ -1049,6 +1063,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
     for (const tex of this.labelTextures.values()) tex.dispose();
     this.labelTextures.clear();
     this.labelGeo.dispose();
+    this.ebusSideGeo.dispose();
+    this.ebusSideMat.dispose();
+    this.ebusSideTex.dispose();
     this.ballGeo.dispose();
     this.ringGeo.dispose();
     this.highlightMat.dispose();
@@ -1243,6 +1260,15 @@ export class Fleet3DLayer implements CustomLayerInterface {
           tilt.add(holder);
           const geo = this.geometryFor(kind, candidate.livery);
           holder.add(new THREE.Mesh(geo.body, this.bodyMat), new THREE.Mesh(geo.details, this.detailMat));
+          if (isElectricBusGroup(candidate.group)) {
+            for (const side of [-1, 1]) {
+              const decal = new THREE.Mesh(this.ebusSideGeo, this.ebusSideMat);
+              decal.position.set(side * EBUS_SIDE_X, EBUS_SIDE_Y, 0);
+              decal.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+              decal.renderOrder = 5;
+              holder.add(decal);
+            }
+          }
           // Цветные шарики спереди — только у транспорта ОТ. Порядок цветов в теге —
           // слева направо при взгляде в лицо транспорту: наблюдателю слева соответствует
           // локальный +X (при heading=0 это восток, а смотрящий с севера видит восток слева).
@@ -1261,8 +1287,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
           label = new THREE.Mesh(this.labelGeo, this.labelMaterial(candidate.group.label));
           label.frustumCulled = false;
           label.renderOrder = 6;
-          // Ширина 4.2 м — примерно 1.7 ширины крыши (2.5 м), высота по пропорции текстуры.
-          label.scale.set(4.2, 1.3125, 1);
+          // Ширина 3.9 м — примерно 1.56 ширины крыши (2.5 м), высота по пропорции текстуры.
+          label.scale.set(3.9, 1.21875, 1);
           const above = kind === 'trolleybus' || kind === 'tram' || kind === 'rail' ? 6.45 : 3.85;
           label.position.set(0, 0, above);
           root.add(label);
@@ -1494,6 +1520,79 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const dirY = -Math.cos(h);
       const mirror = dirX * right.x + dirY * right.y >= 0 ? 1 : -1;
       sprite.scale.set(width * mirror, spec.height, 1);
+    }
+
+    // Таблички маршрутов над транспортом: прячем те, что перекрыли бы уже
+    // показанную табличку (сначала ведомая моделька, затем ближайшие к камере).
+    const canvas = this.map?.getCanvas();
+    const rect = canvas?.getBoundingClientRect();
+    const cw = rect?.width || canvas?.clientWidth || 1;
+    const ch = rect?.height || canvas?.clientHeight || 1;
+    const tmp = new THREE.Vector4();
+    const toScreen = (x: number, y: number, z: number): { x: number; y: number; w: number } | null => {
+      tmp.set(x, y, z, 1).applyMatrix4(viewProjection);
+      if (tmp.w <= 1e-9) return null;
+      return {
+        x: (tmp.x / tmp.w * 0.5 + 0.5) * cw,
+        y: (1 - (tmp.y / tmp.w * 0.5 + 0.5)) * ch,
+        w: tmp.w,
+      };
+    };
+    const labelRects: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+    const labelItems: Array<{
+      label: THREE.Mesh;
+      cx: number; cy: number; w: number;
+      halfW: number; halfH: number;
+      centerX: number; centerY: number; centerZ: number;
+      priority: number;
+    }> = [];
+    for (const vehicle of this.vehicles) {
+      const label = vehicle.label;
+      if (!label) continue;
+      const unit = vehicle.root.scale.x;
+      const cx = vehicle.root.position.x;
+      const cy = vehicle.root.position.y;
+      const cz = label.position.z * unit;
+      const center = toScreen(cx, cy, cz);
+      if (!center) {
+        label.visible = false;
+        continue;
+      }
+      const hw = label.scale.x * unit * 0.5;
+      const hh = label.scale.y * unit * 0.5;
+      const across = toScreen(cx + right.x * hw, cy + right.y * hw, cz + right.z * hw);
+      const upwards = toScreen(cx + up.x * hh, cy + up.y * hh, cz + up.z * hh);
+      if (!across || !upwards) {
+        label.visible = false;
+        continue;
+      }
+      const halfW = Math.hypot(across.x - center.x, across.y - center.y);
+      const halfH = Math.hypot(upwards.x - center.x, upwards.y - center.y);
+      labelItems.push({
+        label,
+        cx: center.x,
+        cy: center.y,
+        w: center.w,
+        halfW,
+        halfH,
+        centerX: cx,
+        centerY: cy,
+        centerZ: cz,
+        priority: vehicle.id === this.followedId ? -Infinity : center.w,
+      });
+    }
+    labelItems.sort((a, b) => a.priority - b.priority);
+    const PAD = 3;
+    for (const item of labelItems) {
+      const left = item.cx - item.halfW - PAD;
+      const rightEdge = item.cx + item.halfW + PAD;
+      const top = item.cy - item.halfH - PAD;
+      const bottom = item.cy + item.halfH + PAD;
+      const offscreen = rightEdge < 0 || left > cw || bottom < 0 || top > ch;
+      const overlaps = !offscreen && labelRects.some((other) =>
+        left < other.right && rightEdge > other.left && top < other.bottom && bottom > other.top);
+      item.label.visible = !offscreen && !overlaps;
+      if (item.label.visible) labelRects.push({ left, right: rightEdge, top, bottom });
     }
 
     this.renderer.resetState();

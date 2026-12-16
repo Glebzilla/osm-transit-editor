@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
 import { buildVehicleGeometry, type TransitKind } from './fleet3d';
+import { createEbusSideMaterial, createEbusSideTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y } from './ebus';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 
@@ -55,35 +56,6 @@ function labelTexture(): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
- * Белая надпись «Это электробус.» на бортах электробуса — как на московских
- * электробусах: тонкий шрифт, строчные буквы, точка в конце, поверх окон и кузова.
- * Прозрачный фон + мягкая тень, чтобы читалась и на светлой ливрее.
- */
-function sideLetteringTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 160;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, 1024, 160);
-    ctx.font = '300 144px "Segoe UI", Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const spaced = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
-    if ('letterSpacing' in spaced) spaced.letterSpacing = '2px';
-    ctx.shadowColor = 'rgba(8, 12, 18, 0.5)';
-    ctx.shadowBlur = 5;
-    ctx.shadowOffsetY = 2;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('Это электробус.', 512, 84, 992);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   return tex;
 }
 
@@ -420,24 +392,15 @@ export class BusExtrasLayer implements CustomLayerInterface {
 
     // Надпись на бортах электробуса: два плоских «декаля» чуть снаружи кузова,
     // ниже окон, читаются с обеих сторон (local X — вбок, Z — вперёд).
-    this.sideTex = sideLetteringTexture();
-    this.sideMat = new THREE.MeshBasicMaterial({
-      map: this.sideTex,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const sideGeo = new THREE.PlaneGeometry(8.2, 1.28);
+    this.sideTex = createEbusSideTexture();
+    this.sideMat = createEbusSideMaterial(this.sideTex);
+    const sideGeo = new THREE.PlaneGeometry(EBUS_SIDE_WIDTH, EBUS_SIDE_HEIGHT);
     for (const side of [-1, 1]) {
       const mesh = new THREE.Mesh(sideGeo, this.sideMat);
       // Надпись крупная, поверх окон и кузова, как на реальных московских электробусах.
       // Боковая полоса окон выступает до |x|=1.35, поэтому декаль чуть снаружи неё,
       // иначе окна перекрывают буквы.
-      mesh.position.set(side * 1.37, 1.75, 0);
+      mesh.position.set(side * EBUS_SIDE_X, EBUS_SIDE_Y, 0);
       // Разворот подобран так, чтобы снаружи с каждой стороны текст читался слева направо.
       mesh.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
       mesh.renderOrder = 5;
