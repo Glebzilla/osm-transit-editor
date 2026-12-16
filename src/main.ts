@@ -3216,6 +3216,13 @@ function showWelcome(): void {
 function hideWelcome(): void {
   document.getElementById('welcome-modal')?.classList.add('hidden');
 }
+function hideSplash(): void {
+  document.getElementById('splash')?.classList.add('hidden');
+}
+function showSplash(): void {
+  document.getElementById('splash')?.classList.remove('hidden');
+}
+window.setTimeout(hideSplash, 15000);
 async function welcomeJump(): Promise<void> {
   const input = document.getElementById('welcome-jump-input') as HTMLInputElement | null;
   const statusEl = document.getElementById('welcome-jump-status');
@@ -7251,6 +7258,7 @@ map.on('load', () => {
     void loadArea(KAZAN);
   }
   if (!initialRelationLink) showWelcome();
+  hideSplash();
 });
 
 // Отладочный доступ только в dev-сборке.

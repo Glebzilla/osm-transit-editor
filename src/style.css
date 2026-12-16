@@ -1488,3 +1488,50 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .finish-name { margin: 2px 0 2px; font-size: 14px; font-weight: 700; color: var(--text); line-height: 1.3; }
 
 #welcome-jump-input { width: 100%; box-sizing: border-box; padding: 8px 10px; font-size: 13px; }
+
+/* ===== Заставка при входе (заглушка, пока нет арта) ===== */
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 35%, rgba(60, 110, 190, 0.35), transparent 55%),
+    repeating-linear-gradient(0deg, rgba(255,255,255,0.025) 0 2px, transparent 2px 6px),
+    #0b0f16;
+  color: var(--text);
+  transition: opacity 0.45s ease, visibility 0.45s ease;
+}
+#splash.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+.splash-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px; text-align: center; }
+.splash-face {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 3px solid #1c2b45;
+  background: #17233a;
+  box-shadow: 0 0 0 2px #060a12, 0 0 28px rgba(255, 205, 90, 0.18);
+  margin-bottom: 6px;
+}
+.splash-led {
+  font-family: "Courier New", monospace;
+  font-weight: 700;
+  font-size: 28px;
+  letter-spacing: 2px;
+  color: #ffd45c;
+  text-shadow: 0 0 8px rgba(255, 205, 90, 0.85), 0 0 2px #ffd45c;
+}
+.splash-lamp { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 10px currentColor; }
+.splash-lamp.left { background: #ffd43b; color: #ffd43b; }
+.splash-lamp.right { background: #4dabf7; color: #4dabf7; }
+#splash h1 { margin: 0; font-size: 26px; letter-spacing: 0.04em; }
+.splash-sub { margin: 0; color: var(--muted); font-size: 12px; }
+.splash-bar { width: 190px; height: 5px; margin-top: 8px; border-radius: 999px; background: #1a2233; overflow: hidden; }
+.splash-bar i { display: block; width: 40%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #ffd45c, #7df9ff); animation: splash-slide 1.15s ease-in-out infinite alternate; }
+.splash-hint { color: var(--muted); font-size: 11px; opacity: 0.8; }
+@keyframes splash-slide { from { transform: translateX(-20%); } to { transform: translateX(170%); } }
+@media (max-width: 700px) { .splash-led { font-size: 24px; } #splash h1 { font-size: 21px; } }
