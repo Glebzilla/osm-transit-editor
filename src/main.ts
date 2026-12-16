@@ -555,6 +555,7 @@ function setMode(mode: UiMode): void {
     pendingStopForPlatform = null;
     if (addStopMode) setAddStopMode(false);
     if (isMoving()) endMoveMode();
+    updateActiveStop(map, null, null);
     renderStopEdit();
   }
   if (mode !== 'route') {
@@ -1233,7 +1234,10 @@ function setStart(point: [number, number] | null, label = 'старт'): void {
 
 function setAddStopMode(on: boolean): void {
   addStopMode = on;
-  if (!on) hideStopForm();
+  if (!on) {
+    hideStopForm();
+    updateActiveStop(map, null, null);
+  }
   const button = document.getElementById('add-stop') as HTMLButtonElement;
   button.classList.toggle('active', on);
   map.getCanvas().style.cursor = on ? 'crosshair' : '';
@@ -1263,6 +1267,12 @@ function renderCreatedStops(): void {
   for (const stop of createdStops) {
     const row = document.createElement('div');
     row.className = 'row created-stop';
+    row.style.cursor = 'pointer';
+    row.title = 'Выбрать остановку';
+    row.addEventListener('click', (event) => {
+      if (event.target instanceof HTMLButtonElement) return;
+      selectCreated(stop);
+    });
     const label = document.createElement('span');
     label.textContent = '• ' + stop.name;
     label.title = stop.mode + ' · ' + stop.lat.toFixed(5) + ', ' + stop.lon.toFixed(5);
@@ -5123,7 +5133,13 @@ function bindUi(): void {
   (document.getElementById('stop-area') as HTMLButtonElement)
     .addEventListener('click', () => createArea());
   (document.getElementById('make-platform') as HTMLButtonElement)
-    .addEventListener('click', () => beginPlatformForStop());
+    .addEventListener('click', () => {
+      if (selectedCreated) {
+        if (!selectedCreated.platform) beginPlatform(selectedCreated);
+      } else {
+        beginPlatformForStop();
+      }
+    });
   (document.getElementById('make-stop') as HTMLButtonElement)
     .addEventListener('click', () => beginStopForPlatform());
   (document.getElementById('stop-yes') as HTMLButtonElement).addEventListener('click', () => {
@@ -5403,6 +5419,7 @@ function bindUi(): void {
         if (j >= 0) newAreas.splice(j, 1);
       });
       pendingPlatformForStop = null;
+      updateActiveStop(map, null, null);
       map.getCanvas().style.cursor = '';
       renderCreatedStops();
       render();
@@ -5413,10 +5430,11 @@ function bindUi(): void {
     }
     if (pendingStopForPlatform) {
       const target = pendingStopForPlatform;
+      const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
       const created: CreatedStop = {
         tempId: nextTempId--,
-        lon: event.lngLat.lng,
-        lat: event.lngLat.lat,
+        lon: snap ? snap.lon : event.lngLat.lng,
+        lat: snap ? snap.lat : event.lngLat.lat,
         name: target.name,
         mode: 'bus',
       };
@@ -5436,6 +5454,7 @@ function bindUi(): void {
         if (j >= 0) newAreas.splice(j, 1);
       });
       pendingStopForPlatform = null;
+      updateActiveStop(map, null, null);
       map.getCanvas().style.cursor = '';
       renderCreatedStops();
       render();
@@ -5512,8 +5531,12 @@ function bindUi(): void {
         owner.areaId = createdAreaId;
       });
       platformTarget = null;
+      updateActiveStop(map, null, null);
       map.getCanvas().style.cursor = '';
       renderCreatedStops();
+      render();
+      renderStopEdit();
+      renderOutlines();
       setDriveStatus('Платформа и отношение остановки для «' + name + '» готовы');
       return;
     }
@@ -5726,6 +5749,29 @@ function bindUi(): void {
     if (!pickingStart) map.getCanvas().style.cursor = '';
   };
   map.on('mousemove', (event) => {
+    if (uiMode === 'stops' && !driving) {
+      if (addStopMode) {
+        // Призрак остановки («шарик») следует за курсором и прилипает к дороге/рельсам.
+        const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
+        updateActiveStop(map, snap ? [snap.lon, snap.lat] : null, null);
+        map.getCanvas().style.cursor = 'crosshair';
+        return;
+      }
+      if (pendingPlatformForStop || platformTarget) {
+        // Призрак платформы — зелёный шарик под курсором.
+        updateActiveStop(map, null, [event.lngLat.lng, event.lngLat.lat]);
+        map.getCanvas().style.cursor = 'crosshair';
+        return;
+      }
+      if (pendingStopForPlatform) {
+        const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
+        updateActiveStop(map, [snap ? snap.lon : event.lngLat.lng, snap ? snap.lat : event.lngLat.lat], null);
+        map.getCanvas().style.cursor = 'crosshair';
+        return;
+      }
+      updateActiveStop(map, null, null);
+      return;
+    }
     if (driving && drive?.hasJunction()) {
       const pick = nearestJunctionCandidate([event.lngLat.lng, event.lngLat.lat]);
       updateHoverRoad(map, pick && pick.distance < 60 ? pick.candidate.coords : null);
