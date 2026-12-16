@@ -327,42 +327,89 @@ interface DriverFigure {
   legs: THREE.Group[];
 }
 
-/** Водитель в форме/жилете: на конечной выходит из кабины и разминается рядом с машиной. */
+/** Водитель в форме/жилете: упрощённая гладкая фигурка, чтобы на конечной выйти и размяться. */
 function buildDriverFigure(): DriverFigure {
+  const pants = '#1e2a3d';
+  const jacket = '#27406b';
+  const vest = '#d7e64a';
+  const stripe = '#e8edf4';
+  const skin = '#e8b98a';
+  const capColor = '#16233d';
+  const shoe = '#14171d';
+  const mats = new Map<string, THREE.MeshLambertMaterial>();
+  const mat = (color: string): THREE.MeshLambertMaterial => {
+    let m = mats.get(color);
+    if (!m) {
+      m = new THREE.MeshLambertMaterial({ color });
+      mats.set(color, m);
+    }
+    return m;
+  };
+  const capsule = (radius: number, length: number, x: number, y: number, z: number, color: string): THREE.Mesh => {
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 5, 12), mat(color));
+    mesh.position.set(x, y, z);
+    return mesh;
+  };
+  const smoothRod = (
+    a: [number, number, number], c: [number, number, number],
+    radius: number, color: string,
+  ): THREE.Mesh => {
+    const va = new THREE.Vector3(...a);
+    const vb = new THREE.Vector3(...c);
+    const dir = new THREE.Vector3().subVectors(vb, va);
+    const len = Math.max(0.01, dir.length());
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 10), mat(color));
+    mesh.position.copy(va).addScaledVector(dir, 0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    return mesh;
+  };
+  const sphere = (radius: number, x: number, y: number, z: number, color: string): THREE.Mesh => {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 14, 10), mat(color));
+    mesh.position.set(x, y, z);
+    return mesh;
+  };
+
   const group = new THREE.Group();
-  const pants = '#1e293b';
-  const jacket = '#2b4c7e';
-  const vest = '#d9e84a';
-  const skin = '#f1c27d';
-  const cap = '#1b2a4a';
-  const shoe = '#151920';
   const legs: THREE.Group[] = [];
   for (const side of [-1, 1]) {
     const leg = new THREE.Group();
-    leg.position.set(side * 0.11, 0.94, 0);
-    leg.add(stickRod([0, 0, 0], [0, -0.46, 0], 0.075, pants));
-    leg.add(stickRod([0, -0.46, 0], [0, -0.88, 0.02], 0.06, pants));
-    leg.add(stickBox(0.13, 0.08, 0.27, [0, -0.9, 0.08], shoe));
+    leg.position.set(side * 0.095, 0.93, 0);
+    leg.add(smoothRod([0, 0, 0], [0, -0.46, 0], 0.07, pants));
+    leg.add(smoothRod([0, -0.46, 0], [0, -0.86, 0.015], 0.055, pants));
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.075, 0.25), mat(shoe));
+    boot.position.set(0, -0.885, 0.07);
+    leg.add(boot);
     group.add(leg);
     legs.push(leg);
   }
+
   const torso = new THREE.Group();
-  torso.position.set(0, 0.94, 0);
-  torso.add(stickRod([0, 0, 0], [0, 0.56, 0], 0.165, jacket));
-  // Светоотражающий жилет и пояс.
-  torso.add(stickRod([0, 0.08, 0], [0, 0.42, 0], 0.176, vest));
-  torso.add(stickBox(0.37, 0.045, 0.06, [0, 0.25, 0.15], '#e2e8f0'));
-  torso.add(stickBox(0.37, 0.045, 0.06, [0, 0.25, -0.15], '#e2e8f0'));
-  torso.add(stickRod([0, 0.56, 0], [0, 0.64, 0], 0.055, skin));
-  torso.add(stickSphere(0.14, [0, 0.76, 0.02], skin));
-  torso.add(stickSphere(0.145, [0, 0.86, 0.0], cap, [1, 0.62, 1]));
-  torso.add(stickBox(0.24, 0.035, 0.16, [0, 0.82, 0.16], cap));
+  torso.position.set(0, 0.93, 0);
+  // Тёмно-синий китель и яркий жилет поверх него.
+  torso.add(capsule(0.165, 0.30, 0, 0.29, 0, jacket));
+  torso.add(capsule(0.174, 0.17, 0, 0.25, 0, vest));
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.177, 0.177, 0.045, 14, 1, true), mat(stripe));
+  band.position.set(0, 0.27, 0);
+  torso.add(band);
+  torso.add(smoothRod([0, 0.58, 0], [0, 0.66, 0], 0.052, skin));
+  torso.add(sphere(0.145, 0, 0.78, 0.01, skin));
+  // Кепка: купол и короткий козырёк.
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.152, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    mat(capColor),
+  );
+  dome.position.set(0, 0.815, 0.005);
+  torso.add(dome);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.028, 0.14), mat(capColor));
+  visor.position.set(0, 0.815, 0.135);
+  torso.add(visor);
+
   const arms: THREE.Group[] = [];
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();
-    arm.position.set(side * 0.245, 0.5, 0);
-    arm.add(stickRod([0, 0, 0], [0, -0.58, 0], 0.06, jacket));
-    arm.add(stickSphere(0.065, [0, -0.62, 0], skin));
+    arm.position.set(side * 0.235, 0.5, 0);
+    arm.add(smoothRod([0, 0, 0], [0, -0.5, 0], 0.06, jacket));
+    arm.add(sphere(0.062, 0, -0.54, 0, skin));
     torso.add(arm);
     arms.push(arm);
   }
@@ -695,14 +742,16 @@ export class BusExtrasLayer implements CustomLayerInterface {
         this.driver.rotation.y = -Math.PI / 2;
         const walking = 1 - Math.min(1, Math.max(0, (ease - 0.55) / 0.35));
         const stand = Math.min(1, Math.max(0, (ease - 0.8) / 0.2));
-        const armLift = stand * (0.16 + 2.05 * (0.5 + 0.5 * Math.sin(t * 1.35)));
-        const walkSwing = Math.sin(t * 7) * 0.4 * walking;
+        // Спокойное потягивание: обе руки плавно поднимаются вверх «домиком» и опускаются.
+        const breathe = 0.5 - 0.5 * Math.cos(t * 1.05);
+        const armLift = stand * (0.16 + 2.25 * breathe);
+        const walkSwing = Math.sin(t * 7) * 0.35 * walking;
         this.driverArms[0].rotation.z = -armLift + walkSwing;
         this.driverArms[1].rotation.z = armLift - walkSwing;
-        this.driverLegs[0].rotation.x = walkSwing * 0.9;
-        this.driverLegs[1].rotation.x = -walkSwing * 0.9;
-        this.driverTorso.rotation.z = Math.sin(t * 0.8) * 0.15 * stand;
-        this.driverTorso.rotation.x = Math.sin(t * 1.1) * 0.06 * stand;
+        this.driverLegs[0].rotation.x = walkSwing * 0.8;
+        this.driverLegs[1].rotation.x = -walkSwing * 0.8;
+        this.driverTorso.rotation.z = Math.sin(t * 0.7) * 0.08 * stand;
+        this.driverTorso.rotation.x = Math.sin(t * 0.9) * 0.035 * stand;
       }
     } else if (this.driver.visible) {
       this.driver.visible = false;
