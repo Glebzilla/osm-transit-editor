@@ -1422,10 +1422,10 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 #start-new-view .split-actions { margin-top: 10px; }
 
 /* ===== Визард нового маршрута: пиксельная морда и LED-табло ===== */
-.wizard-card { width: min(460px, calc(100vw - 32px)); }
+.wizard-card { width: min(540px, calc(100vw - 24px)); }
 .route-face {
   width: 100%;
-  max-width: 360px;
+  max-width: 440px;
   margin: 2px auto 4px;
   display: block;
   image-rendering: pixelated;

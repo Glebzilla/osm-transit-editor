@@ -2925,8 +2925,8 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   // минимальный читаемый размер на холсте, центрируя по исходному табло.
   const boardCx = mapX((bx0 + bx1) / 2);
   const boardCy = mapY((by0 + by1) / 2);
-  const bw = Math.max((bx1 - bx0) * scale, Math.min(220, W - 44));
-  const bh = Math.max((by1 - by0) * scale, 78);
+  const bw = Math.max((bx1 - bx0) * scale, Math.min(wizardShowTitle ? 322 : 284, W - 40));
+  const bh = Math.max((by1 - by0) * scale, wizardShowTitle ? 98 : 86);
   const bx = boardCx - bw / 2;
   const by = boardCy - bh / 2;
   // Крупное табло: тёмная рамка, внутренний экран.
@@ -2941,9 +2941,9 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   const refLabel = typeLetter + ' ' + (wizardRef.trim() || wizardRef || '—');
   const small = document.createElement('canvas');
   if (wizardShowTitle) {
-    // Как на реальном табло: слева номер, справа — направление/название в две строки.
-    const lw = Math.max(64, Math.round(bw / 1.15));
-    const lh = Math.max(26, Math.round(bh / 1.15));
+    // Как на реальном табло: слева номер, справа — направление, разбитое на строки.
+    const lw = Math.max(80, Math.round(bw / 1.15));
+    const lh = Math.max(32, Math.round(bh / 1.15));
     small.width = lw;
     small.height = lh;
     const sc = small.getContext('2d');
@@ -2953,10 +2953,10 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
       sc.textBaseline = 'middle';
       sc.fillStyle = '#ffd45c';
       // Левая часть: тип и номер.
-      let refSize = Math.max(9, Math.floor(lh * 0.55));
+      let refSize = Math.max(10, Math.floor(lh * 0.48));
       sc.font = 'bold ' + refSize + 'px "Courier New", monospace';
       const refWidth = sc.measureText(refLabel).width;
-      const maxRef = lw * 0.42;
+      const maxRef = lw * 0.34;
       if (refWidth > maxRef && refWidth > 0) {
         refSize = Math.max(8, Math.floor(refSize * maxRef / refWidth));
         sc.font = 'bold ' + refSize + 'px "Courier New", monospace';
@@ -2966,21 +2966,42 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
       const splitX = Math.round(Math.min(maxRef, sc.measureText(refLabel).width) + 5);
       sc.fillStyle = 'rgba(255,212,92,0.45)';
       sc.fillRect(splitX - 3, 4, 1, lh - 8);
-      // Правая часть: откуда → куда (или полное название).
+      // Правая часть: откуда → куда (или полное название), с переносами по словам.
       const from = routeFieldValue('from');
       const to = routeFieldValue('to');
       const fullName = routeTagValue('name') || routeTagDefaultName();
-      const lines = from && to ? [from, '→ ' + to] : [from || to || fullName];
-      const rightW = Math.max(10, lw - splitX - 2);
-      const lineH = lh / Math.max(1, lines.length);
-      let destSize = Math.max(7, Math.floor(lineH * 0.66));
-      sc.font = 'bold ' + destSize + 'px "Courier New", monospace';
-      for (const line of lines) {
-        const w = sc.measureText(line).width;
-        if (w > rightW && w > 0) {
-          destSize = Math.max(6, Math.floor(destSize * rightW / w));
-          sc.font = 'bold ' + destSize + 'px "Courier New", monospace';
+      const sources = from && to ? [from, '→ ' + to] : [from || to || fullName];
+      const wrap = (text: string, maxChars: number): string[] => {
+        const words = text.split(/\s+/).filter(Boolean);
+        const out: string[] = [];
+        let current = '';
+        for (const word of words) {
+          const next = current ? current + ' ' + word : word;
+          if (next.length > maxChars && current) {
+            out.push(current);
+            current = word;
+          } else {
+            current = next;
+          }
         }
+        if (current) out.push(current);
+        return out.length > 0 ? out : [''];
+      };
+      let maxChars = 14;
+      let lines = sources.flatMap((source) => wrap(source, maxChars));
+      while (lines.length > 3 && maxChars < 30) {
+        maxChars += 2;
+        lines = sources.flatMap((source) => wrap(source, maxChars));
+      }
+      const rightW = Math.max(12, lw - splitX - 2);
+      const lineH = lh / Math.max(1, lines.length);
+      let destSize = Math.max(9, Math.floor(lineH * 0.62));
+      sc.font = 'bold ' + destSize + 'px "Courier New", monospace';
+      let widest = 0;
+      for (const line of lines) widest = Math.max(widest, sc.measureText(line).width);
+      if (widest > rightW && widest > 0) {
+        destSize = Math.max(8, Math.floor(destSize * rightW / widest));
+        sc.font = 'bold ' + destSize + 'px "Courier New", monospace';
       }
       sc.textAlign = 'left';
       sc.fillStyle = '#ffd45c';
