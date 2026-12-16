@@ -327,14 +327,10 @@ interface DriverFigure {
   legs: THREE.Group[];
 }
 
-/** Водитель в стиле LEGO: простой цилиндр-туловище цвета жилета, цилиндрическая голова, без лишних слоёв. */
+/** Человечек-палочка: спина-жилет, тонкие палочки-руки/ноги; голова-колечко с кепкой рисуется билбордом. */
 function buildDriverFigure(): DriverFigure {
-  const pants = '#2d3f5b';
+  const limb = '#232b38';
   const vest = '#d7e64a';
-  const skin = '#e8b98a';
-  const capColor = '#1b2c49';
-  const shoe = '#1b1f27';
-  const eyeColor = '#20242c';
   const mats = new Map<string, THREE.MeshLambertMaterial>();
   const mat = (color: string): THREE.MeshLambertMaterial => {
     let m = mats.get(color);
@@ -344,22 +340,17 @@ function buildDriverFigure(): DriverFigure {
     }
     return m;
   };
-  const cylinder = (
-    radiusTop: number, radiusBottom: number, height: number,
-    x: number, y: number, z: number, color: string, segments = 18,
+  const stick = (
+    a: [number, number, number], c: [number, number, number],
+    radius: number, color: string,
   ): THREE.Mesh => {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments), mat(color));
-    mesh.position.set(x, y, z);
-    return mesh;
-  };
-  const capsule = (radius: number, length: number, x: number, y: number, z: number, color: string): THREE.Mesh => {
-    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 6, 14), mat(color));
-    mesh.position.set(x, y, z);
-    return mesh;
-  };
-  const sphere = (radius: number, x: number, y: number, z: number, color: string): THREE.Mesh => {
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 8), mat(color));
-    mesh.position.set(x, y, z);
+    const va = new THREE.Vector3(...a);
+    const vb = new THREE.Vector3(...c);
+    const dir = new THREE.Vector3().subVectors(vb, va);
+    const len = Math.max(0.01, dir.length());
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 8), mat(color));
+    mesh.position.copy(va).addScaledVector(dir, 0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
     return mesh;
   };
 
@@ -367,44 +358,46 @@ function buildDriverFigure(): DriverFigure {
   const legs: THREE.Group[] = [];
   for (const side of [-1, 1]) {
     const leg = new THREE.Group();
-    leg.position.set(side * 0.09, 0.92, 0);
-    // Нога — простой синий цилиндр, ботинок — аккуратный брусок.
-    leg.add(cylinder(0.075, 0.075, 0.86, 0, -0.43, 0, pants, 14));
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.08, 0.25), mat(shoe));
-    boot.position.set(0, -0.88, 0.06);
-    leg.add(boot);
+    leg.position.set(side * 0.075, 0.92, 0);
+    leg.add(stick([0, 0, 0], [0, -0.90, 0], 0.037, limb));
+    leg.add(stick([0, -0.90, -0.01], [0, -0.90, 0.15], 0.032, limb));
     group.add(leg);
     legs.push(leg);
   }
 
   const torso = new THREE.Group();
   torso.position.set(0, 0.92, 0);
-  // Туловище — один ровный цилиндр цвета жилета, без полосок и наложений.
-  torso.add(cylinder(0.17, 0.17, 0.55, 0, 0.275, 0, vest, 20));
-  // Шея и голова-цилиндр как у LEGO-человечка.
-  torso.add(cylinder(0.06, 0.06, 0.06, 0, 0.58, 0, skin, 14));
-  torso.add(cylinder(0.14, 0.14, 0.22, 0, 0.71, 0, skin, 20));
-  // Два простых глаза-точки спереди.
-  torso.add(sphere(0.018, -0.048, 0.735, 0.132, eyeColor));
-  torso.add(sphere(0.018, 0.048, 0.735, 0.132, eyeColor));
-  // Кепка-цилиндр и козырёк.
-  torso.add(cylinder(0.15, 0.15, 0.075, 0, 0.8575, 0, capColor, 20));
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.025, 0.13), mat(capColor));
-  visor.position.set(0, 0.835, 0.155);
-  torso.add(visor);
-
+  // Спина — одна палочка цвета жилета; чуть толще конечностей.
+  torso.add(stick([0, 0, 0], [0, 0.54, 0], 0.045, vest));
+  torso.add(stick([0, 0.54, 0], [0, 0.64, 0], 0.028, limb));
   const arms: THREE.Group[] = [];
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();
-    arm.position.set(side * 0.17, 0.49, 0);
-    // Рукав цвета жилета (капсула со скруглённым плечом) и кисть-цилиндр.
-    arm.add(capsule(0.06, 0.30, 0, -0.20, 0, vest));
-    arm.add(cylinder(0.056, 0.056, 0.09, 0, -0.455, 0, skin, 14));
+    arm.position.set(side * 0.025, 0.48, 0);
+    arm.add(stick([0, 0, 0], [0, -0.52, 0], 0.035, limb));
     torso.add(arm);
     arms.push(arm);
   }
   group.add(torso);
   return { group, torso, arms, legs };
+}
+
+/** Голова-колечко с кепкой для человечка-палочки (билборд к камере). */
+function buildDriverHead(): THREE.Group {
+  const group = new THREE.Group();
+  const dark = new THREE.MeshLambertMaterial({ color: '#1f2a3a' });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.022, 8, 20), dark);
+  group.add(ring);
+  // Кепка: дуга-полукольцо сверху и козырёк-палочка.
+  const cap = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.028, 8, 14, Math.PI * 0.72), dark);
+  cap.rotation.z = Math.PI * 0.14;
+  cap.position.y = 0.015;
+  group.add(cap);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.19, 8), dark);
+  brim.position.set(0.19, 0.065, 0);
+  brim.rotation.z = Math.PI / 2 - 0.08;
+  group.add(brim);
+  return group;
 }
 
 /**
@@ -438,6 +431,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private modelKey = '';
   /** Водитель, выходящий размяться на конечной остановке. */
   private driver: THREE.Group;
+  /** Голова-колечко с кепкой: отдельный билборд к камере, следует за верхом туловища. */
+  private driverHead: THREE.Group;
   private driverTorso: THREE.Group;
   private driverArms: THREE.Group[];
   private driverLegs: THREE.Group[];
@@ -492,6 +487,9 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.driverLegs = driverModel.legs;
     this.driver.visible = false;
     this.holder.add(this.driver);
+    this.driverHead = buildDriverHead();
+    this.driverHead.visible = false;
+    this.scene.add(this.driverHead);
 
     // Надпись на бортах электробуса: два плоских «декаля» чуть снаружи кузова,
     // ниже окон, читаются с обеих сторон (local X — вбок, Z — вперёд).
@@ -604,6 +602,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
       this.driverBreak = false;
       this.driverPresence = 0;
       this.driver.visible = false;
+      this.driverHead.visible = false;
       this.map?.triggerRepaint();
       return;
     }
@@ -621,6 +620,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
       // Тронулись — водитель уже в кабине (не «едет» рядом с автобусом).
       this.driverPresence = 0;
       this.driver.visible = false;
+      this.driverHead.visible = false;
     }
     if (transport) {
       const modelKind: TransitKind = vehicle === 'trolleybus' ? 'trolleybus'
@@ -688,22 +688,20 @@ export class BusExtrasLayer implements CustomLayerInterface {
     const translation = new THREE.Matrix4().makeTranslation(this.origin.x, this.origin.y, this.origin.z);
     const vp = projection.multiply(translation);
     this.camera.projectionMatrix.copy(vp);
-    if (this.label.visible) {
-      // билборд к камере по строкам матрицы проекции (как у фигурок в xmas3d)
-      const e = vp.elements;
-      const row0 = new THREE.Vector3(e[0], e[4], e[8]);
-      const row1 = new THREE.Vector3(e[1], e[5], e[9]);
-      const row3 = new THREE.Vector3(e[3], e[7], e[11]);
-      const forward = row3.clone().normalize();
-      const right = row0.clone().addScaledVector(forward, -row0.dot(forward)).normalize();
-      const up = row1.clone()
-        .addScaledVector(forward, -row1.dot(forward))
-        .addScaledVector(right, -row1.dot(right))
-        .normalize();
-      const back = new THREE.Vector3().crossVectors(right, up);
-      const facing = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, back));
-      this.label.quaternion.copy(facing);
-    }
+    // Билборд к камере по строкам матрицы проекции (как у фигурок в xmas3d).
+    const e = vp.elements;
+    const row0 = new THREE.Vector3(e[0], e[4], e[8]);
+    const row1 = new THREE.Vector3(e[1], e[5], e[9]);
+    const row3 = new THREE.Vector3(e[3], e[7], e[11]);
+    const forward = row3.clone().normalize();
+    const right = row0.clone().addScaledVector(forward, -row0.dot(forward)).normalize();
+    const up = row1.clone()
+      .addScaledVector(forward, -row1.dot(forward))
+      .addScaledVector(right, -row1.dot(right))
+      .normalize();
+    const back = new THREE.Vector3().crossVectors(right, up);
+    const facing = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, up, back));
+    if (this.label.visible) this.label.quaternion.copy(facing);
     const t = performance.now() / 1000;
     // Водитель на конечной: выходит из-за борта, разминается (руки вверх, наклоны), затем прячется.
     if (this.root.visible && (this.driverBreak || this.driverPresence > 0)) {
@@ -715,6 +713,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
       if (this.driverPresence <= 0.001) {
         this.driverPresence = 0;
         this.driver.visible = false;
+        this.driverHead.visible = false;
       } else {
         this.driver.visible = true;
         const p = this.driverPresence;
@@ -734,7 +733,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
         const stand = Math.min(1, Math.max(0, (ease - 0.8) / 0.2));
         // Спокойное потягивание: обе руки плавно поднимаются вверх «домиком» и опускаются.
         const breathe = 0.5 - 0.5 * Math.cos(t * 1.05);
-        const armLift = stand * (0.16 + 2.25 * breathe);
+        const armLift = stand * (0.12 + 2.35 * breathe);
         const walkSwing = Math.sin(t * 7) * 0.35 * walking;
         this.driverArms[0].rotation.z = -armLift + walkSwing;
         this.driverArms[1].rotation.z = armLift - walkSwing;
@@ -742,9 +741,17 @@ export class BusExtrasLayer implements CustomLayerInterface {
         this.driverLegs[1].rotation.x = -walkSwing * 0.8;
         this.driverTorso.rotation.z = Math.sin(t * 0.7) * 0.08 * stand;
         this.driverTorso.rotation.x = Math.sin(t * 0.9) * 0.035 * stand;
+        // Голова-колечко с кепкой: билборд в точке верха спины, всегда лицом к камере.
+        this.driverTorso.updateWorldMatrix(true, false);
+        const headPos = this.driverTorso.localToWorld(new THREE.Vector3(0, 0.68, 0));
+        this.driverHead.visible = true;
+        this.driverHead.position.copy(headPos);
+        this.driverHead.scale.setScalar(this.root.scale.x);
+        this.driverHead.quaternion.copy(facing);
       }
-    } else if (this.driver.visible) {
+    } else if (this.driver.visible || this.driverHead.visible) {
       this.driver.visible = false;
+      this.driverHead.visible = false;
       this.driverPresence = 0;
       this.driverLastT = 0;
     }
