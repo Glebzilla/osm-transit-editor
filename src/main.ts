@@ -223,6 +223,7 @@ let wizardBulbCount: 0 | 1 | 2 = 0;
 let wizardBulbs: string[] = [];
 let wizardStep: 0 | 1 | 2 = 0;
 let wizardAfter: (() => void) | null = null;
+let welcomeJumpStandalone = false;
 let wizardShowTitle = false;
 let wizardEbusType = 'OC';
 let wizardWireType = 'IMC';
@@ -3388,11 +3389,13 @@ async function updateWelcomeLocation(): Promise<void> {
   }
 }
 function showWelcome(): void {
+  welcomeJumpStandalone = false;
   setWelcomeView('location');
   document.getElementById('welcome-modal')?.classList.remove('hidden');
   void updateWelcomeLocation();
 }
 function hideWelcome(): void {
+  welcomeJumpStandalone = false;
   document.getElementById('welcome-modal')?.classList.add('hidden');
 }
 function hideSplash(): void {
@@ -3421,7 +3424,8 @@ async function welcomeJump(): Promise<void> {
     suppressFollowUntil = Date.now() + 1500;
     map.flyTo({ center: [geo.lon, geo.lat], zoom: Math.max(map.getZoom(), 17), duration: 900 });
     setMsg('Переход: ' + geo.lat.toFixed(5) + ', ' + geo.lon.toFixed(5));
-    setWelcomeView('actions');
+    if (welcomeJumpStandalone) { hideWelcome(); welcomeJumpStandalone = false; }
+    else setWelcomeView('actions');
     return;
   }
   setMsg('Поиск «' + text + '»…');
@@ -3454,7 +3458,8 @@ async function welcomeJump(): Promise<void> {
       map.flyTo({ center: [lon, lat], zoom: 14, duration: 900 });
     }
     setMsg('Найдено: ' + (hit.display_name || text));
-    setWelcomeView('actions');
+    if (welcomeJumpStandalone) { hideWelcome(); welcomeJumpStandalone = false; }
+    else setWelcomeView('actions');
   } catch (error) {
     setMsg('Ошибка поиска: ' + (error instanceof Error ? error.message : String(error)), true);
   }
@@ -6516,7 +6521,23 @@ function bindUi(): void {
     setWelcomeView('jump');
     (document.getElementById('welcome-jump-input') as HTMLInputElement | null)?.focus();
   });
-  document.getElementById('welcome-jump-back')?.addEventListener('click', () => setWelcomeView('location'));
+  document.getElementById('location-btn')?.addEventListener('click', () => {
+    welcomeJumpStandalone = true;
+    setWelcomeView('jump');
+    document.getElementById('welcome-modal')?.classList.remove('hidden');
+    const statusEl = document.getElementById('welcome-jump-status');
+    if (statusEl) { statusEl.textContent = ''; statusEl.classList.remove('error'); }
+    const input = document.getElementById('welcome-jump-input') as HTMLInputElement | null;
+    if (input) { input.value = ''; input.focus(); }
+  });
+  document.getElementById('welcome-jump-back')?.addEventListener('click', () => {
+    if (welcomeJumpStandalone) {
+      hideWelcome();
+      welcomeJumpStandalone = false;
+    } else {
+      setWelcomeView('location');
+    }
+  });
   document.getElementById('welcome-jump-go')?.addEventListener('click', () => void welcomeJump());
   (document.getElementById('welcome-jump-input') as HTMLInputElement | null)?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
@@ -7604,8 +7625,14 @@ function bindUi(): void {
       return;
     }
     if (event.key === 'Escape' && !document.getElementById('welcome-modal')?.classList.contains('hidden')) {
-      if (!document.getElementById('welcome-jump-view')?.classList.contains('hidden')) setWelcomeView('location');
-      else hideWelcome();
+      if (welcomeJumpStandalone) {
+        welcomeJumpStandalone = false;
+        hideWelcome();
+      } else if (!document.getElementById('welcome-jump-view')?.classList.contains('hidden')) {
+        setWelcomeView('location');
+      } else {
+        hideWelcome();
+      }
       event.preventDefault();
       return;
     }

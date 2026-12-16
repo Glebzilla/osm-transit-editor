@@ -1546,3 +1546,23 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .stop-card-routes { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow: auto; }
 .stop-card-routes .stop-route-item { font-size: 12px; padding: 7px 8px; }
 .stop-card-routes .stop-route-item .name { white-space: normal; }
+
+.loc-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid #35455f;
+  background: #17202d;
+  color: #cfe0ff;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.loc-toggle:hover { border-color: #4f7fe0; background: #22345a; }
+#panel.minimized .loc-toggle { display: none; }
+@media (max-width: 700px) { .loc-toggle { width: 34px; height: 32px; font-size: 18px; } }
