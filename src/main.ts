@@ -4829,7 +4829,14 @@ function runFrame(now: number): void {
   }
   const pose = pointOnRun(run, run.distance);
   const figureRun = isFigureVehicle(run.vehicle);
-  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof);
+  // Конечная: на паузе/в конце маршрута водитель выходит из машины и разминается рядом.
+  const atTerminalStop = run.atStop && run.next >= run.stops.length - 1;
+  const atTerminalHold = (run.holdUntil ?? 0) > now && run.next >= run.stops.length;
+  const atRouteEnd = run.distance >= run.total - 0.5;
+  const terminalBreak = !run.loop
+    && (run.paused || (run.holdUntil ?? 0) > now || atRouteEnd)
+    && (atTerminalStop || atTerminalHold || atRouteEnd);
+  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak);
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   if (!run.paused && !run.manualPaused) prefetchDriveArea([pose.lon, pose.lat], pose.heading);
   updateRunBoard();

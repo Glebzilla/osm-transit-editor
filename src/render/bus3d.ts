@@ -320,9 +320,59 @@ function buildHorseFigure(): THREE.Group {
   return group;
 }
 
+interface DriverFigure {
+  group: THREE.Group;
+  torso: THREE.Group;
+  arms: THREE.Group[];
+  legs: THREE.Group[];
+}
+
+/** Водитель в форме/жилете: на конечной выходит из кабины и разминается рядом с машиной. */
+function buildDriverFigure(): DriverFigure {
+  const group = new THREE.Group();
+  const pants = '#1e293b';
+  const jacket = '#2b4c7e';
+  const vest = '#d9e84a';
+  const skin = '#f1c27d';
+  const cap = '#1b2a4a';
+  const shoe = '#151920';
+  const legs: THREE.Group[] = [];
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.11, 0.94, 0);
+    leg.add(stickRod([0, 0, 0], [0, -0.46, 0], 0.075, pants));
+    leg.add(stickRod([0, -0.46, 0], [0, -0.88, 0.02], 0.06, pants));
+    leg.add(stickBox(0.13, 0.08, 0.27, [0, -0.9, 0.08], shoe));
+    group.add(leg);
+    legs.push(leg);
+  }
+  const torso = new THREE.Group();
+  torso.position.set(0, 0.94, 0);
+  torso.add(stickRod([0, 0, 0], [0, 0.56, 0], 0.165, jacket));
+  // Светоотражающий жилет и пояс.
+  torso.add(stickRod([0, 0.08, 0], [0, 0.42, 0], 0.176, vest));
+  torso.add(stickBox(0.37, 0.045, 0.06, [0, 0.25, 0.15], '#e2e8f0'));
+  torso.add(stickBox(0.37, 0.045, 0.06, [0, 0.25, -0.15], '#e2e8f0'));
+  torso.add(stickRod([0, 0.56, 0], [0, 0.64, 0], 0.055, skin));
+  torso.add(stickSphere(0.14, [0, 0.76, 0.02], skin));
+  torso.add(stickSphere(0.145, [0, 0.86, 0.0], cap, [1, 0.62, 1]));
+  torso.add(stickBox(0.24, 0.035, 0.16, [0, 0.82, 0.16], cap));
+  const arms: THREE.Group[] = [];
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.245, 0.5, 0);
+    arm.add(stickRod([0, 0, 0], [0, -0.58, 0], 0.06, jacket));
+    arm.add(stickSphere(0.065, [0, -0.62, 0], skin));
+    torso.add(arm);
+    arms.push(arm);
+  }
+  group.add(torso);
+  return { group, torso, arms, legs };
+}
+
 /**
  * Объёмные детали поверх жёлтого автобуса: рога троллейбуса, токоприёмник трамвая,
- * табличка «это электробус» над электробусом. Рисуются в three.js, как маршруты.
+ * надписи на бортах электробуса. Рисуются в three.js, как маршруты.
  */
 export class BusExtrasLayer implements CustomLayerInterface {
   readonly id = 'bus-extras-3d';
@@ -349,7 +399,15 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private modelDetailMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   private modelGeometries = new Map<string, { body: THREE.BufferGeometry; details: THREE.BufferGeometry }>();
   private modelKey = '';
-  /** Белые надписи «ЭТО ЭЛЕКТРОБУС» на левом и правом бортах (только у электробуса). */
+  /** Водитель, выходящий размяться на конечной остановке. */
+  private driver: THREE.Group;
+  private driverTorso: THREE.Group;
+  private driverArms: THREE.Group[];
+  private driverLegs: THREE.Group[];
+  private driverBreak = false;
+  private driverPresence = 0;
+  private driverLastT = 0;
+  /** Белые надписи «это электробус.» на левом и правом бортах (только у электробуса). */
   private sideLettering: THREE.Mesh[] = [];
   private sideTex: THREE.CanvasTexture;
   private sideMat: THREE.MeshBasicMaterial;
@@ -389,6 +447,14 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.modelBody.frustumCulled = false;
     this.modelDetails.frustumCulled = false;
     this.holder.add(this.modelBody, this.modelDetails);
+
+    const driverModel = buildDriverFigure();
+    this.driver = driverModel.group;
+    this.driverTorso = driverModel.torso;
+    this.driverArms = driverModel.arms;
+    this.driverLegs = driverModel.legs;
+    this.driver.visible = false;
+    this.holder.add(this.driver);
 
     // Надпись на бортах электробуса: два плоских «декаля» чуть снаружи кузова,
     // ниже окон, читаются с обеих сторон (local X — вбок, Z — вперёд).
@@ -492,11 +558,15 @@ export class BusExtrasLayer implements CustomLayerInterface {
     colors: string[] = [],
     bodyColor?: string,
     roofColor?: string,
+    driverOut = false,
   ): void {
     if (lon === null || lat === null || vehicle === null) {
       this.root.visible = false;
       this.label.visible = false;
       this.walkerNextSwitch = 0;
+      this.driverBreak = false;
+      this.driverPresence = 0;
+      this.driver.visible = false;
       this.map?.triggerRepaint();
       return;
     }
@@ -509,6 +579,12 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.modelBody.visible = transport;
     this.modelDetails.visible = transport;
     for (const mesh of this.sideLettering) mesh.visible = vehicle === 'ebus';
+    this.driverBreak = transport && driverOut;
+    if (!this.driverBreak) {
+      // Тронулись — водитель уже в кабине (не «едет» рядом с автобусом).
+      this.driverPresence = 0;
+      this.driver.visible = false;
+    }
     if (transport) {
       const modelKind: TransitKind = vehicle === 'trolleybus' ? 'trolleybus'
         : vehicle === 'tram' || vehicle === 'rail' ? (vehicle === 'rail' ? 'rail' : 'tram')
@@ -592,6 +668,47 @@ export class BusExtrasLayer implements CustomLayerInterface {
       this.label.quaternion.copy(facing);
     }
     const t = performance.now() / 1000;
+    // Водитель на конечной: выходит из-за борта, разминается (руки вверх, наклоны), затем прячется.
+    if (this.root.visible && (this.driverBreak || this.driverPresence > 0)) {
+      const dt = this.driverLastT > 0 ? Math.min(0.1, Math.max(0, t - this.driverLastT)) : 0;
+      this.driverLastT = t;
+      const target = this.driverBreak ? 1 : 0;
+      const step = 2.2 * dt;
+      this.driverPresence += Math.max(-step, Math.min(step, target - this.driverPresence));
+      if (this.driverPresence <= 0.001) {
+        this.driverPresence = 0;
+        this.driver.visible = false;
+      } else {
+        this.driver.visible = true;
+        const p = this.driverPresence;
+        const ease = p * p * (3 - 2 * p);
+        // Из двери у переднего борта — на площадку рядом с автобусом.
+        const doorX = 1.42;
+        const doorZ = 3.7;
+        const standX = 2.15;
+        const standZ = 2.55;
+        this.driver.position.set(
+          doorX + (standX - doorX) * ease,
+          Math.abs(Math.sin(ease * Math.PI)) * 0.05,
+          doorZ + (standZ - doorZ) * ease,
+        );
+        this.driver.rotation.y = -Math.PI / 2;
+        const walking = 1 - Math.min(1, Math.max(0, (ease - 0.55) / 0.35));
+        const stand = Math.min(1, Math.max(0, (ease - 0.8) / 0.2));
+        const armLift = stand * (0.16 + 2.05 * (0.5 + 0.5 * Math.sin(t * 1.35)));
+        const walkSwing = Math.sin(t * 7) * 0.4 * walking;
+        this.driverArms[0].rotation.z = -armLift + walkSwing;
+        this.driverArms[1].rotation.z = armLift - walkSwing;
+        this.driverLegs[0].rotation.x = walkSwing * 0.9;
+        this.driverLegs[1].rotation.x = -walkSwing * 0.9;
+        this.driverTorso.rotation.z = Math.sin(t * 0.8) * 0.15 * stand;
+        this.driverTorso.rotation.x = Math.sin(t * 1.1) * 0.06 * stand;
+      }
+    } else if (this.driver.visible) {
+      this.driver.visible = false;
+      this.driverPresence = 0;
+      this.driverLastT = 0;
+    }
     if (this.bikeModel.visible) {
       for (const wheel of this.bikeWheels) wheel.rotation.x = t * 5;
     }
