@@ -472,6 +472,26 @@ function isHockeyRink(tags: Record<string, string>): boolean {
   return name.includes('хоккей') || name.includes('коробка');
 }
 
+/** piste:type=ice_skate (в т. ч. в составном значении через ;). */
+function isPisteIceSkate(tags: Record<string, string>): boolean {
+  const raw = (tags['piste:type'] ?? '').toLowerCase();
+  return raw.split(/[;,]/).some((part) => part.trim() === 'ice_skate');
+}
+
+/**
+ * Замкнутый way с piste:type=ice_skate — это зимний каток на площади/участке:
+ * по вики OSM тег добавляют к уже намапленному объекту (leisure=pitch,
+ * amenity=parking, natural=water и т. п.). Линейные пути (highway/railway без
+ * area=yes) остаются ледовой дорожкой, а не заливаемой площадью.
+ */
+function isIceSkateAreaWay(tags: Record<string, string>, closed: boolean): boolean {
+  if (!closed || !isPisteIceSkate(tags)) return false;
+  if ((tags.area ?? '').trim().toLowerCase() === 'yes') return true;
+  const areaKeys = ['leisure', 'amenity', 'natural', 'landuse', 'building', 'place', 'man_made', 'tourism', 'boundary'];
+  if (areaKeys.some((key) => !!tags[key] && tags[key] !== 'no')) return true;
+  return !tags.highway && !tags.railway;
+}
+
 /** Зимняя площадка-питч: leisure=pitch с хоккеем или коньками. */
 function isIcePitch(tags: Record<string, string>): boolean {
   if (tags.leisure !== 'pitch') return false;
@@ -739,7 +759,9 @@ function collectXmas(data: OsmData): {
       }
     }
     const extra = extraPisteKind(rel.tags);
-    if (extra) {
+    const isPisteIceAreaRel = isPisteIceSkate(rel.tags)
+      && (rel.tags.type === 'multipolygon' || rel.tags.type === 'boundary');
+    if (extra && !(extra === 'ice' && isPisteIceAreaRel)) {
       const paths = relationPistePaths(rel).filter((path) => path.length >= 2 && lonLatPathLength(path) >= 20);
       if (paths.length > 0) {
         const key = 'r' + rel.id;
@@ -763,7 +785,8 @@ function collectXmas(data: OsmData): {
     const feature = canonicalFeature(tags['xmas:feature']);
     const isAreaRel = tags.type === 'multipolygon' || tags.type === 'boundary';
     const isRinkRel = feature === 'ice_rink' || (tags.leisure === 'ice_rink' && isAreaRel)
-      || (isIcePitch(tags) && isAreaRel);
+      || (isIcePitch(tags) && isAreaRel)
+      || (isPisteIceSkate(tags) && isAreaRel);
     if (isRinkRel) {
       for (const member of rel.members) {
         if (member.type === 'way') relationWays.add(member.ref);
@@ -873,7 +896,11 @@ function collectXmas(data: OsmData): {
             const name = (way.tags['piste:name'] ?? way.tags.name ?? '').trim();
             const location = (way.tags['xmas:location'] ?? '').trim();
             if (extra === 'ice') {
-              iceTrails.push({ key, kind: 'way', name, location, seed: hashString(key), paths: [coords] });
+              const closedWay = coords.length >= 4 && samePoint(coords[0], coords[coords.length - 1]);
+              // Замкнутый piste:type=ice_skate на площади/парковке/пруду — каток, а не дорожка.
+              if (!isIceSkateAreaWay(way.tags, closedWay)) {
+                iceTrails.push({ key, kind: 'way', name, location, seed: hashString(key), paths: [coords] });
+              }
             } else if (extra === 'park') {
               parks.push({
                 key, kind: 'way', style: parkStyleFor(way.tags) ?? 'snow_park', name, location, seed: hashString(key), paths: [coords],
@@ -888,10 +915,10 @@ function collectXmas(data: OsmData): {
     if (relationWays.has(way.id)) continue;
     const tags = way.tags;
     const feature = canonicalFeature(tags['xmas:feature']);
-    const isLeisureRink = tags.leisure === 'ice_rink' || isIcePitch(tags);
+    const coords = wayCoords(way, data);
+    const closed = coords.length >= 4 && samePoint(coords[0], coords[coords.length - 1]);
+    const isLeisureRink = tags.leisure === 'ice_rink' || isIcePitch(tags) || isIceSkateAreaWay(tags, closed);
     if (feature === 'ice_rink' || isLeisureRink) {
-      const coords = wayCoords(way, data);
-      const closed = coords.length >= 4 && samePoint(coords[0], coords[coords.length - 1]);
       if (closed) {
         const c = ringCentroid(coords);
         if (c && c.area >= 1) {
