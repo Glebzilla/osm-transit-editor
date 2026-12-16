@@ -2774,6 +2774,29 @@ function createNewStartStop(): void {
   }
 }
 
+let draftModalResolve: ((choice: 'continue' | 'new' | 'cancel') => void) | null = null;
+function closeDraftModal(choice: 'continue' | 'new' | 'cancel'): void {
+  document.getElementById('continue-modal')?.classList.add('hidden');
+  const resolve = draftModalResolve;
+  draftModalResolve = null;
+  resolve?.(choice);
+}
+/** Свой вопрос вместо системного confirm: продолжить черновик или начать новый. */
+function askDraftChoice(wayCount: number, stopCount: number): Promise<'continue' | 'new' | 'cancel'> {
+  const modal = document.getElementById('continue-modal');
+  const text = document.getElementById('continue-draft-text');
+  if (!modal) return Promise.resolve('new');
+  if (text) {
+    text.textContent = 'У вас уже есть черновик маршрута: ways — ' + wayCount + ', членов маршрута — ' + stopCount
+      + '. Продолжить с последней точки или начать новый?';
+  }
+  modal.classList.remove('hidden');
+  (document.getElementById('continue-continue') as HTMLButtonElement | null)?.focus();
+  return new Promise((resolve) => {
+    draftModalResolve = resolve;
+  });
+}
+
 function updateDriveControls(): void {
   const on = !!drive && driving;
   const junction = drive?.hasJunction() ?? false;
@@ -3474,7 +3497,7 @@ function showStartChoice(): void {
 }
 
 async function startDrive(): Promise<void> {
-  if (driving) return;
+  if (driving || draftModalResolve) return;
   if (!graph) refreshGraph();
   if (!graph || graph.edges.length === 0) {
     setDriveStatus('Нет дорог для вождения — загрузите область');
@@ -3494,8 +3517,12 @@ async function startDrive(): Promise<void> {
     return;
   }
   const canContinue = !driving && !!draft && draft.ways.length > 0 && draft.path.length > 0;
-  const continueDraft = canContinue
-    && window.confirm('Продолжить маршрут с последней точки? OK — продолжить, Отмена — начать новый (черновик будет удалён).');
+  let continueDraft = false;
+  if (canContinue) {
+    const choice = await askDraftChoice(draft!.ways.length, draft!.stops.length);
+    if (choice === 'cancel') return;
+    continueDraft = choice === 'continue';
+  }
   let initialDraft: RouteDraft | undefined;
   let start = startPoint;
   if (continueDraft && draft && draft.path.length > 0) {
@@ -5487,6 +5514,12 @@ function bindUi(): void {
     hideStartModal();
     beginPickStart('road');
   });
+  document.getElementById('continue-continue')?.addEventListener('click', () => closeDraftModal('continue'));
+  document.getElementById('continue-new')?.addEventListener('click', () => closeDraftModal('new'));
+  document.getElementById('continue-cancel')?.addEventListener('click', () => closeDraftModal('cancel'));
+  document.getElementById('continue-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeDraftModal('cancel');
+  });
   document.getElementById('start-modal-cancel')?.addEventListener('click', () => cancelStartModal());
   document.getElementById('start-new-cancel')?.addEventListener('click', () => backToStartChoice());
   document.getElementById('start-new-save')?.addEventListener('click', () => createNewStartStop());
@@ -6383,6 +6416,10 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    if (draftModalResolve) {
+      if (event.key === 'Escape') closeDraftModal('cancel');
+      return;
+    }
     // Пока открыто подтверждение резки, остальные горячие клавиши молчат.
     if (splitModalResolve) {
       if (event.key === 'Escape') closeSplitModal(false);

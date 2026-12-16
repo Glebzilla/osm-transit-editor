@@ -342,6 +342,17 @@
       <button id="stop-no" title="пропустить">✖</button>
     </div>
     <div id="route-tooltip" class="route-tooltip hidden"></div>
+    <div id="continue-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="continue-modal-title">
+      <div class="split-card start-card">
+        <h3 id="continue-modal-title">Продолжить маршрут?</h3>
+        <p id="continue-draft-text" class="start-modal-hint"></p>
+        <button type="button" id="continue-continue" class="start-choice primary-choice"><b>▶ Продолжить с последней точки</b><span>доедем дальше, черновик сохранится</span></button>
+        <button type="button" id="continue-new" class="start-choice"><b>✚ Начать новый маршрут</b><span>старый черновик будет удалён</span></button>
+        <div class="actions split-actions">
+          <button type="button" id="continue-cancel">Отмена</button>
+        </div>
+      </div>
+    </div>
     <div id="start-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="start-modal-title">
       <div class="split-card start-card">
         <div id="start-choice-view">
