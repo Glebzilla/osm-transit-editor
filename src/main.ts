@@ -5731,17 +5731,19 @@ function runFrame(now: number): void {
           hideRunGo();
           setDriveStatus('Конечная · водитель разминается');
           updateRunBoard();
-          run.raf = requestAnimationFrame(runFrame);
-          return;
+          // Не выходим: ниже выставим позу и покажем водителя на разминке.
+        } else if ((run.holdUntil ?? 0) > now) {
+          // Ещё стоим на конечной — оставляем distance=total и ждём конца стоянки.
+        } else {
+          // Стоянка закончилась — едем следующий круг.
+          run.distance %= run.total;
+          run.next = 0;
+          run.atStop = false;
+          run.terminalLayover = false;
+          resetTeleportCursor(run);
+          hideRunGo();
+          setDriveStatus('Круг завершён · едем дальше');
         }
-        // Стоянка закончилась — едем следующий круг.
-        run.distance %= run.total;
-        run.next = 0;
-        run.atStop = false;
-        run.terminalLayover = false;
-        resetTeleportCursor(run);
-        hideRunGo();
-        setDriveStatus('Круг завершён · едем дальше');
       } else {
         run.distance = run.total;
         run.paused = true;
