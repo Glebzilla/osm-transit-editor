@@ -374,6 +374,8 @@ function redoLast(): void {
   setDriveStatus('Повторено: ' + entry.label);
 }
 let driveSpeed = 10;
+let prefetchBaseTimer: number | undefined;
+let prefetchFullTimer: number | undefined;
 const surroundingsPrefetcher = new SurroundingsPrefetcher({
   concurrency: 4,
   onTile: (loaded, tile) => applyDrivePrefetch(loaded, tile.bbox),
@@ -1147,6 +1149,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     // Старые тайлы окружения отменяем: они от предыдущей области.
     surroundingsPrefetcher.reset();
     surroundingsPrefetcher.markAreaCovered(bbox);
+    cancelPrefetchRender();
     setStart(null);
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && routeMode(r) !== null)
@@ -3137,13 +3140,72 @@ function movePoint(point: [number, number], heading: number, meters: number): [n
   return [point[0] + dLon, point[1] + dLat];
 }
 
+function cancelPrefetchRender(): void {
+  if (prefetchBaseTimer !== undefined) {
+    window.clearTimeout(prefetchBaseTimer);
+    prefetchBaseTimer = undefined;
+  }
+  if (prefetchFullTimer !== undefined) {
+    window.clearTimeout(prefetchFullTimer);
+    prefetchFullTimer = undefined;
+  }
+}
+
+/** Лёгкое обновление 2D-карты (дороги, дома, остановки) без тяжёлых 3D-слоёв. */
+function renderBaseLayers(): void {
+  const activePlatform = selectedExistingPlatform
+    ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
+    : null;
+  const selectedGroup = selectedRouteKey
+    ? visibleGroups().find((group) => group.key === selectedRouteKey) ?? null
+    : null;
+  const routeStops = selectedGroup && isTransitGroup(selectedGroup)
+    ? new Set(selectedGroup.relation.members
+      .filter((member) => member.type === 'node')
+      .map((member) => member.ref))
+    : null;
+  refreshDraftStops();
+  updateData(map, data, {
+    hidden: deletedStops,
+    moved: movedStops,
+    selected: selectedStop?.node.id ?? null,
+    selectedPlatform: activePlatform,
+    routeStops,
+  });
+  updateNewStops(map, createdStops);
+  renderOutlines();
+}
+
+function flushPrefetchBase(): void {
+  prefetchBaseTimer = undefined;
+  refreshStopCandidates();
+  renderBaseLayers();
+}
+
+function flushPrefetchFull(): void {
+  prefetchFullTimer = undefined;
+  if (prefetchBaseTimer !== undefined) {
+    window.clearTimeout(prefetchBaseTimer);
+    prefetchBaseTimer = undefined;
+  }
+  refreshStopCandidates();
+  render();
+}
+
 function applyDrivePrefetch(loaded: OsmData, bbox: BBox): void {
   mergeData(data, loaded);
   graph?.addData(loaded);
   loadedAreas.push(bbox);
   drive?.refreshJunction();
-  refreshStopCandidates();
-  render();
+  // Тайлы приходят пачками: 2D-карту обновляем с небольшим скоплением,
+  // а тяжёлые 3D-слои (светофоры, ёлки, маршруты, транспорт, подписи) —
+  // только когда тайлы перестали приходить (остановка, пауза, развилка),
+  // чтобы не подвешивать анимацию во время движения.
+  if (prefetchBaseTimer === undefined) {
+    prefetchBaseTimer = window.setTimeout(flushPrefetchBase, 150);
+  }
+  if (prefetchFullTimer !== undefined) window.clearTimeout(prefetchFullTimer);
+  prefetchFullTimer = window.setTimeout(flushPrefetchFull, 1400);
 }
 
 /**
