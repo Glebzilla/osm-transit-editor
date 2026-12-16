@@ -321,6 +321,11 @@ function onewayArrowFeatures(coords: LonLat[], direction: number): Feature[] {
 export function initLayers(map: MapLibreMap): void {
   addOnewayArrowImage(map);
   for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road']) addSource(map, id);
+  // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
+  // на отдалённых масштабах, где наши данные ещё не загружены.
+  if (!map.getSource('place-labels')) {
+    map.addSource('place-labels', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' });
+  }
 
   // Векторная подложка из уже загруженных данных OSM (включается кнопкой/автоматически при медленном спутнике).
   map.addLayer({
@@ -760,6 +765,36 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
 
+  map.addLayer({
+    id: 'place-labels',
+    type: 'symbol',
+    source: 'place-labels',
+    'source-layer': 'place',
+    minzoom: 3,
+    maxzoom: 12,
+    filter: ['match', ['get', 'class'],
+      ['city', 'town', 'village', 'hamlet'], true, false] as unknown as any,
+    layout: {
+      'text-field': ['coalesce', ['get', 'name:ru'], ['get', 'name']] as unknown as any,
+      'text-font': ['Noto Sans Regular'],
+      'text-size': ['interpolate', ['linear'], ['zoom'],
+        4, ['match', ['get', 'class'], 'city', 12, 'town', 9, 'village', 8, 'hamlet', 7, 9],
+        8, ['match', ['get', 'class'], 'city', 14, 'town', 11, 'village', 10, 'hamlet', 9, 10],
+        12, ['match', ['get', 'class'], 'city', 16, 'town', 13, 'village', 12, 'hamlet', 11, 12]] as unknown as any,
+      'text-max-width': 8,
+      'text-padding': 4,
+      'text-allow-overlap': false,
+      'text-optional': true,
+      'symbol-sort-key': ['coalesce', ['get', 'rank'], 10] as unknown as any,
+    },
+    paint: {
+      'text-color': '#f4f8ff',
+      'text-halo-color': '#0d1624',
+      'text-halo-width': 1.8,
+      'text-halo-blur': 0.5,
+      'text-opacity': 0.96,
+    },
+  }, map.getLayer('addresses') ? 'addresses' : undefined);
   map.addLayer({
     id: 'addresses',
     type: 'circle',
