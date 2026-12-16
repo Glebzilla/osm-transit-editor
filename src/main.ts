@@ -4317,32 +4317,53 @@ function distancePointToLineMeters(point: LonLat, line: LonLat[]): number {
 function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | null {
   const rawLines = routeLines(group.relation, data).filter((line) => line.length >= 2);
   if (rawLines.length === 0) return null;
-  let startIndex = 0;
-  if (rawLines.length > 1) {
-    if (preferPoint) {
-      let bestDist = Infinity;
-      for (let index = 0; index < rawLines.length; index++) {
-        const d = distancePointToLineMeters(preferPoint, rawLines[index]);
-        if (d < bestDist) {
-          bestDist = d;
-          startIndex = index;
-        }
+  const transit = group.mode === 'bus' || group.mode === 'tram' || group.mode === 'trolleybus' || group.mode === 'rail';
+  let ordered: LonLat[][];
+  if (transit) {
+    // Общественный транспорт: никаких телепортов между несвязными кусками
+    // (иначе после конечной можно «прыгнуть» в начало маршрута из-за короткого
+    // обрывка-заглушки в OSM). Берём один самый длинный связный кусок.
+    let best = rawLines[0];
+    let bestLen = -1;
+    for (const line of rawLines) {
+      let len = 0;
+      for (let i = 1; i < line.length; i++) len += distanceMeters(line[i - 1], line[i]);
+      if (len > bestLen) {
+        bestLen = len;
+        best = line;
       }
-    } else {
-      let bestLen = -1;
-      for (let index = 0; index < rawLines.length; index++) {
-        let len = 0;
-        for (let i = 1; i < rawLines[index].length; i++) len += distanceMeters(rawLines[index][i - 1], rawLines[index][i]);
-        if (len > bestLen) {
-          bestLen = len;
-          startIndex = index;
+    }
+    ordered = [best];
+  } else {
+    // Тропы/вело/конные: можно пройти все куски по очереди; если задана точка
+    // старта — начинаем с ближайшего куска, иначе с самого длинного.
+    let startIndex = 0;
+    if (rawLines.length > 1) {
+      if (preferPoint) {
+        let bestDist = Infinity;
+        for (let index = 0; index < rawLines.length; index++) {
+          const d = distancePointToLineMeters(preferPoint, rawLines[index]);
+          if (d < bestDist) {
+            bestDist = d;
+            startIndex = index;
+          }
+        }
+      } else {
+        let bestLen = -1;
+        for (let index = 0; index < rawLines.length; index++) {
+          let len = 0;
+          for (let i = 1; i < rawLines[index].length; i++) len += distanceMeters(rawLines[index][i - 1], rawLines[index][i]);
+          if (len > bestLen) {
+            bestLen = len;
+            startIndex = index;
+          }
         }
       }
     }
+    // Куски идут по порядку, начиная с выбранного; между несвязными кусками —
+    // нулевая дистанция-граница (телепорт), без прямой линии-перемычки.
+    ordered = [...rawLines.slice(startIndex), ...rawLines.slice(0, startIndex)];
   }
-  // Куски идут по порядку, начиная с выбранного; между несвязными кусками —
-  // нулевая дистанция-граница (телепорт), без прямой линии-перемычки.
-  const ordered = [...rawLines.slice(startIndex), ...rawLines.slice(0, startIndex)];
   const coords: [number, number][] = [];
   const cum: number[] = [];
   const teleports: number[] = [];
