@@ -6424,6 +6424,13 @@ function bindUi(): void {
       setStatus('Открываю JOSM… (нужен включённый Remote control в JOSM)', 'loading');
       window.open(url, '_blank', 'noopener');
     });
+    mapMenuItem('Открыть Яндекс Панорамы здесь', 'Открыть панорамы Яндекса в этой точке карты', () => {
+      const point = lng.toFixed(6) + ',' + lat.toFixed(6);
+      const bearing = ((map.getBearing() % 360) + 360) % 360;
+      const params = 'll=' + point + '&z=18&l=stv%2Csta&panorama%5Bpoint%5D=' + point
+        + '&panorama%5Bdirection%5D=' + bearing.toFixed(1) + '%2C0&panorama%5Bspan%5D=120%2C60';
+      window.open('https://yandex.ru/maps/?' + params, '_blank', 'noopener');
+    });
     mapMenuEl.classList.remove('hidden');
     const rect = mapMenuEl.getBoundingClientRect();
     mapMenuEl.style.left = Math.max(8, Math.min(oe.clientX, window.innerWidth - rect.width - 8)) + 'px';
