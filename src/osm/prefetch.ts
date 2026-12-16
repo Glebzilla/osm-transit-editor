@@ -79,6 +79,20 @@ export function lookaheadBBox(position: LonLat, heading: number): BBox {
   return { west, south, east, north };
 }
 
+/** Расстояние от точки до отрезка в метрах (локальная равнопромежуточная проекция). */
+function distanceToSegmentMeters(p: LonLat, a: LonLat, b: LonLat): number {
+  const latRad = ((a[1] + b[1]) / 2) * Math.PI / 180;
+  const mx = 111320 * Math.cos(latRad);
+  const my = 110540;
+  const px = (p[0] - a[0]) * mx;
+  const py = (p[1] - a[1]) * my;
+  const bx = (b[0] - a[0]) * mx;
+  const by = (b[1] - a[1]) * my;
+  const len2 = bx * bx + by * by;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, (px * bx + py * by) / len2)) : 0;
+  return Math.hypot(px - bx * t, py - by * t);
+}
+
 export interface PrefetcherOptions {
   concurrency?: number;
   onTile: (loaded: OsmData, tile: PrefetchTile) => void;
@@ -146,14 +160,19 @@ export class SurroundingsPrefetcher {
     if (now - this.lastRequestAt < REQUEST_INTERVAL_MS) return;
     this.lastRequestAt = now;
     const bbox = lookaheadBBox(position, heading);
-    const target = movePointMeters(position, heading, 300);
+    // Приоритет — близость к линии движения впереди: сначала тайлы с текущей
+    // дорогой, её ответвлениями и ближайшей параллельной дорогой, потом бока.
+    const target = movePointMeters(position, heading, 900);
     const tiles = prefetchTilesInBBox(bbox);
     for (const tile of tiles) {
       if (this.covered.has(tile.key) || this.inFlight.has(tile.key)) continue;
       const failedAt = this.failedUntil.get(tile.key);
       if (failedAt !== undefined && failedAt > now) continue;
       const center: LonLat = [(tile.bbox.west + tile.bbox.east) / 2, (tile.bbox.south + tile.bbox.north) / 2];
-      this.queued.set(tile.key, { tile, priority: distanceMeters(target, center) });
+      const lateral = distanceToSegmentMeters(center, position, target);
+      // немного предпочитаем то, что ближе по ходу, при равной боковой удалённости
+      const along = distanceMeters(position, center);
+      this.queued.set(tile.key, { tile, priority: lateral + along * 0.12 });
     }
     this.pump();
     this.onProgress?.();

@@ -375,6 +375,7 @@ function redoLast(): void {
 }
 let driveSpeed = 4;
 let prefetchBaseTimer: number | undefined;
+let prefetchMediumTimer: number | undefined;
 let prefetchFullTimer: number | undefined;
 const surroundingsPrefetcher = new SurroundingsPrefetcher({
   concurrency: 4,
@@ -3145,14 +3146,21 @@ function cancelPrefetchRender(): void {
     window.clearTimeout(prefetchBaseTimer);
     prefetchBaseTimer = undefined;
   }
+  if (prefetchMediumTimer !== undefined) {
+    window.clearTimeout(prefetchMediumTimer);
+    prefetchMediumTimer = undefined;
+  }
   if (prefetchFullTimer !== undefined) {
     window.clearTimeout(prefetchFullTimer);
     prefetchFullTimer = undefined;
   }
 }
 
-/** Лёгкое обновление 2D-карты (дороги, дома, остановки) без тяжёлых 3D-слоёв. */
-function renderBaseLayers(): void {
+/**
+ * Лёгкое обновление 2D-карты без тяжёлых 3D-слоёв.
+ * skipBuildings: во время движения дома не пересобираем — они в самом низком приоритете.
+ */
+function renderBaseLayers(skipBuildings = false): void {
   const activePlatform = selectedExistingPlatform
     ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
     : null;
@@ -3171,7 +3179,7 @@ function renderBaseLayers(): void {
     selected: selectedStop?.node.id ?? null,
     selectedPlatform: activePlatform,
     routeStops,
-  });
+  }, { skipBuildings });
   updateNewStops(map, createdStops);
   renderOutlines();
 }
@@ -3179,7 +3187,14 @@ function renderBaseLayers(): void {
 function flushPrefetchBase(): void {
   prefetchBaseTimer = undefined;
   refreshStopCandidates();
-  renderBaseLayers();
+  // Дороги/остановки — сразу; дома дождёмся полного обновления на паузе.
+  renderBaseLayers(true);
+}
+
+/** Средний приоритет: ёлки/катки/лыжни обновляем реже дорог, но ещё в движении. */
+function flushPrefetchMedium(): void {
+  prefetchMediumTimer = undefined;
+  xmas3d.setData(data);
 }
 
 function flushPrefetchFull(): void {
@@ -3187,6 +3202,10 @@ function flushPrefetchFull(): void {
   if (prefetchBaseTimer !== undefined) {
     window.clearTimeout(prefetchBaseTimer);
     prefetchBaseTimer = undefined;
+  }
+  if (prefetchMediumTimer !== undefined) {
+    window.clearTimeout(prefetchMediumTimer);
+    prefetchMediumTimer = undefined;
   }
   refreshStopCandidates();
   render();
@@ -3202,7 +3221,10 @@ function applyDrivePrefetch(loaded: OsmData, bbox: BBox): void {
   // только когда тайлы перестали приходить (остановка, пауза, развилка),
   // чтобы не подвешивать анимацию во время движения.
   if (prefetchBaseTimer === undefined) {
-    prefetchBaseTimer = window.setTimeout(flushPrefetchBase, 150);
+    prefetchBaseTimer = window.setTimeout(flushPrefetchBase, 120);
+  }
+  if (prefetchMediumTimer === undefined) {
+    prefetchMediumTimer = window.setTimeout(flushPrefetchMedium, 1000);
   }
   if (prefetchFullTimer !== undefined) window.clearTimeout(prefetchFullTimer);
   prefetchFullTimer = window.setTimeout(flushPrefetchFull, 1400);

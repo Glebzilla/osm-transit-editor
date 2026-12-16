@@ -937,7 +937,13 @@ export interface DataEdits {
   selectedPlatform?: { type: 'node' | 'way'; id: number } | null;
 }
 
-export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): void {
+export function updateData(
+  map: MapLibreMap,
+  data: OsmData,
+  edits?: DataEdits,
+  options?: { skipBuildings?: boolean },
+): void {
+  const skipBuildings = !!options?.skipBuildings;
   const selectedId = edits?.selected ?? null;
   const selectedPlatform = edits?.selectedPlatform ?? null;
   const isSelectedPlatform = (type: 'node' | 'way', id: number): boolean =>
@@ -997,7 +1003,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
       }
     }
 
-    if (way.tags.building || way.tags['building:part']) {
+    if (!skipBuildings && (way.tags.building || way.tags['building:part'])) {
       const feature = wayFeature(way, data);
       if (feature && isClosed(feature.geometry.coordinates as [number, number][])) {
         buildings.features.push({
@@ -1079,7 +1085,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
 
 
   // Здания-мультиполигоны (type=multipolygon + building=*): контур задан отношением, а не way.
-  for (const rel of data.relations.values()) {
+  if (!skipBuildings) for (const rel of data.relations.values()) {
     if (rel.tags.type !== 'multipolygon') continue;
     if (!rel.tags.building && !rel.tags['building:part']) continue;
     const outers: LonLat[][] = [];
@@ -1113,7 +1119,7 @@ export function updateData(map: MapLibreMap, data: OsmData, edits?: DataEdits): 
   setData(map, 'roads', roads);
   setData(map, 'road-oneway-arrows', arrows);
   setData(map, 'pedestrian', pedestrian);
-  setData(map, 'buildings', buildings);
+  if (!skipBuildings) setData(map, 'buildings', buildings);
   setData(map, 'rail', rail);
   setData(map, 'addresses', addresses);
   setData(map, 'stops', stops);
