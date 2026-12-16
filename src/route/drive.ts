@@ -207,6 +207,8 @@ export class DriveController {
   private direction: 1 | -1 = 1;
   private rollbackTarget = 0;
   private readonly passed = new Map<string, LonLat>();
+  /** Член маршрута, добавленный на текущей остановке (чтобы Space снимал именно его, а не старое вхождение). */
+  private nearAddedMember: RouteStop | null = null;
   private readonly draft: RouteDraft;
   private readonly history: SegmentRecord[] = [];
 
@@ -432,6 +434,7 @@ export class DriveController {
     this.callbacks.onJunction(null);
     this.callbacks.onStop(null);
     this.near = null;
+    this.nearAddedMember = null;
     this.rollbackTarget = this.direction === 1 ? 0 : 1;
     this.duration = Math.max(0.05, Math.min(20,
       (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
@@ -497,6 +500,7 @@ export class DriveController {
   /** ✔/✖ меняют только состав маршрута: автобус остаётся на месте. */
   private holdAtStop(): void {
     this.near = null;
+    this.nearAddedMember = null;
     this.state = 'waiting';
     this.callbacks.onStop(null);
     this.callbacks.onDraft(this.snapshot());
@@ -532,13 +536,24 @@ export class DriveController {
     this.callbacks.onDraft(this.snapshot());
   }
 
-  /** Space на остановке или платформе: включить или убрать её из маршрута. */
+  /** Space на остановке или платформе: включить или убрать текущее вхождение в маршрут. */
   toggleStop(): void {
     if (!this.near) return;
-    const key = nearKey(this.near);
-    const index = this.draft.stops.findIndex((stop) => memberKey(stop) === key);
-    if (index >= 0) this.draft.stops.splice(index, 1);
-    else this.draft.stops.push(this.memberFor(this.near));
+    // На кольцевом маршруте та же остановка может встретиться снова — добавляем
+    // новое вхождение, не трогая старое; повторный Space убирает именно это вхождение.
+    if (this.nearAddedMember) {
+      const index = this.draft.stops.indexOf(this.nearAddedMember);
+      if (index >= 0) {
+        this.draft.stops.splice(index, 1);
+        this.nearAddedMember = null;
+        this.callbacks.onDraft(this.snapshot());
+        return;
+      }
+      this.nearAddedMember = null;
+    }
+    const added = this.memberFor(this.near);
+    this.draft.stops.push(added);
+    this.nearAddedMember = added;
     this.callbacks.onDraft(this.snapshot());
   }
 
@@ -560,9 +575,9 @@ export class DriveController {
     if (!this.near) return;
     const near = this.near;
     const key = nearKey(near);
-    if (!this.draft.stops.some((stop) => memberKey(stop) === key)) {
-      this.draft.stops.push(this.memberFor(near));
-    }
+    // Кольцевой маршрут: то же место может быть пройдено второй раз — добавляем
+    // повторное вхождение члена в конец списка, а не пропускаем как дубликат.
+    this.draft.stops.push(this.memberFor(near));
     this.passed.set(key, [near.lon, near.lat]);
     this.holdAtStop();
   }
@@ -799,6 +814,7 @@ export class DriveController {
       return;
     }
     if (currentKey) this.passed.set(currentKey, [this.near!.lon, this.near!.lat]);
+    this.nearAddedMember = null;
     this.near = found;
     if (found && this.state === 'moving') {
       this.state = 'stop';
