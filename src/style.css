@@ -1484,3 +1484,5 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .wizard-bulb-side { flex: 1 1 160px; }
 .wizard-bulb-caption { display: block; margin-bottom: 4px; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .wizard-bulb-side .wizard-palette { margin: 0; }
+
+.finish-name { margin: 2px 0 2px; font-size: 14px; font-weight: 700; color: var(--text); line-height: 1.3; }

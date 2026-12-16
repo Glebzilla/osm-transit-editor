@@ -216,6 +216,7 @@ let wizardBulbCount: 0 | 1 | 2 = 0;
 let wizardBulbs: string[] = [];
 let wizardStep: 0 | 1 | 2 = 0;
 let wizardAfter: (() => void) | null = null;
+let wizardShowTitle = false;
 let resumeDraftDirectly = false;
 let pendingStart = false;
 let addStopMode = false;
@@ -2918,30 +2919,83 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   pixelPanel(ctx, Math.round(bx + 3), Math.round(by + 3), Math.round(bw - 6), Math.round(bh - 6), 3);
   // Пиксельный LED-текст: рисуем в маленьком буфере и растягиваем без сглаживания.
   const typeLetter = wizardKind === 'trolleybus' ? 'Тб' : wizardKind === 'tram' ? 'Т' : 'А';
-  const display = typeLetter + ' ' + (wizardRef.trim() || '—');
-  const lw = Math.max(24, Math.round(bw / 2.1));
-  const lh = Math.max(12, Math.round(bh / 2.1));
+  const refLabel = typeLetter + ' ' + (wizardRef.trim() || wizardRef || '—');
   const small = document.createElement('canvas');
-  small.width = lw;
-  small.height = lh;
-  const sc = small.getContext('2d');
-  if (sc) {
-    sc.imageSmoothingEnabled = false;
-    sc.fillStyle = '#152112';
-    sc.fillRect(0, 0, lw, lh);
-    let fs = Math.max(8, Math.floor(lh * 0.62));
-    sc.font = 'bold ' + fs + 'px "Courier New", monospace';
-    const measured = sc.measureText(display).width;
-    if (measured > lw - 4 && measured > 0) {
-      fs = Math.max(7, Math.floor(fs * (lw - 4) / measured));
-      sc.font = 'bold ' + fs + 'px "Courier New", monospace';
+  if (wizardShowTitle) {
+    // Как на реальном табло: слева номер, справа — направление/название в две строки.
+    const lw = Math.max(64, Math.round(bw / 1.15));
+    const lh = Math.max(26, Math.round(bh / 1.15));
+    small.width = lw;
+    small.height = lh;
+    const sc = small.getContext('2d');
+    if (sc) {
+      sc.fillStyle = '#152112';
+      sc.fillRect(0, 0, lw, lh);
+      sc.textBaseline = 'middle';
+      sc.fillStyle = '#ffd45c';
+      // Левая часть: тип и номер.
+      let refSize = Math.max(9, Math.floor(lh * 0.55));
+      sc.font = 'bold ' + refSize + 'px "Courier New", monospace';
+      const refWidth = sc.measureText(refLabel).width;
+      const maxRef = lw * 0.42;
+      if (refWidth > maxRef && refWidth > 0) {
+        refSize = Math.max(8, Math.floor(refSize * maxRef / refWidth));
+        sc.font = 'bold ' + refSize + 'px "Courier New", monospace';
+      }
+      sc.textAlign = 'left';
+      sc.fillText(refLabel, 2, lh / 2 + 1, maxRef);
+      const splitX = Math.round(Math.min(maxRef, sc.measureText(refLabel).width) + 5);
+      sc.fillStyle = 'rgba(255,212,92,0.45)';
+      sc.fillRect(splitX - 3, 4, 1, lh - 8);
+      // Правая часть: откуда → куда (или полное название).
+      const from = routeFieldValue('from');
+      const to = routeFieldValue('to');
+      const fullName = routeTagValue('name') || routeTagDefaultName();
+      const lines = from && to ? [from, '→ ' + to] : [from || to || fullName];
+      const rightW = Math.max(10, lw - splitX - 2);
+      const lineH = lh / Math.max(1, lines.length);
+      let destSize = Math.max(7, Math.floor(lineH * 0.66));
+      sc.font = 'bold ' + destSize + 'px "Courier New", monospace';
+      for (const line of lines) {
+        const w = sc.measureText(line).width;
+        if (w > rightW && w > 0) {
+          destSize = Math.max(6, Math.floor(destSize * rightW / w));
+          sc.font = 'bold ' + destSize + 'px "Courier New", monospace';
+        }
+      }
+      sc.textAlign = 'left';
+      sc.fillStyle = '#ffd45c';
+      lines.forEach((line, index) => {
+        sc.fillText(line, splitX, lineH * (index + 0.5) + 1, rightW);
+      });
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(small, Math.round(bx + 4), Math.round(by + 4), Math.round(bw - 8), Math.round(bh - 8));
     }
-    sc.textAlign = 'center';
-    sc.textBaseline = 'middle';
-    sc.fillStyle = '#ffd45c';
-    sc.fillText(display, lw / 2, lh / 2 + 1, lw - 4);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(small, Math.round(bx + 4), Math.round(by + 4), Math.round(bw - 8), Math.round(bh - 8));
+  } else {
+    const display = refLabel;
+    const lw = Math.max(24, Math.round(bw / 2.1));
+    const lh = Math.max(12, Math.round(bh / 2.1));
+    small.width = lw;
+    small.height = lh;
+    const sc = small.getContext('2d');
+    if (sc) {
+      sc.imageSmoothingEnabled = false;
+      sc.fillStyle = '#152112';
+      sc.fillRect(0, 0, lw, lh);
+      let fs = Math.max(8, Math.floor(lh * 0.62));
+      sc.font = 'bold ' + fs + 'px "Courier New", monospace';
+      const measured = sc.measureText(display).width;
+      if (measured > lw - 4 && measured > 0) {
+        fs = Math.max(7, Math.floor(fs * (lw - 4) / measured));
+        sc.font = 'bold ' + fs + 'px "Courier New", monospace';
+      }
+      sc.textAlign = 'center';
+      sc.textBaseline = 'middle';
+      sc.fillStyle = '#ffd45c';
+      sc.fillText(display, lw / 2, lh / 2 + 1, lw - 4);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(small, Math.round(bx + 4), Math.round(by + 4), Math.round(bw - 8), Math.round(bh - 8));
+    }
   }
   // Лёгкие строки развёртки, как у диодного табло.
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
@@ -3037,6 +3091,7 @@ function openRouteWizard(after?: () => void): void {
   wizardBulbCount = 0;
   wizardBulbs = [];
   wizardStep = 0;
+  wizardShowTitle = false;
   ensureWizardPalette();
   document.getElementById('route-wizard')?.classList.remove('hidden');
   renderWizard();
@@ -3138,6 +3193,9 @@ function syncFaceFromRoute(): void {
 function openFinishModal(): void {
   if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) return;
   syncFaceFromRoute();
+  wizardShowTitle = true;
+  const nameBox = document.getElementById('finish-name');
+  if (nameBox) nameBox.textContent = routeTagValue('name') || routeTagDefaultName();
   const summary = document.getElementById('finish-summary');
   if (summary) {
     const kindLabel = wizardKind === 'trolleybus' ? 'Троллейбус' : wizardKind === 'tram' ? 'Трамвай' : wizardKind === 'ebus' ? 'Электробус' : 'Автобус';
