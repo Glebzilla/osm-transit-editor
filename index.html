@@ -89,7 +89,10 @@
             <input id="stop-name-alt-lang" value="tt" maxlength="12" title="Код языка: tt — татарский, en — английский, cv — чувашский…" aria-label="Код языка названия" />
             <input id="stop-name-alt" placeholder="Название на другом языке (необязательно)" autocomplete="off" aria-label="Название на другом языке" />
           </div>
-          <select id="stop-platform-select" class="stop-platform-select" title="Существующая платформа рядом (необязательно)"></select>
+          <div id="stop-platform-picker" class="platform-picker">
+            <button type="button" id="stop-platform-btn" class="stop-platform-btn" aria-haspopup="listbox" aria-expanded="false" title="Существующая платформа рядом (необязательно)">Без платформы (создать позже)</button>
+            <input type="hidden" id="stop-platform-select" value="" />
+          </div>
           <button id="stop-save" class="primary">Сохранить</button>
           <button id="stop-cancel">Отмена</button>
         </div>
@@ -744,6 +747,7 @@
         </div>
       </div>
     </div>
+    <div id="stop-platform-list" class="platform-list hidden" role="listbox" aria-label="Существующая платформа рядом"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

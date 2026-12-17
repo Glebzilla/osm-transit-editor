@@ -2300,3 +2300,58 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 
 .signs-row { margin: 6px 0 0; }
 .layer-chip .swatch.signs { background: #f6f9fc; border: 2px solid #1c5fb0; box-sizing: border-box; }
+
+/* Выпадающий список платформ в форме новой остановки (с подсветкой на карте при наведении) */
+.platform-picker { min-width: 0; }
+.stop-platform-btn {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 6px 0 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #0f1622;
+  color: var(--text);
+  font-size: 11px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.stop-platform-btn:hover, .stop-platform-btn[aria-expanded="true"] { border-color: #5a86dc; background: #16233a; }
+.platform-list {
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 3px;
+  border: 1px solid #3b4f78;
+  border-radius: 8px;
+  background: #0f1622;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+.platform-list.hidden { display: none; }
+.platform-option {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.platform-option:hover, .platform-option:focus-visible { background: #1d3152; outline: none; }
+.platform-option.selected { background: #234273; color: #ffffff; }

@@ -4917,7 +4917,75 @@ function altNameInputValue(id: string): string {
   return input?.value.trim() ?? '';
 }
 
+function platformPointForValue(value: string): [number, number] | null {
+  if (!value) return null;
+  const chosen = platformCandidates.find((platform) =>
+    platform.ref.type + ':' + platform.ref.id === value);
+  return chosen ? livePlatformPoint(chosen.ref) : null;
+}
+
+/** Подсветить на карте платформу из списка (при наведении или выборе). */
+function highlightPlatformValue(value: string): void {
+  if (!pendingStop) return;
+  updateActiveStop(map, [pendingStop.lon, pendingStop.lat], platformPointForValue(value));
+}
+
+function setPlatformPickerValue(value: string): void {
+  const hidden = document.getElementById('stop-platform-select') as HTMLInputElement | null;
+  if (hidden) hidden.value = value;
+  const btn = document.getElementById('stop-platform-btn') as HTMLButtonElement | null;
+  const list = document.getElementById('stop-platform-list');
+  let chosenText = '';
+  if (list) {
+    for (const row of Array.from(list.querySelectorAll<HTMLButtonElement>('.platform-option'))) {
+      const selected = (row.dataset.value ?? '') === value;
+      row.classList.toggle('selected', selected);
+      row.setAttribute('aria-selected', String(selected));
+      if (selected) chosenText = row.textContent ?? '';
+    }
+  }
+  if (btn) {
+    btn.textContent = chosenText || 'Без платформы (создать позже)';
+    btn.title = chosenText || 'Существующая платформа рядом (необязательно)';
+  }
+  highlightPlatformValue(value);
+}
+
+function positionPlatformList(): void {
+  const btn = document.getElementById('stop-platform-btn');
+  const list = document.getElementById('stop-platform-list');
+  if (!btn || !list || list.classList.contains('hidden')) return;
+  const r = btn.getBoundingClientRect();
+  const listW = list.offsetWidth;
+  const listH = list.offsetHeight;
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - listW - 8));
+  let top = r.bottom + 4;
+  if (top + listH > window.innerHeight - 8) top = Math.max(8, r.top - listH - 4);
+  list.style.left = left + 'px';
+  list.style.top = top + 'px';
+}
+
+function openPlatformList(): void {
+  const list = document.getElementById('stop-platform-list');
+  const btn = document.getElementById('stop-platform-btn');
+  if (!list || !btn) return;
+  list.classList.remove('hidden');
+  btn.setAttribute('aria-expanded', 'true');
+  positionPlatformList();
+}
+
+function closePlatformList(): void {
+  const list = document.getElementById('stop-platform-list');
+  const btn = document.getElementById('stop-platform-btn');
+  if (!list || list.classList.contains('hidden')) return;
+  list.classList.add('hidden');
+  btn?.setAttribute('aria-expanded', 'false');
+  const hidden = document.getElementById('stop-platform-select') as HTMLInputElement | null;
+  highlightPlatformValue(hidden?.value ?? '');
+}
+
 function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId: number): void {
+  closePlatformList();
   pendingStop = { lon, lat, mode, wayId };
   updateActiveStop(map, [lon, lat], null);
   const form = document.getElementById('stop-form') as HTMLDivElement;
@@ -4925,43 +4993,54 @@ function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId
   input.value = '';
   const altInput = document.getElementById('stop-name-alt') as HTMLInputElement | null;
   if (altInput) altInput.value = '';
-  const select = document.getElementById('stop-platform-select') as HTMLSelectElement | null;
-  if (select) {
-    select.textContent = '';
-    const none = document.createElement('option');
-    none.value = '';
-    none.textContent = 'Без платформы (создать позже)';
-    select.appendChild(none);
+  const hiddenSelect = document.getElementById('stop-platform-select') as HTMLInputElement | null;
+  if (hiddenSelect) hiddenSelect.value = '';
+  const pickerBtn = document.getElementById('stop-platform-btn') as HTMLButtonElement | null;
+  if (pickerBtn) {
+    pickerBtn.textContent = 'Без платформы (создать позже)';
+    pickerBtn.title = 'Существующая платформа рядом (необязательно)';
+    pickerBtn.setAttribute('aria-expanded', 'false');
+  }
+  const list = document.getElementById('stop-platform-list');
+  if (list) {
+    list.textContent = '';
     const near = platformCandidates
       .filter((platform) => platform.ref.type === 'node' ? platform.ref.id > 0 : platform.ref.id > 0)
       .map((platform) => ({ platform, dist: distanceMeters([lon, lat], [platform.lon, platform.lat]) }))
       .filter((item) => item.dist <= 100)
       .sort((a, b) => a.dist - b.dist)
       .slice(0, 12);
-    for (const item of near) {
-      const option = document.createElement('option');
-      option.value = item.platform.ref.type + ':' + item.platform.ref.id;
-      option.textContent = 'Платформа «' + item.platform.label + '» · #' + item.platform.ref.id + ' · ' + Math.round(item.dist) + ' м';
-      select.appendChild(option);
-    }
-    select.onchange = () => {
-      if (!pendingStop) return;
-      const value = select.value;
-      if (!value) {
-        updateActiveStop(map, [pendingStop.lon, pendingStop.lat], null);
-        return;
-      }
-      const chosen = platformCandidates.find((platform) =>
-        platform.ref.type + ':' + platform.ref.id === value);
-      const platformPoint = chosen ? livePlatformPoint(chosen.ref) : null;
-      updateActiveStop(map, [pendingStop.lon, pendingStop.lat], platformPoint);
+    const addOption = (value: string, text: string): void => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'platform-option';
+      row.dataset.value = value;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', 'false');
+      row.textContent = text;
+      row.addEventListener('mouseenter', () => highlightPlatformValue(value));
+      row.addEventListener('focus', () => highlightPlatformValue(value));
+      row.addEventListener('click', () => {
+        setPlatformPickerValue(value);
+        closePlatformList();
+      });
+      list.appendChild(row);
     };
+    addOption('', 'Без платформы (создать позже)');
+    for (const item of near) {
+      addOption(
+        item.platform.ref.type + ':' + item.platform.ref.id,
+        'Платформа «' + item.platform.label + '» · #' + item.platform.ref.id + ' · ' + Math.round(item.dist) + ' м',
+      );
+    }
   }
+  setPlatformPickerValue('');
   form.classList.remove('hidden');
   input.focus();
 }
 
 function hideStopForm(): void {
+  closePlatformList();
   pendingStop = null;
   (document.getElementById('stop-form') as HTMLDivElement).classList.add('hidden');
 }
@@ -11689,6 +11768,53 @@ function bindUi(): void {
       }
     });
   }
+  const platformPickerBtn = document.getElementById('stop-platform-btn');
+  const platformPickerList = document.getElementById('stop-platform-list');
+  platformPickerBtn?.addEventListener('click', () => {
+    if (!pendingStop) return;
+    const list = document.getElementById('stop-platform-list');
+    if (!list) return;
+    if (list.classList.contains('hidden')) openPlatformList();
+    else closePlatformList();
+  });
+  platformPickerBtn?.addEventListener('keydown', (event) => {
+    const key = (event as KeyboardEvent).key;
+    if (key === 'Escape') {
+      closePlatformList();
+    } else if (key === 'ArrowDown') {
+      event.preventDefault();
+      openPlatformList();
+      platformPickerList?.querySelector<HTMLElement>('.platform-option')?.focus();
+    }
+  });
+  platformPickerList?.addEventListener('mouseleave', () => {
+    const hidden = document.getElementById('stop-platform-select') as HTMLInputElement | null;
+    highlightPlatformValue(hidden?.value ?? '');
+  });
+  platformPickerList?.addEventListener('keydown', (event) => {
+    const key = (event as KeyboardEvent).key;
+    if (key === 'Escape') {
+      event.preventDefault();
+      closePlatformList();
+      platformPickerBtn?.focus();
+      return;
+    }
+    if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+    event.preventDefault();
+    const rows = Array.from(platformPickerList?.querySelectorAll<HTMLButtonElement>('.platform-option') ?? []);
+    const idx = rows.indexOf(document.activeElement as HTMLButtonElement);
+    const next = key === 'ArrowDown' ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx - 1);
+    rows[next]?.focus();
+  });
+  document.addEventListener('pointerdown', (event) => {
+    const listEl = document.getElementById('stop-platform-list');
+    if (!listEl || listEl.classList.contains('hidden')) return;
+    const target = event.target as Node | null;
+    if (target && (listEl.contains(target) || document.getElementById('stop-platform-btn')?.contains(target))) return;
+    closePlatformList();
+  });
+  window.addEventListener('resize', () => positionPlatformList());
+  window.addEventListener('scroll', () => positionPlatformList(), true);
 
   // Правый клик по карте: открыть это место в iD на osm.org или в JOSM
   const mapMenuEl = document.getElementById('map-menu') as HTMLDivElement;
