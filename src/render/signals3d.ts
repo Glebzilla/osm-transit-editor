@@ -133,6 +133,8 @@ interface Zebra {
   tz: number;
   /** Ширина проезжей части по классу дороги, м. */
   width: number;
+  /** Переход размечен старой схемой crossing=* без новых ключей. */
+  legacy: boolean;
 }
 
 export interface SignalsStats {
@@ -569,7 +571,10 @@ function resolveZebra(node: OsmNode, grid: WayGrid): Zebra | null {
   const incHits = hittingIncident(hits, incident);
   const pool = incHits.length > 0 ? incHits : hits;
   const primary = sortByDistance(pool)[0];
-  return { x: primary.qx, z: primary.qz, tx: primary.tx, tz: primary.tz, width: primary.way.width };
+  const oldCrossing = (node.tags.crossing ?? '').trim().toLowerCase();
+  const legacy = !!oldCrossing && oldCrossing !== 'no' && oldCrossing !== 'informal'
+    && (!node.tags['crossing:signals'] || !node.tags['crossing:markings']);
+  return { x: primary.qx, z: primary.qz, tx: primary.tx, tz: primary.tz, width: primary.way.width, legacy };
 }
 
 /** Сколько белых полос зебры помещается поперёк дороги (симметрично относительно оси). */
@@ -760,7 +765,7 @@ function fixtureSignature(fixtures: Fixture[], zebras: Zebra[]): string {
     ].join(':'));
   }
   const zebraParts = zebras.map((z) =>
-    [z.x.toFixed(2), z.z.toFixed(2), z.tx.toFixed(3), z.tz.toFixed(3), z.width.toFixed(2)].join(','),
+    [z.x.toFixed(2), z.z.toFixed(2), z.tx.toFixed(3), z.tz.toFixed(3), z.width.toFixed(2), z.legacy ? 'old' : 'new'].join(','),
   );
   return parts.join('|') + '#' + zebraParts.join('|');
 }
@@ -972,7 +977,7 @@ function zebraFeatures(zebras: Zebra[]): Feature[] {
           type: 'Polygon',
           coordinates: [rectRing(cx, cz, zebra.tx, zebra.tz, ZEBRA_STRIPE_LENGTH, ZEBRA_STRIPE_WIDTH)],
         },
-        properties: {},
+        properties: { zebra: 1, legacy: zebra.legacy ? 1 : 0 },
       });
     }
   }
@@ -1030,7 +1035,7 @@ function buildCollections(
       stopLines.push({
         type: 'Feature',
         geometry: { type: 'Polygon', coordinates: [stopLineRing(f.stopLine)] },
-        properties: {},
+        properties: { zebra: 0, legacy: 0 },
       });
     }
     if (f.yieldTeeth) {
@@ -1055,6 +1060,7 @@ export class Signals3DLayer {
   private attached = false;
   private signature: string | null = null;
   private visible = true;
+  private crossingHighlight = false;
   private points: FeatureCollection = EMPTY_COLLECTION;
   private stopLines: FeatureCollection = EMPTY_COLLECTION;
   private statsValue: SignalsStats = {
@@ -1120,6 +1126,7 @@ export class Signals3DLayer {
     this.attached = true;
     this.applyData();
     this.applyVisibility();
+    this.applyCrossingColors();
   }
 
   private ensureImages(map: MapLibreMap): void {
@@ -1148,6 +1155,25 @@ export class Signals3DLayer {
     for (const id of [this.stopLineLayerId, this.iconLayerId]) {
       if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', visibility);
     }
+  }
+
+  setCrossingHighlight(highlight: boolean): void {
+    if (this.crossingHighlight === highlight) return;
+    this.crossingHighlight = highlight;
+    this.applyCrossingColors();
+  }
+
+  private applyCrossingColors(): void {
+    if (!this.map?.getLayer(this.stopLineLayerId)) return;
+    // В редакторе точек переходы подсвечиваются: обычные — жёлтым, старые (crossing=*) — оранжевым.
+    const color = this.crossingHighlight
+      ? ['case',
+        ['==', ['get', 'zebra'], 1],
+        ['case', ['==', ['get', 'legacy'], 1], '#ff9a3d', '#ffd45c'],
+        '#f5f8fb'] as unknown as any
+      : '#f5f8fb';
+    this.map.setPaintProperty(this.stopLineLayerId, 'fill-color', color);
+    this.map.setPaintProperty(this.stopLineLayerId, 'fill-opacity', this.crossingHighlight ? 1 : 0.95);
   }
 
   setVisible(visible: boolean): void {

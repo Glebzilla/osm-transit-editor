@@ -2415,6 +2415,7 @@ function updateRoadNodeUi(): void {
   const section = document.getElementById('road-node-edit');
   if (!section) return;
   const active = proUi && uiMode === 'stops' && roadNodeEdit;
+  signals3d.setCrossingHighlight(active);
   const toggle = document.getElementById('road-edit-toggle') as HTMLButtonElement | null;
   const insertBtn = document.getElementById('road-insert-toggle') as HTMLButtonElement | null;
   if (toggle) {
@@ -3216,6 +3217,7 @@ function render(): void {
   updateRoutePanel();
   if (uiMode === 'stops') renderStopRoutes();
   setRoadVerticesVisible(map, proUi && uiMode === 'stops' && roadNodeEdit);
+  signals3d.setCrossingHighlight(proUi && uiMode === 'stops' && roadNodeEdit);
   updateRoadNodeUi();
 }
 
