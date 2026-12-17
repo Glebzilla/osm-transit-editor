@@ -3841,6 +3841,10 @@ export class Xmas3DLayer implements CustomLayerInterface {
   private visible = true;
   private rafId: number | null = null;
   private lastRepaint = 0;
+  /** Оценка периода кадров дисплея (мс), чтобы не дёргать repaint на высокогерцовых мониторах. */
+  private rafFrameMs = 16.7;
+  private rafLastTs = 0;
+  private rafFrameCount = 0;
   private rinkAnims: Array<(time: number) => void> = [];
   private skiAnims: Array<(time: number) => void> = [];
   /** Анимации подъёмников, ледяных дорожек, снежных парков и трамплинов. */
@@ -4087,16 +4091,25 @@ export class Xmas3DLayer implements CustomLayerInterface {
     const need = this.active && this.visible && this.hasAnims();
     if (need && this.rafId === null) {
       this.lastRepaint = 0;
-      const tick = (): void => {
+      this.rafLastTs = 0;
+      this.rafFrameCount = 0;
+      const tick = (ts: number): void => {
         if (!this.active || !this.visible || !this.hasAnims()) {
           this.rafId = null;
+          this.rafLastTs = 0;
           return;
         }
         this.rafId = requestAnimationFrame(tick);
-        const now = performance.now();
-        // ~30 кадров/с достаточно для плавной анимации и не грузит процессор.
-        if (now - this.lastRepaint >= 30) {
-          this.lastRepaint = now;
+        if (this.rafLastTs > 0) {
+          const frame = ts - this.rafLastTs;
+          if (frame > 0.5 && frame < 200) this.rafFrameMs = this.rafFrameMs * 0.85 + frame * 0.15;
+        }
+        this.rafLastTs = ts;
+        // Кратно кадрам дисплея (~30 fps): на 239 Гц это ровно каждый 8-й кадр.
+        const every = Math.max(1, Math.round((1000 / 30) / this.rafFrameMs));
+        this.rafFrameCount++;
+        if (this.rafFrameCount >= every) {
+          this.rafFrameCount = 0;
           this.map?.triggerRepaint();
         }
       };
