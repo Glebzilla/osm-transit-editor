@@ -826,6 +826,7 @@ function syncPlaybackBar(): void {
   if (stopBtn) {
     const canStop = driving || !!routeRun;
     stopBtn.disabled = !canStop;
+    stopBtn.textContent = driving ? '⏹ Стоп' : '⏹';
     stopBtn.title = driving ? 'Закончить запись маршрута' : routeRun ? 'Остановить просмотр' : 'Закончить (во время записи/просмотра)';
   }
 }

@@ -2286,3 +2286,6 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 
 .pb-stop { min-width: 30px; color: #ffb3b3; border-color: #6b3a45; }
 .pb-stop:hover { background: #3a1f26; border-color: #ff9aa6; }
+
+.pb-stop:not(:disabled) { background: #4a1f28; border-color: #c85a6a; color: #ffd7dc; font-weight: 700; padding: 0 8px; }
+.pb-stop:not(:disabled):hover { background: #632b36; border-color: #ff9aa6; }
