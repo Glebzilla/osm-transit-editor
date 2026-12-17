@@ -1940,3 +1940,15 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
 .road-tag-table { width: 100%; border-collapse: collapse; font-size: 10px; }
 .road-tag-table th { text-align: left; padding: 1px 6px 1px 0; color: var(--muted); font-weight: 500; white-space: nowrap; }
 .road-tag-table td { padding: 1px 0; color: var(--text); word-break: break-word; font-family: "Courier New", monospace; }
+
+.road-node-art {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  margin: 6px auto 2px;
+  border-radius: 8px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: #0d1524;
+}

@@ -2175,6 +2175,167 @@ function setRoadNodeOption(option: 'direction' | 'calming' | 'marked' | 'signals
   }
   commitRoadNodeTags(label + ' #' + node.id, tags);
 }
+
+// Пиксельная иллюстрация для выбранного типа точки дороги
+function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string> | null): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, W, H);
+  const px = (x: number, y: number, w: number, h: number, color: string): void => {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  };
+  // фон: ночное небо и земля
+  px(0, 0, W, H, '#0d1524');
+  px(0, 0, W, 22, '#111d33');
+  for (let i = 0; i < 14; i++) px((i * 37 + 11) % W, (i * 13 + 3) % 18, 1, 1, '#2a4269');
+  // обочина и дорога (вид сверху)
+  px(0, 20, W, 44, '#1d2a3d');
+  px(0, 24, W, 36, '#343c4a');
+  px(0, 24, W, 2, '#4a566a');
+  px(0, 58, W, 2, '#232b38');
+  // прерывистая осевая
+  for (let x = 6; x < W; x += 20) px(x, 41, 9, 2, '#c8d2e2');
+
+  const kind = tags ? roadNodeKind(tags) : 'normal';
+  const raised = !!tags && tags.traffic_calming === 'table' && kind !== 'calming';
+
+  // приподнятая площадка (стол) — рисуем до разметки/светофора
+  if (kind === 'calming' || raised) {
+    const calm = tags?.traffic_calming ?? (raised ? 'table' : 'bump');
+    if (calm === 'bump' || calm === 'hump') {
+      const w = calm === 'hump' ? 34 : 14;
+      const x = 80 - w / 2;
+      // тень/скосы
+      px(x - 2, 25, w + 4, 34, '#1f2733');
+      px(x, 24, w, 36, '#d9a92f');
+      // чёрно-жёлтые полосы поперёк
+      for (let y = 26; y < 59; y += 8) px(x + 1, y, w - 2, 4, '#1b1f27');
+      px(x + 1, 24, w - 2, 2, '#ffe27a');
+      px(x, 56, w, 4, '#8f6d1f');
+    } else {
+      // приподнятый стол / приподнятый переход
+      px(46, 20, 68, 44, '#1a222f');
+      px(49, 22, 62, 40, '#46536a');
+      px(49, 22, 62, 2, '#8292ab');
+      px(49, 60, 62, 2, '#222b39');
+      // скосы по краям
+      px(49, 24, 5, 36, '#39475b');
+      px(106, 24, 5, 36, '#39475b');
+      px(54, 24, 2, 36, '#d9a92f');
+      px(104, 24, 2, 36, '#d9a92f');
+      if (kind === 'calming') {
+        px(78, 24, 4, 36, '#d9a92f');
+        px(84, 24, 4, 36, '#1b1f27');
+      }
+    }
+  }
+
+  if (kind === 'crossing') {
+    const marked = (tags?.['crossing:markings'] ?? 'yes') !== 'no';
+    if (marked) {
+      // зебра: белые полосы поперёк дороги
+      for (let x = 58; x <= 100; x += 8) px(x, 26, 4, 32, '#f2f5fa');
+      px(58, 26, 4, 32, '#ffffff');
+    } else {
+      // неразмеченный переход: пунктир по краям
+      for (let x = 58; x <= 100; x += 8) px(x, 25, 4, 2, '#b8c3d6');
+      for (let x = 58; x <= 100; x += 8) px(x, 57, 4, 2, '#b8c3d6');
+    }
+  }
+
+  if (kind === 'stop_position') {
+    // маленький автобус слева и знак остановки
+    px(14, 34, 38, 16, '#d7dde8');
+    px(14, 40, 38, 4, '#3a7bd5');
+    px(18, 36, 10, 6, '#9fd3ff');
+    px(31, 36, 10, 6, '#9fd3ff');
+    px(48, 36, 6, 11, '#2570d8');
+    px(17, 49, 7, 4, '#10151d');
+    px(41, 49, 7, 4, '#10151d');
+    px(13, 33, 40, 2, '#ffffff');
+  }
+
+  // указатель направления для «уступить»/STOP
+  if (kind === 'give_way' || kind === 'stop') {
+    const backward = tags?.direction === 'backward';
+    const ax = backward ? 56 : 12;
+    const dir = backward ? -1 : 1;
+    // стрелка
+    px(ax, 12, 24, 4, '#8fe4ff');
+    if (dir > 0) {
+      px(ax + 20, 8, 4, 12, '#8fe4ff');
+      px(ax + 24, 10, 3, 8, '#8fe4ff');
+      px(ax + 27, 12, 3, 4, '#8fe4ff');
+    } else {
+      px(ax - 4, 8, 4, 12, '#8fe4ff');
+      px(ax - 7, 10, 3, 8, '#8fe4ff');
+      px(ax - 10, 12, 3, 4, '#8fe4ff');
+    }
+  }
+
+  // знак справа
+  const pole = (x: number, color = '#8b97a8'): void => {
+    px(x, 18, 2, 42, color);
+    px(x - 3, 58, 8, 2, '#3a4658');
+  };
+  if (kind === 'give_way') {
+    pole(134);
+    const cx = 135;
+    for (let i = 0; i < 10; i++) {
+      const w = 20 - i * 2;
+      px(cx - w / 2, 10 + i * 2, w, 2, '#e33b3b');
+      if (w > 4) px(cx - w / 2 + 2, 10 + i * 2, w - 4, 2, '#f8fafc');
+    }
+  } else if (kind === 'stop') {
+    pole(134);
+    // красный восьмиугольник
+    px(126, 10, 18, 18, '#d92f2f');
+    px(128, 8, 14, 22, '#d92f2f');
+    px(125, 12, 20, 14, '#d92f2f');
+    px(130, 15, 10, 8, '#ffffff');
+    px(132, 17, 6, 4, '#d92f2f');
+  } else if (kind === 'crossing') {
+    const signals = tags?.['crossing:signals'] === 'yes';
+    pole(138, signals ? '#6f7b8c' : '#8b97a8');
+    if (signals) {
+      // светофор
+      px(131, 8, 12, 24, '#0a0e14');
+      px(132, 9, 10, 22, '#151b25');
+      px(134, 11, 6, 5, '#ff5454');
+      px(134, 18, 6, 5, '#5a4b1c');
+      px(134, 25, 6, 5, '#1f3a2a');
+      px(135, 12, 2, 2, '#ffd1d1');
+    } else {
+      // знак пешеходного перехода
+      px(132, 14, 14, 14, '#2466c7');
+      px(133, 15, 12, 12, '#2f7adf');
+      px(138, 17, 2, 5, '#ffffff');
+      px(137, 19, 4, 2, '#ffffff');
+      px(136, 22, 5, 2, '#ffffff');
+    }
+  } else if (kind === 'stop_position') {
+    pole(122, '#8b97a8');
+    px(116, 14, 14, 12, '#2f7adf');
+    px(118, 16, 10, 8, '#17345f');
+    px(120, 20, 6, 2, '#ffd45c');
+  }
+
+  // жёлтая точка-вершина в обычном режиме
+  if (!tags || kind === 'normal') {
+    px(78, 35, 6, 6, '#0b0f16');
+    px(79, 36, 4, 4, '#ffd45c');
+    px(80, 36, 2, 2, '#fff6c2');
+  }
+  // рамка
+  ctx.strokeStyle = '#2b3b55';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+}
+
 function updateRoadNodeUi(): void {
   const section = document.getElementById('road-node-edit');
   if (!section) return;
@@ -2205,7 +2366,10 @@ function updateRoadNodeUi(): void {
   const panel = document.getElementById('road-node-panel');
   if (!panel) return;
   panel.classList.toggle('hidden', !active);
+  const artCanvas = document.getElementById('road-node-art') as HTMLCanvasElement | null;
   if (!active) return;
+  const nodeForArt = selectedRoadNodeId !== null ? data.nodes.get(selectedRoadNodeId) : undefined;
+  if (artCanvas) drawRoadNodeArt(artCanvas, nodeForArt ? nodeForArt.tags : null);
   const title = document.getElementById('road-node-title');
   const meta = document.getElementById('road-node-meta');
   const moveBtn = document.getElementById('road-node-move') as HTMLButtonElement | null;
