@@ -8,7 +8,7 @@ import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
-import { fetchBBox, fetchRelationFull, fetchWayRelations } from './osm/api';
+import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
@@ -32,7 +32,7 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from './route/split';
-import { groupRoutes, isStopRole, routeBounds, routeLines, routeMode, type RouteGroup, type RouteMode } from './osm/geo';
+import { groupRoutes, isStopRole, routeBounds, routeColor, routeLines, routeMode, routeModeLabel, type RouteGroup, type RouteMode } from './osm/geo';
 
 setWorkerUrl(workerUrl);
 
@@ -981,6 +981,339 @@ function routeAt(point: { x: number; y: number }): RouteGroup | null {
 }
 
 
+
+// ── Мастер маршрута ────────────────────────────────────────────────────────
+// Небольшое окошко внизу по центру: выбранный маршрут и его route_master
+// (или пометка, что мастера нет, например у кольцевого). В режиме
+// редактирования показывает фантомные подходящие маршруты того же вида и номера.
+const masterParents = new Map<number, Set<number>>();
+const masterRelations = new Map<number, OsmRelation>();
+const masterChildRelations = new Map<number, OsmRelation>();
+const masterLoads = new Map<number, Promise<void>>();
+const masterFailed = new Map<number, number>();
+let masterDockCollapsed = false;
+const MASTER_KEY = 'otc.masterDockCollapsed';
+try { masterDockCollapsed = localStorage.getItem(MASTER_KEY) === '1'; } catch { /* приватный режим */ }
+
+function isRouteMaster(rel: OsmRelation): boolean {
+  return rel.tags.type === 'route_master' || !!rel.tags.route_master;
+}
+function masterMode(rel: OsmRelation): RouteMode | null {
+  if (!rel.tags.route_master) return null;
+  return routeMode({ ...rel, tags: { ...rel.tags, route: rel.tags.route_master } });
+}
+function shortRelationLabel(rel: OsmRelation): string {
+  const mode = routeMode(rel) ?? masterMode(rel);
+  const ref = (rel.tags.ref ?? '').trim();
+  const name = (rel.tags.name ?? '').trim();
+  if (mode) return (routeModeLabel(mode) + (ref ? ' ' + ref : '')).trim();
+  return name || ('relation ' + rel.id);
+}
+function routeDirection(rel: OsmRelation): string {
+  const from = (rel.tags.from ?? '').trim();
+  const to = (rel.tags.to ?? '').trim();
+  if (from || to) return (from + ' → ' + to).trim();
+  return (rel.tags.name ?? '').trim();
+}
+function sameRouteFamily(a: OsmRelation, b: OsmRelation): boolean {
+  const modeA = routeMode(a);
+  if (!modeA || modeA !== routeMode(b)) return false;
+  const refA = (a.tags.ref ?? '').trim().toLowerCase();
+  const refB = (b.tags.ref ?? '').trim().toLowerCase();
+  if (refA && refB) return refA === refB;
+  const nameA = (a.tags.name ?? '').trim().toLowerCase();
+  const nameB = (b.tags.name ?? '').trim().toLowerCase();
+  return !!nameA && nameA === nameB;
+}
+function mastersForRoute(routeId: number): OsmRelation[] {
+  const ids = new Set<number>(masterParents.get(routeId) ?? []);
+  for (const rel of data.relations.values()) {
+    if (!isRouteMaster(rel)) continue;
+    if (rel.members.some((member) => member.type === 'relation' && member.ref === routeId)) {
+      ids.add(rel.id);
+      masterRelations.set(rel.id, rel);
+    }
+  }
+  for (const [id, rel] of masterRelations) {
+    if (rel.members.some((member) => member.type === 'relation' && member.ref === routeId)) ids.add(id);
+  }
+  return [...ids]
+    .map((id) => masterRelations.get(id) ?? data.relations.get(id))
+    .filter((rel): rel is OsmRelation => !!rel && isRouteMaster(rel));
+}
+function ensureMastersForRoute(route: OsmRelation, force = false): void {
+  const id = route.id;
+  if (masterLoads.has(id) || masterParents.has(id)) return;
+  const failedAt = masterFailed.get(id) ?? 0;
+  if (!force && Date.now() - failedAt < 20000) return;
+  masterFailed.delete(id);
+  const task = (async () => {
+    try {
+      const parents = await fetchRelationParents(id);
+      const ids = new Set<number>();
+      for (const rel of parents.relations.values()) {
+        if (isRouteMaster(rel)) {
+          masterRelations.set(rel.id, rel);
+          ids.add(rel.id);
+        }
+      }
+      masterParents.set(id, ids);
+      // Подтягиваем составы мастеров: их дочерние маршруты (только теги/члены).
+      const childIds = new Set<number>();
+      for (const mid of ids) {
+        for (const member of masterRelations.get(mid)?.members ?? []) {
+          if (member.type === 'relation') childIds.add(member.ref);
+        }
+      }
+      await Promise.all([...childIds].map(async (cid) => {
+        if (data.relations.has(cid) || masterChildRelations.has(cid)) return;
+        try {
+          const parsed = await fetchRelation(cid);
+          const rel = parsed.relations.get(cid);
+          if (rel) masterChildRelations.set(cid, rel);
+        } catch { /* маршрут мог быть удалён/недоступен — не критично */ }
+      }));
+    } catch (error) {
+      console.warn('route_master load failed', error);
+      masterFailed.set(id, Date.now());
+    } finally {
+      masterLoads.delete(id);
+      updateMasterDock();
+    }
+  })();
+  masterLoads.set(id, task);
+}
+function selectRelationById(id: number): void {
+  const group = visibleGroups().find((entry) => entry.relation.id === id);
+  if (group) {
+    selectRoute(group.key, false);
+    void ensureFullRelation(group.key);
+    return;
+  }
+  void loadRoute(id, false);
+}
+function masterDockCard(
+  kind: 'current' | 'master' | 'missing' | 'phantom',
+  title: string,
+  relationId: number | null,
+  sub: string,
+  color: string | null,
+  onClick?: () => void,
+): HTMLDivElement {
+  const card = document.createElement('div');
+  card.className = 'master-card ' + kind;
+  if (color) card.style.setProperty('--dot', color);
+  const head = document.createElement('div');
+  head.className = 'master-card-head';
+  if (color) {
+    const dot = document.createElement('span');
+    dot.className = 'master-card-dot';
+    head.appendChild(dot);
+  }
+  const kindEl = document.createElement('span');
+  kindEl.className = 'master-card-kind';
+  kindEl.textContent = kind === 'current' ? 'маршрут' : kind === 'master' ? 'мастер' : kind === 'phantom' ? 'фантом' : 'мастер';
+  head.appendChild(kindEl);
+  const titleEl = document.createElement('span');
+  titleEl.className = 'master-card-title';
+  titleEl.textContent = title;
+  head.appendChild(titleEl);
+  if (relationId !== null) {
+    const idEl = document.createElement('span');
+    idEl.className = 'master-card-id';
+    idEl.textContent = '#' + relationId;
+    idEl.title = 'relation ' + relationId;
+    head.appendChild(idEl);
+  }
+  card.appendChild(head);
+  if (sub) {
+    const subEl = document.createElement('div');
+    subEl.className = 'master-card-sub';
+    subEl.textContent = sub;
+    card.appendChild(subEl);
+  }
+  if (onClick) {
+    card.title = 'Выбрать маршрут';
+    card.addEventListener('click', onClick);
+  }
+  return card;
+}
+function updateMasterDock(): void {
+  const dock = document.getElementById('master-dock');
+  const body = document.getElementById('master-dock-body');
+  const currentEl = document.getElementById('master-dock-current');
+  const toggleBtn = document.getElementById('master-dock-toggle');
+  if (!dock || !body || !currentEl) return;
+  const group = selectedGroup();
+  if (!group || !isTransitGroup(group)) {
+    dock.classList.add('hidden');
+    return;
+  }
+  const selected = group.relation;
+  ensureMastersForRoute(selected);
+  const masters = mastersForRoute(selected.id);
+  const failed = masterFailed.get(selected.id) ?? 0;
+  const loading = masterLoads.has(selected.id);
+  const uncertain = !masterParents.has(selected.id) && !loading && Date.now() - failed >= 20000;
+
+  dock.classList.remove('hidden');
+  dock.classList.toggle('collapsed', masterDockCollapsed);
+  if (toggleBtn) {
+    toggleBtn.textContent = masterDockCollapsed ? '+' : '−';
+    toggleBtn.setAttribute('aria-expanded', String(!masterDockCollapsed));
+  }
+  currentEl.textContent = group.label + ' · relation ' + selected.id;
+  body.textContent = '';
+
+  const pair = document.createElement('div');
+  pair.className = 'master-pair';
+  pair.appendChild(masterDockCard(
+    'current',
+    group.label,
+    selected.id,
+    routeDirection(selected) || group.name,
+    group.color,
+  ));
+  const arrow = document.createElement('span');
+  arrow.className = 'master-arrow';
+  arrow.textContent = '⟷';
+  pair.appendChild(arrow);
+
+  const right = document.createElement('div');
+  right.style.cssText = 'flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:6px;';
+  if (masters.length > 0) {
+    for (const master of masters) {
+      const members = master.members.filter((member) => member.type === 'relation');
+      const card = masterDockCard(
+        'master',
+        master.tags.name || shortRelationLabel(master),
+        master.id,
+        members.length > 0
+          ? 'направлений: ' + members.length + ' · ' + (routeModeLabel(masterMode(master) ?? group.mode) + ' ' + (master.tags.ref ?? '')).trim()
+          : 'без дочерних маршрутов',
+        '#7fd6a0',
+      );
+      const list = document.createElement('div');
+      list.className = 'master-members';
+      for (const member of members) {
+        const rel = data.relations.get(member.ref) ?? masterChildRelations.get(member.ref);
+        const memberGroup = visibleGroups().find((entry) => entry.relation.id === member.ref);
+        const row = document.createElement('div');
+        row.className = 'master-member' + (member.ref === selected.id ? ' active' : '');
+        const dot = document.createElement('span');
+        dot.className = 'master-card-dot';
+        dot.style.setProperty('--dot', memberGroup?.color ?? (rel ? routeColor('route:' + member.ref) : '#7f8aa0'));
+        row.appendChild(dot);
+        const name = document.createElement('span');
+        name.className = 'master-member-name';
+        name.textContent = rel
+          ? (shortRelationLabel(rel) + (routeDirection(rel) ? ' · ' + routeDirection(rel) : ''))
+          : 'relation ' + member.ref;
+        row.appendChild(name);
+        const idEl = document.createElement('span');
+        idEl.className = 'master-member-id';
+        idEl.textContent = 'relation ' + member.ref;
+        row.appendChild(idEl);
+        row.title = 'Выбрать маршрут relation ' + member.ref;
+        row.addEventListener('click', () => selectRelationById(member.ref));
+        list.appendChild(row);
+      }
+      if (members.length > 0) card.appendChild(list);
+      right.appendChild(card);
+    }
+  } else if (loading || uncertain) {
+    right.appendChild(masterDockCard('missing', 'Проверяем мастера…', null, 'запрос к OSM', null));
+  } else if (failed && Date.now() - failed < 20000) {
+    right.appendChild(masterDockCard('missing', 'Мастер не проверен', null, 'Повторите выбор маршрута', null));
+  } else {
+    right.appendChild(masterDockCard(
+      'missing',
+      'Мастера нет',
+      null,
+      'например, у кольцевого маршрута',
+      null,
+    ));
+    if (uiMode === 'route') {
+      right.appendChild(masterDockCard(
+        'phantom',
+        'Новый мастер',
+        null,
+        'фантом · route_master ' + (routeModeLabel(group.mode) + ' ' + (group.ref || group.name)).trim(),
+        null,
+      ));
+    }
+  }
+  pair.appendChild(right);
+  body.appendChild(pair);
+
+  // В режиме редактирования — фантомные другие маршруты того же вида и номера,
+  // которые подходят к этому мастеру.
+  const masterMemberIds = new Set<number>();
+  for (const master of masters) {
+    for (const member of master.members) if (member.type === 'relation') masterMemberIds.add(member.ref);
+  }
+  const candidates = visibleGroups().filter((entry) =>
+    entry.relation.id !== selected.id
+    && isTransitGroup(entry)
+    && sameRouteFamily(selected, entry.relation));
+  const unattached = candidates.filter((entry) => !masterMemberIds.has(entry.relation.id));
+  const otherDirection = masters.length === 0
+    ? candidates
+    : unattached;
+  if (uiMode === 'route' && otherDirection.length > 0) {
+    const label = document.createElement('div');
+    label.className = 'master-section-label';
+    label.textContent = 'Подходящие фантомные маршруты';
+    body.appendChild(label);
+    const chips = document.createElement('div');
+    chips.className = 'master-phantoms';
+    for (const entry of otherDirection) {
+      const chip = document.createElement('div');
+      chip.className = 'master-phantom-chip';
+      const dot = document.createElement('span');
+      dot.className = 'master-card-dot';
+      dot.style.setProperty('--dot', entry.color);
+      chip.appendChild(dot);
+      const text = document.createElement('span');
+      text.textContent = 'Фантом · ' + entry.label + ' '
+        + (routeDirection(entry.relation) || entry.name) + ' · relation ' + entry.relation.id;
+      chip.appendChild(text);
+      chip.title = 'Подходит по типу и номеру · клик — выбрать маршрут';
+      chip.addEventListener('click', () => selectRelationById(entry.relation.id));
+      chips.appendChild(chip);
+    }
+    body.appendChild(chips);
+  } else if (uiMode !== 'route' && otherDirection.length > 0) {
+    const label = document.createElement('div');
+    label.className = 'master-section-label';
+    label.textContent = 'Другие маршруты с тем же номером';
+    body.appendChild(label);
+    const chips = document.createElement('div');
+    chips.className = 'master-phantoms';
+    for (const entry of otherDirection) {
+      const chip = document.createElement('div');
+      chip.className = 'master-member';
+      chip.style.flex = '0 1 auto';
+      const dot = document.createElement('span');
+      dot.className = 'master-card-dot';
+      dot.style.setProperty('--dot', entry.color);
+      chip.appendChild(dot);
+      const text = document.createElement('span');
+      text.className = 'master-member-name';
+      text.textContent = entry.label + ' · ' + (routeDirection(entry.relation) || entry.name);
+      chip.appendChild(text);
+      const idEl = document.createElement('span');
+      idEl.className = 'master-member-id';
+      idEl.textContent = 'relation ' + entry.relation.id;
+      chip.appendChild(idEl);
+      chip.title = 'Выбрать маршрут';
+      chip.addEventListener('click', () => selectRelationById(entry.relation.id));
+      chips.appendChild(chip);
+    }
+    body.appendChild(chips);
+  }
+}
+
 /** Режим просмотра: включить/выключить маршрут в наборе показываемых на карте. */
 function toggleViewPinnedRoute(key: string, fit = false): void {
   if (viewPinnedRoutes.has(key)) {
@@ -1021,9 +1354,14 @@ function selectRoute(key: string | null, fit = false): void {
     }
   }
   routes3d.setSelected(key, key !== null);
-  if (key) void ensureFullRelation(key);
+  if (key) {
+    void ensureFullRelation(key);
+    const chosenForMaster = visibleGroups().find((entry) => entry.key === key);
+    if (chosenForMaster && isTransitGroup(chosenForMaster)) ensureMastersForRoute(chosenForMaster.relation, true);
+  }
   render();
   updateRoutePanel();
+  updateMasterDock();
   updateRunButtons();
   syncRelationUrl();
   if (fit && key) {
@@ -1283,6 +1621,7 @@ function updateRoutePanel(): void {
 
   stopHighlightKey = '';
   syncBoardStopList();
+  updateMasterDock();
 }
 
 function render(): void {
@@ -6679,6 +7018,11 @@ function bindUi(): void {
     basemapEffective = 'vector';
     applyBasemapUi();
     showTip('vector-fallback', 'Медленный спутник', 'Спутниковые тайлы долго не загружаются — временно включена векторная карта из уже загруженных данных OSM. Вернуть спутник можно кнопкой «Спутник».');
+  });
+  document.getElementById('master-dock-toggle')?.addEventListener('click', () => {
+    masterDockCollapsed = !masterDockCollapsed;
+    try { localStorage.setItem(MASTER_KEY, masterDockCollapsed ? '1' : '0'); } catch { /* не критично */ }
+    updateMasterDock();
   });
   document.getElementById('tip-close')?.addEventListener('click', () => hideTip());
   document.getElementById('stop-card-close')?.addEventListener('click', () => closeStopCard());

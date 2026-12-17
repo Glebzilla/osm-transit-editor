@@ -43,6 +43,18 @@ export async function fetchRelationFull(id: number): Promise<OsmData> {
   return parseOsmXml(await getXml(url));
 }
 
+/** Только само отношение (теги и состав), без участников — для мастер-маршрутов и их дочерних маршрутов. */
+export async function fetchRelation(id: number): Promise<OsmData> {
+  const url = API + '/relation/' + id;
+  return parseOsmXml(await getXml(url));
+}
+
+/** Родительские отношения, ссылающиеся на данное (например, route_master). */
+export async function fetchRelationParents(id: number): Promise<OsmData> {
+  const url = API + '/relation/' + id + '/relations';
+  return parseOsmXml(await getXml(url));
+}
+
 /** Все отношения, где way состоит членом (нужно перед резкой way). */
 export async function fetchWayRelations(wayId: number): Promise<OsmData> {
   const url = API + '/way/' + wayId + '/relations';
