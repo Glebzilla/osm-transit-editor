@@ -966,26 +966,62 @@ footer {
 #route-panel.minimized #route-filter { display: none; }
 .stop-actions {
   position: absolute;
+  inset: 0;
   z-index: 20;
+  pointer-events: none;
+}
+.stop-point-btn {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
   display: flex;
-  gap: 6px;
-  transform: translate(-50%, 0);
-}
-.stop-actions button {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 50%;
-  font-size: 15px;
-  line-height: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 118px;
+  max-width: 200px;
+  padding: 5px 8px 4px;
+  border-radius: 9px;
   background: #1b2030;
-  border: 1px solid #3a4358;
+  border: 1px solid #6b7cff;
   color: #e8ecf5;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55);
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
 }
-#stop-yes { color: #8cf5bd; border-color: #2f6b4f; }
-#stop-no { color: #ff9aa6; border-color: #7a3a45; }
-.stop-actions button:hover { background: #2a3349; }
+.stop-point-btn .sp-kind { font-size: 9px; text-transform: uppercase; letter-spacing: 0.04em; color: #9fb2d9; }
+.stop-point-btn .sp-name { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stop-point-btn .sp-state {
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #22345c;
+  color: #9ec5ff;
+}
+.stop-point-btn.included { border-color: #43c98b; background: #12281f; }
+.stop-point-btn.included .sp-state { background: #6b2a2a; color: #ffb3b3; }
+.stop-point-btn:hover { filter: brightness(1.15); }
+.stop-continue-btn {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  padding: 10px 20px;
+  border-radius: 999px;
+  border: 1px solid #43c98b;
+  background: #143524;
+  color: #b8ffd9;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+  z-index: 45;
+  cursor: pointer;
+}
+.stop-continue-btn:hover { background: #1b4a32; }
 .junction-actions {
   position: absolute;
   inset: 0;
@@ -2132,4 +2168,49 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
   .run-board { padding: 6px 10px; }
   .run-board .rb-now { font-size: 14px; }
   .run-board .rb-next { font-size: 10.5px; }
+}
+
+/* Изменение существующего маршрута */
+.route-change-btn { display: block; width: 100%; margin: 0 0 8px; padding: 7px 9px; border: 1px solid #3e5f9a; border-radius: 8px; background: #1b2d4f; color: #eaf2ff; font-size: 11px; font-weight: 600; cursor: pointer; }
+.route-change-btn:hover { background: #24406e; border-color: #5a86dc; }
+.route-change-btn.hidden { display: none; }
+.modify-card { width: min(520px, calc(100vw - 24px)); max-height: min(92vh, 780px); overflow: auto; }
+.modify-info { padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: #121a28; color: #d8e4f8; font-size: 11px; line-height: 1.4; }
+.modify-warning { padding: 7px 9px; border: 1px solid #8d6428; border-radius: 8px; background: #2a1f10; color: #f0d2a2; font-size: 11px; line-height: 1.4; }
+.modify-compare-card { width: min(1280px, calc(100vw - 20px)); max-height: min(95vh, 900px); overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.modify-compare-body { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+.modify-compare-body .route-face { flex: 0 1 280px; max-width: 100%; width: auto; margin: 0; }
+.modify-compare-canvas { flex: 1 1 560px; min-width: 280px; max-width: 100%; height: auto; max-height: 68vh; object-fit: contain; border: 1px solid #2d3e5a; border-radius: 10px; background: #0d1522; image-rendering: auto; }
+.modify-compare-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: #c6d2e6; }
+.modify-compare-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.modify-compare-legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; }
+.modify-minimap { position: fixed; right: 12px; bottom: 232px; z-index: 44; width: 150px; height: 150px; border: 2px solid #3c587f; border-radius: 50%; background: rgba(10, 16, 28, 0.94); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55); image-rendering: auto; pointer-events: none; }
+.modify-minimap.hidden { display: none; }
+@media (max-width: 700px) {
+  .modify-minimap { width: 112px; height: 112px; right: 8px; bottom: 170px; }
+  .modify-compare-body { flex-direction: column; }
+}
+
+/* Кнопка завершения изменяемого участка */
+.modify-return-btn {
+  position: fixed;
+  right: 12px;
+  bottom: 388px;
+  z-index: 46;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid #e3a04a;
+  background: #38240f;
+  color: #ffe2b8;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+.modify-return-btn:hover { background: #4a3014; }
+.modify-return-btn.hidden { display: none; }
+@media (max-width: 700px) {
+  .modify-return-btn { bottom: 288px; right: 8px; padding: 7px 10px; font-size: 11px; }
+  .stop-point-btn { min-width: 96px; max-width: 150px; font-size: 10px; padding: 4px 6px; }
+  .stop-continue-btn { bottom: 78px; }
 }

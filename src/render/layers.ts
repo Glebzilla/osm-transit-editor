@@ -876,7 +876,7 @@ export function initLayers(map: MapLibreMap): void {
         ['==', ['get', 'offRoute'], true], 0.12,
         ['==', ['get', 'dim'], true], 0.55,
         1],
-      'circle-stroke-color': ['case', ['==', ['get', 'deleted'], true], '#ff3b3b', '#ffffff'],
+      'circle-stroke-color': ['case', ['==', ['get', 'deleted'], true], '#ff3b3b', ['==', ['get', 'selected'], true], '#ffe27a', '#5a2d82'],
       'circle-stroke-width': ['case', ['==', ['get', 'selected'], true], 3, 2],
     },
   });

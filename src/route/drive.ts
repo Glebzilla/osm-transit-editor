@@ -225,8 +225,10 @@ export class DriveController {
   private direction: 1 | -1 = 1;
   private rollbackTarget = 0;
   private readonly passed = new Map<string, LonLat>();
-  /** Член маршрута, добавленный на текущей остановке (чтобы Space снимал именно его, а не старое вхождение). */
-  private nearAddedMember: RouteStop | null = null;
+  /** Все доступные объекты у текущей остановки: стоп-позиция и ближайшие платформы. */
+  private visitNear: NearStop[] = [];
+  /** Что уже включено в маршрут на текущей остановке (для кнопки «вернуть»). */
+  private visitIncluded = new Map<NearStop, RouteStop>();
   private readonly draft: RouteDraft;
   private readonly history: SegmentRecord[] = [];
 
@@ -460,17 +462,64 @@ export class DriveController {
     this.callbacks.onJunction(null);
     this.callbacks.onStop(null);
     this.near = null;
-    this.nearAddedMember = null;
+    this.visitNear = [];
+    this.visitIncluded.clear();
     this.rollbackTarget = this.direction === 1 ? 0 : 1;
     this.duration = Math.max(0.05, Math.min(20,
       (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
   }
 
-  /** ✖: не включать остановку, но остаться стоять и ждать «ехать». */
+  /** Пропустить текущую остановку и остаться на месте (ждём «ехать»). */
   skipStop(): void {
     if (!this.near) return;
     this.passed.set(nearKey(this.near), [this.near.lon, this.near.lat]);
     this.holdAtStop();
+  }
+
+  /** Все объекты, доступные сейчас у остановки (стоп и платформы). */
+  nearbyStops(): NearStop[] {
+    return this.visitNear;
+  }
+
+  isNearIncluded(near: NearStop): boolean {
+    return this.visitIncluded.has(near);
+  }
+
+  /** В начале изменения маршрута: объекты у стартовой остановки уже учтены в маршруте. */
+  markStartNearPassed(): void {
+    for (const near of this.collectNear(this.position())) {
+      this.passed.set(nearKey(near), [near.lon, near.lat]);
+    }
+  }
+
+  /** Включить/вернуть объект у текущей остановки: добавляет член в маршрут или убирает его. */
+  toggleNear(near: NearStop): void {
+    if (this.state !== 'stop') return;
+    const existing = this.visitIncluded.get(near);
+    if (existing) {
+      const index = this.draft.stops.indexOf(existing);
+      if (index >= 0) this.draft.stops.splice(index, 1);
+      this.visitIncluded.delete(near);
+      this.callbacks.onDraft(this.snapshot());
+      return;
+    }
+    const member = this.memberFor(near);
+    this.draft.stops.push(member);
+    this.visitIncluded.set(near, member);
+    this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Закончить выбор у остановки («Ехать далее»): все объекты считаются пройденными, едем. */
+  leaveStop(): boolean {
+    if (this.state !== 'stop' || !this.near) return false;
+    for (const near of this.visitNear) this.passed.set(nearKey(near), [near.lon, near.lat]);
+    this.passed.set(nearKey(this.near), [this.near.lon, this.near.lat]);
+    this.visitNear = [];
+    this.visitIncluded.clear();
+    this.near = null;
+    this.state = 'moving';
+    this.callbacks.onStop(null);
+    return true;
   }
 
   /** Стоим после ✔/✖: движение только по явной команде (W, кружок, клик по дороге). */
@@ -523,10 +572,11 @@ export class DriveController {
     return [interpolate(a, b, t), this.direction === 1 ? b : a];
   }
 
-  /** ✔/✖ меняют только состав маршрута: автобус остаётся на месте. */
+  /** Закрыть стоянку у остановки и перейти в ожидание «ехать». */
   private holdAtStop(): void {
     this.near = null;
-    this.nearAddedMember = null;
+    this.visitNear = [];
+    this.visitIncluded.clear();
     this.state = 'waiting';
     this.callbacks.onStop(null);
     this.callbacks.onDraft(this.snapshot());
@@ -562,25 +612,10 @@ export class DriveController {
     this.callbacks.onDraft(this.snapshot());
   }
 
-  /** Space на остановке или платформе: включить или убрать текущее вхождение в маршрут. */
+  /** Space на остановке: включить или вернуть ближайший объект у остановки. */
   toggleStop(): void {
     if (!this.near) return;
-    // На кольцевом маршруте та же остановка может встретиться снова — добавляем
-    // новое вхождение, не трогая старое; повторный Space убирает именно это вхождение.
-    if (this.nearAddedMember) {
-      const index = this.draft.stops.indexOf(this.nearAddedMember);
-      if (index >= 0) {
-        this.draft.stops.splice(index, 1);
-        this.nearAddedMember = null;
-        this.callbacks.onDraft(this.snapshot());
-        return;
-      }
-      this.nearAddedMember = null;
-    }
-    const added = this.memberFor(this.near);
-    this.draft.stops.push(added);
-    this.nearAddedMember = added;
-    this.callbacks.onDraft(this.snapshot());
+    this.toggleNear(this.near);
   }
 
   /** Старт выбран на остановке — сразу включаем её в маршрут. */
@@ -619,18 +654,15 @@ export class DriveController {
 
   includeStop(): void {
     if (!this.near) return;
-    const near = this.near;
-    const key = nearKey(near);
-    // Кольцевой маршрут: то же место может быть пройдено второй раз — добавляем
-    // повторное вхождение члена в конец списка, а не пропускаем как дубликат.
-    this.draft.stops.push(this.memberFor(near));
-    this.passed.set(key, [near.lon, near.lat]);
-    this.holdAtStop();
+    this.toggleNear(this.near);
   }
 
   stop(): void {
     this.active = false;
     this.state = 'idle';
+    this.visitNear = [];
+    this.visitIncluded.clear();
+    this.near = null;
     this.callbacks.onJunction(null);
     this.callbacks.onStop(null);
   }
@@ -743,6 +775,8 @@ export class DriveController {
     this.duration = segmentDuration(edge.length, this.speedFactor);
     this.state = 'moving';
     this.near = null;
+    this.visitNear = [];
+    this.visitIncluded.clear();
     this.callbacks.onEdge(edge);
 
     const wayAdded = this.draft.ways[this.draft.ways.length - 1] !== edge.wayId;
@@ -811,10 +845,9 @@ export class DriveController {
     return routeMemberFor(near);
   }
 
-  /** Ближайшая остановка или платформа в радиусе стоянки на текущем ребре. */
-  private nearestNear(position: LonLat): NearStop | null {
-    let best: NearStop | null = null;
-    let bestDistance = Math.max(STOP_RADIUS, PLATFORM_RADIUS);
+  /** Все доступные остановки и платформы в радиусе стоянки на текущем ребре. */
+  private collectNear(position: LonLat): NearStop[] {
+    const found: Array<{ near: NearStop; dist: number }> = [];
     const edgeA = this.edge.coords[0];
     const edgeB = this.edge.coords[this.edge.coords.length - 1];
     // Остановка должна проецироваться внутрь текущего ребра: иначе автобус
@@ -827,36 +860,42 @@ export class DriveController {
       if (this.passed.has(stopKey(stop.node.id))) continue;
       const stopPoint: LonLat = [stop.lon, stop.lat];
       if (!onCurrentEdge(stopPoint)) continue;
-      const d = distanceMeters(position, stopPoint);
-      if (d <= STOP_RADIUS && d < bestDistance) {
-        bestDistance = d;
-        best = {
-          kind: 'stop',
-          label: stop.label,
-          lon: stop.lon,
-          lat: stop.lat,
-          node: stop.node,
-          platform: stop.platform,
-        };
+      const dist = distanceMeters(position, stopPoint);
+      if (dist <= STOP_RADIUS) {
+        found.push({
+          dist,
+          near: {
+            kind: 'stop',
+            label: stop.label,
+            lon: stop.lon,
+            lat: stop.lat,
+            node: stop.node,
+            platform: stop.platform,
+          },
+        });
       }
     }
     for (const platform of this.platforms) {
       if (this.passed.has(platformKey(platform.ref))) continue;
       const platformPoint: LonLat = [platform.lon, platform.lat];
       if (!onCurrentEdge(platformPoint)) continue;
-      const d = distanceMeters(position, platformPoint);
-      if (d <= PLATFORM_RADIUS && d < bestDistance) {
-        bestDistance = d;
-        best = {
-          kind: 'platform',
-          label: platform.label,
-          lon: platform.lon,
-          lat: platform.lat,
-          ref: platform.ref,
-        };
+      const dist = distanceMeters(position, platformPoint);
+      if (dist <= PLATFORM_RADIUS) {
+        found.push({
+          dist,
+          near: {
+            kind: 'platform',
+            label: platform.label,
+            lon: platform.lon,
+            lat: platform.lat,
+            ref: platform.ref,
+          },
+        });
       }
     }
-    return best;
+    // Сначала ближайшие; при равенстве — остановка раньше платформы.
+    found.sort((a, b) => a.dist - b.dist || (a.near.kind === 'stop' ? -1 : 1));
+    return found.slice(0, 8).map((item) => item.near);
   }
 
   private checkStops(position: LonLat): void {
@@ -864,20 +903,14 @@ export class DriveController {
     for (const [key, point] of this.passed) {
       if (distanceMeters(position, point) > 50) this.passed.delete(key);
     }
-    const found = this.nearestNear(position);
-    const foundKey = found ? nearKey(found) : null;
-    const currentKey = this.near ? nearKey(this.near) : null;
-    if (foundKey === currentKey) {
-      this.near = found;
-      return;
-    }
-    if (currentKey) this.passed.set(currentKey, [this.near!.lon, this.near!.lat]);
-    this.nearAddedMember = null;
-    this.near = found;
-    if (found && this.state === 'moving') {
-      this.state = 'stop';
-      this.callbacks.onStop(found);
-    }
+    if (this.state !== 'moving') return;
+    const foundList = this.collectNear(position);
+    if (foundList.length === 0) return;
+    this.visitNear = foundList;
+    this.visitIncluded.clear();
+    this.near = foundList[0];
+    this.state = 'stop';
+    this.callbacks.onStop(this.near);
   }
 
   private snapshot(): RouteDraft {

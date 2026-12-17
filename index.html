@@ -408,6 +408,7 @@
           <button id="route-clear" class="route-clear hidden" title="Снять выделение маршрута">×</button>
         </div>
         <div id="route-subtitle" class="route-subtitle"></div>
+        <button id="route-change" type="button" class="route-change-btn hidden" title="Изменить маршрут: проехать новый участок от выбранной остановки">✏️ Изменить маршрут</button>
         <div id="route-gaps" class="route-gaps hidden"></div>
         <div id="route-meta" class="pro-only"></div>
         <div id="route-stops" class="route-stops"></div>
@@ -446,10 +447,8 @@
     </aside>
 
     <div id="junction-actions" class="junction-actions hidden"></div>
-    <div id="stop-actions" class="stop-actions hidden">
-      <button id="stop-yes" title="включить в маршрут">✔</button>
-      <button id="stop-no" title="пропустить">✖</button>
-    </div>
+    <div id="stop-actions" class="stop-actions hidden"></div>
+    <button id="modify-return-btn" type="button" class="modify-return-btn hidden" title="Закончить запись нового участка и выбрать остановку возврата">⏹ Закончить участок</button>
     <div id="route-tooltip" class="route-tooltip hidden"></div>
     <div id="master-dock" class="master-dock hidden" role="region" aria-label="Мастер маршрута">
     <div id="master-dock-body" class="master-dock-body"></div>
@@ -462,7 +461,53 @@
       </div>
       <button type="button" id="tip-close">Понятно</button>
     </div>
-    <div id="feedback-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
+    <div id="modify-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="modify-title">
+    <div class="split-card start-card modify-card">
+      <h3 id="modify-title">Изменение маршрута</h3>
+      <canvas id="modify-face" class="route-face" width="440" height="280" aria-label="Текущие настройки маршрута"></canvas>
+      <div id="modify-route-info" class="modify-info"></div>
+      <div class="modify-warning">⚠ Перед изменением проверьте, что все недостающие остановки уже нарисованы в режиме «Остановки».</div>
+      <label class="feedback-label" for="modify-start-stop">С какой остановки меняем маршрут?</label>
+      <select id="modify-start-stop"></select>
+      <div id="modify-error" class="feedback-status error"></div>
+      <div class="actions split-actions">
+        <button type="button" id="modify-start" class="primary">Начать изменение</button>
+        <button type="button" id="modify-cancel">Отмена</button>
+      </div>
+    </div>
+  </div>
+  <div id="modify-finish-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="modify-finish-title">
+    <div class="split-card start-card modify-card">
+      <h3 id="modify-finish-title">Изменение записано</h3>
+      <canvas id="modify-finish-face" class="route-face" width="440" height="280" aria-label="Маршрут после изменения"></canvas>
+      <div id="modify-finish-summary" class="modify-info"></div>
+      <label class="feedback-label" for="modify-return-stop">Куда возвращаемся на маршрут?</label>
+      <select id="modify-return-stop"></select>
+      <div id="modify-finish-error" class="feedback-status error"></div>
+      <div class="actions split-actions">
+        <button type="button" id="modify-apply" class="primary">Применить изменение</button>
+        <button type="button" id="modify-continue">Продолжить поездку</button>
+        <button type="button" id="modify-finish-cancel">Закрыть</button>
+      </div>
+    </div>
+  </div>
+  <div id="modify-compare-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="modify-compare-title">
+    <div class="split-card modify-compare-card">
+      <h3 id="modify-compare-title">Что изменилось</h3>
+      <div class="modify-compare-body">
+        <canvas id="modify-compare-face" class="route-face" width="440" height="280" aria-label="Маршрут после изменения"></canvas>
+        <canvas id="modify-compare-canvas" class="modify-compare-canvas" width="900" height="600"></canvas>
+      </div>
+      <div id="modify-compare-legend" class="modify-compare-legend"></div>
+      <div id="modify-compare-summary" class="modify-info"></div>
+      <div class="actions split-actions">
+        <button type="button" id="modify-compare-export" class="primary">💾 Экспортировать .osm</button>
+        <button type="button" id="modify-compare-close">Готово</button>
+      </div>
+    </div>
+  </div>
+  <canvas id="modify-minimap" class="modify-minimap hidden" width="150" height="150" aria-label="Схема старого и нового маршрута"></canvas>
+  <div id="feedback-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
     <div class="split-card start-card feedback-card">
       <h3 id="feedback-title">Обратная связь</h3>
       <p class="start-modal-hint">Расскажите, что делали и что пошло не так. Технические данные (режим, браузер, ссылка) приложатся автоматически. Если нужно — прикрепите .osm.</p>

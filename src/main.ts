@@ -6,7 +6,7 @@ import trolleybusFaceUrl from './assets/faces/trolleybus.png';
 import tramFaceUrl from './assets/faces/tram.png';
 import { AttributionControl, Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './osm/types';
+import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
@@ -20,7 +20,7 @@ import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
-import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -391,10 +391,15 @@ function pointAlong(coords: [number, number][], meters: number): [number, number
 
 function positionStopActions(): void {
   const el = document.getElementById('stop-actions');
-  if (!el || !activeStopPoint) return;
-  const pt = map.project(activeStopPoint);
-  el.style.left = pt.x + 'px';
-  el.style.top = (pt.y + 24) + 'px';
+  if (!el) return;
+  el.querySelectorAll<HTMLButtonElement>('.stop-point-btn').forEach((btn) => {
+    const lng = Number(btn.dataset.lng);
+    const lat = Number(btn.dataset.lat);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
+    const pt = map.project([lng, lat]);
+    btn.style.left = pt.x + 'px';
+    btn.style.top = (pt.y - 18) + 'px';
+  });
 }
 type UiMode = 'view' | 'route' | 'stops';
 let uiMode: UiMode = 'view';
@@ -3016,6 +3021,537 @@ async function downloadFeedbackReportClick(): Promise<void> {
   }
 }
 
+
+// ── Изменение существующего маршрута ──────────────────────────────────────
+interface RouteModificationState {
+  group: RouteGroup;
+  relationId: number;
+  startStopIndex: number;
+  startNodeId: number;
+  startPoint: LonLat;
+  startLabel: string;
+}
+let routeModification: RouteModificationState | null = null;
+const pendingModifiedRouteXmlParts: string[] = [];
+
+function routeStopEntries(relation: OsmRelation): Array<{ nodeId: number; label: string; point: LonLat | null }> {
+  const out: Array<{ nodeId: number; label: string; point: LonLat | null }> = [];
+  for (const member of relation.members) {
+    if (member.type !== 'node' || !isStopRole(member.role)) continue;
+    const tags = editedNodes.get(member.ref) ?? data.nodes.get(member.ref)?.tags;
+    out.push({
+      nodeId: member.ref,
+      label: tags?.name?.trim() || tags?.ref?.trim() || ('остановка ' + member.ref),
+      point: liveNodePoint(member.ref),
+    });
+  }
+  return out;
+}
+function openModifyModal(): void {
+  const group = selectedGroup();
+  if (!group || !isTransitGroup(group)) return;
+  if (draft && (draft.ways.length > 0 || draft.stops.length > 0)) {
+    setStatus('Сначала завершите/экспортируйте текущий черновик', 'error');
+    return;
+  }
+  const relation = group.relation;
+  const entries = routeStopEntries(relation);
+  if (entries.length < 2) {
+    setStatus('В маршруте меньше двух остановок — менять нечего', 'error');
+    return;
+  }
+  const modal = document.getElementById('modify-modal');
+  if (!modal) return;
+  const kind = kindForGroupLike(group);
+  const from = relation.tags.from ?? '';
+  const to = relation.tags.to ?? '';
+  drawRouteFace(document.getElementById('modify-face') as HTMLCanvasElement | null, {
+    kind,
+    ref: group.ref,
+    showTitle: true,
+    from,
+    to,
+    name: relation.tags.name ?? group.name,
+    bulbCount: Math.min(2, (group.bulbColors ?? []).length),
+    bulbs: (group.bulbColors ?? []).slice(0, 2),
+  });
+  const info = document.getElementById('modify-route-info');
+  if (info) {
+    info.textContent = group.label + ' · ' + group.name + (from || to ? ' · ' + from + ' → ' + to : '')
+      + ' · остановок: ' + entries.length;
+  }
+  const select = document.getElementById('modify-start-stop') as HTMLSelectElement | null;
+  if (select) {
+    select.textContent = '';
+    entries.forEach((entry, idx) => {
+      const option = document.createElement('option');
+      option.value = String(idx);
+      option.textContent = (idx + 1) + '. ' + entry.label;
+      select.appendChild(option);
+    });
+  }
+  const error = document.getElementById('modify-error');
+  if (error) error.textContent = '';
+  modal.classList.remove('hidden');
+}
+function closeModifyModal(): void {
+  document.getElementById('modify-modal')?.classList.add('hidden');
+}
+function startModificationFromModal(): void {
+  const group = selectedGroup();
+  if (!group || !isTransitGroup(group)) return;
+  const select = document.getElementById('modify-start-stop') as HTMLSelectElement | null;
+  const idx = Number(select?.value ?? '-1');
+  const entries = routeStopEntries(group.relation);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= entries.length) return;
+  const entry = entries[idx];
+  if (!entry.point) {
+    const error = document.getElementById('modify-error');
+    if (error) error.textContent = 'Не найдена точка остановки';
+    return;
+  }
+  // Хотя бы одна остановка после стартовой должна остаться для возврата.
+  if (idx >= entries.length - 1) {
+    const error = document.getElementById('modify-error');
+    if (error) error.textContent = 'Выберите остановку, после которой есть куда вернуться на маршрут';
+    return;
+  }
+  routeModification = {
+    group,
+    relationId: group.relation.id,
+    startStopIndex: idx,
+    startNodeId: entry.nodeId,
+    startPoint: [entry.point[0], entry.point[1]],
+    startLabel: entry.label,
+  };
+  closeModifyModal();
+  draft = null;
+  updateDraft(map, []);
+  startStopCandidate = null;
+  startPlatformCandidate = null;
+  startPoint = [entry.point[0], entry.point[1]];
+  startLabel = entry.label;
+  newRouteKind = null;
+  resumeDraftDirectly = false;
+  selectedRouteKey = routeModification.group.key;
+  if (uiMode !== 'route') setMode('route');
+  render();
+  void startDrive();
+}
+function drawModifyMinimap(): void {
+  const canvas = document.getElementById('modify-minimap') as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const mod = routeModification;
+  const active = !!mod && (driving || !!draft || !document.getElementById('modify-finish-modal')?.classList.contains('hidden'));
+  if (!active || !mod) {
+    canvas.classList.add('hidden');
+    return;
+  }
+  canvas.classList.remove('hidden');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(10, 16, 28, 0.94)';
+  ctx.beginPath();
+  ctx.arc(W / 2, H / 2, W / 2 - 1, 0, Math.PI * 2);
+  ctx.fill();
+  const relation = data.relations.get(mod.relationId) ?? mod.group.relation;
+  const oldLines = routeLines(relation, data);
+  const newPath = draft?.path ?? [];
+  const all = [...oldLines.flat(), ...newPath];
+  if (all.length === 0) return;
+  let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+  for (const [lon, lat] of all) {
+    minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
+    minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+  }
+  const pad = 14;
+  const scale = Math.min((W - pad * 2) / Math.max(1e-7, maxLon - minLon), (H - pad * 2) / Math.max(1e-7, maxLat - minLat));
+  const ox = (W - (maxLon - minLon) * scale) / 2;
+  const oy = (H - (maxLat - minLat) * scale) / 2;
+  const tx = (lon: number): number => ox + (lon - minLon) * scale;
+  const ty = (lat: number): number => H - oy - (lat - minLat) * scale;
+  const drawLine = (coords: LonLat[], color: string, width: number, dash: number[] = []): void => {
+    if (coords.length < 2) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    coords.forEach((c, i) => { const x = tx(c[0]); const y = ty(c[1]); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+    ctx.stroke();
+    ctx.restore();
+  };
+  for (const line of oldLines) drawLine(line, '#6aa2ff', 2.2);
+  if (newPath.length > 1) drawLine(newPath, '#ffb347', 2.4);
+  const sp = mod.startPoint;
+  ctx.fillStyle = '#7dffb0';
+  ctx.beginPath(); ctx.arc(tx(sp[0]), ty(sp[1]), 3.5, 0, Math.PI * 2); ctx.fill();
+}
+function orientedRouteWaysFromIds(ids: number[], source: OsmData): Array<{ id: number; coords: LonLat[]; start: number; end: number }> {
+  const out: Array<{ id: number; coords: LonLat[]; start: number; end: number }> = [];
+  let prevEnd: LonLat | null = null;
+  let total = 0;
+  for (const id of ids) {
+    const way = source.ways.get(id);
+    if (!way) continue;
+    let coords = wayCoords(way, source);
+    if (coords.length < 2) continue;
+    if (prevEnd) {
+      const dStart = distanceMeters(prevEnd, coords[0]);
+      const dEnd = distanceMeters(prevEnd, coords[coords.length - 1]);
+      if (dEnd < dStart) coords = [...coords].reverse();
+    }
+    let len = 0;
+    for (let i = 1; i < coords.length; i++) len += distanceMeters(coords[i - 1], coords[i]);
+    out.push({ id, coords, start: total, end: total + len });
+    total += len;
+    prevEnd = coords[coords.length - 1];
+  }
+  return out;
+}
+function projectPointOnChain(entries: Array<{ id: number; coords: LonLat[]; start: number; end: number }>, point: LonLat): { distance: number; wayId: number } | null {
+  let best: { distance: number; wayId: number; dist: number } | null = null;
+  for (const entry of entries) {
+    let along = entry.start;
+    for (let i = 1; i < entry.coords.length; i++) {
+      const a = entry.coords[i - 1];
+      const b = entry.coords[i];
+      const p = projectOnSegmentLonLat(point[0], point[1], a, b);
+      const d = distanceMeters(point, p);
+      const segLen = distanceMeters(a, b);
+      const distOnWay = along + distanceMeters(a, p);
+      if (!best || d < best.dist) best = { distance: distOnWay, wayId: entry.id, dist: d };
+      along += segLen;
+    }
+  }
+  return best ? { distance: best.distance, wayId: best.wayId } : null;
+}
+function extractStopGroupsForModify(relation: OsmRelation): Array<{ stop: OsmMember | null; platforms: OsmMember[]; stopId: number | null }> {
+  const groups: Array<{ stop: OsmMember | null; platforms: OsmMember[]; stopId: number | null }> = [];
+  let current: { stop: OsmMember | null; platforms: OsmMember[]; stopId: number | null } | null = null;
+  for (const member of relation.members) {
+    if (member.type === 'node' && isStopRole(member.role)) {
+      current = { stop: member, platforms: [], stopId: member.ref };
+      groups.push(current);
+    } else if (isPlatformMemberRole(member.role) && current) {
+      current.platforms.push(member);
+    }
+  }
+  return groups;
+}
+function stopLabelForModify(ref: number): string {
+  const created = createdStops.find((item) => item.tempId === ref);
+  if (created) return created.tags?.name || created.name;
+  const tags = editedNodes.get(ref) ?? data.nodes.get(ref)?.tags;
+  return tags?.name?.trim() || tags?.ref?.trim() || ('остановка ' + ref);
+}
+function openModifyFinishModal(): void {
+  const mod = routeModification;
+  if (!mod || !draft || draft.path.length < 2) {
+    if (routeModification) setStatus('Новый участок пуст — проедьте его до возврата на маршрут', 'error');
+    return;
+  }
+  const relation = data.relations.get(mod.relationId) ?? mod.group.relation;
+  const groups = extractStopGroupsForModify(relation);
+  const select = document.getElementById('modify-return-stop') as HTMLSelectElement | null;
+  if (!select) return;
+  select.textContent = '';
+  for (let i = mod.startStopIndex + 1; i < groups.length; i++) {
+    const id = groups[i].stopId;
+    if (id === null) continue;
+    const option = document.createElement('option');
+    option.value = String(i);
+    option.textContent = (i + 1) + '. ' + stopLabelForModify(id);
+    select.appendChild(option);
+  }
+  if (select.options.length === 0) {
+    setDriveStatus('После стартовой остановки нет остановок для возврата');
+    return;
+  }
+  // По умолчанию — ближайшая к концу записанного пути остановка возврата.
+  const endPoint = draft.path[draft.path.length - 1];
+  let bestIdx = Number(select.options[0].value);
+  let bestD = Infinity;
+  for (const option of Array.from(select.options)) {
+    const gi = Number(option.value);
+    const stopId = groups[gi]?.stopId;
+    const p = stopId !== null ? liveNodePoint(stopId) : null;
+    if (!p) continue;
+    const d = distanceMeters(endPoint, p);
+    if (d < bestD) { bestD = d; bestIdx = gi; }
+  }
+  select.value = String(bestIdx);
+  drawRouteFace(document.getElementById('modify-finish-face') as HTMLCanvasElement | null, {
+    kind: kindForGroupLike(mod.group),
+    ref: mod.group.ref,
+    showTitle: true,
+    from: relation.tags.from ?? '',
+    to: relation.tags.to ?? '',
+    name: relation.tags.name ?? mod.group.name,
+    bulbCount: Math.min(2, (mod.group.bulbColors ?? []).length),
+    bulbs: (mod.group.bulbColors ?? []).slice(0, 2),
+  });
+  const summary = document.getElementById('modify-finish-summary');
+  if (summary) {
+    summary.textContent = 'Записано: way ' + draft.ways.length + ' · остановок в новом участке: ' + draft.stops.length
+      + ' · старт: ' + mod.startLabel;
+  }
+  const error = document.getElementById('modify-finish-error');
+  if (error) error.textContent = '';
+  document.getElementById('modify-finish-modal')?.classList.remove('hidden');
+  drawModifyMinimap();
+}
+function routeTagsNameAfterModify(oldName: string, from: string, to: string): string {
+  const colon = oldName.indexOf(': ');
+  if (colon >= 0 && from && to) return oldName.slice(0, colon + 2) + from + ' → ' + to;
+  return oldName;
+}
+async function applyRouteModification(): Promise<void> {
+  const mod = routeModification;
+  if (!mod || !draft || draft.path.length < 2) return;
+  const relation = data.relations.get(mod.relationId);
+  if (!relation) return;
+  const errorEl = document.getElementById('modify-finish-error');
+  const applyBtn = document.getElementById('modify-apply') as HTMLButtonElement | null;
+  if (applyBtn) applyBtn.disabled = true;
+  if (errorEl) errorEl.textContent = '';
+  try {
+    const select = document.getElementById('modify-return-stop') as HTMLSelectElement | null;
+    const returnIdx = Number(select?.value ?? '-1');
+    const groups = extractStopGroupsForModify(relation);
+    if (!Number.isInteger(returnIdx) || returnIdx <= mod.startStopIndex || returnIdx >= groups.length) {
+      throw new Error('Выберите остановку возврата после стартовой');
+    }
+    const returnNodeId = groups[returnIdx].stopId;
+    const returnPoint = returnNodeId !== null ? liveNodePoint(returnNodeId) : null;
+    if (returnNodeId === null || !returnPoint) throw new Error('Не найдена точка остановки возврата');
+    const modStartPoint = mod.startPoint;
+    const oldData = data;
+    const originalWayIds = relation.members.filter((m) => m.type === 'way' && !isPlatformMemberRole(m.role)).map((m) => m.ref);
+    const originalEntries = orientedRouteWaysFromIds(originalWayIds, oldData);
+    const startProj = projectPointOnChain(originalEntries, modStartPoint);
+    const returnProj = projectPointOnChain(originalEntries, returnPoint);
+    if (!startProj || !returnProj) throw new Error('Не удалось привязаться к линии маршрута');
+    if (returnProj.distance <= startProj.distance + 0.5) {
+      throw new Error('Остановка возврата должна быть дальше по маршруту');
+    }
+    const requests: SplitRequest[] = [];
+    const addCut = (wayId: number, point: LonLat, nodeId: number): void => {
+      const way = oldData.ways.get(wayId);
+      const node = oldData.nodes.get(nodeId);
+      if (!way || !node) return;
+      if (cutNeeded(way, oldData, point)) {
+        requests.push({ wayId, point, end: 'way', cutNode: { id: node.id, lon: point[0], lat: point[1], version: node.version, tags: node.tags } });
+      }
+    };
+    addCut(startProj.wayId, modStartPoint, mod.startNodeId);
+    addCut(returnProj.wayId, returnPoint, returnNodeId);
+    let plan: SplitPlan | null = null;
+    if (requests.length > 0) {
+      const built = await buildSplitPlan(requests, oldData, splitLoader);
+      if (isSplitFailure(built)) throw new Error('Резка граничных way: ' + built.error);
+      plan = built;
+    }
+    const workData = plan ? plan.data : oldData;
+    const expandedWayIds: number[] = [];
+    const seenWay = new Set<number>();
+    for (const id of originalWayIds) {
+      const parts = plan?.replacements.get(id) ?? [id];
+      for (const part of parts) {
+        if (!seenWay.has(part)) { seenWay.add(part); expandedWayIds.push(part); }
+      }
+    }
+    const chainEntries = orientedRouteWaysFromIds(expandedWayIds, workData);
+    const startChain = projectPointOnChain(chainEntries, modStartPoint);
+    const returnChain = projectPointOnChain(chainEntries, returnPoint);
+    if (!startChain || !returnChain || returnChain.distance <= startChain.distance + 0.5) {
+      throw new Error('Не удалось построить участок замены');
+    }
+    const prefixWays = chainEntries.filter((entry) => entry.end <= startChain.distance + 1).map((entry) => entry.id);
+    const suffixWays = chainEntries.filter((entry) => entry.start >= returnChain.distance - 1).map((entry) => entry.id);
+    const newWays: number[] = [];
+    const addWay = (id: number): void => { if (!newWays.includes(id)) newWays.push(id); };
+    prefixWays.forEach(addWay);
+    for (const id of draft.ways) {
+      if (workData.ways.has(id)) addWay(id);
+    }
+    suffixWays.forEach(addWay);
+
+    // Остановки и платформы: сохраняем S и T, между ними вставляем новые.
+    const skipIds = new Set<number>([mod.startNodeId, returnNodeId]);
+    for (const idx of [mod.startStopIndex, returnIdx]) {
+      for (const platform of groups[idx].platforms) skipIds.add(platform.ref);
+    }
+    const members: OsmMember[] = [];
+    const pushGroup = (group: { stop: OsmMember | null; platforms: OsmMember[] }): void => {
+      if (group.stop) members.push({ ...group.stop });
+      for (const platform of group.platforms) members.push({ ...platform });
+    };
+    for (let i = 0; i <= mod.startStopIndex; i++) pushGroup(groups[i]);
+    for (const stop of draft.stops) {
+      const isPlatform = (stop.role ?? 'stop') === 'platform';
+      if (isPlatform) {
+        const ref = stop.platform ?? { type: 'node' as const, id: stop.stopId };
+        if (!skipIds.has(ref.id)) members.push({ type: ref.type, ref: ref.id, role: 'platform' });
+        continue;
+      }
+      if (skipIds.has(stop.stopId)) continue;
+      members.push({ type: 'node', ref: stop.stopId, role: 'stop' });
+      if (stop.platform && !skipIds.has(stop.platform.id)) {
+        members.push({ type: stop.platform.type, ref: stop.platform.id, role: 'platform' });
+      }
+    }
+    for (let i = returnIdx; i < groups.length; i++) pushGroup(groups[i]);
+    for (const id of newWays) members.push({ type: 'way', ref: id, role: '' });
+
+    const tags = { ...relation.tags };
+    const firstStopId = groups[0].stopId;
+    const lastStopId = groups[groups.length - 1].stopId;
+    const firstLabel = firstStopId !== null ? stopLabelForModify(firstStopId) : '';
+    const lastLabel = lastStopId !== null ? stopLabelForModify(lastStopId) : '';
+    if (firstLabel) tags.from = firstLabel;
+    if (lastLabel) tags.to = lastLabel;
+    tags.name = routeTagsNameAfterModify(tags.name ?? '', tags.from ?? '', tags.to ?? '');
+    const newRelation: OsmRelation = { ...relation, members, tags };
+
+    // Сравнение «было / стало» собираем до подмены данных.
+    const oldStops = groups.map((g) => g.stopId).filter((id): id is number => id !== null)
+      .map((id) => liveNodePoint(id)).filter((p): p is LonLat => !!p);
+    const newStopIds = members.filter((mem) => mem.type === 'node' && isStopRole(mem.role)).map((mem) => mem.ref);
+    const newStops = newStopIds.map((id) => liveNodePoint(id)).filter((p): p is LonLat => !!p);
+
+    pendingModifiedRouteXmlParts.push(buildRouteModificationOsm(newRelation, plan ? plan.data : null, plan ? oldData : null));
+    if (plan) data = plan.data;
+    data.relations.set(newRelation.id, newRelation);
+
+    // Закрываем режим изменения и чистим черновик.
+    document.getElementById('modify-finish-modal')?.classList.add('hidden');
+    document.getElementById('modify-minimap')?.classList.add('hidden');
+    routeModification = null;
+    draft = null;
+    updateDraft(map, []);
+    updateStart(map, null);
+    setStart(null);
+    startPoint = null;
+    startLabel = 'старт';
+    refreshGraph(true);
+    render();
+    updateRoutePanel();
+
+    // Экран сравнения в плоском виде.
+    const compareModal = document.getElementById('modify-compare-modal');
+    if (compareModal) {
+      drawRouteFace(document.getElementById('modify-compare-face') as HTMLCanvasElement | null, {
+        kind: kindForGroupLike(mod.group),
+        ref: mod.group.ref,
+        showTitle: true,
+        from: tags.from ?? '',
+        to: tags.to ?? '',
+        name: tags.name ?? mod.group.name,
+      });
+      const canvas = document.getElementById('modify-compare-canvas') as HTMLCanvasElement | null;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const W = canvas.width;
+          const H = canvas.height;
+          ctx.clearRect(0, 0, W, H);
+          ctx.fillStyle = '#0d1522';
+          ctx.fillRect(0, 0, W, H);
+          const oldRelLines = routeLines(relation, oldData);
+          const newRelLines = routeLines(newRelation, data);
+          const oldWaySet = new Set(originalWayIds);
+          const newWaySet = new Set(newWays);
+          const removedLines = relation.members
+            .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !newWaySet.has(mem.ref))
+            .map((mem) => oldData.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
+            .map((w) => wayCoords(w, oldData)).filter((line) => line.length > 1);
+          const addedLines = newRelation.members
+            .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !oldWaySet.has(mem.ref))
+            .map((mem) => data.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
+            .map((w) => wayCoords(w, data)).filter((line) => line.length > 1);
+          const allPts = [...oldRelLines.flat(), ...newRelLines.flat(), ...removedLines.flat(), ...addedLines.flat()];
+          let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+          for (const [lon, lat] of allPts) {
+            minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
+            minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+          }
+          const pad = 34;
+          const scale = Math.min((W - pad * 2) / Math.max(1e-7, maxLon - minLon), (H - pad * 2) / Math.max(1e-7, maxLat - minLat));
+          const ox = (W - (maxLon - minLon) * scale) / 2;
+          const oy = (H - (maxLat - minLat) * scale) / 2;
+          const tx = (lon: number): number => ox + (lon - minLon) * scale;
+          const ty = (lat: number): number => H - oy - (lat - minLat) * scale;
+          const strokeLine = (coords: LonLat[], color: string, width: number, dash: number[] = []): void => {
+            if (coords.length < 2) return;
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.setLineDash(dash);
+            ctx.beginPath();
+            coords.forEach((c, i) => { if (i === 0) ctx.moveTo(tx(c[0]), ty(c[1])); else ctx.lineTo(tx(c[0]), ty(c[1])); });
+            ctx.stroke();
+            ctx.restore();
+          };
+          // Старый маршрут — синим, удалённое — красным, новое — зелёным, оставшееся новое — голубым.
+          for (const line of oldRelLines) strokeLine(line, '#3f6fb5', 4);
+          for (const line of newRelLines) strokeLine(line, '#2f6f8f', 5);
+          for (const line of removedLines) strokeLine(line, '#ff5d5d', 5);
+          for (const line of addedLines) strokeLine(line, '#4ee08a', 5);
+          // Точки остановок без названий.
+          for (const p of oldStops) {
+            ctx.fillStyle = '#ffb347';
+            ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 4.5, 0, Math.PI * 2); ctx.fill();
+          }
+          for (const p of newStops) {
+            ctx.fillStyle = '#f3f7ff';
+            ctx.strokeStyle = '#0d1522';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 3.7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          }
+        }
+      }
+      const legend = document.getElementById('modify-compare-legend');
+      if (legend) {
+        legend.innerHTML = '<span><i style="background:#3f6fb5"></i>было</span><span><i style="background:#ff5d5d"></i>убрано</span><span><i style="background:#4ee08a"></i>новый участок</span><span><i style="background:#2f6f8f"></i>маршрут после изменения</span><span>● остановки (без названий)</span>';
+      }
+      const summary = document.getElementById('modify-compare-summary');
+      if (summary) {
+        summary.textContent = 'Маршрут: ' + (tags.name ?? mod.group.name) + ' · ' + (tags.from ?? '') + ' → ' + (tags.to ?? '')
+          + ' · изменён участок от «' + mod.startLabel + '» до «' + stopLabelForModify(returnNodeId) + '»';
+      }
+      compareModal.classList.remove('hidden');
+    }
+  } catch (error) {
+    if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (applyBtn) applyBtn.disabled = false;
+  }
+}
+
+function cancelModification(): void {
+  document.getElementById('modify-finish-modal')?.classList.add('hidden');
+  document.getElementById('modify-return-btn')?.classList.add('hidden');
+  document.getElementById('modify-minimap')?.classList.add('hidden');
+  routeModification = null;
+  if (driving) stopDrive('Изменение отменено');
+  draft = null;
+  updateDraft(map, []);
+  updateStart(map, null);
+  setStart(null);
+  startPoint = null;
+  startLabel = 'старт';
+  refreshGraph(true);
+  render();
+  updateRoutePanel();
+  setDriveStatus('Изменение маршрута отменено');
+}
+
 function updateRoutePanel(): void {
   syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
@@ -3224,6 +3760,18 @@ function updateRoutePanel(): void {
       ? selectedGroupItem
       : undefined);
   document.getElementById('route-clear')?.classList.toggle('hidden', !selected);
+  const changeBtn = document.getElementById('route-change') as HTMLButtonElement | null;
+  if (changeBtn) {
+    const canModify = !!selected && isTransitGroup(selected) && !driving && !routeModification && !proUi;
+    changeBtn.classList.toggle('hidden', !canModify);
+    changeBtn.disabled = !canModify;
+  }
+  const editBtn = document.getElementById('route-edit') as HTMLButtonElement | null;
+  if (editBtn) {
+    const canModifyPro = !!selected && isTransitGroup(selected) && !driving && !routeModification;
+    editBtn.disabled = !canModifyPro;
+    editBtn.title = 'Изменить маршрут: проехать новый участок от выбранной остановки';
+  }
   if (!selected) {
     title.textContent = 'Маршрут не выбран';
     const hint = document.createElement('div');
@@ -3326,9 +3874,14 @@ function render(): void {
   // В режиме просмотра рисуем только выбранные (можно несколько) маршруты;
   // если ничего не выбрано — все. В редактировании все видны приглушённо.
   const isolateSelected = uiMode === 'view' && viewPinnedRoutes.size > 0;
-  const drawGroups = isolateSelected
+  let drawGroups = isolateSelected
     ? allDrawGroups.filter((group) => viewPinnedRoutes.has(group.key))
     : allDrawGroups;
+  if (routeModification) {
+    const modId = routeModification.relationId;
+    const modKey = routeModification.group.key;
+    drawGroups = allDrawGroups.filter((group) => group.relation.id === modId || group.key === modKey);
+  }
   // подсвечиваем ровно один объект: либо выбранную платформу, либо ничего
   const activePlatform = selectedExistingPlatform
     ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
@@ -5295,7 +5848,25 @@ function pixelPanel(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
  * Морда транспорта из пиксельного спрайта + крупное динамическое LED-табло:
  * на нём горит тип и ref, а по бокам светятся выбранные цвета фонарей.
  */
-function drawRouteFace(target?: HTMLCanvasElement | null): void {
+interface RouteFaceOverride {
+  kind?: NewRouteKind;
+  ref?: string;
+  showTitle?: boolean;
+  from?: string;
+  to?: string;
+  name?: string;
+  bulbCount?: number;
+  bulbs?: string[];
+}
+function drawRouteFace(target?: HTMLCanvasElement | null, override?: RouteFaceOverride): void {
+  const faceKind = override?.kind ?? wizardKind;
+  const faceRef = override?.ref ?? wizardRef;
+  const faceShowTitle = override?.showTitle ?? wizardShowTitle;
+  const faceFrom = override?.from ?? routeFieldValue('from');
+  const faceTo = override?.to ?? routeFieldValue('to');
+  const faceName = override?.name ?? (routeTagValue('name') || routeTagDefaultName());
+  const faceBulbCount = override?.bulbCount ?? wizardBulbCount;
+  const faceBulbs = override?.bulbs ?? wizardBulbs;
   const canvas = target ?? (document.getElementById('route-face') as HTMLCanvasElement | null);
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -5309,8 +5880,8 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
     ctx.fillStyle = 'rgba(255,255,255,0.03)';
     ctx.fillRect(0, y, W, 1);
   }
-  const spec = ROUTE_FACE_SPECS[wizardKind];
-  const img = getRouteFaceImage(wizardKind);
+  const spec = ROUTE_FACE_SPECS[faceKind];
+  const img = getRouteFaceImage(faceKind);
   const scale = Math.min((W - 16) / spec.w, (H - 12) / spec.h);
   const dw = spec.w * scale;
   const dh = spec.h * scale;
@@ -5323,7 +5894,7 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   const mapY = (v: number): number => dy + v * scale;
   const [bx0, by0, bx1, by1] = spec.board;
   // Электробус: пиксельная молния по центру радиаторной решётки (без букв).
-  if (wizardKind === 'ebus') {
+  if (faceKind === 'ebus') {
     const plateW = 44 * scale;
     const plateH = 38 * scale;
     const px = mapX(235) - plateW / 2;
@@ -5370,8 +5941,8 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   // минимальный читаемый размер на холсте, центрируя по исходному табло.
   const boardCx = mapX((bx0 + bx1) / 2);
   const boardCy = mapY((by0 + by1) / 2);
-  const bw = Math.max((bx1 - bx0) * scale, Math.min(wizardShowTitle ? 322 : 284, W - 40));
-  const bh = Math.max((by1 - by0) * scale, wizardShowTitle ? 98 : 86);
+  const bw = Math.max((bx1 - bx0) * scale, Math.min(faceShowTitle ? 322 : 284, W - 40));
+  const bh = Math.max((by1 - by0) * scale, faceShowTitle ? 98 : 86);
   const bx = boardCx - bw / 2;
   const by = boardCy - bh / 2;
   // Крупное табло: тёмная рамка, внутренний экран.
@@ -5384,9 +5955,9 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   // Пиксельный LED-текст: рисуем в маленьком буфере и растягиваем без сглаживания.
   // Букву типа транспорта на табло не выводим — тип виден по самой морде,
   // а номеру и направлению остаётся больше места.
-  const refLabel = wizardRef.trim() || wizardRef || '—';
+  const refLabel = faceRef.trim() || faceRef || '—';
   const small = document.createElement('canvas');
-  if (wizardShowTitle) {
+  if (faceShowTitle) {
     // Как на реальном табло: слева номер, справа — направление, разбитое на строки.
     const lw = Math.max(80, Math.round(bw / 1.15));
     const lh = Math.max(32, Math.round(bh / 1.15));
@@ -5415,9 +5986,9 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
       sc.fillStyle = 'rgba(255,212,92,0.45)';
       sc.fillRect(splitX - 3, 4, 1, lh - 8);
       // Правая часть: откуда → куда (или полное название), с переносами по словам.
-      const from = routeFieldValue('from');
-      const to = routeFieldValue('to');
-      const fullName = routeTagValue('name') || routeTagDefaultName();
+      const from = faceFrom;
+      const to = faceTo;
+      const fullName = faceName;
       const sources = from && to ? [from, '→ ' + to] : [from || to || fullName];
       const wrap = (text: string, maxChars: number): string[] => {
         const words = text.split(/\s+/).filter(Boolean);
@@ -5489,11 +6060,11 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   for (let ly = by + 6; ly < by + bh - 4; ly += 4) ctx.fillRect(bx + 4, Math.round(ly), bw - 8, 1);
   // Цветные фонари по бокам табло (на месте родных фар спрайта).
-  const chosen = wizardBulbs.slice(0, wizardBulbCount);
-  if (wizardBulbCount > 0 && chosen.length > 0) {
+  const chosen = faceBulbs.slice(0, faceBulbCount);
+  if (faceBulbCount > 0 && chosen.length > 0) {
     const hexFor = (token: string): string => WIZARD_BULB_PALETTE.find((item) => item.token === token)?.hex ?? '#ffd43b';
     const leftColor = hexFor(chosen[0]);
-    const rightColor = hexFor(chosen[wizardBulbCount >= 2 && chosen[1] ? 1 : 0]);
+    const rightColor = hexFor(chosen[faceBulbCount >= 2 && chosen[1] ? 1 : 0]);
     const size = Math.max(9, Math.round(21 * scale));
     const lampY = by + Math.min(bh * 0.3, size + 6);
     const drawLamp = (lx: number, color: string): void => {
@@ -6050,7 +6621,10 @@ function updateDriveControls(): void {
   (document.getElementById('turn-a') as HTMLButtonElement).disabled = !on || !junction;
   (document.getElementById('turn-d') as HTMLButtonElement).disabled = !on || !junction;
   (document.getElementById('turn-s') as HTMLButtonElement).disabled = !on;
-  (document.getElementById('stop-include') as HTMLButtonElement).disabled = !on;
+  const stopInc = document.getElementById('stop-include') as HTMLButtonElement | null;
+  if (stopInc) stopInc.disabled = !on;
+  const stopSkip = document.getElementById('stop-skip') as HTMLButtonElement | null;
+  if (stopSkip) stopSkip.disabled = !on;
 }
 
 function memberRole(member: RouteStop): string {
@@ -6636,17 +7210,69 @@ function showStop(near: NearStop | null): void {
   stopPromptEl.classList.add('hidden');
   stopPromptEl.textContent = '';
   activeNear = near;
-  if (!near || !actions) {
+  if (!near || !actions || !drive) {
     actions?.classList.add('hidden');
+    if (actions) actions.textContent = '';
     activeStopPoint = null;
     return;
   }
   activeStopPoint = [near.lon, near.lat];
-  positionStopActions();
+  const list = drive.nearbyStops();
+  if (list.length === 0) list.push(near);
+  actions.textContent = '';
+  for (const item of list) {
+    const included = drive.isNearIncluded(item);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'stop-point-btn' + (included ? ' included' : '');
+    btn.dataset.lng = String(item.lon);
+    btn.dataset.lat = String(item.lat);
+    btn.title = included
+      ? 'Вернуть и исключить из маршрута'
+      : 'Включить в маршрут';
+    const kindEl = document.createElement('span');
+    kindEl.className = 'sp-kind';
+    kindEl.textContent = item.kind === 'platform' ? 'Платформа' : 'Остановка';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'sp-name';
+    nameEl.textContent = item.label;
+    const stateEl = document.createElement('span');
+    stateEl.className = 'sp-state';
+    stateEl.textContent = included ? '↩ вернуть' : '＋ включить';
+    btn.append(kindEl, nameEl, stateEl);
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      drive?.toggleNear(item);
+      showStop(near);
+    });
+    actions.appendChild(btn);
+  }
+  const cont = document.createElement('button');
+  cont.type = 'button';
+  cont.id = 'stop-continue-btn';
+  cont.className = 'stop-continue-btn';
+  cont.textContent = 'Ехать далее ▶';
+  cont.title = 'Закончить выбор у остановки и поехать дальше (W)';
+  cont.addEventListener('click', (event) => {
+    event.stopPropagation();
+    leaveStopVisit();
+  });
+  actions.appendChild(cont);
   actions.classList.remove('hidden');
-  setDriveStatus((near.kind === 'platform' ? 'Платформа «' : 'Остановка «') + near.label
-    + '»: ✔ включить · ✖ пропустить');
-  showTip('stop', 'Остановка на пути', '✔ — включить в маршрут, ✖ — пропустить. После выбора нажмите W, чтобы ехать дальше.');
+  positionStopActions();
+  const includedCount = list.filter((item) => drive!.isNearIncluded(item)).length;
+  setDriveStatus('Остановка «' + near.label + '»: рядом объектов ' + list.length
+    + ', включено ' + includedCount + ' · нажмите «Ехать далее»');
+  showTip('stop', 'Остановка на пути', 'Кнопками у объектов включите нужные остановки и платформы. «Вернуть» исключает объект из маршрута. Затем «Ехать далее» (W).');
+}
+
+/** Закончить выбор у остановки и поехать дальше. */
+function leaveStopVisit(): void {
+  const kind = activeNear?.kind;
+  if (!drive?.leaveStop()) return;
+  updateActiveStop(map, null);
+  showStop(null);
+  setDriveStatus(kind === 'platform' ? 'Едем дальше…' : 'Едем дальше…');
 }
 
 /** После ✔/✖ стоим на месте: кружок W на дороге впереди начинает движение. */
@@ -6908,8 +7534,9 @@ async function startDrive(): Promise<void> {
     initialDraft = draft;
     start = draft.path[draft.path.length - 1];
   }
+  const isModification = !!routeModification;
   startPairPlatformToAdd = null;
-  if (!continueDraft) {
+  if (!continueDraft && !isModification) {
     const pairResult = await resolveStartPair();
     if (pairResult === 'cancel') return;
     startPairPlatformToAdd = pairResult.platform;
@@ -6921,7 +7548,7 @@ async function startDrive(): Promise<void> {
     pitch: map.getPitch(),
     zoom: map.getZoom(),
   };
-  if (!continueDraft) {
+  if (!continueDraft && !isModification) {
     draft = null;
     updateDraft(map, []);
   }
@@ -6935,9 +7562,14 @@ async function startDrive(): Promise<void> {
   try {
     const driveMode = driveModeForSelection();
     // новая запись: from/to снова следуют за составом маршрута
-    autoFromTag = true;
-    autoToTag = true;
-    prepareRouteTags(driveMode);
+    if (isModification) {
+      autoFromTag = false;
+      autoToTag = false;
+    } else {
+      autoFromTag = true;
+      autoToTag = true;
+      prepareRouteTags(driveMode);
+    }
     refreshStopCandidates();
     const kind = recordingKind();
     const stopsForDrive = stopCandidates.filter((stop) => stopAllowedForKind(stop, kind));
@@ -6977,7 +7609,8 @@ async function startDrive(): Promise<void> {
         refreshDraftStops();
         updateDriveStatus();
         updateRoutePanel();
-        updateAutoRouteTags();
+        if (routeModification) drawModifyMinimap();
+        if (!routeModification) updateAutoRouteTags();
         if (manualMemberEdit) {
           draftSnapshot = { ways: next.ways.length, stops: next.stops.length };
           return;
@@ -6997,24 +7630,29 @@ async function startDrive(): Promise<void> {
       onFinished: () => stopDrive('Маршрут завершён', true),
     }, initialDraft);
     drive.setDoubleStep(doubleStep);
-    if (!continueDraft && startStopCandidate) {
+    if (isModification) drive.markStartNearPassed();
+    if (!continueDraft && !isModification && startStopCandidate) {
       const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
       drive.addInitialStop(startStopCandidate, createdRef);
       if (startPairPlatformToAdd) {
         drive.addInitialPlatform(startPairPlatformToAdd);
         startPairPlatformToAdd = null;
       }
-    } else if (!continueDraft && startPlatformCandidate) {
+    } else if (!continueDraft && !isModification && startPlatformCandidate) {
       drive.addInitialPlatform(startPlatformCandidate);
     }
     const startWay = data.ways.get(drive.startWayId());
-    if (startWay && cutNeeded(startWay, data, drive.startPosition())) {
+    if (!isModification && startWay && cutNeeded(startWay, data, drive.startPosition())) {
       showSplitNotice('⚠ Старт в середине way — при экспорте будет разрезано');
     } else {
       hideSplitNotice();
     }
     drive.setSpeedFactor(driveSpeed);
     updateDriveControls();
+    if (routeModification) {
+      document.getElementById('modify-return-btn')?.classList.remove('hidden');
+      drawModifyMinimap();
+    }
     map.jumpTo({ pitch: 65, zoom: 18.8 });
     // Кружки выбора направления — после создания контроллера: до него
     // startEnds() ещё пуст и кнопки не появлялись.
@@ -7050,6 +7688,7 @@ function stopDrive(message = 'Маршрут остановлен', offerFinish 
   updateStart(map, startPoint, startLabel);
   updateDriveControls();
   document.getElementById('wrong-way')?.classList.add('hidden');
+  document.getElementById('modify-return-btn')?.classList.add('hidden');
   updateSplitWarning();
   updateDriveStatus();
   updateRoutePanel();
@@ -7059,7 +7698,11 @@ function stopDrive(message = 'Маршрут остановлен', offerFinish 
     savedCamera = null;
   }
   setDriveStatus(message);
-  if (offerFinish) openFinishModal();
+  if (routeModification) {
+    if (offerFinish || (draft && draft.path.length >= 2)) openModifyFinishModal();
+  } else if (offerFinish) {
+    openFinishModal();
+  }
 }
 
 interface RouteTagRow {
@@ -7811,6 +8454,7 @@ async function exportAll(): Promise<void> {
       const relationXml = buildSplitOsm(split);
       if (relationXml) parts.push(relationXml);
     }
+    for (const xml of pendingModifiedRouteXmlParts) parts.push(xml);
     // Выключенные маршруты: изменение отношения с префиксом disused: (route → disused:route)
     // Черновики мастеров: новые route_master и добавление маршрутов в существующие.
     if (pendingMasterCreates.length > 0 || pendingMasterJoins.size > 0 || pendingMasterRemovals.size > 0) {
@@ -9274,6 +9918,36 @@ function bindUi(): void {
   });
   (document.getElementById('export-route') as HTMLButtonElement)
     .addEventListener('click', () => void exportAll());
+  document.getElementById('route-change')?.addEventListener('click', () => openModifyModal());
+  (document.getElementById('route-edit') as HTMLButtonElement | null)
+    ?.addEventListener('click', () => openModifyModal());
+  document.getElementById('modify-cancel')?.addEventListener('click', () => closeModifyModal());
+  document.getElementById('modify-start')?.addEventListener('click', () => startModificationFromModal());
+  document.getElementById('modify-return-btn')?.addEventListener('click', () => {
+    if (!routeModification) return;
+    stopDrive('Участок записан', false);
+    openModifyFinishModal();
+  });
+  document.getElementById('modify-apply')?.addEventListener('click', () => void applyRouteModification());
+  document.getElementById('modify-continue')?.addEventListener('click', () => {
+    document.getElementById('modify-finish-modal')?.classList.add('hidden');
+    resumeDraftDirectly = true;
+    void startDrive();
+  });
+  document.getElementById('modify-finish-cancel')?.addEventListener('click', () => cancelModification());
+  document.getElementById('modify-finish-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) cancelModification();
+  });
+  document.getElementById('modify-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeModifyModal();
+  });
+  document.getElementById('modify-compare-close')?.addEventListener('click', () => {
+    document.getElementById('modify-compare-modal')?.classList.add('hidden');
+  });
+  document.getElementById('modify-compare-export')?.addEventListener('click', () => {
+    document.getElementById('modify-compare-modal')?.classList.add('hidden');
+    void exportAll();
+  });
   (document.getElementById('split-modal-ok') as HTMLButtonElement)
     .addEventListener('click', () => closeSplitModal(true));
   (document.getElementById('split-modal-cancel') as HTMLButtonElement)
@@ -9307,13 +9981,13 @@ function bindUi(): void {
     .addEventListener('click', () => drive?.choose('right'));
   (document.getElementById('turn-s') as HTMLButtonElement)
     .addEventListener('click', () => rollbackDrive());
-  (document.getElementById('stop-include') as HTMLButtonElement)
-    .addEventListener('click', () => drive?.toggleStop());
-  (document.getElementById('stop-skip') as HTMLButtonElement)
-    .addEventListener('click', () => {
-      drive?.skipStop();
-      showResume();
-    });
+  document.getElementById('stop-include')?.addEventListener('click', () => {
+    if (drive?.stoppedAtStop()) drive.toggleStop();
+    if (activeNear) showStop(activeNear);
+  });
+  document.getElementById('stop-skip')?.addEventListener('click', () => {
+    if (drive?.stoppedAtStop()) leaveStopVisit();
+  });
 
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.view-speed-chip'))) {
     chip.addEventListener('click', () => {
@@ -9370,24 +10044,7 @@ function bindUi(): void {
     });
   (document.getElementById('make-stop') as HTMLButtonElement)
     .addEventListener('click', () => beginStopForPlatform());
-  (document.getElementById('stop-yes') as HTMLButtonElement).addEventListener('click', () => {
-    const kind = activeNear?.kind;
-    drive?.includeStop();
-    updateActiveStop(map, null);
-    showStop(null);
-    showResume();
-    setDriveStatus((kind === 'platform' ? 'Платформа включена в маршрут' : 'Остановка включена в маршрут')
-      + ' · W или клик по дороге — ехать');
-  });
-  (document.getElementById('stop-no') as HTMLButtonElement).addEventListener('click', () => {
-    const kind = activeNear?.kind;
-    drive?.skipStop();
-    updateActiveStop(map, null);
-    showStop(null);
-    showResume();
-    setDriveStatus((kind === 'platform' ? 'Платформа пропущена' : 'Остановка пропущена')
-      + ' · W или клик по дороге — ехать');
-  });
+
   map.on('move', positionStopActions);
   map.on('move', positionJunctionActions);
   (document.getElementById('history-undo') as HTMLButtonElement)
@@ -10464,11 +11121,12 @@ function bindUi(): void {
       return;
     }
     if (drive.stoppedAtStop()) {
-      if (space || enter) drive.toggleStop();
-      else if (forward) {
-        // W — не включая остановку, ехать дальше
-        drive.skipStop();
-        resumeDrive();
+      if (space || enter) {
+        drive.toggleStop();
+        if (activeNear) showStop(activeNear);
+      } else if (forward) {
+        // W — закончить выбор у остановки и ехать дальше
+        leaveStopVisit();
       } else if (back) rollbackDrive();
       return;
     }

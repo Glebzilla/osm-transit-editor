@@ -599,3 +599,41 @@ export function buildDisabledRoutesOsm(relations: OsmRelation[]): string {
   xml += '</osm>\n';
   return xml;
 }
+
+/**
+ * Изменение существующего маршрута: новое отношение целиком + новые/изменённые
+ * узлы и way из плана резки граничных way.
+ */
+export function buildRouteModificationOsm(
+  relation: OsmRelation,
+  splitData: OsmData | null,
+  originalData: OsmData | null,
+): string {
+  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+  xml += '<osm version="0.6" generator="osm-transit-editor">\n';
+  if (splitData && originalData) {
+    for (const node of splitData.nodes.values()) {
+      if (!originalData.nodes.has(node.id)) {
+        xml += nodeXml(node.id, 0, node.lat, node.lon, node.tags);
+      }
+    }
+    for (const way of splitData.ways.values()) {
+      const before = originalData.ways.get(way.id);
+      if (!before) {
+        xml += '  <way id="' + way.id + '" version="0">\n';
+        for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
+        xml += tagsXml(way.tags);
+        xml += '  </way>\n';
+      } else if (before.nodes.length !== way.nodes.length
+        || before.nodes.some((id, idx) => id !== way.nodes[idx])) {
+        xml += '  <way id="' + way.id + '" version="' + before.version + '">\n';
+        for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
+        xml += tagsXml(way.tags);
+        xml += '  </way>\n';
+      }
+    }
+  }
+  xml += relationXml(relation.id, relation.version, relation.members, relation.tags);
+  xml += '</osm>\n';
+  return xml;
+}
