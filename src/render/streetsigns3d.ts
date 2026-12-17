@@ -23,13 +23,6 @@ const STREET_SIGN_CLASSES: Record<string, number> = {
   motorway_link: 8, trunk_link: 7, primary_link: 6, secondary_link: 5, tertiary_link: 4,
 };
 
-/** Полуширина проезжей части по классу дороги, м (для выноса столба к углу перекрёстка). */
-const ROAD_HALF_WIDTHS: Record<string, number> = {
-  motorway: 6, trunk: 5.5, primary: 5, secondary: 4.5, tertiary: 4,
-  unclassified: 3.2, residential: 3.2, living_street: 2.8,
-  motorway_link: 5, trunk_link: 4.5, primary_link: 4, secondary_link: 3.6, tertiary_link: 3.2,
-};
-
 const POLE_HEIGHT = 3.0;
 const POLE_TOP = 3.15;
 const POLE_WIDTH = 0.12;
@@ -62,14 +55,6 @@ export interface StreetIntersection {
   lat: number;
   rank: number;
   streets: StreetInfo[];
-}
-
-function hashNode(id: number): number {
-  let h = Math.imul(id ^ 0x9e3779b9, 0x85ebca6b);
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35);
-  h ^= h >>> 16;
-  return h >>> 0;
 }
 
 /** Перекрёстки, где сходятся минимум две именованные автомобильные улицы. */
@@ -122,43 +107,12 @@ export function collectStreetSigns(data: OsmData): StreetIntersection[] {
   return out.slice(0, MAX_SIGNS);
 }
 
-/** Точка установки столба: угол перекрёстка за кромкой проезжей части (детерминированно для ноды). */
-function placeSign(inter: StreetIntersection): { lon: number; lat: number } {
-  const s1 = inter.streets[0];
-  const s2 = inter.streets[1];
-  const n1x = -s1.tz;
-  const n1y = s1.tx;
-  const n2x = -s2.tz;
-  const n2y = s2.tx;
-  const h = hashNode(inter.nodeId);
-  const side1 = (h & 1) ? 1 : -1;
-  const side2 = (h & 2) ? 1 : -1;
-  const d1 = (ROAD_HALF_WIDTHS[s1.highway] ?? 3.2) + 1.0;
-  const d2 = (ROAD_HALF_WIDTHS[s2.highway] ?? 3.2) + 1.0;
-  const r1 = side1 * d1;
-  const r2 = side2 * d2;
-  const det = n1x * n2y - n1y * n2x;
-  let ox: number;
-  let oy: number;
-  if (Math.abs(det) > 0.25) {
-    ox = (r1 * n2y - n1y * r2) / det;
-    oy = (n1x * r2 - r1 * n2x) / det;
-  } else {
-    const bx = n1x * side1 + n2x * side2;
-    const by = n1y * side1 + n2y * side2;
-    const bl = Math.hypot(bx, by) || 1;
-    const d = (d1 + d2) / 2;
-    ox = (bx / bl) * d;
-    oy = (by / bl) * d;
-  }
-  const kx = 111320 * Math.cos((inter.lat * Math.PI) / 180);
-  return { lon: inter.lon + ox / kx, lat: inter.lat + oy / 110540 };
-}
-
 interface BladeAssets {
   length: number;
   texture: THREE.CanvasTexture;
+  backTexture: THREE.CanvasTexture;
   faceMat: THREE.MeshBasicMaterial;
+  backFaceMat: THREE.MeshBasicMaterial;
   bodyGeo: THREE.ExtrudeGeometry;
   planeGeo: THREE.PlaneGeometry;
 }
@@ -168,13 +122,14 @@ interface SignModel {
   model: THREE.Group;
   unit: number;
   maxBladeLength: number;
+  shown: boolean;
 }
 
 function bladeLengthFor(text: string): number {
   return Math.min(3.9, Math.max(2.5, 2.25 + text.length * 0.062));
 }
 
-function drawBladeTexture(text: string, length: number): THREE.CanvasTexture {
+function drawBladeTexture(text: string, length: number, mirrored: boolean): THREE.CanvasTexture {
   const W = 512;
   const Hpx = Math.max(48, Math.round((W * BLADE_HEIGHT) / length));
   const canvas = document.createElement('canvas');
@@ -189,11 +144,21 @@ function drawBladeTexture(text: string, length: number): THREE.CanvasTexture {
     const inset = pad + border / 2;
     const arrow = (): void => {
       ctx.beginPath();
-      ctx.moveTo(inset, inset);
-      ctx.lineTo(W - tip, inset);
-      ctx.lineTo(W - inset, Hpx / 2);
-      ctx.lineTo(W - tip, Hpx - inset);
-      ctx.lineTo(inset, Hpx - inset);
+      if (!mirrored) {
+        // Лицевая сторона: плоский корень слева (у столба), острие справа (от столба).
+        ctx.moveTo(inset, inset);
+        ctx.lineTo(W - tip, inset);
+        ctx.lineTo(W - inset, Hpx / 2);
+        ctx.lineTo(W - tip, Hpx - inset);
+        ctx.lineTo(inset, Hpx - inset);
+      } else {
+        // Оборотная сторона (плоскость повёрнута на 180°): острие слева, корень справа.
+        ctx.moveTo(W - inset, inset);
+        ctx.lineTo(tip, inset);
+        ctx.lineTo(inset, Hpx / 2);
+        ctx.lineTo(tip, Hpx - inset);
+        ctx.lineTo(W - inset, Hpx - inset);
+      }
       ctx.closePath();
     };
     arrow();
@@ -204,8 +169,8 @@ function drawBladeTexture(text: string, length: number): THREE.CanvasTexture {
     ctx.strokeStyle = COLORS.bladeBorder;
     ctx.lineWidth = border;
     ctx.stroke();
-    const textLeft = pad + border + 6;
-    const textRight = W - tip - border * 0.5 - 8;
+    const textLeft = mirrored ? tip + border * 0.5 + 8 : pad + border + 6;
+    const textRight = mirrored ? W - pad - border - 6 : W - tip - border * 0.5 - 8;
     const maxTextWidth = Math.max(40, textRight - textLeft);
     let fontPx = Math.round(Hpx * 0.5);
     const fontStack = '"Arial Narrow", "Roboto Condensed", "Segoe UI", Arial, sans-serif';
@@ -241,19 +206,19 @@ function buildBladeAssets(text: string): BladeAssets {
   shape.closePath();
   const bodyGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.04, bevelEnabled: false, curveSegments: 1 });
   bodyGeo.translate(0, 0, -0.02);
-  const texture = drawBladeTexture(text, length);
-  const faceMat = new THREE.MeshBasicMaterial({
-    map: texture,
+  const texture = drawBladeTexture(text, length, false);
+  const backTexture = drawBladeTexture(text, length, true);
+  const makeFaceMat = (map: THREE.CanvasTexture): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({
+    map,
     alphaTest: 0.45,
     transparent: false,
     side: THREE.FrontSide,
     toneMapped: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
   });
+  const faceMat = makeFaceMat(texture);
+  const backFaceMat = makeFaceMat(backTexture);
   const planeGeo = new THREE.PlaneGeometry(length, h);
-  return { length, texture, faceMat, bodyGeo, planeGeo };
+  return { length, texture, backTexture, faceMat, backFaceMat, bodyGeo, planeGeo };
 }
 
 export class StreetSigns3DLayer implements CustomLayerInterface {
@@ -279,6 +244,8 @@ export class StreetSigns3DLayer implements CustomLayerInterface {
   private postDarkMat = new THREE.MeshLambertMaterial({ color: COLORS.postDark, toneMapped: false });
   private boltMat = new THREE.MeshLambertMaterial({ color: COLORS.bolt, toneMapped: false });
   private bladeEdgeMat = new THREE.MeshLambertMaterial({ color: COLORS.bladeEdge, toneMapped: false });
+  /** Торцы экструзии не рисуем: лицевые поверхности — только текстурированные плоскости. */
+  private hiddenCapMat = new THREE.MeshBasicMaterial({ visible: false });
 
   constructor() {
     this.camera.matrixAutoUpdate = false;
@@ -312,6 +279,7 @@ export class StreetSigns3DLayer implements CustomLayerInterface {
     this.postDarkMat.dispose();
     this.boltMat.dispose();
     this.bladeEdgeMat.dispose();
+    this.hiddenCapMat.dispose();
     this.signature = null;
     this.renderer?.dispose();
   }
@@ -346,7 +314,9 @@ export class StreetSigns3DLayer implements CustomLayerInterface {
   private clearAssets(): void {
     for (const asset of this.assets.values()) {
       asset.texture.dispose();
+      asset.backTexture.dispose();
       asset.faceMat.dispose();
+      asset.backFaceMat.dispose();
       asset.bodyGeo.dispose();
       asset.planeGeo.dispose();
     }
@@ -380,8 +350,8 @@ export class StreetSigns3DLayer implements CustomLayerInterface {
   }
 
   private buildSign(inter: StreetIntersection): void {
-    const pos = placeSign(inter);
-    const merc = MercatorCoordinate.fromLngLat([pos.lon, pos.lat], 0);
+    // Опора стоит прямо в точке пересечения осей проезжих частей (нода перекрёстка OSM).
+    const merc = MercatorCoordinate.fromLngLat([inter.lon, inter.lat], 0);
     const unit = merc.meterInMercatorCoordinateUnits();
 
     const outer = new THREE.Group();
@@ -443,21 +413,21 @@ export class StreetSigns3DLayer implements CustomLayerInterface {
       maxBladeLength = Math.max(maxBladeLength, asset.length);
       const centerX = BLADE_ROOT_X + asset.length / 2;
 
-      const body = new THREE.Mesh(asset.bodyGeo, this.bladeEdgeMat);
+      const body = new THREE.Mesh(asset.bodyGeo, [this.hiddenCapMat, this.bladeEdgeMat]);
       body.position.x = BLADE_ROOT_X;
       bladeGroup.add(body);
 
       const front = new THREE.Mesh(asset.planeGeo, asset.faceMat);
-      front.position.set(centerX, 0, 0.036);
+      front.position.set(centerX, 0, 0.021);
       bladeGroup.add(front);
 
-      const back = new THREE.Mesh(asset.planeGeo, asset.faceMat);
-      back.position.set(centerX, 0, -0.036);
+      const back = new THREE.Mesh(asset.planeGeo, asset.backFaceMat);
+      back.position.set(centerX, 0, -0.021);
       back.rotation.y = Math.PI;
       bladeGroup.add(back);
     }
 
-    this.models.push({ outer, model, unit, maxBladeLength: Math.max(2.5, maxBladeLength) });
+    this.models.push({ outer, model, unit, maxBladeLength: Math.max(2.5, maxBladeLength), shown: false });
   }
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
@@ -516,7 +486,10 @@ export class StreetSigns3DLayer implements CustomLayerInterface {
       const y = m.outer.position.y;
       const ground = project(x, y, 0);
       const top = project(x, y, m.model.scale.y * POLE_TOP);
-      if (!ground || !top) continue;
+      if (!ground || !top) {
+        m.shown = false;
+        continue;
+      }
       const midX = (ground.x + top.x) / 2;
       const halfW = Math.max(22, m.maxBladeLength * 0.42 * pxPerM);
       const rect = {
@@ -525,18 +498,34 @@ export class StreetSigns3DLayer implements CustomLayerInterface {
         top: Math.min(ground.y, top.y),
         bottom: Math.max(ground.y, top.y),
       };
-      if (rect.right < -20 || rect.left > cw + 20 || rect.bottom < -20 || rect.top > ch + 20) continue;
+      if (rect.right < -20 || rect.left > cw + 20 || rect.bottom < -20 || rect.top > ch + 20) {
+        m.shown = false;
+        continue;
+      }
+      // Гистерезис: уже показанный указатель уступает место только при заметном перекрытии,
+      // чтобы при движении камеры знаки не мигали на границе столкновения.
+      const shrink = m.shown ? 0.72 : 1;
+      const test = {
+        left: midX - halfW * shrink,
+        right: midX + halfW * shrink,
+        top: (rect.top + rect.bottom) / 2 - ((rect.bottom - rect.top) / 2) * shrink,
+        bottom: (rect.top + rect.bottom) / 2 + ((rect.bottom - rect.top) / 2) * shrink,
+      };
       let overlaps = false;
       for (const r of chosen) {
-        if (rect.left < r.right + pad && rect.right > r.left - pad
-          && rect.top < r.bottom + pad && rect.bottom > r.top - pad) {
+        if (test.left < r.right + pad && test.right > r.left - pad
+          && test.top < r.bottom + pad && test.bottom > r.top - pad) {
           overlaps = true;
           break;
         }
       }
-      if (overlaps) continue;
+      if (overlaps) {
+        m.shown = false;
+        continue;
+      }
       chosen.push(rect);
       m.outer.visible = true;
+      m.shown = true;
     }
 
     this.renderer.resetState();
