@@ -515,6 +515,48 @@ export function disabledRouteTags(tags: Record<string, string>): Record<string, 
 }
 
 /** Изменённые отношения выключенных маршрутов (полный состав и теги с префиксом disused:). */
+export interface MasterCreateSpec {
+  tempId: number;
+  /** Значение тега route_master: bus / tram / trolleybus / … */
+  routeMaster: string;
+  ref: string;
+  name: string;
+  routeIds: number[];
+}
+
+export interface MasterUpdateSpec {
+  relation: OsmRelation;
+  addRouteIds: number[];
+}
+
+/** Изменения route_master: новые мастера и добавление маршрутов в существующие. */
+export function buildMastersOsm(creates: MasterCreateSpec[], updates: MasterUpdateSpec[]): string {
+  if (creates.length === 0 && updates.length === 0) return '';
+  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+  xml += '<osm version="0.6" generator="osm-transit-editor">\n';
+  for (const create of creates) {
+    if (create.routeIds.length === 0) continue;
+    const members: OsmMember[] = create.routeIds.map((ref) => ({ type: 'relation', ref, role: '' }));
+    const tags: Record<string, string> = {
+      type: 'route_master',
+      route_master: create.routeMaster,
+      ref: create.ref,
+      name: create.name,
+    };
+    xml += relationXml(create.tempId, 0, members, tags);
+  }
+  for (const update of updates) {
+    const add = update.addRouteIds.filter((ref) =>
+      !update.relation.members.some((member) => member.type === 'relation' && member.ref === ref));
+    if (add.length === 0) continue;
+    const members: OsmMember[] = update.relation.members.slice();
+    for (const ref of add) members.push({ type: 'relation', ref, role: '' });
+    xml += relationXml(update.relation.id, update.relation.version, members, update.relation.tags);
+  }
+  xml += '</osm>\n';
+  return xml;
+}
+
 export function buildDisabledRoutesOsm(relations: OsmRelation[]): string {
   if (relations.length === 0) return '';
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';

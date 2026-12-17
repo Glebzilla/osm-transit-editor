@@ -1765,3 +1765,22 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
 }
 
 .master-card.phantom, .master-card.missing { cursor: default; }
+
+.master-card.warn { border-color: #c9882f; background: #2a1f10; color: #ffcf8a; box-shadow: 0 0 0 1px rgba(227, 163, 59, 0.45), 0 8px 24px rgba(0, 0, 0, 0.46); }
+.master-card.warn .master-card-kind { color: #ffb648; }
+.master-card.warn .master-card-sub { color: #f0d2a2; }
+.master-card.warn .master-card-title { color: #ffe1b0; }
+.master-actions { display: flex; flex-direction: column; gap: 4px; }
+.master-action-btn { width: 100%; padding: 6px 8px; border: 1px solid #3b5175; border-radius: 7px; background: #1a2942; color: #e6efff; font-size: 10px; line-height: 1.25; cursor: pointer; text-align: left; }
+.master-action-btn:hover { background: #23395a; border-color: #4c6b9d; }
+.master-action-btn.join { border-color: #3f6b4d; background: #16261d; color: #d9f2df; }
+.master-action-btn.join:hover { background: #1d3527; border-color: #528c62; }
+.master-action-btn.create { border-color: #3e5f9a; background: #1b2d4f; }
+.master-action-btn.cancel { border-color: #5a3b3b; background: #2a1b1b; color: #e8c0c0; }
+.master-action-btn.cancel:hover { background: #3a2323; }
+.master-member.pending { border-style: dashed; border-color: #9c7734; background: #1a1c17; }
+.master-pending-mark { flex: none; padding: 0 3px; border: 1px solid #7a5b26; border-radius: 4px; color: #ffd08a; font-size: 9px; line-height: 1.4; }
+.route-item.no-master { background: rgba(227, 163, 59, 0.07); box-shadow: inset 2px 0 0 #d99a36; }
+.route-item.no-master.active { background: #20345a; }
+.route-item .warn-master { color: #ffb648; font-weight: 700; margin-right: 2px; }
+.master-dock.no-master .master-card.warn { box-shadow: 0 0 0 2px rgba(227, 163, 59, 0.35), 0 8px 24px rgba(0, 0, 0, 0.5); }
