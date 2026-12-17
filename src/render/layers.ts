@@ -84,18 +84,28 @@ let esriHealthListener: ((slow: boolean) => void) | null = null;
 export function setEsriTileHealthListener(listener: ((slow: boolean) => void) | null): void {
   esriHealthListener = listener;
 }
-let esriSlowEvents = 0;
-let esriLastSlowReport = 0;
+// Терпимость к плохой связи: переключаемся на вектор только если подряд набралось
+// много действительно медленных/упавших тайлов; отменённые при панорамировании
+// запросы (AbortError) ошибками не считаются.
+const ESRI_SLOW_MS = 9000;
+const ESRI_BAD_NEEDED = 5;
+const ESRI_BAD_WINDOW_MS = 20000;
+let esriBadStreak = 0;
+let esriLastBadAt = 0;
+let esriCooldownUntil = 0;
 function reportEsriSpeed(ok: boolean, ms: number): void {
-  if (!ok || ms > 4500) {
-    esriSlowEvents += 1;
-    if (esriSlowEvents >= 2 && Date.now() - esriLastSlowReport > 10000) {
-      esriLastSlowReport = Date.now();
-      esriSlowEvents = 0;
+  const now = Date.now();
+  if (!ok || ms > ESRI_SLOW_MS) {
+    if (now - esriLastBadAt > ESRI_BAD_WINDOW_MS) esriBadStreak = 0;
+    esriBadStreak += 1;
+    esriLastBadAt = now;
+    if (esriBadStreak >= ESRI_BAD_NEEDED && now >= esriCooldownUntil) {
+      esriBadStreak = 0;
+      esriCooldownUntil = now + 30000;
       esriHealthListener?.(true);
     }
   } else {
-    esriSlowEvents = Math.max(0, esriSlowEvents - 1);
+    esriBadStreak = Math.max(0, esriBadStreak - 1);
   }
 }
 
@@ -121,7 +131,9 @@ function esriTile(z: number, x: number, y: number, signal?: AbortSignal): Promis
           return { buf, placeholder: true };
         }
         return { buf, placeholder: false };
-      } catch {
+      } catch (error) {
+        // Отмена запроса MapLibre при сдвиге/зуме карты — не плохая связь.
+        if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) return null;
         reportEsriSpeed(false, 0);
         return null;
       }

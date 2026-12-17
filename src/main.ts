@@ -6678,7 +6678,7 @@ function bindUi(): void {
     basemapAutoSwitched = true;
     basemapEffective = 'vector';
     applyBasemapUi();
-    showTip('vector-fallback', 'Медленный спутник', 'Спутниковые тайлы грузятся медленно — включена векторная карта из уже загруженных данных OSM. Переключить можно кнопками «Спутник» / «Вектор».');
+    showTip('vector-fallback', 'Медленный спутник', 'Спутниковые тайлы долго не загружаются — временно включена векторная карта из уже загруженных данных OSM. Вернуть спутник можно кнопкой «Спутник».');
   });
   document.getElementById('tip-close')?.addEventListener('click', () => hideTip());
   document.getElementById('stop-card-close')?.addEventListener('click', () => closeStopCard());
