@@ -1141,16 +1141,9 @@ function updateMasterDock(): void {
   if (!dock || !body) return;
   const group = selectedGroup();
   if (!group || !isTransitGroup(group)) {
-    // Окошко мастера видно всегда: без выбранного маршрута — с подсказкой.
-    dock.classList.remove('hidden');
+    // Окошко мастера появляется только при выбранном маршруте ОТ и исчезает при снятии выбора.
+    dock.classList.add('hidden');
     body.textContent = '';
-    body.appendChild(masterDockCard(
-      'missing',
-      'Мастер маршрута',
-      null,
-      'Выберите маршрут общественного транспорта',
-      null,
-    ));
     return;
   }
   const selected = group.relation;
