@@ -4617,6 +4617,7 @@ function setAddStopMode(on: boolean): void {
 
 function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId: number): void {
   pendingStop = { lon, lat, mode, wayId };
+  updateActiveStop(map, [lon, lat], null);
   const form = document.getElementById('stop-form') as HTMLDivElement;
   const input = document.getElementById('stop-name') as HTMLInputElement;
   input.value = '';
@@ -4639,6 +4640,18 @@ function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId
       option.textContent = 'Платформа «' + item.platform.label + '» · #' + item.platform.ref.id + ' · ' + Math.round(item.dist) + ' м';
       select.appendChild(option);
     }
+    select.onchange = () => {
+      if (!pendingStop) return;
+      const value = select.value;
+      if (!value) {
+        updateActiveStop(map, [pendingStop.lon, pendingStop.lat], null);
+        return;
+      }
+      const chosen = platformCandidates.find((platform) =>
+        platform.ref.type + ':' + platform.ref.id === value);
+      const platformPoint = chosen ? livePlatformPoint(chosen.ref) : null;
+      updateActiveStop(map, [pendingStop.lon, pendingStop.lat], platformPoint);
+    };
   }
   form.classList.remove('hidden');
   input.focus();
@@ -5786,6 +5799,12 @@ function selectStop(stop: StopCandidate | null): void {
   selectedExistingPlatform = null;
   selectedDraftPlatform = null;
   if (!stop) moveTarget = null;
+  if (stop) {
+    const platformPt = stop.platform ? livePlatformPoint(stop.platform) : null;
+    updateActiveStop(map, stopCoords(stop), platformPt);
+  } else {
+    updateActiveStop(map, null, null);
+  }
   render();
   renderStopEdit();
 }
@@ -5798,6 +5817,7 @@ function selectCreated(created: CreatedStop): void {
   selectedDraftPlatform = null;
   selectedStop = null;
   moveTarget = null;
+  updateActiveStop(map, [created.lon, created.lat], null);
   render();
   renderStopEdit();
 }
@@ -5861,6 +5881,7 @@ function selectExistingPlatform(platform: ExistingPlatformSel): void {
   selectedNewPlatform = null;
   selectedDraftPlatform = null;
   moveTarget = null;
+  updateActiveStop(map, null, livePlatformPoint({ type: platform.type, id: platform.id }));
   render();
   renderStopEdit();
 }
@@ -6305,6 +6326,7 @@ function saveStop(): void {
     if (area) newAreas.push(area);
   });
   hideStopForm();
+  updateActiveStop(map, null, null);
   refreshStopCandidates();
   renderCreatedStops();
   updateNewStops(map, createdStops);

@@ -288,7 +288,7 @@ export class DriveController {
   }
 
   setSpeedFactor(factor: number): void {
-    this.speedFactor = Math.max(0.5, Math.min(20, factor));
+    this.speedFactor = Math.max(0.5, Math.min(200, factor));
     // Скорость меняется сразу, а не только на следующем сегменте: пересчитываем
     // длительность текущего движения с сохранением уже пройденной позиции.
     if (this.state === 'moving') {
