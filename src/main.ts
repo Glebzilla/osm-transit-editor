@@ -2082,7 +2082,10 @@ const ROAD_NODE_SPECIAL_KEYS = [
 const ROAD_NODE_SPECIAL_HIGHWAY = new Set(['crossing', 'traffic_signals', 'stop', 'give_way']);
 function isLegacyCrossing(tags: Record<string, string>): boolean {
   const old = (tags.crossing ?? '').trim().toLowerCase();
-  return tags.highway === 'crossing' && !!old && old !== 'no' && old !== 'informal';
+  if (tags.highway !== 'crossing' || !old || old === 'no' || old === 'informal') return false;
+  // Старый тег crossing=* теперь остаётся для совместимости; переход считается
+  // непереведённым, пока не добавлены новые ключи crossing:signals/crossing:markings.
+  return !tags['crossing:signals'] || !tags['crossing:markings'];
 }
 function crossingOptions(tags: Record<string, string>): { marked: boolean; signals: boolean; markings: string } {
   const modernMarkings = (tags['crossing:markings'] ?? '').trim().toLowerCase();
@@ -2177,7 +2180,7 @@ function migrateLegacyCrossing(): void {
   const oldCrossing = (node.tags.crossing ?? '').trim().toLowerCase();
   const options = crossingOptions(node.tags);
   const tags = { ...node.tags };
-  delete tags.crossing;
+  // Старый тег crossing=* оставляем (для старой схемы рендеринга), новые теги добавляем.
   tags['crossing:signals'] = options.signals ? 'yes' : 'no';
   const zebraValues = ['zebra', 'zebra:double', 'zebra:bicolour', 'zebra:paired'];
   tags['crossing:markings'] = options.marked
@@ -2195,7 +2198,7 @@ function setRoadNodeOption(option: 'direction' | 'calming' | 'marked' | 'signals
   if ((option === 'marked' || option === 'signals' || option === 'raised') && kind === 'crossing') {
     // Переводим значения в новую схему и убираем старый тег crossing=*.
     const current = crossingOptions(tags);
-    delete tags.crossing;
+    // Старый crossing=* не удаляем — новые значения пишем в crossing:signals/crossing:markings.
     tags['crossing:signals'] = current.signals ? 'yes' : 'no';
     tags['crossing:markings'] = current.marked ? current.markings : 'no';
     if (option === 'marked') {
