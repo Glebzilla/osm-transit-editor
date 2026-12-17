@@ -145,6 +145,9 @@ function setProUi(on: boolean): void {
   proUi = on;
   try { localStorage.setItem(PRO_UI_KEY, on ? '1' : '0'); } catch { /* не критично */ }
   syncProToggle();
+  // Кнопки +/− и добавление по номеру relation зависят от Pro-режима:
+  // перерисовываем окошко мастера сразу, не дожидаясь перевыбора маршрута.
+  updateMasterDock();
   setDriveStatus(on ? 'Pro-режим включён — все поля, теги, слои и история' : 'Простой режим — минимум кнопок');
 }
 
@@ -1013,6 +1016,9 @@ const pendingMasterJoins = new Map<number, Set<number>>();
 /** Маршруты, которые в Pro-режиме убраны из существующего мастера (черновик до экспорта). */
 const pendingMasterRemovals = new Map<number, Set<number>>();
 let nextMasterTempId = -7001;
+/** Открытая форма «добавить по номеру relation» переживает перерисовку окошка. */
+let masterAddFormOpenKey: string | null = null;
+let masterAddFormValue = '';
 
 function isRouteMaster(rel: OsmRelation): boolean {
   return rel.tags.type === 'route_master' || !!rel.tags.route_master;
@@ -1543,7 +1549,7 @@ function updateMasterDock(): void {
       chips.className = 'master-phantoms';
       for (const entry of candidateRoutes) {
         const chip = document.createElement('div');
-        chip.className = 'master-phantom-chip' + (proUi ? '' : ' readonly');
+        chip.className = 'master-phantom-chip';
         const dot = document.createElement('span');
         dot.className = 'master-card-dot';
         dot.style.setProperty('--dot', entry.group?.color ?? routeColor('route:' + entry.relation.id));
@@ -1554,6 +1560,12 @@ function updateMasterDock(): void {
           + (routeDirection(entry.relation) || entry.group?.name || entry.relation.tags.name || '')
           + ' · relation ' + entry.relation.id;
         chip.appendChild(text);
+        const addPhantom = (): void => {
+          if (createSpec) addRouteToPendingCreate(createSpec, entry.relation.id);
+          else if (master) joinMaster(master.id, entry.relation.id);
+        };
+        // В простом режиме фантом добавляется в мастер простым нажатием; в Pro есть
+        // ещё и явная кнопка «+». Удаление из мастера — только в Pro.
         if (proUi) {
           const plus = document.createElement('button');
           plus.type = 'button';
@@ -1562,21 +1574,110 @@ function updateMasterDock(): void {
           plus.title = 'Добавить подходящий маршрут в мастер (черновик, уйдёт в экспорт)';
           plus.addEventListener('click', (event) => {
             event.stopPropagation();
-            if (createSpec) addRouteToPendingCreate(createSpec, entry.relation.id);
-            else if (master) joinMaster(master.id, entry.relation.id);
+            addPhantom();
           });
           chip.appendChild(plus);
-          chip.title = 'Добавить подходящий маршрут в мастер (черновик, уйдёт в экспорт)';
-          chip.addEventListener('click', () => {
-            if (createSpec) addRouteToPendingCreate(createSpec, entry.relation.id);
-            else if (master) joinMaster(master.id, entry.relation.id);
-          });
-        } else {
-          chip.title = 'Включите Pro, чтобы добавлять и убирать маршруты через + и −';
         }
+        chip.title = 'Нажмите, чтобы добавить подходящий маршрут в мастер (черновик, уйдёт в экспорт)';
+        chip.addEventListener('click', addPhantom);
         chips.appendChild(chip);
       }
       card.appendChild(chips);
+    }
+    if (proUi) {
+      const addWrap = document.createElement('div');
+      addWrap.className = 'master-add-id';
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'master-member-btn plus master-add-id-toggle';
+      toggle.textContent = '+';
+      toggle.title = 'Добавить маршрут в мастер по номеру relation';
+      const addKey = createSpec ? 'create:' + createSpec.tempId : 'master:' + (master?.id ?? 0);
+      const form = document.createElement('div');
+      form.className = 'master-add-id-form' + (masterAddFormOpenKey === addKey ? '' : ' hidden');
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'master-relation-input';
+      input.placeholder = 'номер relation';
+      input.inputMode = 'numeric';
+      input.autocomplete = 'off';
+      if (masterAddFormOpenKey === addKey) input.value = masterAddFormValue;
+      input.addEventListener('input', () => {
+        if (masterAddFormOpenKey === addKey) masterAddFormValue = input.value;
+      });
+      const ok = document.createElement('button');
+      ok.type = 'button';
+      ok.className = 'master-action-btn add-id-ok';
+      ok.textContent = 'Добавить';
+      const err = document.createElement('div');
+      err.className = 'master-note master-add-id-error';
+      const submit = async (): Promise<void> => {
+        const raw = input.value.trim().replace(/^#/, '').replace(/^relation\s*/i, '');
+        const id = Number(raw);
+        if (!Number.isInteger(id) || id <= 0) {
+          err.textContent = 'Введите номер relation (например, 14285758)';
+          return;
+        }
+        if (shownIds.includes(id)) {
+          err.textContent = 'Этот маршрут уже в мастере';
+          return;
+        }
+        err.textContent = '';
+        let rel = data.relations.get(id) ?? masterChildRelations.get(id) ?? null;
+        if (!rel) {
+          try {
+            const parsed = await fetchRelation(id);
+            rel = parsed.relations.get(id) ?? null;
+            if (rel) masterChildRelations.set(id, rel);
+          } catch {
+            err.textContent = 'Не удалось загрузить relation ' + id;
+            return;
+          }
+        }
+        if (!rel || !routeMode(rel)) {
+          err.textContent = 'relation ' + id + ' — не отношение маршрута';
+          return;
+        }
+        const mode = routeMode(rel);
+        if (!mode || !TRANSIT_MODES.has(mode)) {
+          err.textContent = 'relation ' + id + ' — не маршрут общественного транспорта';
+          return;
+        }
+        masterAddFormOpenKey = null;
+        masterAddFormValue = '';
+        if (createSpec) addRouteToPendingCreate(createSpec, id);
+        else if (master) joinMaster(master.id, id);
+      };
+      toggle.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const opening = form.classList.contains('hidden');
+        if (opening) {
+          masterAddFormOpenKey = addKey;
+          masterAddFormValue = '';
+          form.classList.remove('hidden');
+          input.focus();
+        } else {
+          masterAddFormOpenKey = null;
+          masterAddFormValue = '';
+          form.classList.add('hidden');
+        }
+        err.textContent = '';
+      });
+      ok.addEventListener('click', (event) => {
+        event.stopPropagation();
+        void submit();
+      });
+      input.addEventListener('click', (event) => event.stopPropagation());
+      input.addEventListener('keydown', (event) => {
+        if ((event as KeyboardEvent).key === 'Enter') {
+          event.preventDefault();
+          event.stopPropagation();
+          void submit();
+        }
+      });
+      form.append(input, ok);
+      addWrap.append(toggle, form, err);
+      card.appendChild(addWrap);
     }
     return card;
   };

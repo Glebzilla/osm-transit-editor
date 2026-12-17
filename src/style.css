@@ -1795,3 +1795,11 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
 .master-phantom-chip.readonly { cursor: default; opacity: 0.75; }
 .master-phantom-chip.readonly:hover { background: rgba(45, 34, 76, 0.4); }
 .master-phantom-text { flex: 1; min-width: 0; }
+
+.master-add-id { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.master-add-id-form { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.master-add-id-form.hidden { display: none; }
+.master-relation-input { flex: 1; min-width: 0; width: 90px; padding: 3px 5px; font-size: 10px; border-radius: 5px; }
+.master-add-id .master-action-btn.add-id-ok { width: auto; flex: none; padding: 4px 7px; font-size: 10px; }
+.master-add-id-error { flex: 1 1 100%; color: #ffb3a8; }
+.master-phantom-chip:not(.readonly) { cursor: pointer; }
