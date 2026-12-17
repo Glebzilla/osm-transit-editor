@@ -253,8 +253,16 @@ async function collectRelations(
   loader: RelationLoader,
 ): Promise<{ relations: Map<number, OsmRelation>; loaded: Set<number> } | SplitFailure> {
   const listed = new Map<number, OsmRelation>();
+  // Локально изменённые отношения уже есть в data — учитываем их сразу и не спрашиваем OSM
+  // про отрицательные (новые, ещё не загруженные) way.
+  for (const relation of data.relations.values()) {
+    if (relation.members.some((member) => member.type === 'way' && wayIds.includes(member.ref))) {
+      listed.set(relation.id, relation);
+    }
+  }
   try {
-    const parts = await Promise.all(wayIds.map((id) => loader.wayRelations(id)));
+    const remoteIds = wayIds.filter((id) => id > 0);
+    const parts = await Promise.all(remoteIds.map((id) => loader.wayRelations(id)));
     for (const part of parts) {
       for (const relation of part) {
         if (!listed.has(relation.id)) listed.set(relation.id, relation);
@@ -342,8 +350,11 @@ export async function buildSplitPlan(
   const cuts: SplitCut[] = [];
   const warnings: string[] = [];
   const modified = new Set<number>();
+  // Не пересекаемся с отрицательными id, уже созданными в этом сеансе (повторное изменение без перезагрузки).
   let nextNodeId = FIRST_NODE_ID;
+  for (const id of nodes.keys()) if (id < nextNodeId) nextNodeId = id - 1;
   let nextWayId = FIRST_WAY_ID;
+  for (const id of ways.keys()) if (id < nextWayId) nextWayId = id - 1;
 
   for (const request of wanted) {
     let list = pieces.get(request.wayId);
@@ -366,7 +377,13 @@ export async function buildSplitPlan(
 
     const piece = best.piece;
     const projection = best.projection;
-    const cutNode = request.cutNode;
+    let cutNode = request.cutNode;
+    if (cutNode) {
+      // Если остановка стоит в стороне от дороги (или на другой дороге), НЕ вставляем
+      // её ноду в way — иначе геометрия улицы изгибается к остановке. Режем в проекции новым узлом.
+      const offWay = distanceMeters([cutNode.lon, cutNode.lat], [projection.lon, projection.lat]);
+      if (offWay > 0.5) cutNode = undefined;
+    }
     if (cutNode) {
       // Убедимся, что нода-остановка есть в рабочей копии данных.
       if (!nodes.has(cutNode.id)) {

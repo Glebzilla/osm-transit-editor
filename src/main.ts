@@ -3827,6 +3827,14 @@ async function applyRouteModification(): Promise<void> {
     const newStops = newStopIds.map((id) => liveNodePoint(id)).filter((p): p is LonLat => !!p);
 
     pendingModifiedRouteXmlParts.push(buildRouteModificationOsm(newRelation, workData, oldData, plan ? plan.relations : []));
+    // Сохраняем в локальных данных и переписанные при резке чужие отношения,
+    // чтобы повторное изменение без перезагрузки работало с актуальной картиной.
+    for (const other of plan ? plan.relations : []) {
+      if (other.id !== newRelation.id) {
+        workData.relations.set(other.id, other);
+        locallyModifiedRelations.set(other.id, other);
+      }
+    }
     data = workData;
     rememberLocalDataChanges(oldData, workData);
     data.relations.set(newRelation.id, newRelation);
