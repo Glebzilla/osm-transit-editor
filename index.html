@@ -240,7 +240,7 @@
         <div class="actions">
           <button id="pick-start" class="pro-only" title="Выбрать/сменить стартовую точку отдельно (в простом режиме старт выбирается при нажатии «Поехали»)">Старт</button>
           <button id="drive-start" class="primary" title="Начать запись маршрута; если старт ещё не выбран — сначала спросим, с какой остановки начать">▶ Поехали</button>
-          <button id="drive-stop">Стоп</button>
+          <button id="drive-stop" title="Закончить запись маршрута и открыть итоги">⏹ Закончить</button>
           <button id="export-route">Экспорт .osm</button>
         </div>
         <div class="route-meta">
@@ -433,6 +433,7 @@
 
     <div id="playback-bar" class="playback-bar" role="toolbar" aria-label="Управление воспроизведением">
     <button id="pb-pause" type="button" class="pb-btn pb-pause" title="Пауза / продолжить">⏸</button>
+    <button id="pb-stop" type="button" class="pb-btn pb-stop" title="Закончить запись / просмотр">⏹</button>
     <span class="pb-sep" aria-hidden="true"></span>
     <button type="button" class="pb-btn pb-speed" data-speed="1" title="Скорость ×1">×1</button>
     <button type="button" class="pb-btn pb-speed active" data-speed="4" title="Скорость ×4">×4</button>

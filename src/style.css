@@ -2283,3 +2283,6 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .modify-trim-title { font-size: 11px; color: var(--muted); }
 .modify-trim select { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: #0f1622; color: var(--text); font-size: 11px; }
 .modify-trim .actions { margin: 0; }
+
+.pb-stop { min-width: 30px; color: #ffb3b3; border-color: #6b3a45; }
+.pb-stop:hover { background: #3a1f26; border-color: #ff9aa6; }

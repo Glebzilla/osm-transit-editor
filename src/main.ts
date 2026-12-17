@@ -398,7 +398,7 @@ function positionStopActions(): void {
     if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
     const pt = map.project([lng, lat]);
     box.style.left = pt.x + 'px';
-    box.style.top = (pt.y + 16) + 'px';
+    box.style.top = (pt.y + 34) + 'px';
   });
 }
 type UiMode = 'view' | 'route' | 'stops';
@@ -822,6 +822,12 @@ function syncPlaybackBar(): void {
   pause.textContent = paused ? '▶' : '⏸';
   pause.classList.toggle('active', paused);
   pause.title = !canPause ? 'Пауза (доступна во время движения/просмотра)' : paused ? 'Продолжить' : 'Пауза';
+  const stopBtn = document.getElementById('pb-stop') as HTMLButtonElement | null;
+  if (stopBtn) {
+    const canStop = driving || !!routeRun;
+    stopBtn.disabled = !canStop;
+    stopBtn.title = driving ? 'Закончить запись маршрута' : routeRun ? 'Остановить просмотр' : 'Закончить (во время записи/просмотра)';
+  }
 }
 
 function setPlaybackSpeed(value: number): void {
@@ -8369,7 +8375,7 @@ function cleanupAutoStopForPlatform(ref: PlatformRef): void {
 }
 
 function ensureAutoStopForPlatformVisit(item: NearStop): void {
-  if (proUi || !drive || item.kind !== 'platform' || !item.ref) return;
+  if (!drive || item.kind !== 'platform' || !item.ref) return;
   const key = platformRefKey(item.ref);
   if (autoStopsByPlatform.has(key)) return;
   const proj = drive.projectOnCurrentEdge([item.lon, item.lat]);
@@ -8866,20 +8872,18 @@ async function startDrive(): Promise<void> {
         startPairPlatformToAdd = null;
       }
     } else if (!continueDraft && !isModification && startPlatformCandidate) {
-      if (!proUi) {
-        const startPlatform = startPlatformCandidate;
-        const proj = drive.projectOnCurrentEdge([startPlatform.lon, startPlatform.lat]);
-        if (proj && proj.dist <= 35 && !platformHasStopNear(startPlatform.ref, proj.point)) {
-          const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, proj.point);
-          if (record) {
-            const created = record.created;
-            drive.addInitialStop({
-              node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: created.tags ?? {} } as OsmNode,
-              label: created.name,
-              lon: created.lon,
-              lat: created.lat,
-            }, created);
-          }
+      const startPlatform = startPlatformCandidate;
+      const proj = drive.projectOnCurrentEdge([startPlatform.lon, startPlatform.lat]);
+      if (proj && proj.dist <= 35 && !platformHasStopNear(startPlatform.ref, proj.point)) {
+        const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, proj.point);
+        if (record) {
+          const created = record.created;
+          drive.addInitialStop({
+            node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: created.tags ?? {} } as OsmNode,
+            label: created.name,
+            lon: created.lon,
+            lat: created.lat,
+          }, created);
         }
       }
       drive.addInitialPlatform(startPlatformCandidate);
@@ -8900,7 +8904,7 @@ async function startDrive(): Promise<void> {
     // Кружки выбора направления — после создания контроллера: до него
     // startEnds() ещё пуст и кнопки не появлялись.
     showStartChoice();
-    showTip('drive', 'Вы за рулём', 'Автобус едет сам до перекрёстка. W — прямо, A — налево, D — направо, S — назад. На остановке Space — включить или пропустить.');
+    showTip('drive', 'Вы за рулём', 'Автобус едет сам до перекрёстка. W — прямо, A — налево, D — направо, S — назад. На остановке Space — включить или пропустить. Закончить запись — ⏹ внизу или «⏹ Закончить».');
     lastFrame = performance.now();
     frameId = requestAnimationFrame(driveLoop);
   } catch (error) {
@@ -11344,6 +11348,13 @@ function bindUi(): void {
     ?.addEventListener('click', () => void quickJump());
   // Нижняя панель управления: пауза и скорость для всех режимов.
   document.getElementById('pb-pause')?.addEventListener('click', () => togglePlaybackPause());
+  document.getElementById('pb-stop')?.addEventListener('click', () => {
+    if (driving) {
+      stopDrive('Маршрут остановлен', true);
+    } else if (routeRun) {
+      stopRouteRun();
+    }
+  });
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.playback-bar .pb-speed'))) {
     btn.addEventListener('click', () => {
       const value = Number(btn.dataset.speed) || 4;
