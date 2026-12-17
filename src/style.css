@@ -2100,3 +2100,36 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
 
 .member-role-badge { flex: none; padding: 1px 5px; border: 1px solid #2f405c; border-radius: 999px; color: #9db2d4; font-size: 9px; white-space: nowrap; }
 .member-row .member-role-badge { margin-left: auto; }
+
+/* Название выбранного маршрута в простом режиме (не уезжает со списком) */
+.route-subtitle { display: none; margin: 2px 0 6px; color: #dbe7ff; font-size: 11px; line-height: 1.35; }
+body:not(.pro-ui) .route-subtitle { display: block; }
+body:not(.pro-ui) .route-subtitle:empty { display: none; }
+/* Верхнее табло в стиле светодиодного: без номера маршрута, моноширинный шрифт с свечением */
+.run-board {
+  padding: 8px 14px;
+  border: 2px solid #31422d;
+  border-radius: 8px;
+  background-color: #0d1510;
+  background-image: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 4px);
+  box-shadow: 0 0 0 2px #060a07, 0 8px 24px rgba(0, 0, 0, 0.5), inset 0 0 18px rgba(255, 212, 92, 0.06);
+  font-family: "Courier New", Courier, monospace;
+}
+.run-board .rb-stops { flex: 1; min-width: 0; }
+.run-board .rb-now {
+  color: #ffd45c;
+  font: 700 17px/1.15 "Courier New", Courier, monospace;
+  letter-spacing: 0.01em;
+  text-shadow: 0 0 6px rgba(255, 212, 92, 0.55), 0 0 1px #ffd45c;
+}
+.run-board .rb-next {
+  color: #c9ae54;
+  font: 700 12px/1.15 "Courier New", Courier, monospace;
+  letter-spacing: 0.01em;
+  text-shadow: 0 0 4px rgba(255, 212, 92, 0.35);
+}
+@media (max-width: 700px) {
+  .run-board { padding: 6px 10px; }
+  .run-board .rb-now { font-size: 14px; }
+  .run-board .rb-next { font-size: 10.5px; }
+}

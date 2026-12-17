@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
 import { buildVehicleGeometry, type TransitKind } from './fleet3d';
-import { createEbusSideMaterial, createEbusSideTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y } from './ebus';
+import { createEbusSideMaterial, createEbusSideTexture, createRoofLabelMaterial, createRoofLabelTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y, ROOF_LABEL_HEIGHT, ROOF_LABEL_WIDTH } from './ebus';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 
@@ -441,6 +441,10 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private driverLastT = 0;
   /** Белые надписи «это электробус.» на левом и правом бортах (только у электробуса). */
   private sideLettering: THREE.Mesh[] = [];
+  private roofLabel: THREE.Mesh;
+  private roofLabelMat: THREE.MeshBasicMaterial;
+  private roofLabelTex: THREE.CanvasTexture | null = null;
+  private roofLabelText = '';
   private sideTex: THREE.CanvasTexture;
   private sideMat: THREE.MeshBasicMaterial;
   /** Цветные шарики-фонари спереди (если у маршрута есть теги цветов). */
@@ -509,6 +513,16 @@ export class BusExtrasLayer implements CustomLayerInterface {
       this.holder.add(mesh);
       this.sideLettering.push(mesh);
     }
+
+    // Номер маршрута на крыше транспорта.
+    this.roofLabelTex = createRoofLabelTexture('');
+    this.roofLabelMat = createRoofLabelMaterial(this.roofLabelTex);
+    this.roofLabel = new THREE.Mesh(new THREE.PlaneGeometry(ROOF_LABEL_WIDTH, ROOF_LABEL_HEIGHT), this.roofLabelMat);
+    this.roofLabel.rotation.x = Math.PI / 2;
+    this.roofLabel.position.set(0, 3.02, 0);
+    this.roofLabel.renderOrder = 10;
+    this.roofLabel.visible = false;
+    this.holder.add(this.roofLabel);
 
     // 3D-фигурки из палочек для вело/пеших/конных маршрутов.
     const bike = buildBikeFigure();
@@ -582,6 +596,20 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.sideTex.dispose();
     this.sideMat.dispose();
     this.sideLettering[0]?.geometry.dispose();
+    (this.roofLabel.geometry as THREE.BufferGeometry).dispose();
+    this.roofLabelMat.dispose();
+    this.roofLabelTex?.dispose();
+  }
+
+  private updateRoofLabel(text: string): void {
+    const clean = text.trim();
+    if (clean === this.roofLabelText) return;
+    this.roofLabelText = clean;
+    const next = createRoofLabelTexture(clean);
+    this.roofLabelTex?.dispose();
+    this.roofLabelTex = next;
+    this.roofLabelMat.map = next;
+    this.roofLabelMat.needsUpdate = true;
   }
 
   /** Показать детали для транспорта в точке; null — убрать. */
@@ -594,10 +622,12 @@ export class BusExtrasLayer implements CustomLayerInterface {
     bodyColor?: string,
     roofColor?: string,
     driverOut = false,
+    roofText = '',
   ): void {
     if (lon === null || lat === null || vehicle === null) {
       this.root.visible = false;
       this.label.visible = false;
+      this.roofLabel.visible = false;
       this.walkerNextSwitch = 0;
       this.driverBreak = false;
       this.driverPresence = 0;
@@ -615,6 +645,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.modelBody.visible = transport;
     this.modelDetails.visible = transport;
     for (const mesh of this.sideLettering) mesh.visible = vehicle === 'ebus';
+    this.updateRoofLabel(roofText);
+    this.roofLabel.visible = transport && roofText.trim() !== '';
     this.driverBreak = transport && driverOut;
     if (!this.driverBreak) {
       // Тронулись — водитель уже в кабине (не «едет» рядом с автобусом).

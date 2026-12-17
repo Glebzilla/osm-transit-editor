@@ -5,7 +5,7 @@ import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import { routeLines, type RouteGroup } from '../osm/geo';
 import { liveryForGroup, type VehicleLivery } from './livery';
-import { createEbusSideMaterial, createEbusSideTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y } from './ebus';
+import { createEbusSideMaterial, createEbusSideTexture, createRoofLabelMaterial, createRoofLabelTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y, ROOF_LABEL_HEIGHT, ROOF_LABEL_WIDTH } from './ebus';
 
 /**
  * Слой «Транспорт» для режима «Просмотр»: вместо линий по каждому видимому
@@ -1029,7 +1029,22 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private ebusSideTex = createEbusSideTexture();
   private ebusSideMat = createEbusSideMaterial(this.ebusSideTex);
   private ebusSideGeo = new THREE.PlaneGeometry(EBUS_SIDE_WIDTH, EBUS_SIDE_HEIGHT);
+  /** Номер маршрута на крыше транспорта. */
+  private roofLabelGeo = new THREE.PlaneGeometry(ROOF_LABEL_WIDTH, ROOF_LABEL_HEIGHT);
+  private roofLabelMats = new Map<string, THREE.MeshBasicMaterial>();
+  private roofLabelTextures = new Map<string, THREE.CanvasTexture>();
   /** Кузов с небольшим сдвигом в глубину: детали (окна/крыша/колёса) всегда поверх него. */
+  private roofLabelMaterial(text: string): THREE.MeshBasicMaterial {
+    let mat = this.roofLabelMats.get(text);
+    if (!mat) {
+      const tex = createRoofLabelTexture(text);
+      mat = createRoofLabelMaterial(tex);
+      this.roofLabelTextures.set(text, tex);
+      this.roofLabelMats.set(text, mat);
+    }
+    return mat;
+  }
+
   private bodyMat = new THREE.MeshBasicMaterial({
     vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
   });
@@ -1066,6 +1081,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.ebusSideGeo.dispose();
     this.ebusSideMat.dispose();
     this.ebusSideTex.dispose();
+    this.roofLabelGeo.dispose();
+    for (const mat of this.roofLabelMats.values()) mat.dispose();
+    this.roofLabelMats.clear();
+    for (const tex of this.roofLabelTextures.values()) tex.dispose();
+    this.roofLabelTextures.clear();
     this.ballGeo.dispose();
     this.ringGeo.dispose();
     this.highlightMat.dispose();
@@ -1260,6 +1280,14 @@ export class Fleet3DLayer implements CustomLayerInterface {
           tilt.add(holder);
           const geo = this.geometryFor(kind, candidate.livery);
           holder.add(new THREE.Mesh(geo.body, this.bodyMat), new THREE.Mesh(geo.details, this.detailMat));
+          const roofText = (candidate.group.ref || candidate.group.label || '').trim();
+          if (roofText) {
+            const roofMesh = new THREE.Mesh(this.roofLabelGeo, this.roofLabelMaterial(roofText));
+            roofMesh.rotation.x = Math.PI / 2;
+            roofMesh.position.set(0, 3.02, 0);
+            roofMesh.renderOrder = 10;
+            holder.add(roofMesh);
+          }
           if (isElectricBusGroup(candidate.group)) {
             for (const side of [-1, 1]) {
               const decal = new THREE.Mesh(this.ebusSideGeo, this.ebusSideMat);

@@ -3176,8 +3176,10 @@ function updateRoutePanel(): void {
   const title = document.getElementById('route-title') as HTMLHeadingElement;
   const meta = document.getElementById('route-meta') as HTMLDivElement;
   const routeStopsEl = document.getElementById('route-stops') as HTMLDivElement;
+  const subtitle = document.getElementById('route-subtitle') as HTMLDivElement | null;
   meta.textContent = '';
   routeStopsEl.textContent = '';
+  if (subtitle) subtitle.textContent = '';
   const gapsEl = document.getElementById('route-gaps') as HTMLDivElement | null;
   const selectedGroupForGaps = selectedInView ? allGroups.find((group) => group.key === selectedRouteKey) ?? null : null;
   const selectedGaps = selectedGroupForGaps
@@ -3229,6 +3231,7 @@ function updateRoutePanel(): void {
     meta.appendChild(hint);
   } else {
     title.textContent = selected.label;
+    if (subtitle) subtitle.textContent = selected.name !== selected.label ? selected.name : '';
     const rows: Array<[string, string]> = [
       ['Название', selected.name],
       ['Направление', (selected.relation.tags.from ?? '') + ' → ' + (selected.relation.tags.to ?? '')],
@@ -6948,7 +6951,8 @@ async function startDrive(): Promise<void> {
         const liveryMode = kind === 'trolleybus' ? 'trolleybus' : kind === 'tram' ? 'tram' : 'bus';
         const cityTags = selectedGroup()?.relation.tags ?? routeTagsObject();
         const livery = liveryForKind(liveryMode, [position[0], position[1]], cityTags);
-        bus3d.setBus(position[0], position[1], heading, vehicle, [], livery.body, livery.roof);
+        const roofNumber = routeTagValue('ref') || routeFieldValue('ref') || wizardRef || '';
+        bus3d.setBus(position[0], position[1], heading, vehicle, [], livery.body, livery.roof, false, roofNumber);
         prefetchDriveArea([position[0], position[1]], heading);
         if (driving) {
           map.jumpTo({ center: [position[0], position[1]], bearing: heading });
@@ -8030,6 +8034,8 @@ interface RouteRun {
   manualPaused?: boolean;
   /** Тип транспорта для деталей (рога, токоприёмник, электробус). */
   vehicle?: VehicleKind;
+  /** Номер маршрута на крыше транспорта. */
+  roofLabel?: string;
   /** Цвета фонарей-шариков из тегов маршрута. */
   colors?: string[];
   /** Цвет кузова по ливрее города/вида транспорта. */
@@ -8522,10 +8528,6 @@ function updateRunBoard(): void {
   runBoardKey = key;
   board.textContent = '';
   board.classList.remove('hidden');
-  const badge = document.createElement('span');
-  badge.className = 'rb-badge';
-  badge.style.background = group?.color ?? '#ffd166';
-  badge.textContent = group?.label ?? '—';
   const box = document.createElement('div');
   box.className = 'rb-stops';
   const now = document.createElement('div');
@@ -8535,7 +8537,6 @@ function updateRunBoard(): void {
   nxt.className = 'rb-next';
   nxt.textContent = nextName;
   box.append(now, nxt);
-  board.append(badge);
   // Цветные точки — только по реальным цветам из OSM (colour / colour:route_bulb),
   // даже если цвет один; если тега цвета нет — точки нет (фон плашки — просто палитра).
   const palette = group?.osmColors ?? [];
@@ -8703,7 +8704,7 @@ function runFrame(now: number): void {
   } else if (!terminalBreak) {
     run.terminalHideAt = 0;
   }
-  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak);
+  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''));
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   if (!run.paused && !run.manualPaused) prefetchDriveArea([pose.lon, pose.lat], pose.heading);
   updateRunBoard();
@@ -8744,6 +8745,7 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
     return;
   }
   run.vehicle = vehicleForGroup(fresh);
+  run.roofLabel = (fresh.ref || fresh.label || '').trim();
   const roundtrip = (fresh.relation.tags.roundtrip ?? '').trim().toLowerCase();
   run.loop = roundtrip === 'yes' || roundtrip === 'true' || roundtrip === '1';
   const livery = liveryForGroup(fresh, run.coords[0] ?? null);
@@ -10552,6 +10554,7 @@ if (import.meta.env.DEV) {
     fleet3d,
     routes3d,
     signals3d,
+    bus3d,
     get data() { return data; },
     get routeIds() { return routeIds; },
     get stops() { return stopCandidates; },
