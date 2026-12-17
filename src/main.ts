@@ -16,6 +16,7 @@ import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
+import { StreetSigns3DLayer } from './render/streetsigns3d';
 import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
@@ -66,10 +67,12 @@ const fleet3d = new Fleet3DLayer();
 const xmas3d = new Xmas3DLayer();
 const bus3d = new BusExtrasLayer();
 const signals3d = new Signals3DLayer();
+const streetSigns3d = new StreetSigns3DLayer();
 
 /** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость слоёв signals-3d). */
 function setSignalsVisible(on: boolean): void {
   signals3d.setVisible(on);
+  streetSigns3d.setVisible(on);
 }
 
 // Экспериментальный режим Refined Public Transport (в обиходе PTv3): кнопка PTv3 в шапке.
@@ -4660,6 +4663,7 @@ function render(): void {
   updateRouteHit(map, data, drawGroups);
   xmas3d.setData(data);
   signals3d.setData(data);
+  streetSigns3d.setData(data);
   routes3d.setData(data, drawGroups);
   routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null);
   fleet3d.setData(data, drawGroups);
@@ -12657,6 +12661,7 @@ map.on('load', () => {
   setXmasEnabled(xmasEnabled);
   map.addLayer(routes3d);
   map.addLayer(fleet3d);
+  map.addLayer(streetSigns3d);
   if (map.getLayer('platform-points')) map.moveLayer('platform-points');
   if (map.getLayer('platform-labels')) map.moveLayer('platform-labels');
   if (map.getLayer('new-stops-dot')) map.moveLayer('new-stops-dot');
@@ -12704,6 +12709,7 @@ if (import.meta.env.DEV) {
     fleet3d,
     routes3d,
     signals3d,
+    streetSigns3d,
     bus3d,
     get data() { return data; },
     get drive() { return drive; },

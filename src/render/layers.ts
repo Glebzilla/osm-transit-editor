@@ -357,7 +357,7 @@ function onewayArrowFeatures(coords: LonLat[], direction: number): Feature[] {
 
 export function initLayers(map: MapLibreMap): void {
   addOnewayArrowImage(map);
-  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices', 'street-signs']) addSource(map, id);
+  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices']) addSource(map, id);
   // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
   // на отдалённых масштабах, где наши данные ещё не загружены.
   if (!map.getSource('place-labels')) {
@@ -1015,24 +1015,6 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
 
-  // Дорожные таблички с названиями улиц на перекрёстках.
-  map.addLayer({
-    id: 'street-signs',
-    type: 'symbol',
-    source: 'street-signs',
-    minzoom: 15,
-    layout: {
-      'icon-image': ['get', 'icon'] as unknown as any,
-      'icon-allow-overlap': false,
-      'icon-ignore-placement': false,
-      'icon-padding': 5,
-      'symbol-sort-key': ['get', 'rank'] as unknown as any,
-      'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.52, 17, 0.72, 19, 0.95] as unknown as any,
-    },
-    paint: {
-      'icon-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0.0, 15.6, 0.96] as unknown as any,
-    },
-  });
 }
 
 /** Замкнутые кольца из кусков way (мультиполигон-здание). */
@@ -1400,141 +1382,8 @@ export function updateData(
   setData(map, 'addresses', addresses);
   setData(map, 'stops', stops);
   setData(map, 'platforms', platforms);
-  updateStreetSigns(map, data);
 }
 
-// ── Дорожные таблички на перекрёстках ────────────────────────────────────────
-const STREET_SIGN_CLASSES: Record<string, number> = {
-  motorway: 9, trunk: 8, primary: 7, secondary: 6, tertiary: 5,
-  unclassified: 4, residential: 4, living_street: 3,
-  motorway_link: 8, trunk_link: 7, primary_link: 6, secondary_link: 5, tertiary_link: 4,
-};
-const streetSignIconIds = new Map<string, string>();
-let streetSignIconSeq = 0;
-
-function streetSignImageData(lines: string[]): ImageData | null {
-  const canvas = document.createElement('canvas');
-  const probe = canvas.getContext('2d');
-  if (!probe) return null;
-  const scale = 2;
-  const maxTextWidth = 300;
-  let fontPx = lines.length > 1 ? 24 : 26;
-  probe.font = '700 ' + fontPx + 'px Arial, sans-serif';
-  let textW = 0;
-  for (const line of lines) textW = Math.max(textW, probe.measureText(line).width);
-  if (textW > maxTextWidth) {
-    fontPx = Math.max(15, fontPx * maxTextWidth / textW);
-    probe.font = '700 ' + fontPx + 'px Arial, sans-serif';
-    textW = 0;
-    for (const line of lines) textW = Math.max(textW, probe.measureText(line).width);
-  }
-  const padX = 14;
-  const padY = 8;
-  const lineH = fontPx + 5;
-  const W = Math.ceil(textW + padX * 2);
-  const H = Math.ceil(padY * 2 + lineH * lines.length - 5);
-  canvas.width = W * scale;
-  canvas.height = H * scale;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.scale(scale, scale);
-  const r = 7;
-  ctx.beginPath();
-  ctx.moveTo(r, 0);
-  ctx.lineTo(W - r, 0);
-  ctx.quadraticCurveTo(W, 0, W, r);
-  ctx.lineTo(W, H - r);
-  ctx.quadraticCurveTo(W, H, W - r, H);
-  ctx.lineTo(r, H);
-  ctx.quadraticCurveTo(0, H, 0, H - r);
-  ctx.lineTo(0, r);
-  ctx.quadraticCurveTo(0, 0, r, 0);
-  ctx.closePath();
-  ctx.fillStyle = '#1b4f9c';
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#f2f6ff';
-  ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '700 ' + fontPx + 'px Arial, sans-serif';
-  lines.forEach((line, index) => {
-    ctx.fillText(line, W / 2, padY + lineH * index + lineH / 2 - 1.5);
-  });
-  return ctx.getImageData(0, 0, W * scale, H * scale);
-}
-
-function updateStreetSigns(map: MapLibreMap, data: OsmData): void {
-  const source = map.getSource('street-signs');
-  if (!source) return;
-  const byNode = new Map<number, Array<{ name: string; rank: number; wayId: number }>>();
-  for (const way of data.ways.values()) {
-    const highway = way.tags.highway ?? '';
-    const rank = STREET_SIGN_CLASSES[highway];
-    if (!rank) continue;
-    const name = (way.tags.name ?? '').trim();
-    if (!name) continue;
-    for (const nodeId of way.nodes) {
-      const node = data.nodes.get(nodeId);
-      if (!node) continue;
-      let list = byNode.get(nodeId);
-      if (!list) { list = []; byNode.set(nodeId, list); }
-      list.push({ name, rank, wayId: way.id });
-    }
-  }
-  const features: Feature[] = [];
-  const keepKeys = new Set<string>();
-  const pendingIcons: Array<{ key: string; lines: string[] }> = [];
-  for (const [nodeId, items] of byNode) {
-    if (items.length < 2) continue;
-    const namesUnique = new Map<string, number>();
-    for (const item of items) namesUnique.set(item.name, Math.max(namesUnique.get(item.name) ?? 0, item.rank));
-    if (namesUnique.size < 2) continue;
-    const top = [...namesUnique.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 2);
-    const names = top.map(([name]) => name);
-    const key = [...names].sort().join('||');
-    keepKeys.add(key);
-    const node = data.nodes.get(nodeId);
-    if (!node) continue;
-    features.push({
-      type: 'Feature',
-      geometry: { type: 'Point', coordinates: [node.lon, node.lat] },
-      properties: { icon: key, rank: -Math.max(...top.map(([, rank]) => rank)) },
-    });
-    if (!pendingIcons.some((item) => item.key === key)) {
-      pendingIcons.push({ key, lines: top.map(([name]) => name) });
-    }
-  }
-  // Убираем устаревшие картинки и готовим новые.
-  for (const [key, id] of [...streetSignIconIds]) {
-    if (keepKeys.has(key)) continue;
-    if (map.hasImage(id)) map.removeImage(id);
-    streetSignIconIds.delete(key);
-  }
-  for (const item of pendingIcons) {
-    let id = streetSignIconIds.get(item.key);
-    if (id && map.hasImage(id)) continue;
-    const imageData = streetSignImageData(item.lines);
-    if (!imageData) continue;
-    id = 'street-sign-' + (streetSignIconSeq++);
-    map.addImage(id, imageData, { pixelRatio: 2 });
-    streetSignIconIds.set(item.key, id);
-  }
-  // В properties фичи кладём id картинки, а не текстовый ключ.
-  const out: Feature[] = [];
-  for (const feature of features) {
-    const key = String(feature.properties?.icon ?? '');
-    const icon = streetSignIconIds.get(key);
-    if (!icon) continue;
-    out.push({
-      type: 'Feature',
-      geometry: feature.geometry,
-      properties: { icon, rank: feature.properties?.rank ?? 0 },
-    });
-  }
-  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features: out });
-}
 
 export function updateDraft(map: MapLibreMap, path: number[][]): void {
   const source = map.getSource('draft');
@@ -1693,7 +1542,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     roads: [
       'buildings-fill', 'buildings-line',
       ...LINEAR_LEVELS.flatMap((level) => ['road-casing-' + level, 'roads-' + level, 'rail-casing-' + level, 'rail-' + level]),
-      'road-oneway-arrows', 'road-labels', 'street-signs',
+      'road-oneway-arrows', 'road-labels',
     ],
     foot: LINEAR_LEVELS.flatMap((level) => ['pedestrian-casing-' + level, 'pedestrian-paths-' + level, 'pedestrian-dashed-' + level]),
     addresses: ['addresses', 'address-labels'],
