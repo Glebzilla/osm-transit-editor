@@ -2654,6 +2654,13 @@ function handleRoadNodeMapClick(event: any): boolean {
     selectRoadNode(bestId, null, [event.lngLat.lng, event.lngLat.lat]);
     return true;
   }
+  // Клик в стороне (не в режиме перемещения/вставки) сбрасывает выделение точки.
+  if (selectedRoadNodeId !== null) {
+    selectedRoadNodeId = null;
+    selectedRoadWayId = null;
+    moveTargetRoadNode = null;
+    updateRoadNodeUi();
+  }
   return false;
 }
 
