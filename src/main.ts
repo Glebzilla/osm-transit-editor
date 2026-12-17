@@ -141,6 +141,8 @@ let proUi = false;
 try { proUi = localStorage.getItem(PRO_UI_KEY) === '1'; } catch { /* приватный режим */ }
 function syncProToggle(): void {
   document.body.classList.toggle('pro-ui', proUi);
+  const welcomePro = document.getElementById('welcome-pro-switch') as HTMLInputElement | null;
+  if (welcomePro) welcomePro.checked = proUi;
   const button = document.getElementById('pro-toggle');
   button?.classList.toggle('active', proUi);
   button?.setAttribute('aria-pressed', String(proUi));
@@ -8681,6 +8683,9 @@ function bindUi(): void {
     }
   });
   document.getElementById('welcome-close-actions')?.addEventListener('click', () => hideWelcome());
+  (document.getElementById('welcome-pro-switch') as HTMLInputElement | null)?.addEventListener('change', (event) => {
+    setProUi((event.target as HTMLInputElement).checked);
+  });
   document.getElementById('welcome-view')?.addEventListener('click', () => {
     hideWelcome();
     setMode('view');
@@ -10030,7 +10035,7 @@ map.on('load', () => {
     writeBBox(KAZAN);
     void loadArea(KAZAN);
   }
-  if (!initialRelationLink) showWelcome();
+  showWelcome();
   hideSplash();
 });
 

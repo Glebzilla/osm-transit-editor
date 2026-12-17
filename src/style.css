@@ -1976,3 +1976,32 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
   .feedback-actions { flex-wrap: wrap; }
   .feedback-actions button { min-height: 38px; flex: 1 1 40%; }
 }
+
+/* Кнопка обратной связи: заметнее и не вылезает из свёрнутой панели */
+.feedback-toggle { background: #24406e; border-color: #4f7fe0; color: #fff; box-shadow: 0 0 0 1px rgba(79, 127, 224, 0.25); }
+.feedback-toggle:hover { background: #2f5188; border-color: #6c98f0; }
+#panel.minimized .feedback-toggle { display: none; }
+/* Переключатель Pro на экране выбора действия */
+.welcome-pro-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #171c26;
+  color: #c9d4e8;
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.welcome-pro-toggle:hover { border-color: #4f7fe0; background: #1a2438; }
+.welcome-pro-toggle input { width: 17px; height: 17px; margin: 0; accent-color: #5a8ae6; flex: none; }
+.welcome-pro-toggle b { color: #ffd45c; font-weight: 600; }
+
+.feedback-toggle { width: auto; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+@media (max-width: 700px) {
+  .feedback-toggle { width: 34px; padding: 0; }
+  .feedback-label-text { display: none; }
+}
