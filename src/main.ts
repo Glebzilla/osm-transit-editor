@@ -3553,6 +3553,12 @@ function reapplyMovedNodes(): void {
 function reapplyRoadEdits(): void {
   reapplyMovedNodes();
   for (const node of createdRoadNodes) data.nodes.set(node.id, node);
+  // Правленые теги существующих узлов (например, перевод перехода на новую схему)
+  // тоже могли быть перезаписаны свежими данными при догрузке области.
+  for (const [id, tags] of editedNodes) {
+    const node = data.nodes.get(id);
+    if (node) node.tags = { ...tags };
+  }
   for (const [wayId, nodes] of editedWayNodes) {
     const way = data.ways.get(wayId);
     if (way) way.nodes = nodes.slice();
