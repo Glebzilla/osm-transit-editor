@@ -262,6 +262,8 @@ let suppressFollowUntil = 0;
 let lastLoadedBBox: BBox | null = null;
 const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'bicycle', 'foot', 'horse', 'ski']);
 let selectedRouteKey: string | null = null;
+/** id выбранного отношения: ключ группы может измениться после правки тегов ref/name. */
+let selectedRouteRelationId: number | null = null;
 /** Маршруты, выбранные для одновременного показа на карте в режиме «Просмотр». */
 const viewPinnedRoutes = new Set<string>();
 const fullRelations = new Set<number>();
@@ -1840,6 +1842,9 @@ function selectRoute(key: string | null, fit = false): void {
   // Выбрали другой маршрут (или сняли выбор) — слежение за прежней моделькой отпускаем.
   if (fleetFollow && fleetFollow.key !== key) releaseFleetFollow(false);
   selectedRouteKey = key;
+  selectedRouteRelationId = key
+    ? visibleGroups().find((entry) => entry.key === key)?.relation.id ?? null
+    : null;
   if (key === null) {
     viewPinnedRoutes.clear();
   } else if (uiMode === 'view' && !viewPinnedRoutes.has(key)) {
@@ -3056,6 +3061,7 @@ function updateRoutePanel(): void {
   }
   if (selectedInView && !allGroups.some((group) => group.key === selectedRouteKey)) {
     selectedRouteKey = null;
+    selectedRouteRelationId = null;
     routes3d.setSelected(null, false);
   }
   const list = document.getElementById('route-list') as HTMLDivElement;
@@ -3302,6 +3308,11 @@ function updateRoutePanel(): void {
 function render(): void {
   refreshStopCandidates();
   const groups = visibleGroups();
+  // После правки тегов ref/name ключ группы может измениться — держим выбор по relation id.
+  if (selectedRouteKey && selectedRouteRelationId !== null && !groups.some((group) => group.key === selectedRouteKey)) {
+    const sameRelation = groups.find((group) => group.relation.id === selectedRouteRelationId);
+    if (sameRelation) selectedRouteKey = sameRelation.key;
+  }
   // Убираем из выбранных для показа маршруты, которых больше нет среди видимых
   // (сменили область/фильтр/режим): иначе они вечно «оставались» в наборе и резали карту.
   if (viewPinnedRoutes.size > 0) {
@@ -3359,6 +3370,7 @@ function render(): void {
       + ' · остановок: ' + stops + ' · маршрутов: ' + transitCount
     : 'На карте маршрутов: ' + transitCount + ' · остановок: ' + stops);
   updateRoutePanel();
+  renderDraftMembers();
   if (uiMode === 'stops') renderStopRoutes();
   setRoadVerticesVisible(map, proUi && uiMode === 'stops' && roadNodeEdit);
   signals3d.setCrossingHighlight(proUi && uiMode === 'stops' && roadNodeEdit);
@@ -3697,6 +3709,10 @@ function reapplyRoadEdits(): void {
   for (const [id, tags] of editedNodes) {
     const node = data.nodes.get(id);
     if (node) node.tags = { ...tags };
+  }
+  for (const [id, tags] of editedRelations) {
+    const relation = data.relations.get(id);
+    if (relation) relation.tags = { ...tags };
   }
   for (const [wayId, nodes] of editedWayNodes) {
     const way = data.ways.get(wayId);
@@ -6062,11 +6078,117 @@ function refreshDraftStops(): void {
   updateDraftStops(map, points);
 }
 
+
+function isPlatformMemberRole(role: string): boolean {
+  return role === 'platform' || role === 'platform_entry_only' || role === 'platform_exit_only';
+}
+function existingMemberRoleLabel(role: string): string {
+  const base = isPlatformMemberRole(role) ? 'платформа' : 'остановка';
+  if (role.endsWith('_entry_only')) return base + ' · вход';
+  if (role.endsWith('_exit_only')) return base + ' · выход';
+  return base;
+}
+function existingMemberLabel(member: { type: string; ref: number }): string {
+  if (member.type === 'node') {
+    const tags = editedNodes.get(member.ref) ?? data.nodes.get(member.ref)?.tags;
+    return tags?.name?.trim() || tags?.ref?.trim() || ('node ' + member.ref);
+  }
+  const tags = editedWays.get(member.ref) ?? data.ways.get(member.ref)?.tags;
+  return tags?.name?.trim() || ('way ' + member.ref);
+}
+function focusExistingMember(member: { type: string; ref: number }): void {
+  if (member.type === 'node') {
+    const point = liveNodePoint(member.ref);
+    if (point) map.flyTo({ center: point, zoom: 18.5, pitch: 55 });
+    return;
+  }
+  const way = data.ways.get(member.ref);
+  if (!way) return;
+  const coords = way.nodes.map((id) => liveNodePoint(id)).filter((p): p is LonLat => !!p);
+  if (coords.length === 0) return;
+  const lons = coords.map((p) => p[0]);
+  const lats = coords.map((p) => p[1]);
+  map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], {
+    padding: 80, pitch: 45, duration: 500,
+  });
+}
+function renderExistingRouteMembers(box: HTMLElement, group: RouteGroup): void {
+  const relation = group.relation;
+  const stopMembers = relation.members.filter((member) =>
+    (member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role)))
+    || (member.type === 'way' && isPlatformMemberRole(member.role)));
+  const routeWays = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role));
+  if (!proUi) {
+    const state = document.createElement('div');
+    state.className = 'row muted';
+    state.textContent = 'relation ' + relation.id;
+    box.appendChild(state);
+    const heading = document.createElement('div');
+    heading.className = 'row muted';
+    heading.textContent = 'Остановки маршрута: ' + stopMembers.length;
+    box.appendChild(heading);
+    stopMembers.forEach((member, index) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.textContent = (index + 1) + '. ' + existingMemberLabel(member) + ' · ' + existingMemberRoleLabel(member.role);
+      box.appendChild(row);
+    });
+    return;
+  }
+  const state = document.createElement('div');
+  state.className = 'row muted';
+  state.textContent = 'маршрут из OSM · relation ' + relation.id;
+  box.appendChild(state);
+  const stopsHeading = document.createElement('div');
+  stopsHeading.className = 'row muted';
+  stopsHeading.textContent = 'Члены маршрута: ' + stopMembers.length;
+  box.appendChild(stopsHeading);
+  stopMembers.forEach((member, index) => {
+    const row = document.createElement('div');
+    row.className = 'row member-row';
+    const num = document.createElement('span');
+    num.className = 'member-num';
+    num.textContent = (index + 1) + '.';
+    const label = document.createElement('span');
+    label.className = 'member-label';
+    label.textContent = existingMemberLabel(member);
+    label.title = existingMemberRoleLabel(member.role) + ': ' + member.type + '/' + member.ref;
+    const role = document.createElement('span');
+    role.className = 'member-role-badge';
+    role.textContent = existingMemberRoleLabel(member.role);
+    row.title = 'Двойной щелчок — приблизить';
+    row.addEventListener('dblclick', () => focusExistingMember(member));
+    row.append(num, label, role);
+    box.appendChild(row);
+  });
+  const waysHeading = document.createElement('div');
+  waysHeading.className = 'row muted';
+  waysHeading.textContent = 'Дороги: ' + routeWays.length;
+  box.appendChild(waysHeading);
+  routeWays.forEach((member, index) => {
+    const way = data.ways.get(member.ref);
+    const name = existingMemberLabel(member);
+    const kind = way?.tags.highway || way?.tags.railway || '';
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.textContent = (index + 1) + '. ' + name + (kind ? ' (' + kind + ')' : '');
+    row.title = 'Двойной щелчок — приблизить';
+    row.style.cursor = 'pointer';
+    row.addEventListener('dblclick', () => focusExistingMember(member));
+    box.appendChild(row);
+  });
+}
+
 function renderDraftMembers(): void {
   const box = document.getElementById('draft-members');
   if (!box) return;
   box.textContent = '';
   if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) {
+    const existingRoute = selectedGroup();
+    if (existingRoute) {
+      renderExistingRouteMembers(box, existingRoute);
+      return;
+    }
     if (startStopCandidate || startPlatformCandidate) {
       const row = document.createElement('div');
       row.className = 'row';
@@ -6958,6 +7080,10 @@ const routeTags: RouteTagRow[] = ROUTE_TAG_DEFAULTS.map((row) => ({ ...row }));
 const tagInputs = new Map<RouteTagRow, { key: HTMLInputElement; value: HTMLInputElement }>();
 /** Что сейчас показывают «Теги маршрута»: теги выбранного отношения или редактируемый черновик нового. */
 let routeTagsViewState = '';
+let selectedRouteTagRows: RouteTagRow[] = [];
+let selectedRouteTagTargetId: number | null = null;
+let selectedRouteTagBaseline: Record<string, string> = {};
+let selectedRouteTagEditedBaseline: Record<string, string> | undefined;
 /** route следует за режимом записи, пока тег не поправили руками. */
 let routeTagAuto = true;
 /** from/to следуют за первым и последним членом маршрута, пока их не поправили руками. */
@@ -7063,7 +7189,7 @@ function refreshRouteTagPlaceholders(): void {
 
 function renderRouteTags(): void {
   const list = document.getElementById('route-tags');
-  if (!list || routeTagsViewState.startsWith('sel:')) return;
+  if (!list) return;
   list.textContent = '';
   tagInputs.clear();
   for (const row of routeTags) {
@@ -7122,54 +7248,140 @@ function renderRouteTags(): void {
   }
 }
 
-/** Если выбран маршрут и черновика нет — показываем теги его отношения (только просмотр). */
+
+function selectedRouteTagsFromRows(): Record<string, string> {
+  const tags: Record<string, string> = {};
+  for (const row of selectedRouteTagRows) {
+    const key = row.key.trim();
+    const value = row.value.trim();
+    if (!key || !value) continue;
+    tags[key] = value;
+  }
+  return tags;
+}
+function applySelectedRouteTagsLive(): void {
+  if (selectedRouteTagTargetId === null) return;
+  const relation = data.relations.get(selectedRouteTagTargetId);
+  if (!relation) return;
+  const tags = selectedRouteTagsFromRows();
+  relation.tags = { ...tags };
+  editedRelations.set(relation.id, { ...tags });
+}
+function initSelectedRouteTagEditor(relation: OsmRelation): void {
+  selectedRouteTagTargetId = relation.id;
+  selectedRouteTagBaseline = { ...relation.tags };
+  selectedRouteTagEditedBaseline = editedRelations.has(relation.id) ? { ...editedRelations.get(relation.id)! } : undefined;
+  selectedRouteTagRows = Object.entries(relation.tags).map(([key, value]) => ({ key, value }));
+  renderSelectedRouteTagRows();
+}
+function renderSelectedRouteTagRows(): void {
+  const list = document.getElementById('route-tags');
+  if (!list) return;
+  list.textContent = '';
+  for (const row of selectedRouteTagRows) {
+    const line = document.createElement('div');
+    line.className = 'tag-row';
+    const key = document.createElement('input');
+    key.className = 'tag-key';
+    key.value = row.key;
+    key.placeholder = 'ключ';
+    key.spellcheck = false;
+    key.setAttribute('list', 'route-tag-keys');
+    key.title = row.key;
+    const value = document.createElement('input');
+    value.className = 'tag-value';
+    value.value = row.value;
+    value.placeholder = routeTagPlaceholder(row.key.trim());
+    value.spellcheck = false;
+    value.title = row.value;
+    key.addEventListener('input', () => {
+      row.key = key.value;
+      key.title = key.value;
+      value.placeholder = routeTagPlaceholder(row.key.trim());
+      applySelectedRouteTagsLive();
+    });
+    key.addEventListener('change', () => commitSelectedRouteTagEdit(row.key.trim() || 'ключ'));
+    value.addEventListener('input', () => {
+      row.value = value.value;
+      value.title = value.value;
+      applySelectedRouteTagsLive();
+    });
+    value.addEventListener('change', () => commitSelectedRouteTagEdit(row.key.trim() || 'значение'));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'stop-remove';
+    remove.textContent = '×';
+    remove.title = 'Удалить тег';
+    remove.addEventListener('click', () => {
+      const index = selectedRouteTagRows.indexOf(row);
+      if (index >= 0) selectedRouteTagRows.splice(index, 1);
+      applySelectedRouteTagsLive();
+      commitSelectedRouteTagEdit(row.key.trim() || 'значение');
+      renderSelectedRouteTagRows();
+      updateRoutePanel();
+    });
+    line.append(key, value, remove);
+    list.appendChild(line);
+  }
+}
+function commitSelectedRouteTagEdit(field: string): void {
+  if (selectedRouteTagTargetId === null) return;
+  const id = selectedRouteTagTargetId;
+  const relation = data.relations.get(id);
+  if (!relation) return;
+  const afterTags = { ...relation.tags };
+  const beforeTags = { ...selectedRouteTagBaseline };
+  if (sameTags(beforeTags, afterTags)) return;
+  const beforeEdited = selectedRouteTagEditedBaseline ? { ...selectedRouteTagEditedBaseline } : undefined;
+  const afterEdited = editedRelations.has(id) ? { ...editedRelations.get(id)! } : undefined;
+  selectedRouteTagBaseline = afterTags;
+  selectedRouteTagEditedBaseline = afterEdited;
+  const applyState = (tags: Record<string, string>, edited: Record<string, string> | undefined): void => {
+    const rel = data.relations.get(id);
+    if (rel) rel.tags = { ...tags };
+    if (edited) editedRelations.set(id, { ...edited });
+    else editedRelations.delete(id);
+    selectedRouteTagTargetId = null;
+  };
+  pushHistory('тег ' + field + ' у маршрута #' + id, () => {
+    applyState(beforeTags, beforeEdited);
+  }, () => {
+    applyState(afterTags, afterEdited);
+  });
+  render();
+  updateRoutePanel();
+}
+function addSelectedRouteTag(): void {
+  selectedRouteTagRows.push({ key: '', value: '' });
+  renderSelectedRouteTagRows();
+  const inputs = document.querySelectorAll<HTMLInputElement>('#route-tags .tag-key');
+  inputs[inputs.length - 1]?.focus();
+}
+
+/** Если выбран маршрут и черновика нет — показываем редактируемые теги его отношения. */
 function syncRouteTagsView(force = false): void {
   const selected = selectedGroup();
   const hasDraft = !!draft && (draft.ways.length > 0 || draft.stops.length > 0);
-  const state = selected && !hasDraft && !driving ? 'sel:' + selected.relation.id : 'edit';
-  if (!force && state === routeTagsViewState) return;
-  routeTagsViewState = state;
+  const selectedMode = !!selected && !hasDraft && !driving;
+  const state = selectedMode ? 'sel:' + selected!.relation.id : 'edit';
   const list = document.getElementById('route-tags');
   const addBtn = document.getElementById('route-tag-add') as HTMLButtonElement | null;
   if (!list) return;
-  if (selected && state.startsWith('sel:')) {
-    list.textContent = '';
-    tagInputs.clear();
-    addBtn?.classList.add('hidden');
-    const note = document.createElement('div');
-    note.className = 'route-tags-note';
-    note.textContent = 'Теги выбранного маршрута (relation ' + selected.relation.id + '). Пока только просмотр — редактирование появится вместе с правкой существующих маршрутов.';
-    list.appendChild(note);
-    const tags = selected.relation.tags;
-    const keys = Object.keys(tags);
-    if (keys.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'route-tags-note';
-      empty.textContent = 'У этого маршрута нет тегов.';
-      list.appendChild(empty);
-    }
-    for (const key of keys) {
-      const line = document.createElement('div');
-      line.className = 'tag-row';
-      const k = document.createElement('input');
-      k.className = 'tag-key';
-      k.value = key;
-      k.readOnly = true;
-      k.tabIndex = -1;
-      const v = document.createElement('input');
-      v.className = 'tag-value';
-      v.value = tags[key];
-      v.readOnly = true;
-      v.tabIndex = -1;
-      line.append(k, v);
-      list.appendChild(line);
+  if (selectedMode) {
+    routeTagsViewState = state;
+    addBtn?.classList.remove('hidden');
+    if (force || selectedRouteTagTargetId !== selected!.relation.id) {
+      initSelectedRouteTagEditor(selected!.relation);
     }
     return;
   }
+  if (!force && state === routeTagsViewState) return;
+  routeTagsViewState = state;
+  selectedRouteTagTargetId = null;
+  selectedRouteTagRows = [];
   addBtn?.classList.remove('hidden');
   renderRouteTags();
 }
-
 function addRouteTag(): void {
   const row: RouteTagRow = { key: '', value: '' };
   routeTags.push(row);
@@ -9068,7 +9280,10 @@ function bindUi(): void {
     if (event.target === event.currentTarget) closeSplitModal(false);
   });
   (document.getElementById('route-tag-add') as HTMLButtonElement)
-    .addEventListener('click', () => addRouteTag());
+    .addEventListener('click', () => {
+      if (routeTagsViewState.startsWith('sel:')) addSelectedRouteTag();
+      else addRouteTag();
+    });
   (document.getElementById('member-add') as HTMLButtonElement)
     .addEventListener('click', () => setAddMemberMode(!addMemberMode));
   for (const key of Object.keys(ROUTE_FIELD_IDS)) {

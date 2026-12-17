@@ -2097,3 +2097,6 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
 .road-node-tag-table { max-height: 140px; overflow: auto; padding: 4px; }
 .road-node-tag-table .tag-row input { min-width: 0; }
 #road-node-tag-add { margin-top: 2px; }
+
+.member-role-badge { flex: none; padding: 1px 5px; border: 1px solid #2f405c; border-radius: 999px; color: #9db2d4; font-size: 9px; white-space: nowrap; }
+.member-row .member-role-badge { margin-left: auto; }
