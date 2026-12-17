@@ -6701,6 +6701,10 @@ function syncFaceFromRoute(): void {
 
 function openFinishModal(): void {
   if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) return;
+  if (!routeModification && alignNewRouteToStops(draft)) {
+    updateDraft(map, draft.path);
+    refreshDraftStops();
+  }
   syncFaceFromRoute();
   wizardShowTitle = true;
   const nameBox = document.getElementById('finish-name');
@@ -7288,6 +7292,123 @@ function pathProjection(path: [number, number][], point: [number, number]): { s:
   return { s: bestS, distance: best };
 }
 
+/** Проекция точки на ломаную пути: расстояние вдоль пути, удаление и сама точка проекции. */
+function projectPointOnPathDetailed(path: LonLat[], point: LonLat): { s: number; distance: number; point: LonLat; total: number } | null {
+  if (path.length < 2) return null;
+  let bestDist = Infinity;
+  let bestS = 0;
+  let bestPoint = path[0];
+  let s = 0;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const segLen = distanceMeters(a, b);
+    const p = projectOnSegmentLonLat(point[0], point[1], a, b);
+    const d = distanceMeters(point, p);
+    if (d < bestDist) {
+      bestDist = d;
+      bestS = s + distanceMeters(a, p);
+      bestPoint = p;
+    }
+    s += segLen;
+  }
+  return { s: bestS, distance: bestDist, point: bestPoint, total: s };
+}
+
+function draftStopMemberPoint(member: RouteStop): LonLat | null {
+  if ((member.role ?? 'stop') === 'platform') {
+    return livePlatformPoint(member.platform ?? { type: 'node', id: member.stopId });
+  }
+  if (member.created) return [member.created.lon, member.created.lat];
+  const created = createdStops.find((item) => item.tempId === member.stopId);
+  if (created) return [created.lon, created.lat];
+  return liveNodePoint(member.stopId);
+}
+
+/** Первая/последняя остановка черновика (stop_position предпочтительнее платформы). */
+function draftEndpointStop(next: RouteDraft, which: 'first' | 'last'): { point: LonLat; label: string } | null {
+  const stopMembers = next.stops.filter((member) => (member.role ?? 'stop') !== 'platform');
+  const pool = stopMembers.length > 0 ? stopMembers : next.stops;
+  if (pool.length === 0) return null;
+  const member = which === 'first' ? pool[0] : pool[pool.length - 1];
+  const point = draftStopMemberPoint(member);
+  return point ? { point, label: member.label } : null;
+}
+
+/**
+ * Выровнять начало и конец записанного маршрута по самим остановкам:
+ * проекция остановки по нормали на проеханную линию, без привязки к концу way.
+ */
+function alignNewRouteToStops(next: RouteDraft): boolean {
+  if (next.ways.length === 0 || next.path.length < 2) return false;
+  if (!next.path[0] || !next.path[next.path.length - 1]) return false;
+  const entries = orientedRouteWaysAlongPath(next.ways, data, next.path);
+  if (entries.length === 0) return false;
+  let changed = false;
+  // Старт: нормальная проекция первой остановки на первый way.
+  const first = draftEndpointStop(next, 'first');
+  if (first) {
+    const projS = projectPointOnChainDetailed([entries[0]], first.point);
+    if (projS && projS.dist <= 35) {
+      const nearStart = distanceMeters(next.path[0], projS.nearest) <= 45;
+      if (nearStart && distanceMeters(next.path[0], projS.nearest) > 0.25) {
+        next.path[0] = projS.nearest;
+        changed = true;
+      }
+    }
+  }
+  // Финиш: если последняя остановка на пути раньше конца записи — обрезаем,
+  // если дальше по последнему way — дорисовываем до её нормальной проекции.
+  const last = draftEndpointStop(next, 'last');
+  if (last) {
+    const chainProj = projectPointOnChainDetailed(entries, last.point);
+    if (chainProj && chainProj.dist <= 35) {
+      const pathProj = projectPointOnPathDetailed(next.path, last.point);
+      if (pathProj && pathProj.distance <= 35 && pathProj.s < pathProj.total - 0.5) {
+        // Переехали последнюю остановку — обрезаем запись по нормальной проекции на путь.
+        const newPath: LonLat[] = [next.path[0]];
+        let acc = 0;
+        for (let i = 1; i < next.path.length; i++) {
+          const segLen = distanceMeters(next.path[i - 1], next.path[i]);
+          if (acc + segLen >= pathProj.s - 0.01) {
+            if (distanceMeters(newPath[newPath.length - 1], pathProj.point) > 0.05) newPath.push(pathProj.point);
+            break;
+          }
+          newPath.push(next.path[i]);
+          acc += segLen;
+        }
+        if (newPath.length >= 2) {
+          next.path = newPath;
+          let keepCount = 0;
+          for (let i = 0; i < entries.length; i++) {
+            if (entries[i].start < chainProj.distance - 0.2) keepCount = i + 1;
+          }
+          if (keepCount === 0) keepCount = 1;
+          const kept = entries.slice(0, keepCount);
+          next.ways = kept.map((entry) => entry.id);
+          changed = true;
+        }
+      } else {
+        // Не доехали до последней остановки (или она в конце way) — дорисовываем по линии way.
+        const endPoint = next.path[next.path.length - 1];
+        const endProj = projectPointOnChainDetailed(entries, endPoint);
+        if (endProj && chainProj.distance > endProj.distance + 0.3) {
+          const ext = coordsAlongChain(entries, endProj.distance, chainProj.distance, undefined, chainProj.nearest);
+          const merged = next.path.slice();
+          for (const p of ext) {
+            if (!merged.length || distanceMeters(merged[merged.length - 1], p) > 0.2) merged.push(p);
+          }
+          if (merged.length > next.path.length) {
+            next.path = merged;
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+  return changed;
+}
+
 /** Куда вставить члена: по порядку вдоль записанного маршрута, а не в конец. */
 function memberInsertIndex(member: RouteStop): number {
   if (!draft) return 0;
@@ -7524,6 +7645,119 @@ function showJunction(options: TurnOption[] | null): void {
     : 'Развилка · наведите на кнопку или кликните по дороге');
 }
 
+interface AutoStopRecord {
+  created: CreatedStop;
+  areaId?: number;
+}
+const autoStopsByPlatform = new Map<string, AutoStopRecord>();
+
+function platformRefKey(ref: PlatformRef): string {
+  return ref.type + ':' + ref.id;
+}
+
+function platformHasStopNear(ref: PlatformRef, projectedPoint: LonLat): boolean {
+  for (const stop of stopCandidates) {
+    if (stop.platform && stop.platform.type === ref.type && stop.platform.id === ref.id) return true;
+    if (distanceMeters([stop.lon, stop.lat], projectedPoint) <= 12) return true;
+  }
+  return false;
+}
+
+/** Авто-создание stop_position под платформой без стопа (простой режим). */
+function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLat): AutoStopRecord | null {
+  if (autoStopsByPlatform.has(platformRefKey(ref))) return autoStopsByPlatform.get(platformRefKey(ref))!;
+  const srcTags = ref.type === 'node'
+    ? (editedNodes.get(ref.id) ?? data.nodes.get(ref.id)?.tags ?? {})
+    : (editedWays.get(ref.id) ?? data.ways.get(ref.id)?.tags ?? {});
+  const kind = recordingKind();
+  const mode: CreatedStop['mode'] = kind === 'tram' ? 'tram' : kind === 'trolleybus' ? 'trolleybus' : 'bus';
+  const created: CreatedStop = {
+    tempId: nextTempId--,
+    lon: point[0],
+    lat: point[1],
+    name: srcTags.name || label,
+    mode,
+  };
+  const tags: Record<string, string> = { ...defaultStopTags(created) };
+  for (const key of ['name', 'ref', 'operator', 'network']) {
+    if (srcTags[key]) tags[key] = srcTags[key];
+  }
+  created.tags = tags;
+  createdStops.push(created);
+  const record: AutoStopRecord = { created };
+  const inStopArea = [...data.relations.values()].some((relation) =>
+    relation.tags.public_transport === 'stop_area'
+    && !deletedRelations.has(relation.id)
+    && relation.members.some((member) => member.type === ref.type && member.ref === ref.id));
+  if (!inStopArea) {
+    const area: StopAreaDraft = {
+      id: nextAreaId--,
+      name: created.name,
+      stopId: created.tempId,
+      platformType: ref.type,
+      platformId: ref.id,
+    };
+    newAreas.push(area);
+    record.areaId = area.id;
+  }
+  autoStopsByPlatform.set(platformRefKey(ref), record);
+  refreshStopCandidates();
+  updateNewStops(map, createdStops);
+  renderCreatedStops();
+  updateExportButton();
+  return record;
+}
+
+function cleanupAutoStopForPlatform(ref: PlatformRef): void {
+  const key = platformRefKey(ref);
+  const record = autoStopsByPlatform.get(key);
+  if (!record) return;
+  autoStopsByPlatform.delete(key);
+  const idx = createdStops.indexOf(record.created);
+  if (idx >= 0) createdStops.splice(idx, 1);
+  if (record.areaId !== undefined) {
+    const ai = newAreas.findIndex((area) => area.id === record.areaId);
+    if (ai >= 0) newAreas.splice(ai, 1);
+  }
+  refreshStopCandidates();
+  updateNewStops(map, createdStops);
+  refreshDraftStops();
+  renderCreatedStops();
+  updateExportButton();
+}
+
+function ensureAutoStopForPlatformVisit(item: NearStop): void {
+  if (proUi || !drive || item.kind !== 'platform' || !item.ref) return;
+  const key = platformRefKey(item.ref);
+  if (autoStopsByPlatform.has(key)) return;
+  const proj = drive.projectOnCurrentEdge([item.lon, item.lat]);
+  if (!proj || proj.dist > 35) {
+    setDriveStatus('Платформа «' + item.label + '» далеко от дороги — stop_position не создан');
+    return;
+  }
+  if (platformHasStopNear(item.ref, proj.point)) return;
+  const record = createAutoStopForPlatform(item.ref, item.label, proj.point);
+  if (!record) return;
+  const stopMember: RouteStop = {
+    stopId: record.created.tempId,
+    role: 'stop',
+    label: record.created.name,
+    created: record.created,
+  };
+  drive.addCompanionStop(item, stopMember);
+  setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
+}
+
+function toggleNearForVisit(item: NearStop): void {
+  if (!drive) return;
+  const wasIncluded = drive.isNearIncluded(item);
+  drive.toggleNear(item);
+  if (item.kind === 'platform' && item.ref) {
+    if (wasIncluded) cleanupAutoStopForPlatform(item.ref);
+    else ensureAutoStopForPlatformVisit(item);
+  }
+}
+
 function showStop(near: NearStop | null): void {
   const actions = document.getElementById('stop-actions');
   stopPromptEl.classList.add('hidden');
@@ -7561,7 +7795,7 @@ function showStop(near: NearStop | null): void {
     btn.append(kindEl, nameEl, stateEl);
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
-      drive?.toggleNear(item);
+      toggleNearForVisit(item);
       showStop(near);
     });
     actions.appendChild(btn);
@@ -7960,6 +8194,22 @@ async function startDrive(): Promise<void> {
         startPairPlatformToAdd = null;
       }
     } else if (!continueDraft && !isModification && startPlatformCandidate) {
+      if (!proUi) {
+        const startPlatform = startPlatformCandidate;
+        const proj = drive.projectOnCurrentEdge([startPlatform.lon, startPlatform.lat]);
+        if (proj && proj.dist <= 35 && !platformHasStopNear(startPlatform.ref, proj.point)) {
+          const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, proj.point);
+          if (record) {
+            const created = record.created;
+            drive.addInitialStop({
+              node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: created.tags ?? {} } as OsmNode,
+              label: created.name,
+              lon: created.lon,
+              lat: created.lat,
+            }, created);
+          }
+        }
+      }
       drive.addInitialPlatform(startPlatformCandidate);
     }
     const startWay = data.ways.get(drive.startWayId());
@@ -8436,7 +8686,9 @@ const splitLoader: RelationLoader = {
 function nearestDraftStopCutNode(point: LonLat): SplitRequest['cutNode'] {
   if (!draft) return undefined;
   let best: SplitRequest['cutNode'] = undefined;
-  let bestDist = 3.0;
+  // Только если остановка реально стоит на линии way; иначе режем way в проекции новым узлом,
+  // чтобы не изгибать дорогу к остановке, стоящей в стороне.
+  let bestDist = 0.5;
   for (const member of draft.stops) {
     if ((member.role ?? 'stop') === 'platform') continue;
     let id: number;
@@ -8582,6 +8834,10 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
 /** Посчитать резку; null — резать нечего, строка — понятная ошибка. */
 async function prepareSplit(): Promise<SplitPlan | string | null> {
   if (!draft || draft.ways.length === 0) return null;
+  if (alignNewRouteToStops(draft)) {
+    updateDraft(map, draft.path);
+    refreshDraftStops();
+  }
   const requests = splitRequestsForDraft(draft);
   if (requests.length === 0) return null;
   setDriveStatus('Проверяем отношения, где состоит way…');
@@ -10303,7 +10559,7 @@ function bindUi(): void {
   (document.getElementById('turn-s') as HTMLButtonElement)
     .addEventListener('click', () => rollbackDrive());
   document.getElementById('stop-include')?.addEventListener('click', () => {
-    if (drive?.stoppedAtStop()) drive.toggleStop();
+    if (drive?.stoppedAtStop() && activeNear) toggleNearForVisit(activeNear);
     if (activeNear) showStop(activeNear);
   });
   document.getElementById('stop-skip')?.addEventListener('click', () => {
@@ -11443,7 +11699,7 @@ function bindUi(): void {
     }
     if (drive.stoppedAtStop()) {
       if (space || enter) {
-        drive.toggleStop();
+        if (activeNear) toggleNearForVisit(activeNear);
         if (activeNear) showStop(activeNear);
       } else if (forward) {
         // W — закончить выбор у остановки и ехать дальше
