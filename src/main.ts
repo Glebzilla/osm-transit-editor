@@ -2080,6 +2080,25 @@ const ROAD_NODE_SPECIAL_KEYS = [
   'traffic_calming', 'crossing', 'crossing:signals', 'crossing:markings',
 ];
 const ROAD_NODE_SPECIAL_HIGHWAY = new Set(['crossing', 'traffic_signals', 'stop', 'give_way']);
+function isLegacyCrossing(tags: Record<string, string>): boolean {
+  const old = (tags.crossing ?? '').trim().toLowerCase();
+  return tags.highway === 'crossing' && !!old && old !== 'no' && old !== 'informal';
+}
+function crossingOptions(tags: Record<string, string>): { marked: boolean; signals: boolean; markings: string } {
+  const modernMarkings = (tags['crossing:markings'] ?? '').trim().toLowerCase();
+  const modernSignals = (tags['crossing:signals'] ?? '').trim().toLowerCase();
+  const oldCrossing = (tags.crossing ?? '').trim().toLowerCase();
+  const marked = modernMarkings
+    ? modernMarkings !== 'no' && modernMarkings !== 'none'
+    : oldCrossing !== 'unmarked' && oldCrossing !== 'no';
+  const signals = modernSignals
+    ? modernSignals === 'yes' || modernSignals === 'dedicated' || modernSignals === 'shared'
+    : oldCrossing === 'traffic_signals';
+  const markings = modernMarkings && modernMarkings !== 'no' && modernMarkings !== 'none'
+    ? tags['crossing:markings']
+    : (marked ? 'yes' : 'no');
+  return { marked, signals, markings };
+}
 function roadNodeKind(tags: Record<string, string>): string {
   if ((tags.public_transport ?? '') === 'stop_position') return 'stop_position';
   if (tags.highway === 'crossing') return 'crossing';
@@ -2129,8 +2148,9 @@ function setRoadNodeKind(kind: string): void {
   const oldRaised = node.tags.traffic_calming === 'table';
   const oldCalming = ['bump', 'hump', 'table'].includes(node.tags.traffic_calming ?? '') ? node.tags.traffic_calming : 'bump';
   const oldDirection = node.tags.direction === 'backward' ? 'backward' : 'forward';
-  const oldSignals = node.tags['crossing:signals'] === 'yes' ? 'yes' : 'no';
-  const oldMarkings = node.tags['crossing:markings'] === 'no' ? 'no' : (node.tags['crossing:markings'] || 'yes');
+  const oldCrossingOptions = crossingOptions(node.tags);
+  const oldSignals = oldCrossingOptions.signals ? 'yes' : 'no';
+  const oldMarkings = oldCrossingOptions.marked ? oldCrossingOptions.markings : 'no';
   if (kind === 'stop_position') {
     tags.public_transport = 'stop_position';
     const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(node.id)[0];
@@ -2150,6 +2170,21 @@ function setRoadNodeKind(kind: string): void {
   }
   commitRoadNodeTags('тип точки #' + node.id + ': ' + kind, tags);
 }
+function migrateLegacyCrossing(): void {
+  if (selectedRoadNodeId === null) return;
+  const node = data.nodes.get(selectedRoadNodeId);
+  if (!node || !isLegacyCrossing(node.tags)) return;
+  const oldCrossing = (node.tags.crossing ?? '').trim().toLowerCase();
+  const options = crossingOptions(node.tags);
+  const tags = { ...node.tags };
+  delete tags.crossing;
+  tags['crossing:signals'] = options.signals ? 'yes' : 'no';
+  const zebraValues = ['zebra', 'zebra:double', 'zebra:bicolour', 'zebra:paired'];
+  tags['crossing:markings'] = options.marked
+    ? (zebraValues.includes(oldCrossing) ? oldCrossing : (tags['crossing:markings'] && tags['crossing:markings'] !== 'no' && tags['crossing:markings'] !== 'none' ? tags['crossing:markings'] : 'yes'))
+    : 'no';
+  commitRoadNodeTags('перевод перехода #' + node.id + ' на новую схему', tags);
+}
 function setRoadNodeOption(option: 'direction' | 'calming' | 'marked' | 'signals' | 'raised', value: string | boolean): void {
   if (selectedRoadNodeId === null) return;
   const node = data.nodes.get(selectedRoadNodeId);
@@ -2157,16 +2192,24 @@ function setRoadNodeOption(option: 'direction' | 'calming' | 'marked' | 'signals
   const kind = roadNodeKind(node.tags);
   const tags = { ...node.tags };
   let label = '';
-  if (option === 'marked' && kind === 'crossing') {
-    tags['crossing:markings'] = value ? (tags['crossing:markings'] && tags['crossing:markings'] !== 'no' ? tags['crossing:markings'] : 'yes') : 'no';
-    label = 'разметка перехода';
-  } else if (option === 'signals' && kind === 'crossing') {
-    tags['crossing:signals'] = value ? 'yes' : 'no';
-    label = 'светофор на переходе';
-  } else if (option === 'raised' && kind === 'crossing') {
-    if (value) tags.traffic_calming = 'table';
-    else if (tags.traffic_calming === 'table') delete tags.traffic_calming;
-    label = 'приподнятый переход';
+  if ((option === 'marked' || option === 'signals' || option === 'raised') && kind === 'crossing') {
+    // Переводим значения в новую схему и убираем старый тег crossing=*.
+    const current = crossingOptions(tags);
+    delete tags.crossing;
+    tags['crossing:signals'] = current.signals ? 'yes' : 'no';
+    tags['crossing:markings'] = current.marked ? current.markings : 'no';
+    if (option === 'marked') {
+      const marked = !!value;
+      tags['crossing:markings'] = marked ? (current.marked ? current.markings : 'yes') : 'no';
+      label = 'разметка перехода';
+    } else if (option === 'signals') {
+      tags['crossing:signals'] = value ? 'yes' : 'no';
+      label = 'светофор на переходе';
+    } else {
+      if (value) tags.traffic_calming = 'table';
+      else if (tags.traffic_calming === 'table') delete tags.traffic_calming;
+      label = 'приподнятый переход';
+    }
   } else if (option === 'direction' && (kind === 'give_way' || kind === 'stop')) {
     tags.direction = value === 'backward' ? 'backward' : 'forward';
     label = 'направление знака';
@@ -2391,6 +2434,7 @@ function updateRoadNodeUi(): void {
     }
     const tagTable = document.getElementById('road-node-tag-table');
     if (tagTable) tagTable.textContent = '';
+    document.getElementById('road-legacy-hint')?.classList.add('hidden');
     return;
   }
   const isNew = createdRoadNodes.includes(node);
@@ -2428,11 +2472,14 @@ function updateRoadNodeUi(): void {
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="calming"] button'))) {
     btn.classList.toggle('active', btn.dataset.roadCalming === (node.tags.traffic_calming || 'bump'));
   }
+  const legacyHint = document.getElementById('road-legacy-hint');
+  if (legacyHint) legacyHint.classList.toggle('hidden', !isLegacyCrossing(node.tags));
   const markedBox = document.getElementById('road-crossing-marked') as HTMLInputElement | null;
   const signalsBox = document.getElementById('road-crossing-signals') as HTMLInputElement | null;
   const raisedBox = document.getElementById('road-crossing-raised') as HTMLInputElement | null;
-  if (markedBox) markedBox.checked = node.tags['crossing:markings'] !== 'no';
-  if (signalsBox) signalsBox.checked = node.tags['crossing:signals'] === 'yes';
+  const crossingNow = crossingOptions(node.tags);
+  if (markedBox) markedBox.checked = crossingNow.marked;
+  if (signalsBox) signalsBox.checked = crossingNow.signals;
   if (raisedBox) raisedBox.checked = node.tags.traffic_calming === 'table';
   const tagTable = document.getElementById('road-node-tag-table');
   if (tagTable) {
@@ -9052,6 +9099,7 @@ function bindUi(): void {
       if (btn.dataset.roadCalming) setRoadNodeOption('calming', btn.dataset.roadCalming);
     });
   }
+  document.getElementById('road-migrate-crossing')?.addEventListener('click', () => migrateLegacyCrossing());
   (document.getElementById('road-crossing-marked') as HTMLInputElement | null)?.addEventListener('change', (event) => {
     setRoadNodeOption('marked', (event.target as HTMLInputElement).checked);
   });

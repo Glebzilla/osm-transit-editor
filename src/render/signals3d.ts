@@ -544,8 +544,17 @@ function resolveRailNode(node: OsmNode, grid: WayGrid): Fixture[] {
   ];
 }
 
-/** Нужна ли зебра у обычного перехода (highway=crossing без светофора). */
+/** Есть ли на переходе светофор: новая схема crossing:signals, старая crossing=traffic_signals. */
+function hasCrossingSignals(tags: Record<string, string>): boolean {
+  const modern = (tags['crossing:signals'] ?? '').trim().toLowerCase();
+  if (modern) return modern === 'yes' || modern === 'dedicated' || modern === 'shared';
+  return (tags.crossing ?? '').trim().toLowerCase() === 'traffic_signals';
+}
+
+/** Нужна ли зебра: новая схема crossing:markings, старая crossing=unmarked/no. */
 function isZebraCrossing(tags: Record<string, string>): boolean {
+  const markings = (tags['crossing:markings'] ?? '').trim().toLowerCase();
+  if (markings) return markings !== 'no' && markings !== 'none';
   const crossing = (tags.crossing ?? '').trim().toLowerCase();
   // Явно немаркированный переход зеброй не размечаем; остальные (в т. ч. без тега) — да.
   return crossing !== 'unmarked' && crossing !== 'no';
@@ -638,8 +647,9 @@ function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[];
       // Автомобильный светофор (в т. ч. с дополнительным crossing=traffic_signals) — приоритетный.
       carSignals.push(node);
     } else if (highway === 'crossing') {
-      if (tags.crossing === 'traffic_signals') pedSignals.push(node);
-      else if (isZebraCrossing(tags)) otherCrossings.push(node);
+      // Поддерживаем обе схемы: новую (crossing:signals / crossing:markings) и старую (crossing=*).
+      if (hasCrossingSignals(tags)) pedSignals.push(node);
+      if (isZebraCrossing(tags)) otherCrossings.push(node);
     } else if (highway === 'stop') {
       stops.push(node);
     } else if (tags.railway === 'signal') {
@@ -674,10 +684,10 @@ function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[];
     pedKept.push(ped);
   }
 
-  // Зебры строим для ВСЕХ нод переходов со светофором (включая дедуплицированные
-  // и убранные рядом с автомобильным светофором), затем для обычных переходов.
+  // Зебры строим для всех переходов с разметкой (включая переходы со светофором;
+  // нода попадает сюда один раз, даже если у неё есть и светофор, и разметка).
   const zebras: Zebra[] = [];
-  for (const node of [...pedSignals, ...otherCrossings]) {
+  for (const node of otherCrossings) {
     if (zebras.length >= MAX_ZEBRAS) break;
     const zebra = resolveZebra(node, roads);
     if (zebra) zebras.push(zebra);

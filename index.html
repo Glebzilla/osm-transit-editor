@@ -225,6 +225,11 @@
           </table>
           <div class="road-node-types-title">Теги</div>
           <div id="road-node-tag-table" class="road-node-tag-table"></div>
+          <div id="road-legacy-hint" class="road-legacy-hint hidden">
+            <div>Переход размечен по устаревшей схеме <code>crossing=*</code>. В ней нельзя одновременно указать светофор и разметку — новая схема использует <code>crossing:signals</code> + <code>crossing:markings</code>.</div>
+            <button type="button" id="road-migrate-crossing">Перевести на новую схему</button>
+          </div>
+          <div class="road-legacy-legend"><i></i> оранжевая вершина — переход со старой схемой тегов</div>
           <div id="road-node-status" class="road-node-status"></div>
         </div>
       </section>

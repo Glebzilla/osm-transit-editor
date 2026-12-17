@@ -815,7 +815,7 @@ export function initLayers(map: MapLibreMap): void {
     layout: { visibility: 'none' },
     paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 2, 17, 3.5],
-      'circle-color': '#ffd45c',
+      'circle-color': ['case', ['==', ['get', 'legacy'], 1], '#ff9f43', '#ffd45c'] as unknown as any,
       'circle-stroke-color': '#11151c',
       'circle-stroke-width': 1,
       'circle-opacity': 0.75,
@@ -1340,10 +1340,13 @@ export function updateData(
   for (const id of roadVertexIds) {
     const node = data.nodes.get(id);
     if (!node) continue;
+    const oldCrossing = (node.tags.crossing ?? '').trim().toLowerCase();
+    const legacyCrossing = node.tags.highway === 'crossing'
+      && !!oldCrossing && oldCrossing !== 'no' && oldCrossing !== 'informal';
     roadVertices.features.push({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [node.lon, node.lat] },
-      properties: { id },
+      properties: { id, legacy: legacyCrossing ? 1 : 0 },
     });
   }
   setData(map, 'rail', rail);
