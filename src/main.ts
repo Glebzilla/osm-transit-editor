@@ -33,6 +33,7 @@ import {
   type SplitRequest,
 } from './route/split';
 import { groupRoutes, isStopRole, routeBounds, routeColor, routeLines, routeMode, routeModeLabel, type RouteGroup, type RouteMode } from './osm/geo';
+import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 
 setWorkerUrl(workerUrl);
 
@@ -2651,6 +2652,131 @@ function handleRoadNodeMapClick(event: any): boolean {
     return true;
   }
   return false;
+}
+
+
+// ── Обратная связь ─────────────────────────────────────────────────────────
+const FEEDBACK_FILE_LIMIT = 2 * 1024 * 1024;
+function setFeedbackStatus(text: string, kind: 'info' | 'error' | 'ok' = 'info'): void {
+  const el = document.getElementById('feedback-status');
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'feedback-status' + (kind === 'error' ? ' error' : kind === 'ok' ? ' ok' : '');
+}
+function openFeedbackModal(): void {
+  document.getElementById('feedback-modal')?.classList.remove('hidden');
+  setFeedbackStatus('');
+  (document.getElementById('feedback-happened') as HTMLTextAreaElement | null)?.focus();
+}
+function closeFeedbackModal(): void {
+  document.getElementById('feedback-modal')?.classList.add('hidden');
+}
+async function readFeedbackFile(file: File): Promise<FeedbackFilePayload> {
+  const dataBase64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      resolve(result.includes(',') ? result.slice(result.indexOf(',') + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Не удалось прочитать файл'));
+    reader.readAsDataURL(file);
+  });
+  return { name: file.name, type: file.type || 'application/octet-stream', size: file.size, dataBase64 };
+}
+async function buildFeedbackPayload(): Promise<FeedbackPayload> {
+  const topic = (document.getElementById('feedback-topic') as HTMLSelectElement | null)?.value ?? 'other';
+  const what = (document.getElementById('feedback-what') as HTMLTextAreaElement | null)?.value.trim() ?? '';
+  const happened = (document.getElementById('feedback-happened') as HTMLTextAreaElement | null)?.value.trim() ?? '';
+  const contact = (document.getElementById('feedback-contact') as HTMLInputElement | null)?.value.trim() ?? '';
+  const website = (document.getElementById('feedback-website') as HTMLInputElement | null)?.value.trim() ?? '';
+  const fileInput = document.getElementById('feedback-file') as HTMLInputElement | null;
+  const file = fileInput?.files?.[0] ?? null;
+  if (file && file.size > FEEDBACK_FILE_LIMIT) {
+    throw new Error('Файл больше 2 МБ — прикрепите файл поменьше');
+  }
+  if (file && fileInput) {
+    const fileError = validateFeedbackFile(file);
+    if (fileError) throw new Error(fileError);
+  }
+  const payload: FeedbackPayload = {
+    topic,
+    what,
+    happened,
+    contact,
+    website,
+    context: {
+      url: window.location.href,
+      time: new Date().toISOString(),
+      mode: uiMode,
+      proUi,
+      viewport: window.innerWidth + 'x' + window.innerHeight,
+      userAgent: navigator.userAgent,
+      basemap: basemapEffective,
+      selectedRoute: selectedGroup()?.relation.id ?? null,
+      selectedStop: selectedStop?.node.id ?? null,
+      draft: draft ? { ways: draft.ways.length, stops: draft.stops.length } : null,
+      roadNodeEdit,
+    },
+    file: file ? await readFeedbackFile(file) : null,
+  };
+  return payload;
+}
+function validateFeedbackFile(file: File): string | null {
+  if (file.size > FEEDBACK_FILE_LIMIT) return 'Файл больше 2 МБ — прикрепите файл поменьше';
+  const name = file.name.toLowerCase();
+  const allowed = ['.osm', '.xml', '.txt', '.png', '.jpg', '.jpeg', '.zip'];
+  if (!allowed.some((ext) => name.endsWith(ext))) return 'Можно прикрепить .osm, .xml, .txt, .png, .jpg или .zip';
+  return null;
+}
+async function sendFeedback(): Promise<void> {
+  const sendBtn = document.getElementById('feedback-send') as HTMLButtonElement | null;
+  const happened = (document.getElementById('feedback-happened') as HTMLTextAreaElement | null)?.value.trim() ?? '';
+  const what = (document.getElementById('feedback-what') as HTMLTextAreaElement | null)?.value.trim() ?? '';
+  if (!happened && !what) {
+    setFeedbackStatus('Опишите, что произошло', 'error');
+    return;
+  }
+  const honeypot = (document.getElementById('feedback-website') as HTMLInputElement | null)?.value.trim() ?? '';
+  if (honeypot) return;
+  if (!FEEDBACK_ENDPOINT) {
+    setFeedbackStatus('Сервер обратной связи пока не подключён — нажмите «Скачать отчёт», чтобы сохранить его.', 'error');
+    return;
+  }
+  let payload: FeedbackPayload;
+  try {
+    payload = await buildFeedbackPayload();
+  } catch (error) {
+    setFeedbackStatus(error instanceof Error ? error.message : String(error), 'error');
+    return;
+  }
+  if (sendBtn) sendBtn.disabled = true;
+  setFeedbackStatus('Отправляем…');
+  try {
+    await submitFeedback(FEEDBACK_ENDPOINT, payload);
+    setFeedbackStatus('Спасибо! Отзыв отправлен.', 'ok');
+    const happenedEl = document.getElementById('feedback-happened') as HTMLTextAreaElement | null;
+    const whatEl = document.getElementById('feedback-what') as HTMLTextAreaElement | null;
+    if (happenedEl) happenedEl.value = '';
+    if (whatEl) whatEl.value = '';
+    const fileInput = document.getElementById('feedback-file') as HTMLInputElement | null;
+    if (fileInput) fileInput.value = '';
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setFeedbackStatus(message === 'ENDPOINT_NOT_CONFIGURED'
+      ? 'Сервер обратной связи пока не подключён — скачайте отчёт.'
+      : 'Не удалось отправить: ' + message + ' · можно скачать отчёт', 'error');
+  } finally {
+    if (sendBtn) sendBtn.disabled = false;
+  }
+}
+async function downloadFeedbackReportClick(): Promise<void> {
+  try {
+    const payload = await buildFeedbackPayload();
+    downloadFeedbackReport(payload);
+    setFeedbackStatus('Отчёт сохранён в файл.', 'ok');
+  } catch (error) {
+    setFeedbackStatus(error instanceof Error ? error.message : String(error), 'error');
+  }
 }
 
 function updateRoutePanel(): void {
@@ -8843,6 +8969,23 @@ function bindUi(): void {
     setMode('view');
   }
   (document.getElementById('area-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedArea());
+  document.getElementById('feedback-toggle')?.addEventListener('click', () => openFeedbackModal());
+  document.getElementById('feedback-cancel')?.addEventListener('click', () => closeFeedbackModal());
+  document.getElementById('feedback-send')?.addEventListener('click', () => void sendFeedback());
+  document.getElementById('feedback-download')?.addEventListener('click', () => void downloadFeedbackReportClick());
+  document.getElementById('feedback-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeFeedbackModal();
+  });
+  document.getElementById('feedback-file')?.addEventListener('change', () => {
+    const input = document.getElementById('feedback-file') as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (!file) { setFeedbackStatus(''); return; }
+    const error = validateFeedbackFile(file);
+    setFeedbackStatus(error ?? ('Выбран файл: ' + file.name + ' (' + Math.round(file.size / 1024) + ' КБ)'), error ? 'error' : 'info');
+  });
+  document.getElementById('feedback-modal')?.addEventListener('keydown', (event) => {
+    if ((event as KeyboardEvent).key === 'Escape') closeFeedbackModal();
+  });
   (document.getElementById('road-edit-toggle') as HTMLButtonElement).addEventListener('click', () => {
     if (!proUi || uiMode !== 'stops') return;
     if (roadNodeEdit) {

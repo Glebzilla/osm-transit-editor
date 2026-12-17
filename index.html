@@ -33,6 +33,7 @@
           <button id="rpt-toggle" type="button" class="rpt-toggle pro-only" title="Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform" aria-pressed="false">RPT (PTv3)</button>
           <button id="location-btn" type="button" class="loc-toggle" title="Перейти в другую локацию (город, адрес или координаты)">🧭</button>
           <button id="xmas-toggle" type="button" class="xmas-toggle active" title="Новогодние объекты: ёлки, катки, лыжни" aria-pressed="true">🎄</button>
+          <button id="feedback-toggle" type="button" class="feedback-toggle" title="Обратная связь: рассказать о проблеме или предложить улучшение" aria-label="Обратная связь">💬</button>
         </div>
       </header>
 
@@ -447,7 +448,37 @@
       </div>
       <button type="button" id="tip-close">Понятно</button>
     </div>
-    <div id="welcome-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+    <div id="feedback-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
+    <div class="split-card start-card feedback-card">
+      <h3 id="feedback-title">Обратная связь</h3>
+      <p class="start-modal-hint">Расскажите, что делали и что пошло не так. Технические данные (режим, браузер, ссылка) приложатся автоматически. Если нужно — прикрепите .osm.</p>
+      <label class="feedback-label" for="feedback-topic">Раздел</label>
+      <select id="feedback-topic">
+        <option value="view">Смотрел маршруты</option>
+        <option value="route">Создавал / записывал маршрут (старт, финиш)</option>
+        <option value="stops">Редактировал остановки / платформы / stop_area</option>
+        <option value="master">Работал с мастером маршрута</option>
+        <option value="road-points">Редактировал точки дорог</option>
+        <option value="other">Другое</option>
+      </select>
+      <label class="feedback-label" for="feedback-what">Что вы делали?</label>
+      <textarea id="feedback-what" rows="2" placeholder="Коротко: открыл маршрут, нажал «Поехали», выбрал остановку…"></textarea>
+      <label class="feedback-label" for="feedback-happened">Что произошло?</label>
+      <textarea id="feedback-happened" rows="4" placeholder="Опишите проблему или пожелание как можно конкретнее"></textarea>
+      <label class="feedback-label" for="feedback-contact">Контакт для связи <span>(необязательно)</span></label>
+      <input id="feedback-contact" type="text" placeholder="Telegram, почта или имя" autocomplete="off" />
+      <label class="feedback-label" for="feedback-file">Файл <span>(необязательно, например .osm, до 2 МБ)</span></label>
+      <input id="feedback-file" type="file" accept=".osm,.xml,.txt,.png,.jpg,.jpeg,.zip" />
+      <input id="feedback-website" class="feedback-honeypot" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" />
+      <div id="feedback-status" class="feedback-status" role="status" aria-live="polite"></div>
+      <div class="actions split-actions feedback-actions">
+        <button type="button" id="feedback-send" class="primary">Отправить</button>
+        <button type="button" id="feedback-download">Скачать отчёт</button>
+        <button type="button" id="feedback-cancel">Закрыть</button>
+      </div>
+    </div>
+  </div>
+  <div id="welcome-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
       <div class="split-card start-card">
         <div id="welcome-location-view">
           <h3 id="welcome-title">Где вы находитесь?</h3>

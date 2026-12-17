@@ -1952,3 +1952,27 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
   image-rendering: crisp-edges;
   background: #0d1524;
 }
+
+/* Обратная связь */
+.feedback-toggle { width: 38px; height: 38px; padding: 0; font-size: 18px; line-height: 1; }
+.feedback-card { max-height: min(88vh, 720px); overflow: auto; }
+.feedback-label { display: block; margin: 2px 0 0; color: var(--muted); font-size: 11px; }
+.feedback-label span { color: #687389; font-size: 10px; }
+.feedback-card textarea,
+.feedback-card select,
+.feedback-card input[type="text"] { width: 100%; box-sizing: border-box; padding: 7px 8px; border: 1px solid var(--border); border-radius: 7px; background: #0b0d12; color: var(--text); font: inherit; font-size: 12px; resize: vertical; }
+.feedback-card textarea:focus,
+.feedback-card select:focus,
+.feedback-card input:focus { outline: none; border-color: #4f7fe0; }
+.feedback-card input[type="file"] { width: 100%; color: var(--muted); font-size: 11px; }
+.feedback-honeypot { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.feedback-status { min-height: 16px; font-size: 11px; line-height: 1.35; color: var(--muted); }
+.feedback-status.error { color: #ff9a9a; }
+.feedback-status.ok { color: #8ef0b0; }
+.feedback-actions { margin-top: 0; }
+.feedback-actions button { flex: 1 1 auto; }
+@media (max-width: 700px) {
+  .feedback-toggle { width: 34px; height: 32px; font-size: 16px; }
+  .feedback-actions { flex-wrap: wrap; }
+  .feedback-actions button { min-height: 38px; flex: 1 1 40%; }
+}
