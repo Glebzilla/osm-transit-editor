@@ -1003,6 +1003,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private visible = false;
   private rafId: number | null = null;
   private lastRepaint = 0;
+  private paused = false;
   /** Оценка периода кадров дисплея (мс), чтобы не дёргать repaint на высокогерцовых мониторах. */
   private rafFrameMs = 16.7;
   private rafLastTs = 0;
@@ -1442,9 +1443,16 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.speedFactor = Math.max(0.05, factor);
   }
 
+  /** Пауза общего слоя транспорта (кнопка ⏸ внизу). */
+  setPaused(on: boolean): void {
+    if (this.paused === on) return;
+    this.paused = on;
+    if (!on) { this.lastPoseTime = performance.now(); this.map?.triggerRepaint(); }
+  }
+
   private updatePoses(now: number): void {
     const t = Math.max(0, (now - this.startTime) / 1000);
-    const dt = this.lastPoseTime > 0 ? Math.min(0.25, Math.max(0, (now - this.lastPoseTime) / 1000)) : 0;
+    const dt = this.paused ? 0 : (this.lastPoseTime > 0 ? Math.min(0.25, Math.max(0, (now - this.lastPoseTime) / 1000)) : 0);
     this.lastPoseTime = now;
     for (const vehicle of this.vehicles) {
       const { path } = vehicle;
@@ -1509,7 +1517,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
         this.rafFrameCount++;
         if (this.rafFrameCount >= every) {
           this.rafFrameCount = 0;
-          this.map?.triggerRepaint();
+          if (!this.paused) this.map?.triggerRepaint();
         }
       };
       this.rafId = requestAnimationFrame(tick);

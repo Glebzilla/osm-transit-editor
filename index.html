@@ -51,14 +51,6 @@
           <button type="button" class="view-fleet-btn" data-view-fleet="fleet" aria-pressed="false" title="Модели транспорта едут по своим маршрутам; спереди цветные шарики — цвета маршрута из тегов OSM">Транспорт</button>
         </div>
         <div class="view-fleet-hint pro-only">В режиме «Транспорт» модельки едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта (Москва — синий, Казань — красный, Минск — жёлтый и т. д.; для остальных — жёлтый). Шарики спереди — цвета из тега colour:route_bulb (или colour), слева направо при взгляде в лицо транспорту: один цвет — один шарик по центру, два (включая повторы вроде yellow;yellow) — два по краям; если тегов цвета нет, шариков нет.</div>
-        <div class="speed-row view-speed-row">
-          <span>Скорость</span>
-          <button type="button" class="view-speed-chip" data-speed="1">×1</button>
-          <button type="button" class="view-speed-chip active" data-speed="4">×4</button>
-          <button type="button" class="view-speed-chip" data-speed="10">×10</button>
-          <button type="button" class="view-speed-chip" data-speed="25">×25</button>
-          <button type="button" class="view-speed-chip" data-speed="100">×100</button>
-        </div>
       </section>
 
       <label class="follow" title="Следить за картой и само подгружать данные OSM вокруг — в том числе впереди автобуса во время записи"><input type="checkbox" id="follow" checked /> Следить за картой</label>
@@ -267,14 +259,6 @@
           <button id="stop-include">Space · вкл/выкл</button>
           <button id="stop-skip">Продолжить</button>
         </div>
-        <div class="speed-row">
-          <span>Скорость</span>
-          <button class="speed-chip" data-speed="1">×1</button>
-          <button class="speed-chip active" data-speed="4">×4</button>
-          <button class="speed-chip" data-speed="10">×10</button>
-          <button class="speed-chip" data-speed="25">×25</button>
-          <button class="speed-chip" data-speed="100">×100</button>
-        </div>
         <div class="drive-hint pro-only">«Старт» → клик по дороге, затем «Поехали». Автобус едет сам до развилки. На развилке: W — прямо · A — налево · D — направо · S — откатиться назад · Space — включить/убрать остановку · W — ехать дальше · Esc — стоп</div>
         <div id="junction" class="drive-overlay hidden"></div>
         <div id="stop-prompt" class="drive-overlay stop hidden"></div>
@@ -420,14 +404,6 @@
         <div id="route-meta" class="pro-only"></div>
         <div id="route-stops" class="route-stops"></div>
         <div class="route-controls">
-          <div class="speed-row route-speed-row" data-modes="view">
-            <span>Скорость</span>
-            <button type="button" class="view-speed-chip" data-speed="1">×1</button>
-            <button type="button" class="view-speed-chip active" data-speed="4">×4</button>
-            <button type="button" class="view-speed-chip" data-speed="10">×10</button>
-            <button type="button" class="view-speed-chip" data-speed="25">×25</button>
-            <button type="button" class="view-speed-chip" data-speed="100">×100</button>
-          </div>
           <div class="route-actions">
             <button id="route-back" title="Во время просмотра маршрута: вернуться к предыдущей остановке">◀ назад</button>
             <button id="route-forward" title="Во время просмотра маршрута: ехать дальше после остановки">вперёд ▶</button>
@@ -455,7 +431,16 @@
       </div>
     </aside>
 
-    <div id="junction-actions" class="junction-actions hidden"></div>
+    <div id="playback-bar" class="playback-bar" role="toolbar" aria-label="Управление воспроизведением">
+    <button id="pb-pause" type="button" class="pb-btn pb-pause" title="Пауза / продолжить">⏸</button>
+    <span class="pb-sep" aria-hidden="true"></span>
+    <button type="button" class="pb-btn pb-speed" data-speed="1" title="Скорость ×1">×1</button>
+    <button type="button" class="pb-btn pb-speed active" data-speed="4" title="Скорость ×4">×4</button>
+    <button type="button" class="pb-btn pb-speed" data-speed="10" title="Скорость ×10">×10</button>
+    <button type="button" class="pb-btn pb-speed" data-speed="25" title="Скорость ×25">×25</button>
+    <button type="button" class="pb-btn pb-speed" data-speed="100" title="Скорость ×100">×100</button>
+  </div>
+  <div id="junction-actions" class="junction-actions hidden"></div>
     <div id="stop-actions" class="stop-actions hidden"></div>
     <button id="modify-return-btn" type="button" class="modify-return-btn hidden" title="Закончить запись нового участка и выбрать остановку возврата">⏹ Закончить участок</button>
     <div id="route-tooltip" class="route-tooltip hidden"></div>

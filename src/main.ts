@@ -539,6 +539,8 @@ function redoLast(): void {
   setDriveStatus('Повторено: ' + entry.label);
 }
 let driveSpeed = 4;
+let drivePaused = false;
+let fleetPaused = false;
 let prefetchBaseTimer: number | undefined;
 let prefetchMediumTimer: number | undefined;
 let prefetchFullTimer: number | undefined;
@@ -781,6 +783,7 @@ function setMode(mode: UiMode): void {
   if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
   try { localStorage.setItem('otc.mode', mode); } catch { /* ignore */ }
   syncRelationUrl();
+  syncPlaybackBar();
 }
 
 // Вид в режиме «Просмотр»: цветные линии всех маршрутов или модели транспорта.
@@ -796,8 +799,54 @@ function applyViewSpeed(): void {
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.view-speed-chip'))) {
     chip.classList.toggle('active', Number(chip.dataset.speed) === viewSpeed);
   }
+  driveSpeed = viewSpeed;
   if (routeRun) routeRun.speed = ROUTE_SPEED_BASE * viewSpeed;
   fleet3d.setSpeedFactor(viewSpeed / 10);
+  drive?.setSpeedFactor(viewSpeed);
+  syncPlaybackBar();
+}
+
+function syncPlaybackBar(): void {
+  const pause = document.getElementById('pb-pause') as HTMLButtonElement | null;
+  const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.playback-bar .pb-speed'));
+  const speed = driving ? driveSpeed : viewSpeed;
+  for (const btn of buttons) btn.classList.toggle('active', Number(btn.dataset.speed) === speed);
+  if (!pause) return;
+  const canPause = driving || !!routeRun || fleetActive();
+  const paused = driving
+    ? drivePaused
+    : routeRun
+      ? (!!routeRun.manualPaused || routeRun.paused)
+      : fleetActive() ? fleetPaused : false;
+  pause.disabled = !canPause;
+  pause.textContent = paused ? '▶' : '⏸';
+  pause.classList.toggle('active', paused);
+  pause.title = !canPause ? 'Пауза (доступна во время движения/просмотра)' : paused ? 'Продолжить' : 'Пауза';
+}
+
+function setPlaybackSpeed(value: number): void {
+  viewSpeed = value;
+  try { localStorage.setItem(VIEW_SPEED_KEY, String(value)); } catch { /* не критично */ }
+  applyViewSpeed();
+}
+
+function togglePlaybackPause(): void {
+  if (driving) {
+    drivePaused = !drivePaused;
+    setDriveStatus(drivePaused ? 'Пауза · ▶ или W/A/D/S — продолжить' : 'Едем дальше…');
+    syncPlaybackBar();
+    return;
+  }
+  if (routeRun) {
+    toggleRunPause();
+    syncPlaybackBar();
+    return;
+  }
+  if (fleetActive()) {
+    fleetPaused = !fleetPaused;
+    fleet3d.setPaused(fleetPaused);
+    syncPlaybackBar();
+  }
 }
 
 const VIEW_FLEET_KEY = 'otc.viewFleet';
@@ -826,6 +875,11 @@ function applyViewLayers(): void {
   if (!fleetOn) releaseFleetFollow(false);
   fleet3d.setVisible(fleetOn);
   routes3d.setVisible(routesLayerOn && !fleetOn);
+  if (!fleetOn && fleetPaused) {
+    fleetPaused = false;
+    fleet3d.setPaused(false);
+  }
+  syncPlaybackBar();
   map.triggerRepaint();
 }
 
@@ -8296,7 +8350,7 @@ function driveLoop(time: number): void {
   if (!driving || !drive) return;
   const dt = Math.min(0.05, Math.max(0, (time - lastFrame) / 1000));
   lastFrame = time;
-  if (!wirePromptPause) drive.update(dt);
+  if (!wirePromptPause && !drivePaused) drive.update(dt);
   // Контроллер сам встал на стыке way — показываем кружок «ехать».
   if (drive.expectingGo()) {
     const actions = document.getElementById('junction-actions');
@@ -8553,6 +8607,7 @@ async function startDrive(): Promise<void> {
   }
   updateStart(map, null);
   driving = true;
+  drivePaused = false;
   trolleyChecked.clear();
   wirePromptPause = false;
   routes3d.setRecordDim(true);
@@ -8691,6 +8746,7 @@ async function startDrive(): Promise<void> {
 function stopDrive(message = 'Маршрут остановлен', offerFinish = false): void {
   if (!driving && !drive) return;
   driving = false;
+  drivePaused = false;
   routes3d.setRecordDim(false);
   cancelAnimationFrame(frameId);
   drive?.stop();
@@ -8718,6 +8774,7 @@ function stopDrive(message = 'Маршрут остановлен', offerFinish 
     savedCamera = null;
   }
   setDriveStatus(message);
+  syncPlaybackBar();
   if (routeModification) {
     if (offerFinish || (draft && draft.path.length >= 2)) openModifyFinishModal();
   } else if (offerFinish) {
@@ -10476,6 +10533,7 @@ function toggleRunPause(): void {
     if (run.holdUntil && run.holdUntil <= performance.now()) run.holdUntil = 0;
     setDriveStatus('Едем дальше');
   }
+  syncPlaybackBar();
 }
 
 function runForward(): void {
@@ -10494,6 +10552,7 @@ function runForward(): void {
   document.getElementById('route-stop')?.classList.remove('active');
   hideRunGo();
   setDriveStatus('Едем дальше');
+  syncPlaybackBar();
 }
 
 function runBack(): void {
@@ -10541,6 +10600,7 @@ function updateRunButtons(): void {
   set('route-reset', !hasRoute);
   set('route-delete', !hasRoute);
   set('route-disable', !hasRoute);
+  syncPlaybackBar();
 }
 
 function deleteSelectedRoute(): void {
@@ -11112,16 +11172,15 @@ function bindUi(): void {
   });
   (document.getElementById('quick-jump-go') as HTMLButtonElement | null)
     ?.addEventListener('click', () => void quickJump());
-  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.speed-chip'))) {
-    chip.addEventListener('click', () => {
-      const value = Number(chip.dataset.speed) || 4;
-      driveSpeed = value;
-      drive?.setSpeedFactor(value);
-      for (const other of Array.from(document.querySelectorAll<HTMLButtonElement>('.speed-chip'))) {
-        other.classList.toggle('active', other === chip);
-      }
+  // Нижняя панель управления: пауза и скорость для всех режимов.
+  document.getElementById('pb-pause')?.addEventListener('click', () => togglePlaybackPause());
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.playback-bar .pb-speed'))) {
+    btn.addEventListener('click', () => {
+      const value = Number(btn.dataset.speed) || 4;
+      setPlaybackSpeed(value);
     });
   }
+  syncPlaybackBar();
 
   const addStopButton = document.getElementById('add-stop') as HTMLButtonElement;
   addStopButton.addEventListener('click', () => setAddStopMode(!addStopMode));
