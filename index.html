@@ -43,15 +43,6 @@
         <button class="mode-btn" data-mode="stops">Остановки</button>
       </div>
 
-      <section class="history pro-only">
-        <h3>История правок</h3>
-        <div id="history-list" class="history-list"></div>
-        <div class="history-actions">
-          <button id="history-undo" disabled>Отменить</button>
-          <button id="history-redo" disabled>Повторить</button>
-        </div>
-      </section>
-
       <section class="view-fleet" data-modes="view">
         <label>Вид просмотра</label>
         <div class="view-fleet-switch" role="group" aria-label="Вид в режиме просмотра">
@@ -332,6 +323,15 @@
         </datalist>
         <div class="actions">
           <button id="route-tag-add" type="button">+ добавить тег</button>
+        </div>
+      </section>
+
+      <section class="history pro-only">
+        <h3>История правок</h3>
+        <div id="history-list" class="history-list"></div>
+        <div class="history-actions">
+          <button id="history-undo" disabled>Отменить</button>
+          <button id="history-redo" disabled>Повторить</button>
         </div>
       </section>
 

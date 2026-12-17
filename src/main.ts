@@ -2894,6 +2894,8 @@ function updateRoutePanel(): void {
     ref.textContent = group.label;
     const info = document.createElement('span');
     info.className = 'name';
+    const nameRow = document.createElement('div');
+    nameRow.className = 'route-name-row';
     const dir = document.createElement('div');
     dir.className = 'dir';
     const from = group.relation.tags.from ?? '';
@@ -2905,16 +2907,20 @@ function updateRoutePanel(): void {
       brokenIcon.className = 'warn-geometry';
       brokenIcon.textContent = '⚠ ';
       brokenIcon.title = 'Линия маршрута разорвана: ' + geometryGaps.map((gap) => Math.round(gap.meters) + ' м').join(', ');
-      info.appendChild(brokenIcon);
+      nameRow.appendChild(brokenIcon);
     }
     if (noMasterKnown) {
       const warn = document.createElement('span');
       warn.className = 'warn-master';
       warn.textContent = '⚠ ';
       warn.title = 'У маршрута нет route_master (для одиночного или кольцевого маршрута это нормально)';
-      info.appendChild(warn);
+      nameRow.appendChild(warn);
     }
-    info.appendChild(document.createTextNode(infoText));
+    const nameText = document.createElement('span');
+    nameText.className = 'route-name-text';
+    nameText.textContent = infoText;
+    nameRow.appendChild(nameText);
+    info.appendChild(nameRow);
     dir.textContent = (from || to ? from + ' → ' + to : '') + (isOff ? ' · выключен' : '');
     info.appendChild(dir);
     row.append(dot, ref, info);

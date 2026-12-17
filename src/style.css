@@ -2005,3 +2005,38 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
   .feedback-toggle { width: 34px; padding: 0; }
   .feedback-label-text { display: none; }
 }
+
+/* Компактная шапка левой панели */
+#panel header { align-items: center; gap: 6px; flex-wrap: wrap; }
+#panel header .head-text { flex: 1 1 auto; min-width: 0; }
+#panel header .head-text h1,
+body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-spacing: -0.01em; white-space: nowrap; margin: 0; }
+#panel header .sub { display: none; }
+#panel header .alpha-badge { font-size: 8px; padding: 0 4px; }
+.head-toggles { flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.pro-toggle, .rpt-toggle, .loc-toggle, .xmas-toggle, .feedback-toggle, .panel-toggle { height: 32px; }
+.loc-toggle, .xmas-toggle, .panel-toggle { width: 32px; }
+.pro-toggle { padding: 0 8px; font-size: 11px; }
+.rpt-toggle { padding: 0 7px; font-size: 10px; }
+.feedback-toggle { padding: 0 7px; font-size: 10px; }
+/* Компактная история правок */
+.history .sec-title { font-size: 11px; }
+.history { margin-top: 8px; padding-top: 8px; }
+.history-list { margin-bottom: 4px; }
+
+/* Компактные ячейки списка маршрутов */
+.route-item {
+  grid-template-columns: 8px 38px 1fr;
+  gap: 5px;
+  align-items: center;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+.route-item .dot { width: 8px; height: 8px; margin-top: 0; }
+.route-item .ref { font-size: 10px; white-space: nowrap; }
+.route-item .name { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.route-name-row { display: flex; align-items: center; gap: 1px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.route-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-item .dir { font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-item.pinned::after { top: 5px; right: 5px; font-size: 10px; }
