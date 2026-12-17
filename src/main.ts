@@ -3494,6 +3494,7 @@ interface ModifyCompareData {
   newStops: LonLat[];
 }
 let modifyCompareData: ModifyCompareData | null = null;
+const modifyCompareView = { zoom: 1, panX: 0, panY: 0 };
 
 /** Отрисовка схемы «было/стало» в размере контейнера (с учётом DPR), чтобы не была мелкой/мыльной. */
 function drawModifyCompareCanvas(): void {
@@ -3521,16 +3522,18 @@ function drawModifyCompareCanvas(): void {
     minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
   }
   const pad = 28 * k;
-  const scale = Math.min((W - pad * 2) / Math.max(1e-7, maxLon - minLon), (H - pad * 2) / Math.max(1e-7, maxLat - minLat));
-  const ox = (W - (maxLon - minLon) * scale) / 2;
-  const oy = (H - (maxLat - minLat) * scale) / 2;
-  const tx = (lon: number): number => ox + (lon - minLon) * scale;
-  const ty = (lat: number): number => H - oy - (lat - minLat) * scale;
+  const baseScale = Math.min((W - pad * 2) / Math.max(1e-7, maxLon - minLon), (H - pad * 2) / Math.max(1e-7, maxLat - minLat));
+  const ox = (W - (maxLon - minLon) * baseScale) / 2;
+  const oy = (H - (maxLat - minLat) * baseScale) / 2;
+  const v = modifyCompareView;
+  const tx = (lon: number): number => (ox + (lon - minLon) * baseScale - W / 2) * v.zoom + W / 2 + v.panX;
+  const ty = (lat: number): number => (H - oy - (lat - minLat) * baseScale - H / 2) * v.zoom + H / 2 + v.panY;
+  const zoomLine = Math.max(1, Math.min(2.4, Math.sqrt(v.zoom)));
   const strokeLine = (coords: LonLat[], color: string, width: number): void => {
     if (coords.length < 2) return;
     ctx.save();
     ctx.strokeStyle = color;
-    ctx.lineWidth = width * k;
+    ctx.lineWidth = width * k * zoomLine;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -3544,13 +3547,13 @@ function drawModifyCompareCanvas(): void {
   for (const line of compareData.addedLines) strokeLine(line, '#4ee08a', 5);
   for (const p of compareData.oldStops) {
     ctx.fillStyle = '#ffb347';
-    ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 4.5 * k, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 4.5 * k * zoomLine, 0, Math.PI * 2); ctx.fill();
   }
   for (const p of compareData.newStops) {
     ctx.fillStyle = '#f3f7ff';
     ctx.strokeStyle = '#0d1522';
     ctx.lineWidth = 1.5 * k;
-    ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 3.7 * k, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 3.7 * k * zoomLine, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
 }
 
@@ -3851,9 +3854,10 @@ async function applyRouteModification(): Promise<void> {
         .map((mem) => data.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
         .map((w) => wayCoords(w, data)).filter((line) => line.length > 1);
       modifyCompareData = { oldRelLines, newRelLines, removedLines, addedLines, oldStops, newStops };
+      modifyCompareView.zoom = 1; modifyCompareView.panX = 0; modifyCompareView.panY = 0;
       const legend = document.getElementById('modify-compare-legend');
       if (legend) {
-        legend.innerHTML = '<span><i style="background:#3f6fb5"></i>было</span><span><i style="background:#ff5d5d"></i>убрано</span><span><i style="background:#4ee08a"></i>новый участок</span><span><i style="background:#2f6f8f"></i>маршрут после изменения</span><span>● остановки (без названий)</span>';
+        legend.innerHTML = '<span><i style="background:#3f6fb5"></i>было</span><span><i style="background:#ff5d5d"></i>убрано</span><span><i style="background:#4ee08a"></i>новый участок</span><span><i style="background:#2f6f8f"></i>маршрут после изменения</span><span>● остановки (без названий)</span><span style="opacity:.65">колесо мыши — масштаб · перетаскивание — сдвиг · двойной клик — сброс</span>';
       }
       const summary = document.getElementById('modify-compare-summary');
       if (summary) {
@@ -10576,26 +10580,73 @@ function bindUi(): void {
   document.getElementById('modify-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeModifyModal();
   });
-  const toggleCompareZoom = (): void => {
-    const card = document.querySelector('.modify-compare-card');
-    if (!card) return;
-    const expanded = card.classList.toggle('expanded');
-    const btn = document.getElementById('modify-compare-zoom');
-    if (btn) btn.textContent = expanded ? '⤡ Свернуть' : '⤢ Развернуть';
-    requestAnimationFrame(() => drawModifyCompareCanvas());
+  const resetCompareView = (): void => {
+    modifyCompareView.zoom = 1;
+    modifyCompareView.panX = 0;
+    modifyCompareView.panY = 0;
+    drawModifyCompareCanvas();
   };
-  document.getElementById('modify-compare-zoom')?.addEventListener('click', toggleCompareZoom);
-  document.getElementById('modify-compare-canvas')?.addEventListener('dblclick', toggleCompareZoom);
+  document.getElementById('modify-compare-zoom')?.addEventListener('click', resetCompareView);
+  const compareCanvas = document.getElementById('modify-compare-canvas') as HTMLCanvasElement | null;
+  if (compareCanvas) {
+    const canvasPoint = (event: MouseEvent | WheelEvent): { x: number; y: number; sx: number; sy: number } => {
+      const rect = compareCanvas.getBoundingClientRect();
+      const sx = (event.clientX - rect.left) * (compareCanvas.width / Math.max(1, rect.width));
+      const sy = (event.clientY - rect.top) * (compareCanvas.height / Math.max(1, rect.height));
+      return { x: sx, y: sy, sx: compareCanvas.width / Math.max(1, rect.width), sy: compareCanvas.height / Math.max(1, rect.height) };
+    };
+    compareCanvas.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const pt = canvasPoint(event);
+      const W = compareCanvas.width;
+      const H = compareCanvas.height;
+      const oldZoom = modifyCompareView.zoom;
+      const factor = Math.exp(-event.deltaY * 0.0015);
+      const nextZoom = Math.max(0.5, Math.min(25, oldZoom * factor));
+      if (nextZoom === oldZoom) return;
+      const wx = (pt.x - W / 2 - modifyCompareView.panX) / oldZoom;
+      const wy = (pt.y - H / 2 - modifyCompareView.panY) / oldZoom;
+      modifyCompareView.zoom = nextZoom;
+      modifyCompareView.panX = pt.x - W / 2 - wx * nextZoom;
+      modifyCompareView.panY = pt.y - H / 2 - wy * nextZoom;
+      drawModifyCompareCanvas();
+    }, { passive: false });
+    let drag: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
+    compareCanvas.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      const pt = canvasPoint(event);
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, sx: pt.sx, sy: pt.sy };
+      compareCanvas.setPointerCapture(event.pointerId);
+      compareCanvas.classList.add('dragging');
+      event.preventDefault();
+    });
+    compareCanvas.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      modifyCompareView.panX += (event.clientX - drag.x) * drag.sx;
+      modifyCompareView.panY += (event.clientY - drag.y) * drag.sy;
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      drawModifyCompareCanvas();
+    });
+    const endDrag = (event: PointerEvent): void => {
+      if (!drag || event.pointerId !== drag.id) return;
+      drag = null;
+      compareCanvas.classList.remove('dragging');
+    };
+    compareCanvas.addEventListener('pointerup', endDrag);
+    compareCanvas.addEventListener('pointercancel', endDrag);
+    compareCanvas.addEventListener('dblclick', (event) => {
+      event.preventDefault();
+      resetCompareView();
+    });
+  }
   window.addEventListener('resize', () => {
     if (!document.getElementById('modify-compare-modal')?.classList.contains('hidden')) {
       requestAnimationFrame(() => drawModifyCompareCanvas());
     }
   });
   document.getElementById('modify-compare-close')?.addEventListener('click', () => {
-    const card = document.querySelector('.modify-compare-card');
-    card?.classList.remove('expanded');
-    const btn = document.getElementById('modify-compare-zoom');
-    if (btn) btn.textContent = '⤢ Развернуть';
+    resetCompareView();
     document.getElementById('modify-compare-modal')?.classList.add('hidden');
   });
   document.getElementById('modify-compare-export')?.addEventListener('click', () => {
