@@ -1803,3 +1803,8 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
 .master-add-id .master-action-btn.add-id-ok { width: auto; flex: none; padding: 4px 7px; font-size: 10px; }
 .master-add-id-error { flex: 1 1 100%; color: #ffb3a8; }
 .master-phantom-chip:not(.readonly) { cursor: pointer; }
+
+@media (max-width: 700px) {
+  .route-clear { width: 36px; height: 36px; font-size: 18px; touch-action: manipulation; }
+  .route-reset, #route-reset { min-height: 36px; touch-action: manipulation; }
+}

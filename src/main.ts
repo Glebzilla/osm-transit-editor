@@ -1418,6 +1418,22 @@ function masterDockCard(
   }
   return card;
 }
+/** На телефоне окошко мастера поднимаем над нижней панелью маршрута, чтобы не перекрывать «Сброс» и другие кнопки. */
+function positionMasterDock(): void {
+  const dock = document.getElementById('master-dock');
+  if (!dock) return;
+  if (window.innerWidth > 700) {
+    dock.style.bottom = '';
+    return;
+  }
+  const panel = document.getElementById('route-panel');
+  const rect = panel?.getBoundingClientRect();
+  if (rect && rect.height > 0) {
+    dock.style.bottom = Math.max(10, Math.round(window.innerHeight - rect.top + 8)) + 'px';
+  } else {
+    dock.style.bottom = '10px';
+  }
+}
 function updateMasterDock(): void {
   const dock = document.getElementById('master-dock');
   const body = document.getElementById('master-dock-body');
@@ -1469,6 +1485,7 @@ function updateMasterDock(): void {
   dock.classList.remove('hidden');
   dock.classList.toggle('no-master', masters.length === 0 && !pendingCreate && pendingJoinMasters.length === 0);
   body.textContent = '';
+  positionMasterDock();
 
   const cardForMaster = (
     master: OsmRelation | null,
@@ -6376,6 +6393,7 @@ function layoutPanels(): void {
       ? Math.max(0, Math.round(height) + 18) + 'px'
       : '';
   }
+  positionMasterDock();
 }
 
 function attachToggle(
