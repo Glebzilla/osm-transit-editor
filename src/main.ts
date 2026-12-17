@@ -10,7 +10,7 @@ import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './osm/
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
@@ -98,8 +98,16 @@ let basemapPref: 'satellite' | 'vector' = 'satellite';
 try { if (localStorage.getItem(BASEMAP_KEY) === 'vector') basemapPref = 'vector'; } catch { /* приватный режим */ }
 let basemapEffective: 'satellite' | 'vector' = basemapPref;
 let basemapAutoSwitched = false;
+function applyDetailStyle(): void {
+  applyMapDetailStyle(map, {
+    simple: !proUi,
+    stopsMode: uiMode === 'stops',
+    vector: basemapEffective === 'vector',
+  });
+}
 function applyBasemapUi(): void {
   setBasemapVector(map, basemapEffective === 'vector');
+  applyDetailStyle();
   const sat = document.getElementById('basemap-sat');
   const vec = document.getElementById('basemap-vec');
   sat?.classList.toggle('active', basemapEffective === 'satellite');
@@ -145,6 +153,10 @@ function setProUi(on: boolean): void {
   proUi = on;
   try { localStorage.setItem(PRO_UI_KEY, on ? '1' : '0'); } catch { /* не критично */ }
   syncProToggle();
+  // В Pro возвращаем видимость слоёв по чипам; в простом — свои правила для
+  // домов и адресов (сразу, без перезагрузки).
+  if (on) restoreLayerChips();
+  applyBasemapUi();
   // Кнопки +/− и добавление по номеру relation зависят от Pro-режима:
   // перерисовываем окошко мастера сразу, не дожидаясь перевыбора маршрута.
   updateMasterDock();
@@ -725,6 +737,7 @@ function setMode(mode: UiMode): void {
     if (driving) stopDrive();
   }
   renderDraftMembers();
+  applyDetailStyle();
   if (map.getLayer(routes3d.id)) {
     render();
     applyViewLayers();

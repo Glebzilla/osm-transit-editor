@@ -1053,6 +1053,46 @@ function landKindForTags(tags: Record<string, string>): 'water' | 'green' | 'pit
   return null;
 }
 
+/**
+ * Детали подложки в простом режиме: дома — только залитыми площадками без ярких
+ * контуров (на спутнике скрыты, кроме режима «Остановки»), адреса — только в
+ * режиме «Остановки». В Pro режиме ничего не меняет: там работают чипы слоёв.
+ */
+export function applyMapDetailStyle(
+  map: MapLibreMap,
+  options: { simple: boolean; stopsMode: boolean; vector: boolean },
+): void {
+  if (!options.simple) return;
+  const setVis = (id: string, visible: boolean): void => {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+  };
+  const showAddresses = options.stopsMode;
+  setVis('addresses', showAddresses);
+  setVis('address-labels', showAddresses);
+  if (options.vector) {
+    // Векторная подложка: дома как спокойные залитые площадки, без обводки.
+    setVis('buildings-fill', true);
+    setVis('buildings-line', false);
+    if (map.getLayer('buildings-fill')) {
+      map.setPaintProperty('buildings-fill', 'fill-color', '#2a3548');
+      map.setPaintProperty('buildings-fill', 'fill-opacity', 0.92);
+    }
+  } else if (options.stopsMode) {
+    // Спутник + «Остановки»: полупрозрачные залитые площадки, чтобы видеть адреса.
+    setVis('buildings-fill', true);
+    setVis('buildings-line', false);
+    if (map.getLayer('buildings-fill')) {
+      map.setPaintProperty('buildings-fill', 'fill-color', '#f1ead8');
+      map.setPaintProperty('buildings-fill', 'fill-opacity', 0.18);
+    }
+  } else {
+    // Спутник в просмотре/редактировании: дома не нужны, на снимке они и так видны.
+    setVis('buildings-fill', false);
+    setVis('buildings-line', false);
+  }
+  map.triggerRepaint();
+}
+
 /** Переключить подложку: спутник Esri или векторная карта из данных OSM. */
 export function setBasemapVector(map: MapLibreMap, vector: boolean): void {
   const setVis = (id: string, visible: boolean): void => {
