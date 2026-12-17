@@ -2232,3 +2232,8 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 
 .stop-platform-select { width: 100%; margin: 6px 0 2px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: #0f1622; color: var(--text); font-size: 11px; }
 .stop-usage-warning { margin: 6px 0; padding: 6px 8px; border: 1px solid #8d6428; border-radius: 7px; background: #2a1f10; color: #f0d2a2; font-size: 10px; line-height: 1.35; }
+
+.route-edit-hint { margin: 0 0 8px; padding: 6px 8px; border: 1px solid #8d6428; border-radius: 7px; background: #2a1f10; color: #f0d2a2; font-size: 10px; line-height: 1.35; display: flex; flex-direction: column; gap: 5px; }
+.route-edit-hint.hidden { display: none; }
+.route-edit-hint button { align-self: flex-start; padding: 4px 8px; font-size: 10px; }
+#route-edit.blocked { opacity: 0.65; }

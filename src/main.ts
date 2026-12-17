@@ -3079,6 +3079,13 @@ function routeStopEntries(relation: OsmRelation): Array<{ nodeId: number; label:
 async function openModifyModal(): Promise<void> {
   const initialGroup = selectedGroup();
   if (!initialGroup || !isTransitGroup(initialGroup)) return;
+  const initialReason = modificationBlockReason(initialGroup);
+  if (initialReason) {
+    updateRouteEditHint(initialReason);
+    setStatus(initialReason, 'error');
+    setDriveStatus(initialReason);
+    return;
+  }
   if (!fullRelations.has(initialGroup.relation.id)) {
     setStatus('Загружаем полный маршрут…');
     await ensureFullRelation(initialGroup.key);
@@ -3089,8 +3096,11 @@ async function openModifyModal(): Promise<void> {
   }
   const group = selectedGroup();
   if (!group || !isTransitGroup(group)) return;
-  if (draft && (draft.ways.length > 0 || draft.stops.length > 0)) {
-    setStatus('Сначала завершите/экспортируйте текущий черновик', 'error');
+  const reasonAfterLoad = modificationBlockReason(group);
+  if (reasonAfterLoad) {
+    updateRouteEditHint(reasonAfterLoad);
+    setStatus(reasonAfterLoad, 'error');
+    setDriveStatus(reasonAfterLoad);
     return;
   }
   const relation = group.relation;
@@ -4027,6 +4037,40 @@ function cancelModification(): void {
   setDriveStatus('Изменение маршрута отменено');
 }
 
+/** Причина, по которой сейчас нельзя менять выбранный маршрут (пустая строка — можно). */
+function modificationBlockReason(group: RouteGroup | null): string {
+  if (!group || !isTransitGroup(group)) return 'Выберите маршрут общественного транспорта';
+  if (driving) return 'Идёт вождение/запись — сначала завершите запись (Esc или «Стоп»)';
+  if (routeModification) {
+    if (routeModification.relationId !== group.relation.id) {
+      return 'Сейчас изменяется маршрут ' + routeModification.group.label + ' — завершите или отмените изменение';
+    }
+    return 'Изменение этого маршрута уже идёт — завершите участок кнопкой «Закончить участок» или отмените изменение';
+  }
+  if (draft && (draft.ways.length > 0 || draft.stops.length > 0)) {
+    return 'Сначала завершите или экспортируйте черновик маршрута';
+  }
+  return '';
+}
+
+function updateRouteEditHint(reason: string): void {
+  const hint = document.getElementById('route-edit-hint') as HTMLDivElement | null;
+  if (!hint) return;
+  hint.textContent = '';
+  hint.classList.toggle('hidden', !reason);
+  if (!reason) return;
+  const text = document.createElement('span');
+  text.textContent = '⚠ ' + reason;
+  hint.appendChild(text);
+  if (routeModification && !driving) {
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Отменить изменение маршрута';
+    cancel.addEventListener('click', () => cancelModification());
+    hint.appendChild(cancel);
+  }
+}
+
 function updateRoutePanel(): void {
   syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
@@ -4235,17 +4279,20 @@ function updateRoutePanel(): void {
       ? selectedGroupItem
       : undefined);
   document.getElementById('route-clear')?.classList.toggle('hidden', !selected);
+  const editBlock = selected ? modificationBlockReason(selected) : '';
+  updateRouteEditHint(selected ? editBlock : '');
   const changeBtn = document.getElementById('route-change') as HTMLButtonElement | null;
   if (changeBtn) {
-    const canModify = !!selected && isTransitGroup(selected) && !driving && !routeModification && !proUi;
-    changeBtn.classList.toggle('hidden', !canModify);
-    changeBtn.disabled = !canModify;
+    const showChange = !!selected && isTransitGroup(selected) && !proUi && !driving && !routeModification;
+    changeBtn.classList.toggle('hidden', !showChange);
+    changeBtn.disabled = false;
+    changeBtn.title = editBlock || 'Изменить маршрут: проехать новый участок от выбранной остановки';
   }
   const editBtn = document.getElementById('route-edit') as HTMLButtonElement | null;
   if (editBtn) {
-    const canModifyPro = !!selected && isTransitGroup(selected) && !driving && !routeModification;
-    editBtn.disabled = !canModifyPro;
-    editBtn.title = 'Изменить маршрут: проехать новый участок от выбранной остановки';
+    editBtn.disabled = !selected || !isTransitGroup(selected);
+    editBtn.classList.toggle('blocked', !!editBlock);
+    editBtn.title = editBlock || 'Изменить маршрут: проехать новый участок от выбранной остановки';
   }
   if (!selected) {
     title.textContent = 'Маршрут не выбран';
