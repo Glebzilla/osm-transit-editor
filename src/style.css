@@ -1808,3 +1808,46 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
   .route-clear { width: 36px; height: 36px; font-size: 18px; touch-action: manipulation; }
   .route-reset, #route-reset { min-height: 36px; touch-action: manipulation; }
 }
+
+/* Управление просмотром всегда под рукой: компактные липкие панели на телефоне */
+.route-controls { margin-top: 4px; }
+@media (max-width: 700px) {
+  /* шапка левой панели компактнее, чтобы общие настройки просмотра были видны сразу */
+  #panel header .sub { display: none; }
+  body:not(.pro-ui) #panel header h1 { font-size: 18px; line-height: 1.1; }
+  #panel header h1 { font-size: 17px; }
+  #panel .mode-switch { margin-top: 6px; }
+
+  #panel .view-fleet {
+    position: sticky;
+    top: -14px;
+    z-index: 8;
+    margin: 8px -14px 0;
+    padding: 8px 14px 10px;
+    background: rgba(17, 19, 24, 0.97);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.28);
+  }
+  #panel .view-fleet > label { margin-bottom: 4px; }
+  #panel .view-fleet-switch { gap: 6px; }
+  #panel .view-fleet-btn { padding: 9px 6px; font-size: 13px; min-height: 38px; touch-action: manipulation; }
+  #panel .view-speed-row { margin-top: 7px; font-size: 11px; gap: 6px; }
+  #panel .view-speed-chip { padding: 5px 11px; font-size: 12px; min-height: 30px; touch-action: manipulation; }
+
+  #route-panel .route-controls {
+    position: sticky;
+    bottom: -12px;
+    z-index: 8;
+    margin: 8px -12px -12px;
+    padding: 8px 12px 12px;
+    background: rgba(17, 19, 24, 0.97);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -8px 16px rgba(0, 0, 0, 0.35);
+  }
+  #route-panel .route-speed-row { margin-top: 0; gap: 6px; font-size: 11px; }
+  #route-panel .route-speed-row .view-speed-chip { padding: 5px 11px; font-size: 12px; min-height: 30px; touch-action: manipulation; }
+  #route-panel .route-actions { margin-top: 6px; gap: 6px; }
+  #route-panel .route-actions button { padding: 8px 6px; font-size: 12px; min-height: 38px; touch-action: manipulation; }
+  #route-panel .route-stops { max-height: 118px; }
+}
