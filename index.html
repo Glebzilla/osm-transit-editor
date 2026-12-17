@@ -183,20 +183,55 @@
             <button id="road-node-move" type="button">Переместить</button>
             <button id="road-node-delete" type="button">Удалить</button>
           </div>
-          <div class="road-node-types-title">Тип точки</div>
-          <div id="road-node-types" class="road-node-types">
-            <button type="button" data-road-type="stop_position">stop_position</button>
-            <button type="button" data-road-type="crossing">Переход</button>
-            <button type="button" data-road-type="crossing_signals">Переход со светофором</button>
-            <button type="button" data-road-type="yield_forward">Уступить →</button>
-            <button type="button" data-road-type="yield_backward">Уступить ←</button>
-            <button type="button" data-road-type="stop_forward">STOP →</button>
-            <button type="button" data-road-type="stop_backward">STOP ←</button>
-            <button type="button" data-road-type="bump">Полицейский узкий</button>
-            <button type="button" data-road-type="hump">Полицейский широкий</button>
-            <button type="button" data-road-type="table">Полицейский стол</button>
-            <button type="button" data-road-type="clear">Обычная точка</button>
-          </div>
+          <div class="road-node-types-title">Параметры точки</div>
+          <table id="road-preset-table" class="road-preset-table">
+            <tbody>
+              <tr data-road-row="kind">
+                <th>Тип</th>
+                <td>
+                  <div class="road-seg" data-road-group="kind">
+                    <button type="button" data-road-kind="normal">Обычная</button>
+                    <button type="button" data-road-kind="stop_position">Стоп-позиция</button>
+                    <button type="button" data-road-kind="crossing">Переход</button>
+                    <button type="button" data-road-kind="give_way">Уступить</button>
+                    <button type="button" data-road-kind="stop">STOP</button>
+                    <button type="button" data-road-kind="calming">Полицейский</button>
+                  </div>
+                </td>
+              </tr>
+              <tr data-road-row="crossing">
+                <th>Переход</th>
+                <td>
+                  <div class="road-toggles">
+                    <label class="road-toggle"><input type="checkbox" id="road-crossing-marked" /><span>разметка</span></label>
+                    <label class="road-toggle"><input type="checkbox" id="road-crossing-signals" /><span>светофор</span></label>
+                    <label class="road-toggle"><input type="checkbox" id="road-crossing-raised" /><span>приподнятый</span></label>
+                  </div>
+                </td>
+              </tr>
+              <tr data-road-row="direction">
+                <th>Направление</th>
+                <td>
+                  <div class="road-seg" data-road-group="direction">
+                    <button type="button" data-road-dir="forward">Вперёд →</button>
+                    <button type="button" data-road-dir="backward">← Назад</button>
+                  </div>
+                </td>
+              </tr>
+              <tr data-road-row="calming">
+                <th>Полицейский</th>
+                <td>
+                  <div class="road-seg" data-road-group="calming">
+                    <button type="button" data-road-calming="bump">Узкий</button>
+                    <button type="button" data-road-calming="hump">Широкий</button>
+                    <button type="button" data-road-calming="table">Стол</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="road-node-types-title">Теги</div>
+          <div id="road-node-tag-table" class="road-node-tag-table"></div>
           <div id="road-node-status" class="road-node-status"></div>
         </div>
       </section>

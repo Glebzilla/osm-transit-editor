@@ -2053,6 +2053,10 @@ function canDeleteRoadNode(id: number): boolean {
   const way = ways[0];
   const index = way.nodes.indexOf(id);
   if (index <= 0 || index >= way.nodes.length - 1) return false;
+  // Искусственный запрет: не удаляем точки с тегами (фонари, знаки, ограничения
+  // скорости, названия и т. п.) — их правки не входят в этот инструмент.
+  const node = data.nodes.get(id);
+  if (!node || Object.keys(node.tags).length > 0) return false;
   return !roadNodeInRelation(id);
 }
 function setWayNodesEdited(wayId: number, nodes: number[]): void {
@@ -2073,15 +2077,13 @@ const ROAD_NODE_SPECIAL_KEYS = [
   'traffic_calming', 'crossing', 'crossing:signals', 'crossing:markings',
 ];
 const ROAD_NODE_SPECIAL_HIGHWAY = new Set(['crossing', 'traffic_signals', 'stop', 'give_way']);
-function roadNodeTypeState(tags: Record<string, string>): string | null {
+function roadNodeKind(tags: Record<string, string>): string {
   if ((tags.public_transport ?? '') === 'stop_position') return 'stop_position';
-  if (tags.highway === 'crossing') return tags['crossing:signals'] === 'yes' ? 'crossing_signals' : 'crossing';
-  if (tags.highway === 'give_way') return tags.direction === 'backward' ? 'yield_backward' : 'yield_forward';
-  if (tags.highway === 'stop') return tags.direction === 'backward' ? 'stop_backward' : 'stop_forward';
-  if (tags.traffic_calming === 'bump') return 'bump';
-  if (tags.traffic_calming === 'hump') return 'hump';
-  if (tags.traffic_calming === 'table') return 'table';
-  return null;
+  if (tags.highway === 'crossing') return 'crossing';
+  if (tags.highway === 'give_way') return 'give_way';
+  if (tags.highway === 'stop') return 'stop';
+  if (['bump', 'hump', 'table'].includes(tags.traffic_calming ?? '')) return 'calming';
+  return 'normal';
 }
 function cleanedRoadNodeTags(tags: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = { ...tags };
@@ -2089,52 +2091,89 @@ function cleanedRoadNodeTags(tags: Record<string, string>): Record<string, strin
   if (out.highway && ROAD_NODE_SPECIAL_HIGHWAY.has(out.highway)) delete out.highway;
   return out;
 }
-function applyRoadNodeType(typeId: string): void {
+function commitRoadNodeTags(label: string, tags: Record<string, string>): void {
   if (selectedRoadNodeId === null) return;
   const id = selectedRoadNodeId;
   const node = data.nodes.get(id);
   if (!node) return;
   const prevTags = { ...node.tags };
-  const prevEdited = editedNodes.get(id);
-  const oldMarkings = node.tags['crossing:markings'];
-  const tags = cleanedRoadNodeTags(node.tags);
-  if (typeId === 'stop_position') {
-    tags.public_transport = 'stop_position';
-    const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(id)[0];
-    if (way?.tags.railway === 'tram') tags.tram = 'yes';
-    else if (way?.tags.railway) tags.train = 'yes';
-    else tags.bus = 'yes';
-  } else if (typeId === 'crossing' || typeId === 'crossing_signals') {
-    tags.highway = 'crossing';
-    tags['crossing:signals'] = typeId === 'crossing_signals' ? 'yes' : 'no';
-    tags['crossing:markings'] = oldMarkings || 'yes';
-  } else if (typeId === 'yield_forward' || typeId === 'yield_backward') {
-    tags.highway = 'give_way';
-    tags.direction = typeId === 'yield_backward' ? 'backward' : 'forward';
-  } else if (typeId === 'stop_forward' || typeId === 'stop_backward') {
-    tags.highway = 'stop';
-    tags.direction = typeId === 'stop_backward' ? 'backward' : 'forward';
-  } else if (typeId === 'bump' || typeId === 'hump' || typeId === 'table') {
-    tags.traffic_calming = typeId;
-  }
-  const setTags = (value: Record<string, string>): void => {
+  const prevEdited = id > 0 ? editedNodes.get(id) : undefined;
+  const nextTags = { ...tags };
+  const apply = (value: Record<string, string>): void => {
     node.tags = value;
     if (id > 0) editedNodes.set(id, value);
   };
-  const nextTags = { ...tags };
-  pushHistory('тип точки #' + id + ': ' + typeId, () => {
+  pushHistory(label, () => {
     node.tags = prevTags;
     if (id > 0) {
       if (prevEdited) editedNodes.set(id, prevEdited);
       else editedNodes.delete(id);
     }
   }, () => {
-    setTags({ ...nextTags });
+    apply({ ...nextTags });
   });
-  setTags(nextTags);
+  apply(nextTags);
   render();
   renderStopEdit();
   updateRoadNodeUi();
+}
+function setRoadNodeKind(kind: string): void {
+  if (selectedRoadNodeId === null) return;
+  const node = data.nodes.get(selectedRoadNodeId);
+  if (!node) return;
+  const tags = cleanedRoadNodeTags(node.tags);
+  const oldKind = roadNodeKind(node.tags);
+  const oldRaised = node.tags.traffic_calming === 'table';
+  const oldCalming = ['bump', 'hump', 'table'].includes(node.tags.traffic_calming ?? '') ? node.tags.traffic_calming : 'bump';
+  const oldDirection = node.tags.direction === 'backward' ? 'backward' : 'forward';
+  const oldSignals = node.tags['crossing:signals'] === 'yes' ? 'yes' : 'no';
+  const oldMarkings = node.tags['crossing:markings'] === 'no' ? 'no' : (node.tags['crossing:markings'] || 'yes');
+  if (kind === 'stop_position') {
+    tags.public_transport = 'stop_position';
+    const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(node.id)[0];
+    if (way?.tags.railway === 'tram') tags.tram = 'yes';
+    else if (way?.tags.railway) tags.train = 'yes';
+    else tags.bus = 'yes';
+  } else if (kind === 'crossing') {
+    tags.highway = 'crossing';
+    tags['crossing:signals'] = oldKind === 'crossing' ? oldSignals : 'no';
+    tags['crossing:markings'] = oldKind === 'crossing' ? oldMarkings : 'yes';
+    if (oldKind === 'crossing' && oldRaised) tags.traffic_calming = 'table';
+  } else if (kind === 'give_way' || kind === 'stop') {
+    tags.highway = kind;
+    tags.direction = oldKind === 'give_way' || oldKind === 'stop' ? oldDirection : 'forward';
+  } else if (kind === 'calming') {
+    tags.traffic_calming = oldKind === 'calming' ? oldCalming : (oldRaised ? 'table' : 'bump');
+  }
+  commitRoadNodeTags('тип точки #' + node.id + ': ' + kind, tags);
+}
+function setRoadNodeOption(option: 'direction' | 'calming' | 'marked' | 'signals' | 'raised', value: string | boolean): void {
+  if (selectedRoadNodeId === null) return;
+  const node = data.nodes.get(selectedRoadNodeId);
+  if (!node) return;
+  const kind = roadNodeKind(node.tags);
+  const tags = { ...node.tags };
+  let label = '';
+  if (option === 'marked' && kind === 'crossing') {
+    tags['crossing:markings'] = value ? (tags['crossing:markings'] && tags['crossing:markings'] !== 'no' ? tags['crossing:markings'] : 'yes') : 'no';
+    label = 'разметка перехода';
+  } else if (option === 'signals' && kind === 'crossing') {
+    tags['crossing:signals'] = value ? 'yes' : 'no';
+    label = 'светофор на переходе';
+  } else if (option === 'raised' && kind === 'crossing') {
+    if (value) tags.traffic_calming = 'table';
+    else if (tags.traffic_calming === 'table') delete tags.traffic_calming;
+    label = 'приподнятый переход';
+  } else if (option === 'direction' && (kind === 'give_way' || kind === 'stop')) {
+    tags.direction = value === 'backward' ? 'backward' : 'forward';
+    label = 'направление знака';
+  } else if (option === 'calming' && kind === 'calming') {
+    tags.traffic_calming = ['bump', 'hump', 'table'].includes(String(value)) ? String(value) : 'bump';
+    label = 'вид полицейского';
+  } else {
+    return;
+  }
+  commitRoadNodeTags(label + ' #' + node.id, tags);
 }
 function updateRoadNodeUi(): void {
   const section = document.getElementById('road-node-edit');
@@ -2180,9 +2219,11 @@ function updateRoadNodeUi(): void {
     if (moveBtn) { moveBtn.disabled = true; moveBtn.classList.remove('active'); moveBtn.textContent = 'Переместить'; }
     if (deleteBtn) deleteBtn.disabled = true;
     if (status) status.textContent = '';
-    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-node-types button'))) {
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-preset-table button'))) {
       btn.classList.remove('active');
     }
+    const tagTable = document.getElementById('road-node-tag-table');
+    if (tagTable) tagTable.textContent = '';
     return;
   }
   const isNew = createdRoadNodes.includes(node);
@@ -2203,9 +2244,52 @@ function updateRoadNodeUi(): void {
     deleteBtn.disabled = !canDeleteRoadNode(node.id);
     deleteBtn.title = '';
   }
-  const state = roadNodeTypeState(node.tags);
-  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-node-types button'))) {
-    btn.classList.toggle('active', btn.dataset.roadType === state);
+  const kind = roadNodeKind(node.tags);
+  const setRow = (rowKey: string, visible: boolean): void => {
+    const row = document.querySelector<HTMLElement>('#road-preset-table tr[data-road-row="' + rowKey + '"]');
+    if (row) row.classList.toggle('hidden', !visible);
+  };
+  setRow('crossing', kind === 'crossing');
+  setRow('direction', kind === 'give_way' || kind === 'stop');
+  setRow('calming', kind === 'calming');
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="kind"] button'))) {
+    btn.classList.toggle('active', btn.dataset.roadKind === kind);
+  }
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="direction"] button'))) {
+    btn.classList.toggle('active', btn.dataset.roadDir === (node.tags.direction === 'backward' ? 'backward' : 'forward'));
+  }
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="calming"] button'))) {
+    btn.classList.toggle('active', btn.dataset.roadCalming === (node.tags.traffic_calming || 'bump'));
+  }
+  const markedBox = document.getElementById('road-crossing-marked') as HTMLInputElement | null;
+  const signalsBox = document.getElementById('road-crossing-signals') as HTMLInputElement | null;
+  const raisedBox = document.getElementById('road-crossing-raised') as HTMLInputElement | null;
+  if (markedBox) markedBox.checked = node.tags['crossing:markings'] !== 'no';
+  if (signalsBox) signalsBox.checked = node.tags['crossing:signals'] === 'yes';
+  if (raisedBox) raisedBox.checked = node.tags.traffic_calming === 'table';
+  const tagTable = document.getElementById('road-node-tag-table');
+  if (tagTable) {
+    tagTable.textContent = '';
+    const entries = Object.entries(node.tags).filter(([key]) => key !== 'type').sort(([a], [b]) => a.localeCompare(b));
+    if (entries.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'road-node-tag-empty';
+      empty.textContent = 'без тегов';
+      tagTable.appendChild(empty);
+    } else {
+      const table = document.createElement('table');
+      table.className = 'road-tag-table';
+      for (const [key, value] of entries) {
+        const tr = document.createElement('tr');
+        const th = document.createElement('th');
+        th.textContent = key;
+        const td = document.createElement('td');
+        td.textContent = value;
+        tr.append(th, td);
+        table.appendChild(tr);
+      }
+      tagTable.appendChild(table);
+    }
   }
   if (status) {
     status.textContent = moveTargetRoadNode === node.id
@@ -8626,12 +8710,31 @@ function bindUi(): void {
   (document.getElementById('road-node-delete') as HTMLButtonElement).addEventListener('click', () => {
     if (selectedRoadNodeId !== null && canDeleteRoadNode(selectedRoadNodeId)) deleteRoadNode(selectedRoadNodeId);
   });
-  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-node-types button'))) {
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="kind"] button'))) {
     btn.addEventListener('click', () => {
-      const type = btn.dataset.roadType;
-      if (type) applyRoadNodeType(type);
+      const kind = btn.dataset.roadKind;
+      if (kind) setRoadNodeKind(kind);
     });
   }
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="direction"] button'))) {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.roadDir) setRoadNodeOption('direction', btn.dataset.roadDir);
+    });
+  }
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="calming"] button'))) {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.roadCalming) setRoadNodeOption('calming', btn.dataset.roadCalming);
+    });
+  }
+  (document.getElementById('road-crossing-marked') as HTMLInputElement | null)?.addEventListener('change', (event) => {
+    setRoadNodeOption('marked', (event.target as HTMLInputElement).checked);
+  });
+  (document.getElementById('road-crossing-signals') as HTMLInputElement | null)?.addEventListener('change', (event) => {
+    setRoadNodeOption('signals', (event.target as HTMLInputElement).checked);
+  });
+  (document.getElementById('road-crossing-raised') as HTMLInputElement | null)?.addEventListener('change', (event) => {
+    setRoadNodeOption('raised', (event.target as HTMLInputElement).checked);
+  });
   (document.getElementById('area-show') as HTMLButtonElement).addEventListener('click', () => {
     if (!selectedArea) return;
     let minLon = Infinity;

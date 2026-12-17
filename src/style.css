@@ -1921,3 +1921,22 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
   box-shadow: 0 0 0 3px rgba(255, 212, 92, 0.25), 0 0 10px rgba(255, 212, 92, 0.8);
   pointer-events: none;
 }
+
+/* Интерактивная таблица параметров точки дороги */
+.road-preset-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.road-preset-table tr.hidden { display: none; }
+.road-preset-table th { width: 31%; padding: 4px 5px 4px 0; color: var(--muted); font-weight: 500; text-align: left; vertical-align: top; }
+.road-preset-table td { padding: 3px 0; vertical-align: top; }
+.road-seg { display: flex; flex-wrap: wrap; gap: 3px; }
+.road-seg button { padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: #171c26; color: var(--muted); font-size: 10px; cursor: pointer; }
+.road-seg button:hover { color: var(--text); border-color: #465066; }
+.road-seg button.active { background: #23385f; border-color: #5079c7; color: #fff; }
+.road-toggles { display: flex; flex-wrap: wrap; gap: 4px; }
+.road-toggle { display: inline-flex; align-items: center; gap: 3px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: #171c26; color: var(--muted); cursor: pointer; font-size: 10px; }
+.road-toggle input { margin: 0; accent-color: #5a8ae6; }
+.road-toggle:has(input:checked) { border-color: #5079c7; background: #1c2d4d; color: #fff; }
+.road-node-tag-table { margin-top: 2px; max-height: 120px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding: 3px 5px; background: #10141c; }
+.road-node-tag-empty { color: var(--muted); font-size: 10px; }
+.road-tag-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.road-tag-table th { text-align: left; padding: 1px 6px 1px 0; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.road-tag-table td { padding: 1px 0; color: var(--text); word-break: break-word; font-family: "Courier New", monospace; }
