@@ -3875,6 +3875,50 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   const mapX = (v: number): number => dx + v * scale;
   const mapY = (v: number): number => dy + v * scale;
   const [bx0, by0, bx1, by1] = spec.board;
+  // Электробус: пиксельная молния по центру радиаторной решётки (без букв).
+  if (wizardKind === 'ebus') {
+    const plateW = 44 * scale;
+    const plateH = 38 * scale;
+    const px = mapX(235) - plateW / 2;
+    const py = mapY(404) - plateH / 2;
+    ctx.save();
+    ctx.fillStyle = '#05080c';
+    pixelPanel(ctx, Math.round(px - 2), Math.round(py - 2), Math.round(plateW + 4), Math.round(plateH + 4), 2);
+    ctx.fillStyle = '#0d171d';
+    pixelPanel(ctx, Math.round(px), Math.round(py), Math.round(plateW), Math.round(plateH), 2);
+    ctx.fillStyle = 'rgba(255, 216, 74, 0.45)';
+    ctx.fillRect(Math.round(px + 2), Math.round(py), Math.round(plateW - 4), 1);
+    // Молния рисуется в маленьком буфере и растягивается без сглаживания — как пиксель-арт.
+    const bolt = document.createElement('canvas');
+    bolt.width = 12;
+    bolt.height = 18;
+    const bc = bolt.getContext('2d');
+    if (bc) {
+      bc.clearRect(0, 0, 12, 18);
+      bc.fillStyle = '#ffe15a';
+      bc.beginPath();
+      const pts: Array<[number, number]> = [
+        [7.5, 0], [1, 9.5], [5, 9.5], [2, 18], [11, 6.5], [6.7, 6.5], [9.5, 0],
+      ];
+      pts.forEach(([x, y], idx) => { if (idx === 0) bc.moveTo(x, y); else bc.lineTo(x, y); });
+      bc.closePath();
+      bc.fill();
+      // блик по левой грани
+      bc.fillStyle = '#fff6b0';
+      bc.beginPath();
+      bc.moveTo(7.2, 1); bc.lineTo(2.5, 9); bc.lineTo(3.4, 9); bc.lineTo(8, 1);
+      bc.closePath();
+      bc.fill();
+      ctx.imageSmoothingEnabled = false;
+      const boltW = 22 * scale;
+      const boltH = 33 * scale;
+      ctx.shadowColor = 'rgba(255, 220, 80, 0.75)';
+      ctx.shadowBlur = 4;
+      ctx.drawImage(bolt, Math.round(mapX(235) - boltW / 2), Math.round(mapY(404) - boltH / 2), Math.round(boltW), Math.round(boltH));
+    }
+    ctx.restore();
+  }
+
   // Табло не привязываем к ширине кузова (особенно узкого трамвая): задаём
   // минимальный читаемый размер на холсте, центрируя по исходному табло.
   const boardCx = mapX((bx0 + bx1) / 2);
@@ -3891,8 +3935,9 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
   ctx.fillStyle = '#152112';
   pixelPanel(ctx, Math.round(bx + 3), Math.round(by + 3), Math.round(bw - 6), Math.round(bh - 6), 3);
   // Пиксельный LED-текст: рисуем в маленьком буфере и растягиваем без сглаживания.
-  const typeLetter = wizardKind === 'trolleybus' ? 'Тб' : wizardKind === 'tram' ? 'Т' : 'А';
-  const refLabel = typeLetter + ' ' + (wizardRef.trim() || wizardRef || '—');
+  // Букву типа транспорта на табло не выводим — тип виден по самой морде,
+  // а номеру и направлению остаётся больше места.
+  const refLabel = wizardRef.trim() || wizardRef || '—';
   const small = document.createElement('canvas');
   if (wizardShowTitle) {
     // Как на реальном табло: слева номер, справа — направление, разбитое на строки.
@@ -3906,18 +3951,20 @@ function drawRouteFace(target?: HTMLCanvasElement | null): void {
       sc.fillRect(0, 0, lw, lh);
       sc.textBaseline = 'middle';
       sc.fillStyle = '#ffd45c';
-      // Левая часть: тип и номер.
-      let refSize = Math.max(10, Math.floor(lh * 0.48));
+      // Левая часть: только номер маршрута (без буквы типа) — компактно,
+      // чтобы правой части с направлением досталось больше ширины.
+      let refSize = Math.max(10, Math.floor(lh * 0.56));
       sc.font = 'bold ' + refSize + 'px "Courier New", monospace';
-      const refWidth = sc.measureText(refLabel).width;
-      const maxRef = lw * 0.34;
+      const maxRef = Math.max(24, Math.round(lw * 0.22));
+      let refWidth = sc.measureText(refLabel).width;
       if (refWidth > maxRef && refWidth > 0) {
         refSize = Math.max(8, Math.floor(refSize * maxRef / refWidth));
         sc.font = 'bold ' + refSize + 'px "Courier New", monospace';
+        refWidth = sc.measureText(refLabel).width;
       }
       sc.textAlign = 'left';
       sc.fillText(refLabel, 2, lh / 2 + 1, maxRef);
-      const splitX = Math.round(Math.min(maxRef, sc.measureText(refLabel).width) + 5);
+      const splitX = Math.round(Math.min(maxRef, sc.measureText(refLabel).width) + 4);
       sc.fillStyle = 'rgba(255,212,92,0.45)';
       sc.fillRect(splitX - 3, 4, 1, lh - 8);
       // Правая часть: откуда → куда (или полное название), с переносами по словам.
