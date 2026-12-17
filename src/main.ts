@@ -2657,6 +2657,13 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
   updateRoadNodeUi();
   setDriveStatus('Точка #' + id + ' на новом месте · кликайте дальше или Esc');
 }
+function toggleRoadNodeMoveMode(): void {
+  if (!roadNodeEdit || selectedRoadNodeId === null) return;
+  moveTargetRoadNode = moveTargetRoadNode === selectedRoadNodeId ? null : selectedRoadNodeId;
+  roadInsertMode = false;
+  map.getCanvas().style.cursor = moveTargetRoadNode !== null ? 'crosshair' : '';
+  updateRoadNodeUi();
+}
 function deleteRoadNode(id: number): void {
   if (!canDeleteRoadNode(id)) return;
   const ways = nodeWaysWithId(id);
@@ -9178,13 +9185,7 @@ function bindUi(): void {
     moveTargetRoadNode = null;
     updateRoadNodeUi();
   });
-  (document.getElementById('road-node-move') as HTMLButtonElement).addEventListener('click', () => {
-    if (selectedRoadNodeId === null) return;
-    moveTargetRoadNode = moveTargetRoadNode === selectedRoadNodeId ? null : selectedRoadNodeId;
-    roadInsertMode = false;
-    map.getCanvas().style.cursor = moveTargetRoadNode !== null ? 'crosshair' : '';
-    updateRoadNodeUi();
-  });
+  (document.getElementById('road-node-move') as HTMLButtonElement).addEventListener('click', () => toggleRoadNodeMoveMode());
   (document.getElementById('road-node-delete') as HTMLButtonElement).addEventListener('click', () => {
     if (selectedRoadNodeId !== null && canDeleteRoadNode(selectedRoadNodeId)) deleteRoadNode(selectedRoadNodeId);
   });
@@ -10045,6 +10046,15 @@ function bindUi(): void {
       return;
     }
     if (event.target instanceof HTMLInputElement) return;
+    if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement
+        || (event.target instanceof HTMLElement && event.target.isContentEditable)) return;
+    if (roadNodeEdit && selectedRoadNodeId !== null
+        && (event.code === 'KeyM' || event.key.toLowerCase() === 'm')
+        && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      toggleRoadNodeMoveMode();
+      return;
+    }
     if (event.code === 'Escape' || event.key === 'Escape') {
       if (addMemberMode) {
         setAddMemberMode(false);
