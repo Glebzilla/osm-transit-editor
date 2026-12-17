@@ -3485,6 +3485,75 @@ function routeTagsNameAfterModify(oldName: string, from: string, to: string): st
   if (colon >= 0 && from && to) return oldName.slice(0, colon + 2) + from + ' → ' + to;
   return oldName;
 }
+interface ModifyCompareData {
+  oldRelLines: LonLat[][];
+  newRelLines: LonLat[][];
+  removedLines: LonLat[][];
+  addedLines: LonLat[][];
+  oldStops: LonLat[];
+  newStops: LonLat[];
+}
+let modifyCompareData: ModifyCompareData | null = null;
+
+/** Отрисовка схемы «было/стало» в размере контейнера (с учётом DPR), чтобы не была мелкой/мыльной. */
+function drawModifyCompareCanvas(): void {
+  const compareData = modifyCompareData;
+  const canvas = document.getElementById('modify-compare-canvas') as HTMLCanvasElement | null;
+  if (!compareData || !canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const cssW = Math.max(300, Math.round(rect.width || canvas.clientWidth || 900));
+  const cssH = Math.max(220, Math.round(rect.height || canvas.clientHeight || 600));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.min(2800, Math.round(cssW * dpr));
+  const H = Math.min(2000, Math.round(cssH * dpr));
+  if (canvas.width !== W) canvas.width = W;
+  if (canvas.height !== H) canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const k = Math.max(0.6, Math.min(W, H) / 600);
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0d1522';
+  ctx.fillRect(0, 0, W, H);
+  const allPts = [...compareData.oldRelLines.flat(), ...compareData.newRelLines.flat(), ...compareData.removedLines.flat(), ...compareData.addedLines.flat()];
+  let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+  for (const [lon, lat] of allPts) {
+    minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
+    minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+  }
+  const pad = 28 * k;
+  const scale = Math.min((W - pad * 2) / Math.max(1e-7, maxLon - minLon), (H - pad * 2) / Math.max(1e-7, maxLat - minLat));
+  const ox = (W - (maxLon - minLon) * scale) / 2;
+  const oy = (H - (maxLat - minLat) * scale) / 2;
+  const tx = (lon: number): number => ox + (lon - minLon) * scale;
+  const ty = (lat: number): number => H - oy - (lat - minLat) * scale;
+  const strokeLine = (coords: LonLat[], color: string, width: number): void => {
+    if (coords.length < 2) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * k;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    coords.forEach((c, i) => { if (i === 0) ctx.moveTo(tx(c[0]), ty(c[1])); else ctx.lineTo(tx(c[0]), ty(c[1])); });
+    ctx.stroke();
+    ctx.restore();
+  };
+  for (const line of compareData.oldRelLines) strokeLine(line, '#3f6fb5', 4);
+  for (const line of compareData.newRelLines) strokeLine(line, '#2f6f8f', 5);
+  for (const line of compareData.removedLines) strokeLine(line, '#ff5d5d', 5);
+  for (const line of compareData.addedLines) strokeLine(line, '#4ee08a', 5);
+  for (const p of compareData.oldStops) {
+    ctx.fillStyle = '#ffb347';
+    ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 4.5 * k, 0, Math.PI * 2); ctx.fill();
+  }
+  for (const p of compareData.newStops) {
+    ctx.fillStyle = '#f3f7ff';
+    ctx.strokeStyle = '#0d1522';
+    ctx.lineWidth = 1.5 * k;
+    ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 3.7 * k, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+
 async function applyRouteModification(): Promise<void> {
   const mod = routeModification;
   if (!mod || !draft || draft.path.length < 2) return;
@@ -3769,70 +3838,19 @@ async function applyRouteModification(): Promise<void> {
         to: tags.to ?? '',
         name: tags.name ?? mod.group.name,
       });
-      const canvas = document.getElementById('modify-compare-canvas') as HTMLCanvasElement | null;
-      if (canvas) {
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          const W = canvas.width;
-          const H = canvas.height;
-          ctx.clearRect(0, 0, W, H);
-          ctx.fillStyle = '#0d1522';
-          ctx.fillRect(0, 0, W, H);
-          const oldRelLines = routeLines(relation, oldData);
-          const newRelLines = routeLines(newRelation, data);
-          const oldWaySet = new Set(originalWayIds);
-          const newWaySet = new Set(newWays);
-          const removedLines = relation.members
-            .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !newWaySet.has(mem.ref))
-            .map((mem) => oldData.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
-            .map((w) => wayCoords(w, oldData)).filter((line) => line.length > 1);
-          const addedLines = newRelation.members
-            .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !oldWaySet.has(mem.ref))
-            .map((mem) => data.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
-            .map((w) => wayCoords(w, data)).filter((line) => line.length > 1);
-          const allPts = [...oldRelLines.flat(), ...newRelLines.flat(), ...removedLines.flat(), ...addedLines.flat()];
-          let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
-          for (const [lon, lat] of allPts) {
-            minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
-            minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
-          }
-          const pad = 34;
-          const scale = Math.min((W - pad * 2) / Math.max(1e-7, maxLon - minLon), (H - pad * 2) / Math.max(1e-7, maxLat - minLat));
-          const ox = (W - (maxLon - minLon) * scale) / 2;
-          const oy = (H - (maxLat - minLat) * scale) / 2;
-          const tx = (lon: number): number => ox + (lon - minLon) * scale;
-          const ty = (lat: number): number => H - oy - (lat - minLat) * scale;
-          const strokeLine = (coords: LonLat[], color: string, width: number, dash: number[] = []): void => {
-            if (coords.length < 2) return;
-            ctx.save();
-            ctx.strokeStyle = color;
-            ctx.lineWidth = width;
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-            ctx.setLineDash(dash);
-            ctx.beginPath();
-            coords.forEach((c, i) => { if (i === 0) ctx.moveTo(tx(c[0]), ty(c[1])); else ctx.lineTo(tx(c[0]), ty(c[1])); });
-            ctx.stroke();
-            ctx.restore();
-          };
-          // Старый маршрут — синим, удалённое — красным, новое — зелёным, оставшееся новое — голубым.
-          for (const line of oldRelLines) strokeLine(line, '#3f6fb5', 4);
-          for (const line of newRelLines) strokeLine(line, '#2f6f8f', 5);
-          for (const line of removedLines) strokeLine(line, '#ff5d5d', 5);
-          for (const line of addedLines) strokeLine(line, '#4ee08a', 5);
-          // Точки остановок без названий.
-          for (const p of oldStops) {
-            ctx.fillStyle = '#ffb347';
-            ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 4.5, 0, Math.PI * 2); ctx.fill();
-          }
-          for (const p of newStops) {
-            ctx.fillStyle = '#f3f7ff';
-            ctx.strokeStyle = '#0d1522';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 3.7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-          }
-        }
-      }
+      const oldRelLines = routeLines(relation, oldData);
+      const newRelLines = routeLines(newRelation, data);
+      const oldWaySet = new Set(originalWayIds);
+      const newWaySet = new Set(newWays);
+      const removedLines = relation.members
+        .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !newWaySet.has(mem.ref))
+        .map((mem) => oldData.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
+        .map((w) => wayCoords(w, oldData)).filter((line) => line.length > 1);
+      const addedLines = newRelation.members
+        .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !oldWaySet.has(mem.ref))
+        .map((mem) => data.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
+        .map((w) => wayCoords(w, data)).filter((line) => line.length > 1);
+      modifyCompareData = { oldRelLines, newRelLines, removedLines, addedLines, oldStops, newStops };
       const legend = document.getElementById('modify-compare-legend');
       if (legend) {
         legend.innerHTML = '<span><i style="background:#3f6fb5"></i>было</span><span><i style="background:#ff5d5d"></i>убрано</span><span><i style="background:#4ee08a"></i>новый участок</span><span><i style="background:#2f6f8f"></i>маршрут после изменения</span><span>● остановки (без названий)</span>';
@@ -3843,6 +3861,7 @@ async function applyRouteModification(): Promise<void> {
           + ' · изменён участок от «' + mod.startLabel + '» до «' + stopLabelForModify(returnNodeId) + '»';
       }
       compareModal.classList.remove('hidden');
+      requestAnimationFrame(() => drawModifyCompareCanvas());
     }
   } catch (error) {
     if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
@@ -10557,7 +10576,26 @@ function bindUi(): void {
   document.getElementById('modify-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeModifyModal();
   });
+  const toggleCompareZoom = (): void => {
+    const card = document.querySelector('.modify-compare-card');
+    if (!card) return;
+    const expanded = card.classList.toggle('expanded');
+    const btn = document.getElementById('modify-compare-zoom');
+    if (btn) btn.textContent = expanded ? '⤡ Свернуть' : '⤢ Развернуть';
+    requestAnimationFrame(() => drawModifyCompareCanvas());
+  };
+  document.getElementById('modify-compare-zoom')?.addEventListener('click', toggleCompareZoom);
+  document.getElementById('modify-compare-canvas')?.addEventListener('dblclick', toggleCompareZoom);
+  window.addEventListener('resize', () => {
+    if (!document.getElementById('modify-compare-modal')?.classList.contains('hidden')) {
+      requestAnimationFrame(() => drawModifyCompareCanvas());
+    }
+  });
   document.getElementById('modify-compare-close')?.addEventListener('click', () => {
+    const card = document.querySelector('.modify-compare-card');
+    card?.classList.remove('expanded');
+    const btn = document.getElementById('modify-compare-zoom');
+    if (btn) btn.textContent = '⤢ Развернуть';
     document.getElementById('modify-compare-modal')?.classList.add('hidden');
   });
   document.getElementById('modify-compare-export')?.addEventListener('click', () => {
