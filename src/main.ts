@@ -2566,11 +2566,12 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
     apply();
     refreshGraph(true);
   });
-  moveTargetRoadNode = null;
+  // Режим перемещения остаётся включённым: можно кликать по карте и ставить точку дальше.
+  moveTargetRoadNode = id;
   refreshGraph(true);
   render();
   updateRoadNodeUi();
-  setDriveStatus('Точка #' + id + ' на новом месте');
+  setDriveStatus('Точка #' + id + ' на новом месте · кликайте дальше или Esc');
 }
 function deleteRoadNode(id: number): void {
   if (!canDeleteRoadNode(id)) return;
@@ -9902,6 +9903,13 @@ function bindUi(): void {
         event.preventDefault();
         return;
       }
+      if (roadNodeEdit && (moveTargetRoadNode !== null || roadInsertMode)) {
+        moveTargetRoadNode = null;
+        roadInsertMode = false;
+        updateRoadNodeUi();
+        event.preventDefault();
+        return;
+      }
       if (isMoving()) {
         endMoveMode();
         setDriveStatus('Режим перемещения выключен');
@@ -10020,6 +10028,9 @@ map.on('load', () => {
   // Подсветка улицы на развилке — поверх 3D-маршрутов и моделей, чтобы выбор был чётким.
   if (map.getLayer('hover-road')) map.moveLayer('hover-road');
   if (map.getLayer('hover-road-casing')) map.moveLayer('hover-road-casing', 'hover-road');
+  // Вершины дорог — поверх 3D-переходов/светофоров, иначе шарики прячутся под зеброй;
+  // но под маркерами остановок и платформ.
+  if (map.getLayer('road-vertices')) map.moveLayer('road-vertices', 'platform-points');
   const roadsChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="roads"]');
   setSignalsVisible(roadsChip ? roadsChip.classList.contains('active') : true);
   bindUi();
