@@ -8,6 +8,31 @@ import { isClosed, platformFeature, pointFeature, routeLines, sampleLine, wayFea
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
+const ALT_NAME_PRIORITY = ['name:tt', 'name:tt-lat', 'name:cv', 'name:ba', 'name:kk', 'name:uk', 'name:en'];
+
+/** Название на другом языке для второй строки подписи (name:tt и т. п.). */
+function altNameOf(tags: Record<string, string> | undefined | null): string {
+  if (!tags) return '';
+  const main = (tags.name ?? '').trim();
+  const differs = (value: string | undefined): boolean => !!value && value.trim() !== '' && value.trim() !== main;
+  for (const key of ALT_NAME_PRIORITY) if (differs(tags[key])) return tags[key];
+  for (const [key, value] of Object.entries(tags)) {
+    if (differs(value) && /^name:(?!etymology)(?!ru($|:))/.test(key)) return value;
+  }
+  return '';
+}
+
+/** Двухстрочная подпись: основное название + название на другом языке (если есть). */
+function twoLineTextField(nameExpr: unknown, altExpr: unknown = ['get', 'alt']): unknown {
+  return [
+    'format',
+    nameExpr, {},
+    ['case', ['!=', ['coalesce', altExpr, ''], ''], '\n', ''], {},
+    ['coalesce', altExpr, ''], { 'font-scale': 0.84 },
+  ];
+}
+
+
 export const ROAD_CLASSES = [
   'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
   'unclassified', 'residential', 'living_street', 'service', 'busway', 'bus_guideway',
@@ -558,7 +583,7 @@ export function initLayers(map: MapLibreMap): void {
       ['==', ['geometry-type'], 'Point'],
       ['==', ['get', 'active'], true]],
     layout: {
-      'text-field': ['get', 'name'],
+      'text-field': twoLineTextField(['get', 'name']) as any,
       'text-font': ['Noto Sans Regular'],
       'text-size': 11,
       'text-offset': [0, 1.3],
@@ -622,7 +647,7 @@ export function initLayers(map: MapLibreMap): void {
     type: 'symbol',
     source: 'new-stops',
     layout: {
-      'text-field': ['get', 'label'],
+      'text-field': twoLineTextField(['get', 'label']) as any,
       'text-font': ['Noto Sans Regular'],
       'text-size': 11,
       'text-offset': [0, -1.1],
@@ -653,7 +678,7 @@ export function initLayers(map: MapLibreMap): void {
     type: 'symbol',
     source: 'new-platforms',
     layout: {
-      'text-field': ['get', 'label'],
+      'text-field': twoLineTextField(['get', 'label']) as any,
       'text-font': ['Noto Sans Regular'],
       'text-size': 10,
       'text-offset': [0, 1.2],
@@ -886,7 +911,7 @@ export function initLayers(map: MapLibreMap): void {
     source: 'stops',
     minzoom: 15,
     layout: {
-      'text-field': ['coalesce', ['get', 'name'], ['get', 'ref'], ''],
+      'text-field': twoLineTextField(['coalesce', ['get', 'name'], ['get', 'ref'], '']) as any,
       'text-font': ['Noto Sans Regular'],
       'text-size': 13,
       'text-offset': [0, 1.2],
@@ -1268,7 +1293,7 @@ export function updateData(
       const feature = platformFeature(way, data);
       if (feature) {
         const active = isSelectedPlatform('way', way.id);
-        feature.properties = { ...feature.properties, active, dim: selectedId !== null && !active };
+        feature.properties = { ...feature.properties, alt: altNameOf(way.tags), active, dim: selectedId !== null && !active };
         platforms.features.push(feature);
       }
     }
@@ -1293,6 +1318,7 @@ export function updateData(
       stops.features.push(pointFeature(node, {
         kind,
         name: node.tags.name ?? '',
+        alt: altNameOf(node.tags),
         ref: node.tags.ref ?? '',
         id: node.id,
         deleted: edits?.hidden?.has(node.id) ?? false,
@@ -1309,6 +1335,7 @@ export function updateData(
       platforms.features.push(pointFeature(node, {
         kind: 'platform',
         name: node.tags.name ?? '',
+        alt: altNameOf(node.tags),
         id: node.id,
         active,
         dim: (selectedId !== null && !active) || offRoute,
@@ -1680,28 +1707,28 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
 
 export function updateNewStops(
   map: MapLibreMap,
-  stops: { lon: number; lat: number; name: string; tempId?: number }[],
+  stops: { lon: number; lat: number; name: string; tempId?: number; tags?: Record<string, string> }[],
 ): void {
   const source = map.getSource('new-stops');
   if (!source) return;
   const features: Feature[] = stops.map((stop) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [stop.lon, stop.lat] },
-    properties: { label: stop.name, id: stop.tempId ?? null },
+    properties: { label: stop.name, alt: altNameOf(stop.tags), id: stop.tempId ?? null },
   }));
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 
 export function updateNewPlatforms(
   map: MapLibreMap,
-  platforms: { lon: number; lat: number; name?: string; tempId?: number }[],
+  platforms: { lon: number; lat: number; name?: string; tempId?: number; tags?: Record<string, string> }[],
 ): void {
   const source = map.getSource('new-platforms');
   if (!source) return;
   const features: Feature[] = platforms.map((platform) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [platform.lon, platform.lat] },
-    properties: { label: platform.name ?? '', id: platform.tempId ?? null },
+    properties: { label: platform.name ?? '', alt: altNameOf(platform.tags), id: platform.tempId ?? null },
   }));
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }

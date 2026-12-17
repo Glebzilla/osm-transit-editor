@@ -2289,3 +2289,11 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 
 .pb-stop:not(:disabled) { background: #4a1f28; border-color: #c85a6a; color: #ffd7dc; font-weight: 700; padding: 0 8px; }
 .pb-stop:not(:disabled):hover { background: #632b36; border-color: #ff9aa6; }
+
+/* Второе название остановки на другом языке (name:tt, name:en, …) */
+.name-alt-row { display: flex; gap: 4px; align-items: center; min-width: 0; }
+.name-alt-row input { min-width: 0; box-sizing: border-box; }
+.name-alt-row input:first-child { width: 42px; flex: 0 0 42px; text-align: center; padding-left: 2px; padding-right: 2px; }
+.name-alt-row input:last-child { flex: 1 1 auto; }
+.stop-form .name-alt-row { grid-column: 1 / -1; }
+.start-card .name-alt-row { margin-top: 6px; }

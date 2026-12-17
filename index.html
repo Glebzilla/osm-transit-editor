@@ -85,6 +85,10 @@
         </div>
         <div id="stop-form" class="stop-form hidden">
           <input id="stop-name" placeholder="Название остановки" />
+          <div class="name-alt-row">
+            <input id="stop-name-alt-lang" value="tt" maxlength="12" title="Код языка: tt — татарский, en — английский, cv — чувашский…" aria-label="Код языка названия" />
+            <input id="stop-name-alt" placeholder="Название на другом языке (необязательно)" autocomplete="off" aria-label="Название на другом языке" />
+          </div>
           <select id="stop-platform-select" class="stop-platform-select" title="Существующая платформа рядом (необязательно)"></select>
           <button id="stop-save" class="primary">Сохранить</button>
           <button id="stop-cancel">Отмена</button>
@@ -715,6 +719,10 @@
           <h3>Новая остановка</h3>
           <p id="start-new-coords" class="start-modal-hint"></p>
           <input id="start-new-name" type="text" placeholder="Название остановки" autocomplete="off" />
+          <div class="name-alt-row">
+            <input id="start-new-alt-lang" type="text" value="tt" maxlength="12" title="Код языка: tt — татарский, en — английский, cv — чувашский…" aria-label="Код языка названия" />
+            <input id="start-new-alt" type="text" placeholder="Название на другом языке (необязательно)" autocomplete="off" aria-label="Название на другом языке" />
+          </div>
           <div class="actions split-actions">
             <button type="button" id="start-new-cancel">Назад</button>
             <button type="button" id="start-new-save" class="primary">Создать и начать</button>

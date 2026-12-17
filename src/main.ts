@@ -4844,12 +4844,71 @@ function setAddStopMode(on: boolean): void {
     : 'Режим остановки выключен');
 }
 
+const ALT_NAME_KEY_RE = /^name:(?!etymology)/;
+
+/** Теги названий на других языках: name:tt, name:tt-lat, name:en, … */
+function altNameTags(tags: Record<string, string> | undefined | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!tags) return out;
+  for (const [key, value] of Object.entries(tags)) {
+    if (value && ALT_NAME_KEY_RE.test(key)) out[key] = value;
+  }
+  return out;
+}
+
+function withAltNames(base: Record<string, string>, extra: Record<string, string> | undefined | null): Record<string, string> {
+  return { ...base, ...altNameTags(extra) };
+}
+
+/** Теги нового stop_area с названиями на других языках с остановки/платформы. */
+function areaTagsFromSources(name: string, ...sources: Array<Record<string, string> | undefined | null>): Record<string, string> | undefined {
+  const alt: Record<string, string> = {};
+  for (const source of sources) {
+    for (const [key, value] of Object.entries(altNameTags(source))) {
+      if (!(key in alt)) alt[key] = value;
+    }
+  }
+  if (Object.keys(alt).length === 0) return undefined;
+  return { ...defaultAreaTags(name), ...alt };
+}
+
+/** Актуальные теги объекта, включая ещё не экспортированные новые остановки/платформы. */
+function liveTagsFor(type: 'node' | 'way', id: number): Record<string, string> | undefined {
+  if (type === 'node') {
+    const createdPlatform = createdPlatforms.find((item) => item.tempId === id);
+    if (createdPlatform) return createdPlatform.tags ?? defaultPlatformTags(createdPlatform.name);
+    const createdStop = createdStops.find((item) => item.tempId === id);
+    if (createdStop) return createdStop.tags ?? defaultStopTags(createdStop);
+    return editedNodes.get(id) ?? data.nodes.get(id)?.tags;
+  }
+  return editedWays.get(id) ?? data.ways.get(id)?.tags;
+}
+
+/** Добор тегов названий на других языках в stop_area, если их ещё нет в черновике. */
+function stopAreaWithTags(area: StopAreaDraft): StopAreaDraft {
+  if (area.tags) return area;
+  const tags = areaTagsFromSources(area.name, liveTagsFor('node', area.stopId), liveTagsFor(area.platformType, area.platformId));
+  return tags ? { ...area, tags } : area;
+}
+
+function altNameLangCode(id: string): string {
+  const input = document.getElementById(id) as HTMLInputElement | null;
+  return (input?.value.trim().toLowerCase() ?? '').replace(/[^a-z0-9-]/g, '') || 'tt';
+}
+
+function altNameInputValue(id: string): string {
+  const input = document.getElementById(id) as HTMLInputElement | null;
+  return input?.value.trim() ?? '';
+}
+
 function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId: number): void {
   pendingStop = { lon, lat, mode, wayId };
   updateActiveStop(map, [lon, lat], null);
   const form = document.getElementById('stop-form') as HTMLDivElement;
   const input = document.getElementById('stop-name') as HTMLInputElement;
   input.value = '';
+  const altInput = document.getElementById('stop-name-alt') as HTMLInputElement | null;
+  if (altInput) altInput.value = '';
   const select = document.getElementById('stop-platform-select') as HTMLSelectElement | null;
   if (select) {
     select.textContent = '';
@@ -6474,7 +6533,7 @@ function exportStops(): void {
     setDriveStatus('Изменений по остановкам пока нет');
     return;
   }
-  const areas: StopAreaDraft[] = newAreas.slice();
+  const areas: StopAreaDraft[] = newAreas.map(stopAreaWithTags);
   for (const stop of createdStops) {
     if (stop.platform && stop.areaId) {
       areas.push({
@@ -6483,7 +6542,7 @@ function exportStops(): void {
         stopId: stop.tempId,
         platformType: 'node',
         platformId: stop.platform.tempId,
-        tags: createdAreaTags.get(stop.areaId),
+        tags: createdAreaTags.get(stop.areaId) ?? areaTagsFromSources(stop.name, stop.tags, stop.platform.tags),
       });
     }
   }
@@ -6523,7 +6582,14 @@ function saveStop(): void {
     name,
     mode: pendingStop.mode,
   };
-  if (rptEnabled) created.tags = refinedStopTags(name, pendingStop.mode);
+  const altName = altNameInputValue('stop-name-alt');
+  const altKey = 'name:' + altNameLangCode('stop-name-alt-lang');
+  if (rptEnabled || altName) {
+    created.tags = withAltNames(
+      rptEnabled ? refinedStopTags(name, pendingStop.mode) : defaultStopTags(created),
+      altName ? { [altKey]: altName } : null,
+    );
+  }
   createdStops.push(created);
   // Если выбрана существующая платформа рядом — сразу создаём с ней отношение остановки (черновик).
   const platformSelect = document.getElementById('stop-platform-select') as HTMLSelectElement | null;
@@ -6533,12 +6599,14 @@ function saveStop(): void {
     const [ptype, pidRaw] = platformValue.split(':');
     const pid = Number(pidRaw);
     if ((ptype === 'node' || ptype === 'way') && Number.isFinite(pid)) {
+      const areaTags = altName ? { ...defaultAreaTags(name), [altKey]: altName } : undefined;
       area = {
         id: nextAreaId--,
         name,
         stopId: created.tempId,
         platformType: ptype,
         platformId: pid,
+        ...(areaTags ? { tags: areaTags } : {}),
       };
       newAreas.push(area);
     }
@@ -6701,6 +6769,8 @@ function openNewStartStopForm(snap: SnapResult): void {
     input.value = '';
     input.focus();
   }
+  const altInput = document.getElementById('start-new-alt') as HTMLInputElement | null;
+  if (altInput) altInput.value = '';
 }
 function createNewStartStop(): void {
   const snap = pendingNewStartStop;
@@ -6714,7 +6784,14 @@ function createNewStartStop(): void {
     name,
     mode: snap.mode,
   };
-  if (rptEnabled) created.tags = refinedStopTags(name, snap.mode);
+  const altName = altNameInputValue('start-new-alt');
+  const altKey = 'name:' + altNameLangCode('start-new-alt-lang');
+  if (rptEnabled || altName) {
+    created.tags = withAltNames(
+      rptEnabled ? refinedStopTags(name, snap.mode) : defaultStopTags(created),
+      altName ? { [altKey]: altName } : null,
+    );
+  }
   createdStops.push(created);
   pushHistory('остановка «' + name + '»', () => {
     const index = createdStops.indexOf(created);
@@ -8331,6 +8408,7 @@ function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLa
   for (const key of ['name', 'ref', 'operator', 'network']) {
     if (srcTags[key]) tags[key] = srcTags[key];
   }
+  Object.assign(tags, altNameTags(srcTags));
   created.tags = tags;
   createdStops.push(created);
   const record: AutoStopRecord = { created };
@@ -8339,12 +8417,14 @@ function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLa
     && !deletedRelations.has(relation.id)
     && relation.members.some((member) => member.type === ref.type && member.ref === ref.id));
   if (!inStopArea) {
+    const areaTags = areaTagsFromSources(created.name, tags);
     const area: StopAreaDraft = {
       id: nextAreaId--,
       name: created.name,
       stopId: created.tempId,
       platformType: ref.type,
       platformId: ref.id,
+      ...(areaTags ? { tags: areaTags } : {}),
     };
     newAreas.push(area);
     record.areaId = area.id;
@@ -9658,7 +9738,7 @@ async function exportAll(): Promise<void> {
       + editedNodes.size + editedWays.size + editedRelations.size
       + createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size + deletedRelations.size > 0;
     if (hasStopChanges) {
-      const areas: StopAreaDraft[] = newAreas.slice();
+      const areas: StopAreaDraft[] = newAreas.map(stopAreaWithTags);
       for (const stop of createdStops) {
         if (stop.platform && stop.areaId) {
           areas.push({
@@ -9667,6 +9747,7 @@ async function exportAll(): Promise<void> {
             stopId: stop.tempId,
             platformType: 'node',
             platformId: stop.platform.tempId,
+            tags: createdAreaTags.get(stop.areaId) ?? areaTagsFromSources(stop.name, stop.tags, stop.platform.tags),
           });
         }
       }
@@ -11168,6 +11249,14 @@ function bindUi(): void {
       createNewStartStop();
     }
   });
+  for (const id of ['start-new-alt-lang', 'start-new-alt']) {
+    document.getElementById(id)?.addEventListener('keydown', (event) => {
+      if ((event as KeyboardEvent).key === 'Enter') {
+        event.preventDefault();
+        createNewStartStop();
+      }
+    });
+  }
   document.getElementById('start-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) cancelStartModal();
   });
@@ -11565,6 +11654,18 @@ function bindUi(): void {
       hideStopForm();
     }
   });
+  for (const id of ['stop-name-alt-lang', 'stop-name-alt']) {
+    document.getElementById(id)?.addEventListener('keydown', (event) => {
+      const key = (event as KeyboardEvent).key;
+      if (key === 'Enter') {
+        event.preventDefault();
+        saveStop();
+      } else if (key === 'Escape') {
+        event.preventDefault();
+        hideStopForm();
+      }
+    });
+  }
 
   // Правый клик по карте: открыть это место в iD на osm.org или в JOSM
   const mapMenuEl = document.getElementById('map-menu') as HTMLDivElement;
@@ -11648,7 +11749,13 @@ function bindUi(): void {
         name: stop.label,
         stopId: stop.node.id,
       };
-      if (rptEnabled) platform.tags = refinedPlatformTags(stop.label, stopModeForRpt(stop.node.tags));
+      const stopNameTags = altNameTags(liveTagsFor('node', stop.node.id));
+      if (rptEnabled || Object.keys(stopNameTags).length > 0) {
+        platform.tags = withAltNames(
+          rptEnabled ? refinedPlatformTags(stop.label, stopModeForRpt(stop.node.tags)) : defaultPlatformTags(stop.label, stopModeForRpt(stop.node.tags)),
+          stopNameTags,
+        );
+      }
       createdPlatforms.push(platform);
       const area: StopAreaDraft = {
         id: nextAreaId--,
@@ -11783,7 +11890,13 @@ function bindUi(): void {
         name: stop.label,
         stopId: stop.node.id,
       };
-      if (rptEnabled) platform.tags = refinedPlatformTags(stop.label, stopModeForRpt(stop.node.tags));
+      const stopNameTags = altNameTags(liveTagsFor('node', stop.node.id));
+      if (rptEnabled || Object.keys(stopNameTags).length > 0) {
+        platform.tags = withAltNames(
+          rptEnabled ? refinedPlatformTags(stop.label, stopModeForRpt(stop.node.tags)) : defaultPlatformTags(stop.label, stopModeForRpt(stop.node.tags)),
+          stopNameTags,
+        );
+      }
       createdPlatforms.push(platform);
       const area: StopAreaDraft = {
         id: nextAreaId--,
@@ -11896,11 +12009,18 @@ function bindUi(): void {
       return;
     }
     if (platformTarget) {
+      const targetNameTags = altNameTags(platformTarget.tags);
+      const targetHasAlt = Object.keys(targetNameTags).length > 0;
       platformTarget.platform = {
         tempId: nextPlatformId--,
         lon: event.lngLat.lng,
         lat: event.lngLat.lat,
-        ...(rptEnabled ? { tags: refinedPlatformTags(platformTarget.name, platformTarget.mode) } : {}),
+        ...(rptEnabled || targetHasAlt ? {
+          tags: withAltNames(
+            rptEnabled ? refinedPlatformTags(platformTarget.name, platformTarget.mode) : defaultPlatformTags(platformTarget.name, platformTarget.mode),
+            targetNameTags,
+          ),
+        } : {}),
       };
       platformTarget.areaId = nextAreaId--;
       const name = platformTarget.name;
