@@ -2297,3 +2297,6 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .name-alt-row input:last-child { flex: 1 1 auto; }
 .stop-form .name-alt-row { grid-column: 1 / -1; }
 .start-card .name-alt-row { margin-top: 6px; }
+
+.signs-row { margin: 6px 0 0; }
+.layer-chip .swatch.signs { background: #f6f9fc; border: 2px solid #1c5fb0; box-sizing: border-box; }

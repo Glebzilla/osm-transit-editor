@@ -336,7 +336,7 @@ export class StreetSigns3DLayer implements CustomLayerInterface {
   setVisible(on: boolean): void {
     if (this.visible === on) return;
     this.visible = on;
-    if (on) this.map?.triggerRepaint();
+    this.map?.triggerRepaint();
   }
 
   private resize = (): void => {

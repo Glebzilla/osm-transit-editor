@@ -72,7 +72,19 @@ const streetSigns3d = new StreetSigns3DLayer();
 /** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость слоёв signals-3d). */
 function setSignalsVisible(on: boolean): void {
   signals3d.setVisible(on);
-  streetSigns3d.setVisible(on);
+}
+
+/** Указатели улиц: отдельный чип в «Данные», показываются только при записи/изменении маршрута. */
+let streetSignsEnabled = true;
+function applyStreetSignsVisibility(): void {
+  streetSigns3d.setVisible(driving && streetSignsEnabled);
+}
+function setStreetSignsEnabled(on: boolean): void {
+  streetSignsEnabled = on;
+  const button = document.getElementById('street-signs-toggle') as HTMLButtonElement | null;
+  button?.classList.toggle('active', on);
+  button?.setAttribute('aria-pressed', String(on));
+  applyStreetSignsVisibility();
 }
 
 // Экспериментальный режим Refined Public Transport (в обиходе PTv3): кнопка PTv3 в шапке.
@@ -8866,6 +8878,7 @@ async function startDrive(): Promise<void> {
   }
   updateStart(map, null);
   driving = true;
+  applyStreetSignsVisibility();
   drivePaused = false;
   trolleyChecked.clear();
   wirePromptPause = false;
@@ -8994,6 +9007,7 @@ async function startDrive(): Promise<void> {
     frameId = requestAnimationFrame(driveLoop);
   } catch (error) {
     driving = false;
+    applyStreetSignsVisibility();
     routes3d.setRecordDim(false);
     bus3d.setBus(null, null, 0, null);
     setDriveStatus('Не удалось начать: ' + (error instanceof Error ? error.message : String(error)));
@@ -9003,6 +9017,7 @@ async function startDrive(): Promise<void> {
 function stopDrive(message = 'Маршрут остановлен', offerFinish = false): void {
   if (!driving && !drive) return;
   driving = false;
+  applyStreetSignsVisibility();
   drivePaused = false;
   routes3d.setRecordDim(false);
   cancelAnimationFrame(frameId);
@@ -10927,6 +10942,8 @@ function restoreLayerChips(): void {
       routesLayerOn = on;
       applyViewLayers();
       setGroupVisibility(map, 'routes', on);
+    } else if (group === 'signs') {
+      setStreetSignsEnabled(on);
     } else {
       setGroupVisibility(map, group, on);
       if (group === 'roads') setSignalsVisible(on);
@@ -11063,6 +11080,8 @@ function bindUi(): void {
         applyViewLayers();
         setGroupVisibility(map, 'routes', on);
         if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
+      } else if (group === 'signs') {
+        setStreetSignsEnabled(on);
       } else {
         setGroupVisibility(map, group, on);
         if (group === 'roads') setSignalsVisible(on);
