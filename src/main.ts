@@ -3193,6 +3193,17 @@ async function openModifyModal(): Promise<void> {
       select.appendChild(option);
     });
   }
+  const trimSelect = document.getElementById('modify-trim-stop') as HTMLSelectElement | null;
+  if (trimSelect) {
+    trimSelect.textContent = '';
+    entries.forEach((entry, idx) => {
+      const option = document.createElement('option');
+      option.value = String(idx);
+      option.textContent = (idx + 1) + '. ' + entry.label;
+      trimSelect.appendChild(option);
+    });
+    trimSelect.selectedIndex = Math.min(entries.length - 1, Math.max(0, entries.length - 2));
+  }
   const error = document.getElementById('modify-error');
   if (error) error.textContent = '';
   modal.classList.remove('hidden');
@@ -4070,6 +4081,163 @@ async function applyRouteModification(): Promise<void> {
     if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
   } finally {
     if (applyBtn) applyBtn.disabled = false;
+  }
+}
+
+async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
+  const group = selectedGroup();
+  if (!group || !isTransitGroup(group)) return;
+  const errorEl = document.getElementById('modify-error');
+  if (errorEl) errorEl.textContent = '';
+  if (driving || routeModification) {
+    if (errorEl) errorEl.textContent = modificationBlockReason(group) || 'Сейчас идёт другое действие';
+    return;
+  }
+  const relation = data.relations.get(group.relation.id);
+  if (!relation) return;
+  const groups = extractStopGroupsForModify(relation);
+  const trimSelect = document.getElementById('modify-trim-stop') as HTMLSelectElement | null;
+  const idx = Number(trimSelect?.value ?? '-1');
+  if (!Number.isInteger(idx) || idx < 0 || idx >= groups.length) return;
+  if (mode === 'start' && idx === 0) {
+    if (errorEl) errorEl.textContent = 'Маршрут уже начинается с этой остановки';
+    return;
+  }
+  if (mode === 'finish' && idx === groups.length - 1) {
+    if (errorEl) errorEl.textContent = 'Маршрут уже заканчивается на этой остановке';
+    return;
+  }
+  const stopId = groups[idx].stopId;
+  const stopPoint = stopId !== null ? liveNodePoint(stopId) : null;
+  if (stopId === null || !stopPoint) {
+    if (errorEl) errorEl.textContent = 'Не найдена точка остановки';
+    return;
+  }
+  try {
+    const oldData = data;
+    const originalWayIds = relation.members
+      .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
+      .map((member) => member.ref);
+    const firstStopId = groups[0].stopId;
+    const firstStopPoint = firstStopId !== null ? liveNodePoint(firstStopId) : null;
+    const originalEntries = orientedRouteWaysFromIds(originalWayIds, oldData, firstStopPoint);
+    const targetProj = projectPointOnChainDetailed(originalEntries, stopPoint);
+    if (!targetProj || targetProj.dist > 35) {
+      throw new Error('Остановка далеко от линии маршрута — обрезка невозможна');
+    }
+    const requests: SplitRequest[] = [];
+    const way = oldData.ways.get(targetProj.wayId);
+    const node = oldData.nodes.get(stopId);
+    if (way && node && cutNeeded(way, oldData, stopPoint)) {
+      requests.push({
+        wayId: targetProj.wayId,
+        point: stopPoint,
+        end: 'way',
+        cutNode: { id: node.id, lon: stopPoint[0], lat: stopPoint[1], version: node.version, tags: node.tags },
+      });
+    }
+    let plan: SplitPlan | null = null;
+    if (requests.length > 0) {
+      const built = await buildSplitPlan(requests, oldData, splitLoader);
+      if (isSplitFailure(built)) throw new Error('Резка граничного way: ' + built.error);
+      plan = built;
+    }
+    const workData: OsmData = plan
+      ? plan.data
+      : { nodes: new Map(oldData.nodes), ways: new Map(oldData.ways), relations: new Map(oldData.relations) };
+    const chainEntries: RouteWayChainEntry[] = [];
+    let chainTotal = 0;
+    const seen = new Set<number>();
+    for (const origEntry of originalEntries) {
+      const rawWay = oldData.ways.get(origEntry.id);
+      const rawCoords = rawWay ? wayCoords(rawWay, oldData) : [];
+      const reversedFlag = rawCoords.length > 1
+        && distanceMeters(origEntry.coords[0], rawCoords[0]) > distanceMeters(origEntry.coords[0], rawCoords[rawCoords.length - 1]);
+      const parts = plan?.replacements.get(origEntry.id) ?? [origEntry.id];
+      const orderedParts = reversedFlag ? [...parts].reverse() : parts;
+      for (const partId of orderedParts) {
+        if (seen.has(partId)) continue;
+        const partWay = workData.ways.get(partId);
+        if (!partWay) continue;
+        let coords = wayCoords(partWay, workData);
+        if (coords.length < 2) continue;
+        if (reversedFlag) coords = [...coords].reverse();
+        if (chainEntries.length > 0) {
+          const prevEnd = chainEntries[chainEntries.length - 1].coords[chainEntries[chainEntries.length - 1].coords.length - 1];
+          if (distanceMeters(prevEnd, coords[coords.length - 1]) < distanceMeters(prevEnd, coords[0])) {
+            coords = [...coords].reverse();
+          }
+        }
+        let len = 0;
+        for (let i = 1; i < coords.length; i++) len += distanceMeters(coords[i - 1], coords[i]);
+        chainEntries.push({ id: partId, coords, start: chainTotal, end: chainTotal + len });
+        chainTotal += len;
+        seen.add(partId);
+      }
+    }
+    const trimProj = projectPointOnChainDetailed(chainEntries, stopPoint);
+    if (!trimProj) throw new Error('Не удалось привязаться к линии маршрута');
+    const keptEntries = mode === 'start'
+      ? chainEntries.filter((entry) => entry.start >= trimProj.distance - 1.0)
+      : chainEntries.filter((entry) => entry.end <= trimProj.distance + 1.0);
+    if (keptEntries.length === 0) throw new Error('После обрезки не осталось линии маршрута');
+    const keptWayIds = keptEntries.map((entry) => entry.id);
+    const members: OsmMember[] = [];
+    const pushGroup = (groupItem: { stop: OsmMember | null; platforms: OsmMember[] }): void => {
+      if (groupItem.stop) members.push({ ...groupItem.stop });
+      for (const platform of groupItem.platforms) members.push({ ...platform });
+    };
+    if (mode === 'start') {
+      for (let i = idx; i < groups.length; i++) pushGroup(groups[i]);
+    } else {
+      for (let i = 0; i <= idx; i++) pushGroup(groups[i]);
+    }
+    for (const wayId of keptWayIds) members.push({ type: 'way', ref: wayId, role: '' });
+    const tags = { ...relation.tags };
+    const firstIdx = mode === 'start' ? idx : 0;
+    const lastIdx = mode === 'finish' ? idx : groups.length - 1;
+    const firstId = groups[firstIdx].stopId;
+    const lastId = groups[lastIdx].stopId;
+    const firstLabel = firstId !== null ? stopLabelForModify(firstId) : '';
+    const lastLabel = lastId !== null ? stopLabelForModify(lastId) : '';
+    if (firstLabel) tags.from = firstLabel;
+    if (lastLabel) tags.to = lastLabel;
+    tags.name = routeTagsNameAfterModify(tags.name ?? '', tags.from ?? '', tags.to ?? '');
+    const newRelation: OsmRelation = { ...relation, members, tags };
+    const otherRelations: OsmRelation[] = [];
+    if (plan) {
+      for (const rel of plan.relations) {
+        if (rel.id === relation.id) continue;
+        const before = oldData.relations.get(rel.id);
+        const changed = before
+          ? before.members.length !== rel.members.length
+            || before.members.some((bm, i) => bm.type !== rel.members[i].type || bm.ref !== rel.members[i].ref || bm.role !== rel.members[i].role)
+            || JSON.stringify(before.tags) !== JSON.stringify(rel.tags)
+          : true;
+        if (changed) otherRelations.push(rel);
+      }
+    }
+    pendingModifiedRouteXmlParts.push(buildRouteModificationOsm(newRelation, workData, oldData, otherRelations));
+    for (const other of otherRelations) {
+      workData.relations.set(other.id, other);
+      locallyModifiedRelations.set(other.id, other);
+    }
+    data = workData;
+    rememberLocalDataChanges(oldData, workData);
+    data.relations.set(newRelation.id, newRelation);
+    locallyModifiedRelations.set(newRelation.id, newRelation);
+    closeModifyModal();
+    refreshGraph(true);
+    render();
+    updateRoutePanel();
+    const label = stopLabelForModify(stopId);
+    const message = mode === 'start'
+      ? 'Начало маршрута обрезано: теперь начинается с «' + label + '»'
+      : 'Конец маршрута обрезан: теперь заканчивается на «' + label + '»';
+    setStatus(message);
+    setDriveStatus(message);
+  } catch (error) {
+    if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
   }
 }
 
@@ -11021,6 +11189,8 @@ function bindUi(): void {
   (document.getElementById('route-edit') as HTMLButtonElement | null)
     ?.addEventListener('click', () => void openModifyModal());
   document.getElementById('modify-cancel')?.addEventListener('click', () => closeModifyModal());
+  document.getElementById('modify-trim-start')?.addEventListener('click', () => void applyRouteTrim('start'));
+  document.getElementById('modify-trim-end')?.addEventListener('click', () => void applyRouteTrim('finish'));
   document.getElementById('modify-start')?.addEventListener('click', () => startModificationFromModal());
   document.getElementById('modify-return-btn')?.addEventListener('click', () => {
     if (!routeModification) return;

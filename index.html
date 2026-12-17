@@ -461,12 +461,21 @@
       <canvas id="modify-face" class="route-face" width="440" height="280" aria-label="Текущие настройки маршрута"></canvas>
       <div id="modify-route-info" class="modify-info"></div>
       <div class="modify-warning">⚠ Перед изменением проверьте, что все недостающие остановки уже нарисованы в режиме «Остановки».</div>
+      <div class="modify-hint">Новый участок записывается до выбранной остановки возврата. Заканчивайте поездку («Закончить участок» / Esc) <b>ПОСЛЕ</b> места внесения изменений — после остановки возврата.</div>
       <label class="feedback-label" for="modify-start-stop">С какой остановки меняем маршрут?</label>
       <select id="modify-start-stop"></select>
       <div id="modify-error" class="feedback-status error"></div>
       <div class="actions split-actions">
         <button type="button" id="modify-start" class="primary">Начать изменение</button>
         <button type="button" id="modify-cancel">Отмена</button>
+      </div>
+      <div class="modify-trim">
+        <div class="modify-trim-title">Или обрезать маршрут по остановке (без поездки):</div>
+        <select id="modify-trim-stop"></select>
+        <div class="actions split-actions">
+          <button type="button" id="modify-trim-start" title="Сделать выбранную остановку началом маршрута; всё до неё убирается">Начать маршрут с этой</button>
+          <button type="button" id="modify-trim-end" title="Сделать выбранную остановку концом маршрута; всё после неё убирается">Закончить на этой</button>
+        </div>
       </div>
     </div>
   </div>
