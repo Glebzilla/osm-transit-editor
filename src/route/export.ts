@@ -1,4 +1,4 @@
-import type { OsmData, OsmMember, OsmNode, OsmRelation } from '../osm/types';
+import type { OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from '../osm/types';
 import type { CreatedStop, RouteDraft, RouteStop } from './drive';
 
 export interface RouteMeta {
@@ -613,25 +613,39 @@ export function buildRouteModificationOsm(
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
   if (splitData && originalData) {
-    for (const node of splitData.nodes.values()) {
-      if (!originalData.nodes.has(node.id)) {
-        xml += nodeXml(node.id, 0, node.lat, node.lon, node.tags);
-      }
-    }
+    // Какие way реально изменились/добавились — их и выгружаем.
+    const emittedWays: OsmWay[] = [];
     for (const way of splitData.ways.values()) {
       const before = originalData.ways.get(way.id);
-      if (!before) {
-        xml += '  <way id="' + way.id + '" version="0">\n';
-        for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
-        xml += tagsXml(way.tags);
-        xml += '  </way>\n';
-      } else if (before.nodes.length !== way.nodes.length
+      if (!before
+        || before.nodes.length !== way.nodes.length
         || before.nodes.some((id, idx) => id !== way.nodes[idx])) {
-        xml += '  <way id="' + way.id + '" version="' + before.version + '">\n';
-        for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
-        xml += tagsXml(way.tags);
-        xml += '  </way>\n';
+        emittedWays.push(way);
       }
+    }
+    // Для JOSM в файле нужны все узлы этих way с координатами (иначе линии не рисуются),
+    // новые узлы разрезов/соединителей и узлы-остановки из изменённых отношений.
+    const nodeIds = new Set<number>();
+    for (const way of emittedWays) for (const id of way.nodes) nodeIds.add(id);
+    for (const node of splitData.nodes.values()) {
+      if (!originalData.nodes.has(node.id)) nodeIds.add(node.id);
+    }
+    for (const member of relation.members) if (member.type === 'node') nodeIds.add(member.ref);
+    for (const other of otherRelations) {
+      for (const member of other.members) if (member.type === 'node') nodeIds.add(member.ref);
+    }
+    for (const id of nodeIds) {
+      const node = splitData.nodes.get(id) ?? originalData.nodes.get(id);
+      if (!node) continue;
+      const before = originalData.nodes.get(id);
+      xml += nodeXml(id, before ? before.version : 0, node.lat, node.lon, node.tags);
+    }
+    for (const way of emittedWays) {
+      const before = originalData.ways.get(way.id);
+      xml += '  <way id="' + way.id + '" version="' + (before ? before.version : 0) + '">\n';
+      for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
+      xml += tagsXml(way.tags);
+      xml += '  </way>\n';
     }
   }
   for (const other of otherRelations) {

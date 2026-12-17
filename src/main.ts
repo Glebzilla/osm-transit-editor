@@ -3845,12 +3845,26 @@ async function applyRouteModification(): Promise<void> {
       const newRelLines = routeLines(newRelation, data);
       const oldWaySet = new Set(originalWayIds);
       const newWaySet = new Set(newWays);
-      const removedLines = relation.members
-        .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !newWaySet.has(mem.ref))
-        .map((mem) => oldData.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
-        .map((w) => wayCoords(w, oldData)).filter((line) => line.length > 1);
+      // Куски старых way, полученные разрезом, — это продолжение старого маршрута,
+      // а не новый участок; а выпавшие куски старых way — удалённое.
+      const oldPieceIds = new Set<number>(originalWayIds);
+      for (const id of originalWayIds) {
+        for (const part of plan?.replacements.get(id) ?? []) oldPieceIds.add(part);
+      }
+      const removedLines: LonLat[][] = [];
+      for (const id of originalWayIds) {
+        const parts = plan?.replacements.get(id) ?? [id];
+        for (const part of parts) {
+          if (newWaySet.has(part)) continue;
+          const w = data.ways.get(part) ?? oldData.ways.get(part);
+          if (!w) continue;
+          const src = data.ways.has(part) ? data : oldData;
+          const line = wayCoords(w, src);
+          if (line.length > 1) removedLines.push(line);
+        }
+      }
       const addedLines = newRelation.members
-        .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !oldWaySet.has(mem.ref))
+        .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !oldPieceIds.has(mem.ref))
         .map((mem) => data.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
         .map((w) => wayCoords(w, data)).filter((line) => line.length > 1);
       modifyCompareData = { oldRelLines, newRelLines, removedLines, addedLines, oldStops, newStops };
