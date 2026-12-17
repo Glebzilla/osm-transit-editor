@@ -527,6 +527,7 @@ export interface MasterCreateSpec {
 export interface MasterUpdateSpec {
   relation: OsmRelation;
   addRouteIds: number[];
+  removeRouteIds: number[];
 }
 
 /** Изменения route_master: новые мастера и добавление маршрутов в существующие. */
@@ -546,10 +547,13 @@ export function buildMastersOsm(creates: MasterCreateSpec[], updates: MasterUpda
     xml += relationXml(create.tempId, 0, members, tags);
   }
   for (const update of updates) {
+    const removeSet = new Set(update.removeRouteIds);
+    const kept = update.relation.members.filter((member) =>
+      !(member.type === 'relation' && removeSet.has(member.ref)));
     const add = update.addRouteIds.filter((ref) =>
-      !update.relation.members.some((member) => member.type === 'relation' && member.ref === ref));
-    if (add.length === 0) continue;
-    const members: OsmMember[] = update.relation.members.slice();
+      !kept.some((member) => member.type === 'relation' && member.ref === ref));
+    if (add.length === 0 && kept.length === update.relation.members.length) continue;
+    const members: OsmMember[] = kept.slice();
     for (const ref of add) members.push({ type: 'relation', ref, role: '' });
     xml += relationXml(update.relation.id, update.relation.version, members, update.relation.tags);
   }

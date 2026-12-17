@@ -1010,6 +1010,8 @@ interface PendingMasterCreate {
 }
 const pendingMasterCreates: PendingMasterCreate[] = [];
 const pendingMasterJoins = new Map<number, Set<number>>();
+/** Маршруты, которые в Pro-режиме убраны из существующего мастера (черновик до экспорта). */
+const pendingMasterRemovals = new Map<number, Set<number>>();
 let nextMasterTempId = -7001;
 
 function isRouteMaster(rel: OsmRelation): boolean {
@@ -1172,10 +1174,18 @@ function pendingJoinMasterIdsForRoute(routeId: number): number[] {
 function routeInPendingMaster(routeId: number): boolean {
   return !!pendingMasterCreateForRoute(routeId) || pendingJoinMasterIdsForRoute(routeId).length > 0;
 }
+function activeMastersForRoute(routeId: number): OsmRelation[] {
+  return mastersForRoute(routeId).filter((master) => !pendingMasterRemovals.get(master.id)?.has(routeId));
+}
 function hasActualMaster(routeId: number): boolean {
   const ids = masterParents.get(routeId);
-  if (ids && ids.size > 0) return true;
-  return mastersForRoute(routeId).length > 0;
+  if (ids && ids.size > 0) {
+    for (const id of ids) {
+      if (!pendingMasterRemovals.get(id)?.has(routeId)) return true;
+    }
+    // Все известные мастера помечены на удаление — проверяем ещё данные.
+  }
+  return activeMastersForRoute(routeId).length > 0;
 }
 function isRouteCoveredByMaster(routeId: number): boolean {
   return hasActualMaster(routeId) || routeInPendingMaster(routeId);
@@ -1226,16 +1236,34 @@ function cancelPendingMasterForRoute(routeId: number): void {
   updateRoutePanel();
   updateMasterDock();
 }
-function joinMaster(masterId: number, routeId: number): void {
+function joinMaster(masterId: number, routeId: number, silent = false): void {
   const master = masterRelations.get(masterId) ?? data.relations.get(masterId);
   if (!master || !isRouteMaster(master)) return;
-  if (master.members.some((member) => member.type === 'relation' && member.ref === routeId)) return;
-  // Убираем маршрут из черновика нового мастера, если он там был.
+  const isActual = master.members.some((member) => member.type === 'relation' && member.ref === routeId);
+  // Если маршрут ранее был помечен на удаление из этого мастера — просто возвращаем его.
+  const removals = pendingMasterRemovals.get(masterId);
+  if (removals?.has(routeId)) {
+    removals.delete(routeId);
+    if (removals.size === 0) pendingMasterRemovals.delete(masterId);
+    if (isActual) {
+      if (!silent) setDriveStatus('Маршрут возвращён в мастер «' + (master.tags.name || shortRelationLabel(master)) + '»');
+      updateRoutePanel();
+      updateMasterDock();
+      return;
+    }
+  }
+  if (isActual) return;
+  // Убираем маршрут из черновика нового мастера или другого pending-присоединения.
   for (let i = pendingMasterCreates.length - 1; i >= 0; i--) {
     const create = pendingMasterCreates[i];
     const idx = create.routeIds.indexOf(routeId);
     if (idx >= 0) create.routeIds.splice(idx, 1);
     if (create.routeIds.length === 0) pendingMasterCreates.splice(i, 1);
+  }
+  for (const [otherId, adds] of pendingMasterJoins) {
+    if (otherId === masterId) continue;
+    adds.delete(routeId);
+    if (adds.size === 0) pendingMasterJoins.delete(otherId);
   }
   let adds = pendingMasterJoins.get(masterId);
   if (!adds) {
@@ -1243,7 +1271,54 @@ function joinMaster(masterId: number, routeId: number): void {
     pendingMasterJoins.set(masterId, adds);
   }
   adds.add(routeId);
-  setDriveStatus('Маршрут будет добавлен в мастер «' + (master.tags.name || shortRelationLabel(master)) + '» при экспорте');
+  if (!silent) setDriveStatus('Маршрут будет добавлен в мастер «' + (master.tags.name || shortRelationLabel(master)) + '» при экспорте');
+  updateRoutePanel();
+  updateMasterDock();
+}
+function removeRouteFromMasterDraft(masterId: number | null, createSpec: PendingMasterCreate | null, routeId: number): void {
+  if (createSpec) {
+    const idx = createSpec.routeIds.indexOf(routeId);
+    if (idx < 0) return;
+    createSpec.routeIds.splice(idx, 1);
+    if (createSpec.routeIds.length === 0) {
+      const ci = pendingMasterCreates.indexOf(createSpec);
+      if (ci >= 0) pendingMasterCreates.splice(ci, 1);
+    }
+    setDriveStatus('Маршрут убран из черновика мастера');
+    updateRoutePanel();
+    updateMasterDock();
+    return;
+  }
+  if (masterId === null) return;
+  const master = masterRelations.get(masterId) ?? data.relations.get(masterId);
+  if (!master || !isRouteMaster(master)) return;
+  // Если маршрут ещё не в мастере, а только присоединён черновиком — отменяем присоединение.
+  const adds = pendingMasterJoins.get(masterId);
+  if (adds?.has(routeId) && !master.members.some((member) => member.type === 'relation' && member.ref === routeId)) {
+    adds.delete(routeId);
+    if (adds.size === 0) pendingMasterJoins.delete(masterId);
+    setDriveStatus('Присоединение к мастеру отменено');
+    updateRoutePanel();
+    updateMasterDock();
+    return;
+  }
+  const removals = pendingMasterRemovals.get(masterId) ?? new Set<number>();
+  const actualMembers = master.members
+    .filter((member) => member.type === 'relation')
+    .map((member) => member.ref);
+  const visibleCount = actualMembers.filter((id) => !removals.has(id)).length;
+  if (visibleCount <= 1) {
+    setDriveStatus('В мастере должен остаться хотя бы один маршрут');
+    return;
+  }
+  let set = pendingMasterRemovals.get(masterId);
+  if (!set) {
+    set = new Set<number>();
+    pendingMasterRemovals.set(masterId, set);
+  }
+  set.add(routeId);
+  const rel = data.relations.get(routeId) ?? masterChildRelations.get(routeId);
+  setDriveStatus('Маршрут ' + (rel ? shortRelationLabel(rel) : 'relation ' + routeId) + ' будет удалён из мастера при экспорте');
   updateRoutePanel();
   updateMasterDock();
 }
@@ -1338,15 +1413,26 @@ function updateMasterDock(): void {
   const selected = group.relation;
   const selectedId = selected.id;
   ensureMastersForRoute(selected);
-  const masters = mastersForRoute(selectedId);
+  const masters = activeMastersForRoute(selectedId);
   const failed = masterFailed.get(selectedId) ?? 0;
   const loading = masterLoads.has(selectedId);
   const uncertain = !masterParents.has(selectedId) && !loading && Date.now() - failed >= 20000;
 
-  const siblings = visibleGroups().filter((entry) =>
-    entry.relation.id !== selectedId
-    && isTransitGroup(entry)
-    && sameRouteFamily(selected, entry.relation));
+  // «Соседи» — все известные маршруты того же вида и номера: из списка,
+  // из мастеров и из загруженных отношений (даже если их геометрия не загружена).
+  const siblings: Array<{ relation: OsmRelation; group: RouteGroup | null }> = [];
+  const siblingSeen = new Set<number>([selectedId]);
+  const addSibling = (relation: OsmRelation, group: RouteGroup | null): void => {
+    if (siblingSeen.has(relation.id)) return;
+    const mode = routeMode(relation);
+    if (!mode || !TRANSIT_MODES.has(mode)) return;
+    if (!sameRouteFamily(selected, relation)) return;
+    siblingSeen.add(relation.id);
+    siblings.push({ relation, group });
+  };
+  for (const entry of visibleGroups()) addSibling(entry.relation, entry);
+  for (const rel of masterChildRelations.values()) addSibling(rel, null);
+  for (const rel of data.relations.values()) addSibling(rel, null);
   let siblingsLoading = false;
   for (const sibling of siblings) {
     if (!masterParents.has(sibling.relation.id)) {
@@ -1371,7 +1457,10 @@ function updateMasterDock(): void {
   ): HTMLDivElement => {
     const memberIds = createSpec
       ? createSpec.routeIds.slice()
-      : (master?.members.filter((member) => member.type === 'relation').map((member) => member.ref) ?? []);
+      : (master?.members
+        .filter((member) => member.type === 'relation')
+        .map((member) => member.ref)
+        .filter((id) => !pendingMasterRemovals.get(master!.id)?.has(id)) ?? []);
     const pendingAdds = !createSpec && master ? pendingMasterJoins.get(master.id) : undefined;
     const shownIds = memberIds.slice();
     if (pendingAdds) {
@@ -1420,6 +1509,20 @@ function updateMasterDock(): void {
       idEl.className = 'master-member-id';
       idEl.textContent = 'relation ' + id;
       row.appendChild(idEl);
+      if (proUi) {
+        const minus = document.createElement('button');
+        minus.type = 'button';
+        minus.className = 'master-member-btn minus';
+        minus.textContent = '−';
+        minus.title = 'Убрать маршрут из мастера (черновик, уйдёт в экспорт)';
+        const onlyOne = shownIds.length <= 1;
+        if (onlyOne && master) minus.disabled = true;
+        minus.addEventListener('click', (event) => {
+          event.stopPropagation();
+          removeRouteFromMasterDraft(createSpec ? null : master!.id, createSpec, id);
+        });
+        row.appendChild(minus);
+      }
       row.title = 'Выбрать маршрут relation ' + id;
       row.addEventListener('click', () => selectRelationById(id));
       list.appendChild(row);
@@ -1440,19 +1543,37 @@ function updateMasterDock(): void {
       chips.className = 'master-phantoms';
       for (const entry of candidateRoutes) {
         const chip = document.createElement('div');
-        chip.className = 'master-phantom-chip';
+        chip.className = 'master-phantom-chip' + (proUi ? '' : ' readonly');
         const dot = document.createElement('span');
         dot.className = 'master-card-dot';
-        dot.style.setProperty('--dot', entry.color);
+        dot.style.setProperty('--dot', entry.group?.color ?? routeColor('route:' + entry.relation.id));
         chip.appendChild(dot);
         const text = document.createElement('span');
-        text.textContent = '＋ ' + entry.label + ' ' + (routeDirection(entry.relation) || entry.name) + ' · relation ' + entry.relation.id;
+        text.className = 'master-phantom-text';
+        text.textContent = (entry.group?.label ?? shortRelationLabel(entry.relation)) + ' '
+          + (routeDirection(entry.relation) || entry.group?.name || entry.relation.tags.name || '')
+          + ' · relation ' + entry.relation.id;
         chip.appendChild(text);
-        chip.title = 'Добавить подходящий маршрут в мастер (черновик, уйдёт в экспорт)';
-        chip.addEventListener('click', () => {
-          if (createSpec) addRouteToPendingCreate(createSpec, entry.relation.id);
-          else if (master) joinMaster(master.id, entry.relation.id);
-        });
+        if (proUi) {
+          const plus = document.createElement('button');
+          plus.type = 'button';
+          plus.className = 'master-member-btn plus';
+          plus.textContent = '+';
+          plus.title = 'Добавить подходящий маршрут в мастер (черновик, уйдёт в экспорт)';
+          plus.addEventListener('click', (event) => {
+            event.stopPropagation();
+            if (createSpec) addRouteToPendingCreate(createSpec, entry.relation.id);
+            else if (master) joinMaster(master.id, entry.relation.id);
+          });
+          chip.appendChild(plus);
+          chip.title = 'Добавить подходящий маршрут в мастер (черновик, уйдёт в экспорт)';
+          chip.addEventListener('click', () => {
+            if (createSpec) addRouteToPendingCreate(createSpec, entry.relation.id);
+            else if (master) joinMaster(master.id, entry.relation.id);
+          });
+        } else {
+          chip.title = 'Включите Pro, чтобы добавлять и убирать маршруты через + и −';
+        }
         chips.appendChild(chip);
       }
       card.appendChild(chips);
@@ -1501,17 +1622,22 @@ function updateMasterDock(): void {
 
   const candidateMasters = new Map<number, OsmRelation>();
   for (const sibling of siblings) {
-    for (const master of mastersForRoute(sibling.relation.id)) candidateMasters.set(master.id, master);
+    for (const master of activeMastersForRoute(sibling.relation.id)) candidateMasters.set(master.id, master);
   }
   const actions = document.createElement('div');
   actions.className = 'master-actions';
   for (const master of candidateMasters.values()) {
-    if (master.members.some((member) => member.type === 'relation' && member.ref === selectedId)) continue;
+    const isActualMember = master.members.some((member) => member.type === 'relation' && member.ref === selectedId);
+    const removedPending = !!pendingMasterRemovals.get(master.id)?.has(selectedId);
+    if (isActualMember && !removedPending) continue;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'master-action-btn join';
-    btn.textContent = 'Присоединиться к «' + (master.tags.name || shortRelationLabel(master)) + '» #' + master.id;
-    btn.title = 'Добавить этот маршрут в существующий route_master (черновик, уйдёт в экспорт)';
+    const masterLabel = master.tags.name || shortRelationLabel(master);
+    btn.textContent = (isActualMember ? 'Вернуть в мастер «' : 'Присоединиться к «') + masterLabel + '» #' + master.id;
+    btn.title = isActualMember
+      ? 'Отменить удаление маршрута из мастера'
+      : 'Добавить этот маршрут в существующий route_master (черновик, уйдёт в экспорт)';
     btn.addEventListener('click', () => joinMaster(master.id, selectedId));
     actions.appendChild(btn);
   }
@@ -4204,9 +4330,9 @@ function openFinishModal(): void {
       + ' · членов маршрута: ' + draft.stops.length + ' · ways: ' + draft.ways.length
       + (from || to ? ' · ' + from + ' → ' + to : '');
   }
+  hideTip();
   document.getElementById('finish-modal')?.classList.remove('hidden');
   drawRouteFace(document.getElementById('finish-face') as HTMLCanvasElement | null);
-  showTip('finish', 'Маршрут записан', 'Нажмите «Экспортировать .osm», чтобы сохранить файл для OSM, или продолжите поездку.');
 }
 function closeFinishModal(): void {
   document.getElementById('finish-modal')?.classList.add('hidden');
@@ -5994,7 +6120,7 @@ async function exportAll(): Promise<void> {
     }
     // Выключенные маршруты: изменение отношения с префиксом disused: (route → disused:route)
     // Черновики мастеров: новые route_master и добавление маршрутов в существующие.
-    if (pendingMasterCreates.length > 0 || pendingMasterJoins.size > 0) {
+    if (pendingMasterCreates.length > 0 || pendingMasterJoins.size > 0 || pendingMasterRemovals.size > 0) {
       const creates = pendingMasterCreates
         .filter((create) => create.routeIds.length > 0)
         .map((create) => ({
@@ -6004,13 +6130,17 @@ async function exportAll(): Promise<void> {
           name: create.name,
           routeIds: create.routeIds.slice(),
         }));
-      const updates: Array<{ relation: OsmRelation; addRouteIds: number[] }> = [];
-      for (const [mid, adds] of pendingMasterJoins) {
+      const updateIds = new Set<number>([...pendingMasterJoins.keys(), ...pendingMasterRemovals.keys()]);
+      const updates: Array<{ relation: OsmRelation; addRouteIds: number[]; removeRouteIds: number[] }> = [];
+      for (const mid of updateIds) {
         const relation = masterRelations.get(mid) ?? data.relations.get(mid);
         if (!relation || !isRouteMaster(relation)) continue;
-        const addRouteIds = [...adds].filter((id) =>
-          !relation.members.some((member) => member.type === 'relation' && member.ref === id));
-        if (addRouteIds.length > 0) updates.push({ relation, addRouteIds });
+        const adds = pendingMasterJoins.get(mid) ?? new Set<number>();
+        const removes = pendingMasterRemovals.get(mid) ?? new Set<number>();
+        const memberIds = new Set(relation.members.filter((member) => member.type === 'relation').map((member) => member.ref));
+        const addRouteIds = [...adds].filter((id) => !memberIds.has(id) && !removes.has(id));
+        const removeRouteIds = [...removes].filter((id) => memberIds.has(id) && !adds.has(id));
+        if (addRouteIds.length > 0 || removeRouteIds.length > 0) updates.push({ relation, addRouteIds, removeRouteIds });
       }
       const masterXml = buildMastersOsm(creates, updates);
       if (masterXml) parts.push(masterXml);

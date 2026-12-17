@@ -1784,3 +1784,14 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
 .route-item.no-master.active { background: #20345a; }
 .route-item .warn-master { color: #ffb648; font-weight: 700; margin-right: 2px; }
 .master-dock.no-master .master-card.warn { box-shadow: 0 0 0 2px rgba(227, 163, 59, 0.35), 0 8px 24px rgba(0, 0, 0, 0.5); }
+
+.master-member-btn { flex: none; width: 17px; height: 17px; padding: 0; border: 1px solid #40506b; border-radius: 4px; background: #1a2740; color: #dbe7ff; font-size: 12px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.master-member-btn:hover { background: #263b5f; border-color: #5a7cae; }
+.master-member-btn.minus { border-color: #6b3d3d; background: #2b1a1a; color: #ffb3b3; }
+.master-member-btn.minus:hover { background: #3d2222; border-color: #9a5555; }
+.master-member-btn.minus:disabled { opacity: 0.35; cursor: not-allowed; }
+.master-member-btn.plus { border-color: #3f6b4d; background: #16261d; color: #b9f0c9; }
+.master-member-btn.plus:hover { background: #1f3a28; border-color: #5d9a70; }
+.master-phantom-chip.readonly { cursor: default; opacity: 0.75; }
+.master-phantom-chip.readonly:hover { background: rgba(45, 34, 76, 0.4); }
+.master-phantom-text { flex: 1; min-width: 0; }
