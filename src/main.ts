@@ -8683,7 +8683,7 @@ function showStartChoice(): void {
     ? ' · старт на: ' + (startWay.tags.name || ('way ' + startWayId)) + ' (' + (startWay.tags.highway || startWay.tags.railway || '?') + ')'
     : '';
   const modNote = routeModification
-    ? ' · старт «' + routeModification.startLabel + '»: остановка и платформа уже в маршруте'
+    ? ' · старт «' + routeModification.startLabel + '» уже в маршруте · заканчивайте участок ПОСЛЕ остановки возврата'
     : '';
   junctionEl.textContent = 'Кликните по дороге в ту сторону, куда ехать' + startWhere + modNote + ' · Esc — отмена';
   setDriveStatus('Куда едем: кликните по дороге или нажмите стрелку' + modNote);
