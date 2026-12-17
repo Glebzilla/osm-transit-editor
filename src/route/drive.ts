@@ -939,29 +939,35 @@ export class DriveController {
     const found: Array<{ near: NearStop; dist: number }> = [];
     const edgeA = this.edge.coords[0];
     const edgeB = this.edge.coords[this.edge.coords.length - 1];
-    // Остановка должна проецироваться внутрь текущего ребра: иначе автобус
-    // останавливался у конца предыдущего ребра, не доезжая до самой остановки на следующем.
+    // Остановка должна проецироваться на текущее ребро (с небольшим запасом у концов,
+    // иначе платформа у перекрёстка, чуть выходящая за конец way, терялась).
     const onCurrentEdge = (point: LonLat): boolean => {
       const t = rawProjectionT(edgeA, edgeB, point);
-      return t >= -0.005 && t <= 1.005;
+      return t >= -0.06 && t <= 1.06;
     };
+    const seen = new Set<string>();
+    const addNear = (near: NearStop, dist: number): void => {
+      const key = nearKey(near);
+      if (seen.has(key)) return;
+      seen.add(key);
+      found.push({ near, dist });
+    };
+    const nearStopByKey = new Map<string, StopCandidate>();
     for (const stop of this.stops) {
       if (this.passed.has(stopKey(stop.node.id))) continue;
       const stopPoint: LonLat = [stop.lon, stop.lat];
       if (!onCurrentEdge(stopPoint)) continue;
       const dist = distanceMeters(position, stopPoint);
       if (dist <= STOP_RADIUS) {
-        found.push({
-          dist,
-          near: {
-            kind: 'stop',
-            label: stop.label,
-            lon: stop.lon,
-            lat: stop.lat,
-            node: stop.node,
-            platform: stop.platform,
-          },
-        });
+        nearStopByKey.set(stopKey(stop.node.id), stop);
+        addNear({
+          kind: 'stop',
+          label: stop.label,
+          lon: stop.lon,
+          lat: stop.lat,
+          node: stop.node,
+          platform: stop.platform,
+        }, dist);
       }
     }
     for (const platform of this.platforms) {
@@ -970,23 +976,60 @@ export class DriveController {
       if (!onCurrentEdge(platformPoint)) continue;
       const dist = distanceMeters(position, platformPoint);
       if (dist <= PLATFORM_RADIUS) {
-        found.push({
-          dist,
-          near: {
-            kind: 'platform',
-            label: platform.label,
-            lon: platform.lon,
-            lat: platform.lat,
-            ref: platform.ref,
-          },
-        });
+        addNear({
+          kind: 'platform',
+          label: platform.label,
+          lon: platform.lon,
+          lat: platform.lat,
+          ref: platform.ref,
+        }, dist);
+      }
+    }
+    // Пара stop_position + платформа всегда предлагаются вместе, даже если платформа
+    // оказалась чуть за концом текущего ребра/на следующем way у перекрёстка.
+    for (const stop of [...nearStopByKey.values()]) {
+      const ref = stop.platform;
+      if (!ref) continue;
+      if (this.passed.has(platformKey(ref))) continue;
+      const platform = this.platforms.find((item) =>
+        item.ref.type === ref.type && item.ref.id === ref.id);
+      if (!platform) continue;
+      const dist = distanceMeters(position, [platform.lon, platform.lat]);
+      if (dist <= 80) {
+        addNear({
+          kind: 'platform',
+          label: platform.label,
+          lon: platform.lon,
+          lat: platform.lat,
+          ref: platform.ref,
+        }, dist);
+      }
+    }
+    // Обратная связь: если на ребре нашлась платформа, а её stop_position не попал
+    // в проверку (стоит на предыдущем way у перекрёстка) — добавляем и стоп.
+    for (const item of found.slice()) {
+      if (item.near.kind !== 'platform' || !item.near.ref) continue;
+      const ref = item.near.ref;
+      const linkedStop = this.stops.find((stop) =>
+        !this.passed.has(stopKey(stop.node.id))
+        && stop.platform && stop.platform.type === ref.type && stop.platform.id === ref.id);
+      if (!linkedStop) continue;
+      const dist = distanceMeters(position, [linkedStop.lon, linkedStop.lat]);
+      if (dist <= 80) {
+        addNear({
+          kind: 'stop',
+          label: linkedStop.label,
+          lon: linkedStop.lon,
+          lat: linkedStop.lat,
+          node: linkedStop.node,
+          platform: linkedStop.platform,
+        }, dist);
       }
     }
     // Сначала ближайшие; при равенстве — остановка раньше платформы.
     found.sort((a, b) => a.dist - b.dist || (a.near.kind === 'stop' ? -1 : 1));
-    return found.slice(0, 8).map((item) => item.near);
+    return found.slice(0, 12).map((item) => item.near);
   }
-
   private checkStops(position: LonLat): void {
     // остановку можно встретить снова (кольцевой маршрут): метка снимается, когда автобус отъехал
     for (const [key, point] of this.passed) {

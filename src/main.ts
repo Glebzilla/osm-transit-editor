@@ -7327,10 +7327,20 @@ function draftStopMemberPoint(member: RouteStop): LonLat | null {
 
 /** Первая/последняя остановка черновика (stop_position предпочтительнее платформы). */
 function draftEndpointStop(next: RouteDraft, which: 'first' | 'last'): { point: LonLat; label: string } | null {
+  if (next.stops.length === 0) return null;
   const stopMembers = next.stops.filter((member) => (member.role ?? 'stop') !== 'platform');
-  const pool = stopMembers.length > 0 ? stopMembers : next.stops;
-  if (pool.length === 0) return null;
-  const member = which === 'first' ? pool[0] : pool[pool.length - 1];
+  const edgeMember = which === 'first' ? next.stops[0] : next.stops[next.stops.length - 1];
+  let member = edgeMember;
+  // Если крайний член — платформа, берём её stop_position, только если он рядом
+  // (иначе на маршруте «стоп на старте + платформа на финише» финишем стал бы старт).
+  if ((edgeMember.role ?? 'stop') === 'platform') {
+    const edgePoint = draftStopMemberPoint(edgeMember);
+    const paired = [...stopMembers].reverse().find((stop) => {
+      const sp = draftStopMemberPoint(stop);
+      return edgePoint && sp && distanceMeters(edgePoint, sp) <= 60;
+    });
+    if (paired) member = paired;
+  }
   const point = draftStopMemberPoint(member);
   return point ? { point, label: member.label } : null;
 }
