@@ -136,13 +136,23 @@ export class RoadGraph {
     return best;
   }
 
-  options(node: GraphNode, current: GraphEdge): TurnOption[] {
+  /**
+   * Варианты продолжения из узла. heading — направление фактического движения
+   * (для движения против геометрии ребра это heading+180), prevNodeId — узел,
+   * откуда мы приехали (чтобы не предлагать разворот обратно по тому же way).
+   */
+  options(
+    node: GraphNode,
+    current: GraphEdge,
+    heading: number = current.heading,
+    prevNodeId: string = current.from.id,
+  ): TurnOption[] {
     const sameMode = node.edges.filter((edge) => edge.mode === current.mode);
     const withoutUturn = sameMode.filter((edge) =>
-      !(edge.to.id === current.from.id && edge.wayId === current.wayId));
+      !(edge.to.id === prevNodeId && edge.wayId === current.wayId));
     const candidates = withoutUturn.length > 0 ? withoutUturn : sameMode;
     return candidates
-      .map((edge) => ({ edge, delta: angleDelta(current.heading, edge.heading) }))
+      .map((edge) => ({ edge, delta: angleDelta(heading, edge.heading) }))
       .sort((a, b) => a.delta - b.delta);
   }
 }

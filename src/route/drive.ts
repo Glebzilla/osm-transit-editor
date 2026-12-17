@@ -432,7 +432,11 @@ export class DriveController {
   /** Пересчитать варианты после подгрузки новых дорог. */
   refreshJunction(): void {
     if (this.state !== 'junction') return;
-    const options = this.graph.options(this.edge.to, this.edge);
+    const forward = this.direction === 1;
+    const travelHeading = forward ? this.edge.heading : (this.edge.heading + 180) % 360;
+    const prevNodeId = forward ? this.edge.from.id : this.edge.to.id;
+    const node = forward ? this.edge.to : this.edge.from;
+    const options = this.graph.options(node, this.edge, travelHeading, prevNodeId);
     if (options.length > 0) {
       this.junction = options;
       this.callbacks.onJunction(options);
@@ -793,8 +797,11 @@ export class DriveController {
   }
 
   private arrive(): void {
-    const node = this.direction === 1 ? this.edge.to : this.edge.from;
-    const options = this.graph.options(node, this.edge);
+    const forward = this.direction === 1;
+    const node = forward ? this.edge.to : this.edge.from;
+    const travelHeading = forward ? this.edge.heading : (this.edge.heading + 180) % 360;
+    const prevNodeId = forward ? this.edge.from.id : this.edge.to.id;
+    const options = this.graph.options(node, this.edge, travelHeading, prevNodeId);
     if (this.pendingTarget && options.length > 0) {
       const target = this.pendingTarget;
       this.pendingTarget = null;
@@ -826,7 +833,7 @@ export class DriveController {
     this.callbacks.onJunction(null);
     void this.callbacks.ensureRoads(node).then(() => {
       if (!this.active || this.state !== 'checking') return;
-      const refreshed = this.graph.options(node, this.edge);
+      const refreshed = this.graph.options(node, this.edge, travelHeading, prevNodeId);
       if (refreshed.length > 1) {
         this.state = 'junction';
         this.junction = refreshed;

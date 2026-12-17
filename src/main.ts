@@ -8050,8 +8050,11 @@ function showStartChoice(): void {
   const startWhere = startWay
     ? ' · старт на: ' + (startWay.tags.name || ('way ' + startWayId)) + ' (' + (startWay.tags.highway || startWay.tags.railway || '?') + ')'
     : '';
-  junctionEl.textContent = 'Кликните по дороге в ту сторону, куда ехать' + startWhere + ' · Esc — отмена';
-  setDriveStatus('Куда едем: кликните по дороге или нажмите стрелку');
+  const modNote = routeModification
+    ? ' · старт «' + routeModification.startLabel + '»: остановка и платформа уже в маршруте'
+    : '';
+  junctionEl.textContent = 'Кликните по дороге в ту сторону, куда ехать' + startWhere + modNote + ' · Esc — отмена';
+  setDriveStatus('Куда едем: кликните по дороге или нажмите стрелку' + modNote);
 
   const actions = document.getElementById('junction-actions') as HTMLDivElement | null;
   const targets = drive?.startTargets() ?? [];
@@ -8216,7 +8219,12 @@ async function startDrive(): Promise<void> {
       onFinished: () => stopDrive('Маршрут завершён', true),
     }, initialDraft);
     drive.setDoubleStep(doubleStep);
-    if (isModification) drive.markStartNearPassed();
+    if (isModification) {
+      drive.markStartNearPassed();
+      const startCand = stopCandidates.find((stop) => stop.node.id === routeModification!.startNodeId);
+      const startPlatformPt = startCand?.platform ? livePlatformPoint(startCand.platform) : null;
+      updateActiveStop(map, routeModification!.startPoint, startPlatformPt);
+    }
     if (!continueDraft && !isModification && startStopCandidate) {
       const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
       drive.addInitialStop(startStopCandidate, createdRef);
@@ -11831,6 +11839,9 @@ if (import.meta.env.DEV) {
     signals3d,
     bus3d,
     get data() { return data; },
+    get drive() { return drive; },
+    get draft() { return draft; },
+    get routeModification() { return routeModification; },
     get routeIds() { return routeIds; },
     get stops() { return stopCandidates; },
     get viewFleet() { return viewFleet; },
