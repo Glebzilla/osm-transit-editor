@@ -3362,7 +3362,7 @@ function distancePointToPath(point: LonLat, path: LonLat[]): number {
 }
 
 /** Сколько метров way реально покрыто записанным путём (с допуском на смещение дороги). */
-function wayCoverageByPath(coords: LonLat[], path: LonLat[], tol = 6): { covered: number; length: number } {
+function wayCoverageByPath(coords: LonLat[], path: LonLat[], tol = 2): { covered: number; length: number } {
   let covered = 0;
   let length = 0;
   for (let i = 1; i < coords.length; i++) {
@@ -3620,13 +3620,14 @@ async function applyRouteModification(): Promise<void> {
     // (стартовое ребро у перекрёстка). Оставляем только реально покрытые записанным путём.
     const draftEntriesCovered = draftEntriesRaw.filter((entry) => wayCoverageByPath(entry.coords, draftPath).covered >= 4);
     const draftEntries0 = draftEntriesCovered.length > 0 ? draftEntriesCovered : draftEntriesRaw;
-    const draftTotalLen = draftEntries0.length ? draftEntries0[draftEntries0.length - 1].end : 0;
     const draftProjT0 = projectPointOnChainDetailed(draftEntries0, returnPoint);
-    // Переехали остановку возврата: точка возврата лежит внутри записанного пути, а не в его конце.
-    const overshoot = !!draftProjT0
-      && draftProjT0.dist <= 30
-      && draftProjT0.distance < draftTotalLen - 0.75
-      && distanceMeters(returnPoint, draftEndPoint) > 1.0;
+    // Переехали остановку возврата: точка возврата лежит внутри записанного пути (а не в его конце).
+    // Считаем по реальному draft.path, а не по полной геометрии way (way может продолжаться за точкой остановки).
+    const pathProjT = projectPointOnPathDetailed(draftPath, returnPoint);
+    const overshoot = !!pathProjT
+      && pathProjT.distance <= 30
+      && pathProjT.s < pathProjT.total - 0.5
+      && distanceMeters(returnPoint, draftEndPoint) > 0.5;
     if (overshoot && draftProjT0) addCut(draftProjT0.wayId, returnPoint, returnNodeId);
     // При переезде T записанный хвост сохраняем; ищем, куда он возвращается на старую линию,
     // чтобы продолжить старый маршрут именно с этой точки (а не отбрасывать хвост).
@@ -3733,7 +3734,7 @@ async function applyRouteModification(): Promise<void> {
         const partCoords = wayCoords(partWay, workData);
         if (partCoords.length < 2) continue;
         // Отсекаем куски разрезанного way, которых нет в записанном пути (до старта / после возврата).
-        if (wayCoverageByPath(partCoords, draftPath, 8).covered < 0.5) continue;
+        if (wayCoverageByPath(partCoords, draftPath, 2).covered < 0.5) continue;
         seenDraftWay.add(part);
         expandedDraftIds.push(part);
       }
