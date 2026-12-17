@@ -8915,10 +8915,23 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
       const node = data.nodes.get(way.nodes[index]);
       if (node) addRequest(wayId, [node.lon, node.lat], 'way');
     };
-    // На стартовом/финишном way границы уже заданы резкой старта/финиша:
-    // не режем соседнюю вершину (иначе появляется лишний обрезок).
-    if (min > 0 && min < last && wayId !== startWay?.id) cutAt(min);
-    if (max > 0 && max < last && wayId !== finishWay?.id) cutAt(max);
+    const nodeDist = (index: number, point: LonLat | null): number => {
+      if (!point) return Infinity;
+      const node = data.nodes.get(way.nodes[index]);
+      return node ? distanceMeters(point, [node.lon, node.lat]) : Infinity;
+    };
+    // На стартовом/финишном way не режем ту границу, где уже стоит старт/финиш,
+    // но если с этого way свернули/вышли на нём посреди него — вторую границу режем.
+    let skipIndex: number | null = null;
+    if (wayId === startWay?.id && startPoint) {
+      skipIndex = nodeDist(min, startPoint) <= nodeDist(max, startPoint) ? min : max;
+    }
+    if (wayId === finishWay?.id && finishPoint) {
+      const finishSkip = nodeDist(min, finishPoint) <= nodeDist(max, finishPoint) ? min : max;
+      if (skipIndex === null || finishSkip === skipIndex) skipIndex = finishSkip;
+    }
+    if (min > 0 && min < last && min !== skipIndex) cutAt(min);
+    if (max > 0 && max < last && max !== skipIndex) cutAt(max);
   }
   return requests;
 }
