@@ -7840,25 +7840,14 @@ function showStop(near: NearStop | null): void {
     }
     actions.appendChild(box);
   }
-  const cont = document.createElement('button');
-  cont.type = 'button';
-  cont.id = 'stop-continue-btn';
-  cont.className = 'stop-continue-btn';
-  cont.textContent = 'Ехать далее ▶';
-  cont.title = 'Закончить выбор у остановки и поехать дальше (W)';
-  cont.addEventListener('click', (event) => {
-    event.stopPropagation();
-    leaveStopVisit();
-  });
-  actions.appendChild(cont);
   actions.classList.remove('hidden');
   positionStopActions();
   const includedCount = list.filter((item) => drive!.isNearIncluded(item)).length;
   const skippedCount = list.filter((item) => drive!.isNearSkipped(item)).length;
   const pendingCount = list.length - includedCount - skippedCount;
   setDriveStatus('Остановка «' + near.label + '»: ✔ ' + includedCount + ' · ✖ ' + skippedCount
-    + ' · не выбрано ' + pendingCount + ' · ↩ сбрасывает решение · затем «Ехать далее»');
-  showTip('stop', 'Остановка на пути', 'У каждой остановки и платформы — ✔ включить или ✖ пропустить. После выбора остаётся ↩ — сбросить решение. Затем «Ехать далее» (W).');
+    + ' · не выбрано ' + pendingCount + ' · ↩ сбрасывает решение · кликните по дороге впереди или W — ехать дальше');
+  showTip('stop', 'Остановка на пути', 'У каждой остановки и платформы — ✔ включить или ✖ пропустить, ↩ сбрасывает решение. Чтобы поехать дальше, кликните по дороге впереди или нажмите W.');
 }
 
 /** Закончить выбор у остановки и поехать дальше. */
@@ -10969,6 +10958,15 @@ function bindUi(): void {
           setDriveStatus(target.parent ? 'Едем через узел к выбранной улице' : 'Едем по выбранной улице');
           return;
         }
+      }
+    }
+
+    if (driving && drive?.stoppedAtStop()) {
+      const road = drive.roadAhead();
+      if (road.length > 0
+          && distanceToLine([event.lngLat.lng, event.lngLat.lat], road) < 60) {
+        leaveStopVisit();
+        return;
       }
     }
 
