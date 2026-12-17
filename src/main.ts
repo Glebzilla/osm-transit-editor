@@ -3783,6 +3783,89 @@ async function applyRouteModification(): Promise<void> {
     }
     suffixWays.forEach(addWay);
 
+    // Схлопываем избыточные разрезы: если маршрут в итоге использует все куски
+    // исходного way подряд, возвращаем исходный way целиком (меньше правок в OSM
+    // и в других маршрутах, использующих эту улицу).
+    const collapsedSet = new Set<number>();
+    const collapsedPiecesMap = new Map<number, number[]>();
+    if (plan) {
+      for (const [origId, pieces] of plan.replacements) {
+        if (pieces.length < 2 || !oldData.ways.has(origId)) continue;
+        const findSeq = (seq: number[]): number => {
+          for (let i = 0; i + seq.length <= newWays.length; i++) {
+            if (seq.every((p, k) => newWays[i + k] === p)) return i;
+          }
+          return -1;
+        };
+        let seq = pieces;
+        let idx = findSeq(seq);
+        if (idx < 0) { seq = [...pieces].reverse(); idx = findSeq(seq); }
+        if (idx < 0) continue;
+        newWays.splice(idx, seq.length, origId);
+        collapsedSet.add(origId);
+        collapsedPiecesMap.set(origId, pieces);
+      }
+      for (const origId of collapsedSet) {
+        const origWay = oldData.ways.get(origId);
+        if (origWay) workData.ways.set(origId, origWay);
+        for (const pieceId of collapsedPiecesMap.get(origId) ?? []) {
+          if (pieceId !== origId && workData.ways.has(pieceId) && !newWays.includes(pieceId)) {
+            workData.ways.delete(pieceId);
+          }
+        }
+      }
+    }
+    // Переписанные чужие отношения: возвращаем схлопнутые way обратно в исходный id,
+    // а отношения, которые после этого не изменились, вообще не трогаем.
+    const keptCutPieces = new Set<number>();
+    if (plan) {
+      for (const [origId, pieces] of plan.replacements) {
+        if (collapsedSet.has(origId)) continue;
+        for (const p of pieces) keptCutPieces.add(p);
+      }
+    }
+    const otherRelationsFinal: OsmRelation[] = [];
+    if (plan) {
+      for (const rel of plan.relations) {
+        if (rel.id === relation.id) continue;
+        let relMembers = rel.members.slice();
+        if (collapsedPiecesMap.size > 0) {
+          const out: OsmMember[] = [];
+          let mi = 0;
+          while (mi < relMembers.length) {
+            const mem = relMembers[mi];
+            let collapsedOrig: number | null = null;
+            if (mem.type === 'way') {
+              for (const [origId, pieces] of collapsedPiecesMap) {
+                if (pieces.includes(mem.ref)) { collapsedOrig = origId; break; }
+              }
+            }
+            if (collapsedOrig !== null) {
+              const pieceSet = new Set(collapsedPiecesMap.get(collapsedOrig)!);
+              const role = mem.role;
+              let mj = mi + 1;
+              while (mj < relMembers.length && relMembers[mj].type === 'way'
+                && relMembers[mj].role === role && pieceSet.has(relMembers[mj].ref)) mj++;
+              out.push({ type: 'way', ref: collapsedOrig, role });
+              mi = mj;
+              continue;
+            }
+            out.push(mem);
+            mi++;
+          }
+          relMembers = out;
+        }
+        const before = oldData.relations.get(rel.id);
+        const changed = before
+          ? before.members.length !== relMembers.length
+            || before.members.some((bm, idx) => bm.type !== relMembers[idx].type || bm.ref !== relMembers[idx].ref || bm.role !== relMembers[idx].role)
+            || JSON.stringify(before.tags) !== JSON.stringify(rel.tags)
+          : relMembers.some((mem) => mem.type === 'way' && keptCutPieces.has(mem.ref));
+        if (!changed) continue;
+        otherRelationsFinal.push({ ...rel, members: relMembers });
+      }
+    }
+
     // Остановки и платформы: сохраняем S и T, между ними вставляем новые.
     const skipIds = new Set<number>([mod.startNodeId, returnNodeId]);
     for (const idx of [mod.startStopIndex, returnIdx]) {
@@ -3810,6 +3893,19 @@ async function applyRouteModification(): Promise<void> {
     for (let i = returnIdx; i < groups.length; i++) pushGroup(groups[i]);
     for (const id of newWays) members.push({ type: 'way', ref: id, role: '' });
 
+    // Удаляем новые узлы, созданные только для схлопнутых разрезов.
+    if (plan && collapsedSet.size > 0) {
+      const usedNodeIds = new Set<number>();
+      for (const way of workData.ways.values()) for (const nodeId of way.nodes) usedNodeIds.add(nodeId);
+      for (const mem of members) if (mem.type === 'node') usedNodeIds.add(mem.ref);
+      for (const cut of plan.cuts) {
+        if (!collapsedSet.has(cut.originalWayId)) continue;
+        if (cut.node && !oldData.nodes.has(cut.node.id) && !usedNodeIds.has(cut.node.id)) {
+          workData.nodes.delete(cut.node.id);
+        }
+      }
+    }
+
     const tags = { ...relation.tags };
     const firstStopId = groups[0].stopId;
     const lastStopId = groups[groups.length - 1].stopId;
@@ -3826,10 +3922,10 @@ async function applyRouteModification(): Promise<void> {
     const newStopIds = members.filter((mem) => mem.type === 'node' && isStopRole(mem.role)).map((mem) => mem.ref);
     const newStops = newStopIds.map((id) => liveNodePoint(id)).filter((p): p is LonLat => !!p);
 
-    pendingModifiedRouteXmlParts.push(buildRouteModificationOsm(newRelation, workData, oldData, plan ? plan.relations : []));
+    pendingModifiedRouteXmlParts.push(buildRouteModificationOsm(newRelation, workData, oldData, otherRelationsFinal));
     // Сохраняем в локальных данных и переписанные при резке чужие отношения,
     // чтобы повторное изменение без перезагрузки работало с актуальной картиной.
-    for (const other of plan ? plan.relations : []) {
+    for (const other of otherRelationsFinal) {
       if (other.id !== newRelation.id) {
         workData.relations.set(other.id, other);
         locallyModifiedRelations.set(other.id, other);
@@ -3877,6 +3973,7 @@ async function applyRouteModification(): Promise<void> {
       }
       const removedLines: LonLat[][] = [];
       for (const id of originalWayIds) {
+        if (collapsedSet.has(id)) continue;
         const parts = plan?.replacements.get(id) ?? [id];
         for (const part of parts) {
           if (newWaySet.has(part)) continue;
