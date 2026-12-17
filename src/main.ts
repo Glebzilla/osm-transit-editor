@@ -2078,6 +2078,7 @@ function setWayNodesEdited(wayId: number, nodes: number[]): void {
 const ROAD_NODE_SPECIAL_KEYS = [
   'public_transport', 'bus', 'tram', 'train', 'subway', 'direction',
   'traffic_calming', 'crossing', 'crossing:signals', 'crossing:markings',
+  'traffic_signals', 'traffic_signals:direction',
 ];
 const ROAD_NODE_SPECIAL_HIGHWAY = new Set(['crossing', 'traffic_signals', 'stop', 'give_way']);
 function isLegacyCrossing(tags: Record<string, string>): boolean {
@@ -2104,6 +2105,7 @@ function crossingOptions(tags: Record<string, string>): { marked: boolean; signa
 }
 function roadNodeKind(tags: Record<string, string>): string {
   if ((tags.public_transport ?? '') === 'stop_position') return 'stop_position';
+  if (tags.highway === 'traffic_signals') return 'traffic_signals';
   if (tags.highway === 'crossing') return 'crossing';
   if (tags.highway === 'give_way') return 'give_way';
   if (tags.highway === 'stop') return 'stop';
@@ -2154,6 +2156,8 @@ function setRoadNodeKind(kind: string): void {
   const oldCrossingOptions = crossingOptions(node.tags);
   const oldSignals = oldCrossingOptions.signals ? 'yes' : 'no';
   const oldMarkings = oldCrossingOptions.marked ? oldCrossingOptions.markings : 'no';
+  const oldTrafficDirection = (node.tags['traffic_signals:direction'] ?? node.tags.direction ?? '').trim().toLowerCase() === 'backward'
+    ? 'backward' : 'forward';
   if (kind === 'stop_position') {
     tags.public_transport = 'stop_position';
     const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(node.id)[0];
@@ -2168,6 +2172,10 @@ function setRoadNodeKind(kind: string): void {
   } else if (kind === 'give_way' || kind === 'stop') {
     tags.highway = kind;
     tags.direction = oldKind === 'give_way' || oldKind === 'stop' ? oldDirection : 'forward';
+  } else if (kind === 'traffic_signals') {
+    tags.highway = 'traffic_signals';
+    tags.traffic_signals = 'signal';
+    tags['traffic_signals:direction'] = oldTrafficDirection;
   } else if (kind === 'calming') {
     tags.traffic_calming = oldKind === 'calming' ? oldCalming : (oldRaised ? 'table' : 'bump');
   }
@@ -2213,9 +2221,15 @@ function setRoadNodeOption(option: 'direction' | 'calming' | 'marked' | 'signals
       else if (tags.traffic_calming === 'table') delete tags.traffic_calming;
       label = 'приподнятый переход';
     }
-  } else if (option === 'direction' && (kind === 'give_way' || kind === 'stop')) {
-    tags.direction = value === 'backward' ? 'backward' : 'forward';
-    label = 'направление знака';
+  } else if (option === 'direction' && (kind === 'give_way' || kind === 'stop' || kind === 'traffic_signals')) {
+    const dirValue = value === 'backward' ? 'backward' : 'forward';
+    if (kind === 'traffic_signals') {
+      tags['traffic_signals:direction'] = dirValue;
+      delete tags.direction;
+    } else {
+      tags.direction = dirValue;
+    }
+    label = 'направление';
   } else if (option === 'calming' && kind === 'calming') {
     tags.traffic_calming = ['bump', 'hump', 'table'].includes(String(value)) ? String(value) : 'bump';
     label = 'вид полицейского';
@@ -2309,8 +2323,10 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
   }
 
   // указатель направления для «уступить»/STOP
-  if (kind === 'give_way' || kind === 'stop') {
-    const backward = tags?.direction === 'backward';
+  if (kind === 'give_way' || kind === 'stop' || kind === 'traffic_signals') {
+    const backward = kind === 'traffic_signals'
+      ? (tags?.['traffic_signals:direction'] ?? tags?.direction) === 'backward'
+      : tags?.direction === 'backward';
     const ax = backward ? 56 : 12;
     const dir = backward ? -1 : 1;
     // стрелка
@@ -2347,6 +2363,16 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
     px(125, 12, 20, 14, '#d92f2f');
     px(130, 15, 10, 8, '#ffffff');
     px(132, 17, 6, 4, '#d92f2f');
+  } else if (kind === 'traffic_signals') {
+    // Автомобильный светофор: стойка и три секции
+    pole(138, '#6f7b8c');
+    px(125, 7, 18, 36, '#0a0e14');
+    px(127, 9, 14, 32, '#151b25');
+    px(130, 11, 8, 7, '#ff5454');
+    px(130, 20, 8, 7, '#b08a20');
+    px(130, 29, 8, 7, '#1f5a38');
+    px(132, 12, 3, 2, '#ffd1d1');
+    px(132, 31, 3, 2, '#9af0b5');
   } else if (kind === 'crossing') {
     const signals = tags?.['crossing:signals'] === 'yes';
     pole(138, signals ? '#6f7b8c' : '#8b97a8');
@@ -2464,13 +2490,14 @@ function updateRoadNodeUi(): void {
     if (row) row.classList.toggle('hidden', !visible);
   };
   setRow('crossing', kind === 'crossing');
-  setRow('direction', kind === 'give_way' || kind === 'stop');
+  setRow('direction', kind === 'give_way' || kind === 'stop' || kind === 'traffic_signals');
   setRow('calming', kind === 'calming');
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="kind"] button'))) {
     btn.classList.toggle('active', btn.dataset.roadKind === kind);
   }
+  const activeDirection = (node.tags['traffic_signals:direction'] ?? node.tags.direction ?? '').trim().toLowerCase() === 'backward' ? 'backward' : 'forward';
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="direction"] button'))) {
-    btn.classList.toggle('active', btn.dataset.roadDir === (node.tags.direction === 'backward' ? 'backward' : 'forward'));
+    btn.classList.toggle('active', btn.dataset.roadDir === activeDirection);
   }
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="calming"] button'))) {
     btn.classList.toggle('active', btn.dataset.roadCalming === (node.tags.traffic_calming || 'bump'));
