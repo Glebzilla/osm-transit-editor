@@ -613,14 +613,22 @@ export function buildRouteModificationOsm(
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
   if (splitData && originalData) {
-    // Какие way реально изменились/добавились — их и выгружаем.
+    // Выгружаем изменённые/новые way, а также все неизменённые way-члены отношения,
+    // чтобы JOSM видел маршрут целиком (включая соединители вроде 209347647) и мог рисовать его без пропусков.
+    const memberWayIds = new Set<number>();
+    for (const member of relation.members) {
+      if (member.type === 'way') memberWayIds.add(member.ref);
+    }
     const emittedWays: OsmWay[] = [];
+    const emittedWayIds = new Set<number>();
     for (const way of splitData.ways.values()) {
       const before = originalData.ways.get(way.id);
-      if (!before
+      const changed = !before
         || before.nodes.length !== way.nodes.length
-        || before.nodes.some((id, idx) => id !== way.nodes[idx])) {
+        || before.nodes.some((id, idx) => id !== way.nodes[idx]);
+      if ((changed || memberWayIds.has(way.id)) && !emittedWayIds.has(way.id)) {
         emittedWays.push(way);
+        emittedWayIds.add(way.id);
       }
     }
     // Для JOSM в файле нужны все узлы этих way с координатами (иначе линии не рисуются),
