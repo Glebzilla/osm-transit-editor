@@ -21,14 +21,26 @@ export interface PlatformCandidate {
   lat: number;
 }
 
-function platformFor(node: OsmNode, data: OsmData): PlatformRef | undefined {
+/** Резолвер актуальной позиции узла: учитывает перенесённые и новые точки. */
+export type NodePointResolver = (id: number) => LonLat | null;
+
+function privatePoint(data: OsmData, id: number, resolve?: NodePointResolver): LonLat | null {
+  const custom = resolve?.(id);
+  if (custom) return custom;
+  const node = data.nodes.get(id);
+  return node ? [node.lon, node.lat] : null;
+}
+
+function platformFor(node: OsmNode, data: OsmData, resolve?: NodePointResolver): PlatformRef | undefined {
   let best: PlatformRef | undefined;
   let bestDistance = 80;
+  const nodePoint = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
 
   for (const other of data.nodes.values()) {
     if (other.id === node.id) continue;
     if (other.tags['public_transport'] !== 'platform' && other.tags.railway !== 'platform') continue;
-    const d = distanceMeters([node.lon, node.lat], [other.lon, other.lat]);
+    const otherPoint = privatePoint(data, other.id, resolve) ?? [other.lon, other.lat];
+    const d = distanceMeters(nodePoint, otherPoint);
     if (d < bestDistance) {
       bestDistance = d;
       best = { type: 'node', id: other.id };
@@ -42,7 +54,7 @@ function platformFor(node: OsmNode, data: OsmData): PlatformRef | undefined {
     let lon = 0; let lat = 0;
     for (const c of coords) { lon += c[0]; lat += c[1]; }
     const center: LonLat = [lon / coords.length, lat / coords.length];
-    const d = distanceMeters([node.lon, node.lat], center);
+    const d = distanceMeters(nodePoint, center);
     if (d < bestDistance) {
       bestDistance = d;
       best = { type: 'way', id: way.id };
@@ -51,7 +63,7 @@ function platformFor(node: OsmNode, data: OsmData): PlatformRef | undefined {
   return best;
 }
 
-export function collectStops(data: OsmData): StopCandidate[] {
+export function collectStops(data: OsmData, resolve?: NodePointResolver): StopCandidate[] {
   const out: StopCandidate[] = [];
   for (const node of data.nodes.values()) {
     const isPlatform = node.tags['public_transport'] === 'platform' || node.tags.railway === 'platform';
@@ -60,27 +72,29 @@ export function collectStops(data: OsmData): StopCandidate[] {
     const isBus = node.tags.highway === 'bus_stop';
     const isTram = node.tags.railway === 'tram_stop';
     if (!isStop && !isBus && !isTram) continue;
+    const point = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
     out.push({
       node,
-      platform: platformFor(node, data),
+      platform: platformFor(node, data, resolve),
       label: node.tags.name || node.tags.ref || ('Остановка ' + node.id),
-      lon: node.lon,
-      lat: node.lat,
+      lon: point[0],
+      lat: point[1],
     });
   }
   return out;
 }
 
 /** Все платформы области: узлы и линии (для линии — центр). */
-export function collectPlatforms(data: OsmData): PlatformCandidate[] {
+export function collectPlatforms(data: OsmData, resolve?: NodePointResolver): PlatformCandidate[] {
   const out: PlatformCandidate[] = [];
   for (const node of data.nodes.values()) {
     if (node.tags['public_transport'] !== 'platform' && node.tags.railway !== 'platform') continue;
+    const point = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
     out.push({
       ref: { type: 'node', id: node.id },
       label: node.tags.name || node.tags.ref || ('Платформа ' + node.id),
-      lon: node.lon,
-      lat: node.lat,
+      lon: point[0],
+      lat: point[1],
     });
   }
   for (const way of data.ways.values()) {
@@ -170,10 +184,11 @@ export function snapToWay(data: OsmData, lon: number, lat: number, maxMeters: nu
 }
 
 /** Центр платформы (узла или линии) по ссылке. */
-export function platformPoint(data: OsmData, ref: PlatformRef): LonLat | null {
+export function platformPoint(data: OsmData, ref: PlatformRef, resolve?: NodePointResolver): LonLat | null {
   if (ref.type === 'node') {
     const node = data.nodes.get(ref.id);
-    return node ? [node.lon, node.lat] : null;
+    const point = privatePoint(data, ref.id, resolve);
+    return point ?? (node ? [node.lon, node.lat] : null);
   }
   const way = data.ways.get(ref.id);
   if (!way) return null;

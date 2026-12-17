@@ -841,10 +841,10 @@ function writeBBoxFromMap(): void {
 }
 
 function refreshStopCandidates(): void {
-  const freshStops = collectStops(data);
+  const freshStops = collectStops(data, (id) => liveNodePoint(id));
   stopCandidates.length = 0;
   stopCandidates.push(...freshStops);
-  const freshPlatforms = collectPlatforms(data);
+  const freshPlatforms = collectPlatforms(data, (id) => liveNodePoint(id));
   platformCandidates.length = 0;
   platformCandidates.push(...freshPlatforms);
   // созданные объекты живут в тех же списках: контроллер держит их по ссылке
@@ -1824,7 +1824,8 @@ function selectRoute(key: string | null, fit = false): void {
       inputs.route.value = String(chosen.relation.id);
       const stopMember = chosen.relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
       const stopNode = stopMember ? data.nodes.get(stopMember.ref) : null;
-      if (stopNode) setStart([stopNode.lon, stopNode.lat], stopNode.tags.name || 'первая остановка');
+      const stopPoint = stopMember ? liveNodePoint(stopMember.ref) : null;
+      if (stopPoint) setStart(stopPoint, stopNode?.tags.name || 'первая остановка');
     }
   }
   routes3d.setSelected(key, key !== null);
@@ -2211,18 +2212,19 @@ function updateRoutePanel(): void {
       routeStopsEl.appendChild(heading);
       for (const member of stopMembers) {
         const node = data.nodes.get(member.ref);
+        const point = liveNodePoint(member.ref);
         const row = document.createElement('div');
-        row.className = 'row' + (node ? ' clickable' : '');
+        row.className = 'row' + (point ? ' clickable' : '');
         row.dataset.stopNode = String(member.ref);
         const label = document.createElement('span');
         label.textContent = '• ' + (node?.tags.name || node?.tags.ref || ('node ' + member.ref));
         row.appendChild(label);
-        if (node) {
+        if (point) {
           row.title = 'Показать остановку на карте';
           row.addEventListener('click', () => {
             if (driving) return;
-            updateActiveStop(map, [node.lon, node.lat]);
-            map.flyTo({ center: [node.lon, node.lat], zoom: 18.5, pitch: 65 });
+            updateActiveStop(map, point);
+            map.flyTo({ center: point, zoom: 18.5, pitch: 65 });
             window.setTimeout(() => {
               if (!driving) updateActiveStop(map, null);
             }, 2500);
@@ -2233,7 +2235,7 @@ function updateRoutePanel(): void {
           play.title = 'Запустить маршрут от этой остановки';
           play.addEventListener('click', (event) => {
             event.stopPropagation();
-            startRunFromStop(node.id);
+            startRunFromStop(member.ref);
           });
           row.appendChild(play);
         }
@@ -2248,6 +2250,7 @@ function updateRoutePanel(): void {
 }
 
 function render(): void {
+  refreshStopCandidates();
   const groups = visibleGroups();
   // Убираем из выбранных для показа маршруты, которых больше нет среди видимых
   // (сменили область/фильтр/режим): иначе они вечно «оставались» в наборе и резали карту.
@@ -2377,8 +2380,9 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
       if (group) selectRoute(group.key, false);
       const stopMember = relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
       const stopNode = stopMember ? data.nodes.get(stopMember.ref) : null;
-      if (stopNode) {
-        setStart([stopNode.lon, stopNode.lat], stopNode.tags.name || 'первая остановка');
+      const stopPoint = stopMember ? liveNodePoint(stopMember.ref) : null;
+      if (stopPoint) {
+        setStart(stopPoint, stopNode?.tags.name || 'первая остановка');
       }
       const bounds = routeBounds([relation], data);
       if (fitView && bounds) {
@@ -2580,9 +2584,29 @@ function coveredStops(): Set<number> {
   return covered;
 }
 
+/**
+ * Единая живая точка для любого узла: существующие OSM-точки, перенесённые
+ * (movedStops) и новые (createdStops/createdPlatforms, отрицательные id)
+ * читаются через один резолвер — геометрия всегда актуальна.
+ */
+function liveNodePoint(id: number): LonLat | null {
+  const moved = movedStops.get(id);
+  if (moved) return [moved.lon, moved.lat];
+  const created = createdStops.find((item) => item.tempId === id);
+  if (created) return [created.lon, created.lat];
+  const ownPlatform = createdStops.find((item) => item.platform?.tempId === id)?.platform;
+  if (ownPlatform) return [ownPlatform.lon, ownPlatform.lat];
+  const draftPlatform = createdPlatforms.find((item) => item.tempId === id);
+  if (draftPlatform) return [draftPlatform.lon, draftPlatform.lat];
+  const node = data.nodes.get(id);
+  return node ? [node.lon, node.lat] : null;
+}
+function livePlatformPoint(ref: PlatformRef): LonLat | null {
+  if (ref.type === 'node') return liveNodePoint(ref.id);
+  return platformPoint(data, ref);
+}
 function stopCoords(stop: StopCandidate): [number, number] {
-  const moved = movedStops.get(stop.node.id);
-  return moved ? [moved.lon, moved.lat] : [stop.lon, stop.lat];
+  return liveNodePoint(stop.node.id) ?? [stop.lon, stop.lat];
 }
 
 function wayCenter(wayId: number): [number, number] | null {
@@ -2680,16 +2704,7 @@ function collectOutlineGroups(): OutlineGroup[] {
     if (!stopPoint) continue;
 
     let platformPointValue: [number, number] | null = null;
-    if (area.platformType === 'node') {
-      const platformNode = data.nodes.get(area.platformId);
-      if (platformNode) platformPointValue = [platformNode.lon, platformNode.lat];
-      else {
-        const draftPlatform = createdPlatforms.find((item) => item.tempId === area.platformId);
-        if (draftPlatform) platformPointValue = [draftPlatform.lon, draftPlatform.lat];
-      }
-    } else {
-      platformPointValue = platformPoint(data, { type: area.platformType, id: area.platformId });
-    }
+    platformPointValue = livePlatformPoint({ type: area.platformType, id: area.platformId });
     if (!platformPointValue) continue;
 
     groups.push({
@@ -2703,7 +2718,7 @@ function collectOutlineGroups(): OutlineGroup[] {
 
   for (const stop of stopCandidates) {
     if (!stop.platform || covered.has(stop.node.id) || deletedStops.has(stop.node.id)) continue;
-    const point = platformPoint(data, stop.platform);
+    const point = livePlatformPoint(stop.platform);
     if (point) {
       groups.push({
         points: [stopCoords(stop), point],
@@ -3411,7 +3426,7 @@ function renderStopEditFields(): void {
   const metaEl = document.getElementById('stop-edit-meta') as HTMLElement;
   metaEl.textContent = parts.join(' · ');
   if (stop.platform) {
-    const point = platformPoint(data, stop.platform);
+    const point = livePlatformPoint(stop.platform);
     if (point) {
       const name = stop.platform.type === 'node'
         ? (data.nodes.get(stop.platform.id)?.tags.name ?? stop.label)
@@ -4888,14 +4903,14 @@ function refreshDraftStops(): void {
   const points: [number, number][] = [];
   for (const stop of draft?.stops ?? []) {
     if ((stop.role ?? 'stop') === 'platform') {
-      const platformPt = platformPoint(data, stop.platform ?? { type: 'node', id: stop.stopId });
+      const platformPt = livePlatformPoint(stop.platform ?? { type: 'node', id: stop.stopId });
       if (platformPt) points.push(platformPt);
       continue;
     }
-    const node = data.nodes.get(stop.stopId);
-    if (node) points.push([node.lon, node.lat]);
+    const point = liveNodePoint(stop.stopId);
+    if (point) points.push(point);
     if (stop.platform) {
-      const platformPt = platformPoint(data, stop.platform);
+      const platformPt = livePlatformPoint(stop.platform);
       if (platformPt) points.push(platformPt);
     }
   }
@@ -5074,14 +5089,9 @@ function memberPoint(member: RouteStop): [number, number] | null {
   if (member.created) return [member.created.lon, member.created.lat];
   if ((member.role ?? 'stop') === 'platform') {
     const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
-    if (ref.id < 0) {
-      const created = createdPlatforms.find((item) => item.tempId === ref.id);
-      return created ? [created.lon, created.lat] : null;
-    }
-    return platformPoint(data, ref);
+    return livePlatformPoint(ref);
   }
-  const node = data.nodes.get(member.stopId);
-  return node ? [node.lon, node.lat] : null;
+  return liveNodePoint(member.stopId);
 }
 
 /** Расстояние вдоль записанного пути и удаление от него до ближайшей точки. */
@@ -5680,7 +5690,7 @@ async function startDrive(): Promise<void> {
         showStop(near);
         const isPlatform = near?.kind === 'platform';
         const platformRef = near?.ref ?? near?.platform ?? null;
-        const platformPt = platformRef ? platformPoint(data, platformRef) : null;
+        const platformPt = platformRef ? livePlatformPoint(platformRef) : null;
         updateActiveStop(map, near && !isPlatform ? [near.lon, near.lat] : null, platformPt);
       },
       onEdge: (edge) => {
@@ -6818,9 +6828,10 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
   for (const member of group.relation.members) {
     if (member.type !== 'node' || !isStopRole(member.role)) continue;
     const node = data.nodes.get(member.ref);
-    if (!node) continue;
+    const point = liveNodePoint(member.ref);
+    if (!node || !point) continue;
     stops.push({
-      distance: projectDistance(coords, cum, [node.lon, node.lat]),
+      distance: projectDistance(coords, cum, point),
       name: node.tags.name ?? ('Остановка ' + node.id),
       nodeId: node.id,
     });
@@ -6953,9 +6964,10 @@ function buildFollowStops(group: RouteGroup): { stops: RunStop[]; total: number 
   for (const member of group.relation.members) {
     if (member.type !== 'node' || !isStopRole(member.role)) continue;
     const node = data.nodes.get(member.ref);
-    if (!node) continue;
+    const point = liveNodePoint(member.ref);
+    if (!node || !point) continue;
     stops.push({
-      distance: projectDistance(coords, cum, [node.lon, node.lat]),
+      distance: projectDistance(coords, cum, point),
       name: node.tags.name ?? ('Остановка ' + node.id),
       nodeId: node.id,
     });
@@ -7445,8 +7457,7 @@ async function startRunFromStop(nodeId: number): Promise<void> {
   if (!group) return;
   await ensureFullRelation(group.key);
   const fresh = selectedGroup() ?? group;
-  const node = data.nodes.get(nodeId);
-  const hint: LonLat | null = node ? [node.lon, node.lat] : null;
+  const hint: LonLat | null = liveNodePoint(nodeId);
   const run = buildRun(fresh, hint);
   if (!run) return;
   const stop = run.stops.find((item) => item.nodeId === nodeId);
@@ -8744,7 +8755,7 @@ function bindUi(): void {
         const ref = pick.stop.platform;
         const createdPlatform = ref && ref.type === 'node' ? createdPlatforms.find((item) => item.tempId === ref.id) : undefined;
         const platformPt = ref
-          ? (createdPlatform ? [createdPlatform.lon, createdPlatform.lat] as [number, number] : platformPoint(data, ref))
+          ? (createdPlatform ? [createdPlatform.lon, createdPlatform.lat] as [number, number] : livePlatformPoint(ref))
           : null;
         updateActiveStop(map, [pick.lon, pick.lat], platformPt);
         map.getCanvas().style.cursor = 'pointer';
