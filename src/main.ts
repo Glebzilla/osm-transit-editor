@@ -3541,6 +3541,22 @@ async function applyRouteModification(): Promise<void> {
       && draftProjT0.distance < draftTotalLen - 0.75
       && distanceMeters(returnPoint, draftEndPoint) > 1.0;
     if (overshoot && draftProjT0) addCut(draftProjT0.wayId, returnPoint, returnNodeId);
+    // При переезде T записанный хвост сохраняем; ищем, куда он возвращается на старую линию,
+    // чтобы продолжить старый маршрут именно с этой точки (а не отбрасывать хвост).
+    let rejoinPoint: LonLat | null = null;
+    if (overshoot) {
+      const oldEndProj = projectPointOnChainDetailed(originalEntries, draftEndPoint);
+      if (oldEndProj && oldEndProj.dist <= 35 && oldEndProj.distance > returnProj.distance + 0.5) {
+        const rp: LonLat = oldEndProj.nearest;
+        rejoinPoint = rp;
+        const rejoinWay = oldData.ways.get(oldEndProj.wayId);
+        if (rejoinWay && cutNeeded(rejoinWay, oldData, rp)) {
+          if (!requests.some((r) => r.wayId === oldEndProj.wayId && distanceMeters(r.point, rp) < 1)) {
+            requests.push({ wayId: oldEndProj.wayId, point: rp, end: 'way' });
+          }
+        }
+      }
+    }
     // Way черновика, использованные частично (старт/финиш записи в середине way,
     // поворот с way на середине) — режем по тем же правилам, что и при экспорте нового маршрута.
     for (const req of splitRequestsForDraft(draft)) {
@@ -3593,7 +3609,11 @@ async function applyRouteModification(): Promise<void> {
       throw new Error('Не удалось построить участок замены');
     }
     const prefixWays = chainEntries.filter((entry) => entry.end <= startChain.distance + 1).map((entry) => entry.id);
-    const suffixWays = chainEntries.filter((entry) => entry.start >= returnChain.distance - 1).map((entry) => entry.id);
+    const rejoinChain = rejoinPoint ? projectPointOnChainDetailed(chainEntries, rejoinPoint) : null;
+    const suffixStartDist = overshoot && rejoinChain && rejoinChain.distance > returnChain.distance + 0.5
+      ? rejoinChain.distance
+      : returnChain.distance;
+    const suffixWays = chainEntries.filter((entry) => entry.start >= suffixStartDist - 1).map((entry) => entry.id);
     const newWays: number[] = [];
     const addWay = (id: number | null): void => {
       // Повтор way в отношении допустим (например, разворот и движение обратно по той же улице).
@@ -3634,17 +3654,16 @@ async function applyRouteModification(): Promise<void> {
     const draftEntries = orientedRouteWaysAlongPath(expandedDraftIds, workData, draft.path);
     let keptDraftStops = draft.stops.slice();
     if (overshoot) {
-      // Переехали остановку возврата: обрезаем новый участок по ней, следующий сегмент не берём.
-      const trim = projectPointOnChainDetailed(draftEntries, returnPoint);
-      const trimDist = trim ? trim.distance : (draftEntries.length ? draftEntries[draftEntries.length - 1].end : 0);
-      for (const entry of draftEntries) {
-        if (entry.end <= trimDist + 1.0) addWay(entry.id);
-      }
+      // Переехали остановку возврата: записанный хвост после неё сохраняем целиком.
+      for (const entry of draftEntries) addWay(entry.id);
+      const tProj = projectPointOnChainDetailed(draftEntries, returnPoint);
+      const stopCutDist = tProj ? tProj.distance : (draftEntries.length ? draftEntries[draftEntries.length - 1].end : 0);
+      // Остановки, включённые уже после T, не дублируем: они и так есть в старом продолжении.
       keptDraftStops = draft.stops.filter((stop) => {
         const pt = memberPoint(stop);
         if (!pt) return false;
         const proj = projectPointOnChain(draftEntries, pt);
-        return !proj || proj.distance <= trimDist + 1.5;
+        return !proj || proj.distance <= stopCutDist + 1.5;
       });
     } else {
       // Не доехали до остановки возврата: автоматически дорисовываем до неё.
@@ -3663,6 +3682,16 @@ async function applyRouteModification(): Promise<void> {
       }
       const connector = createPathWay(workData, extCoords, returnNodeId, prevDraftWay);
       if (connector !== null) addWay(connector);
+    }
+    if (overshoot) {
+      const lastDraftEntry = draftEntries.length ? draftEntries[draftEntries.length - 1] : null;
+      const tailEnd = lastDraftEntry ? lastDraftEntry.coords[lastDraftEntry.coords.length - 1] : draftEndPoint;
+      const targetPoint = rejoinChain ? rejoinChain.nearest : returnPoint;
+      const targetNodeId = rejoinChain ? null : returnNodeId;
+      if (distanceMeters(tailEnd, targetPoint) > 1.0) {
+        const connector = createPathWay(workData, [tailEnd, targetPoint], targetNodeId, lastDraftEntry ? lastDraftEntry.id : null);
+        if (connector !== null) addWay(connector);
+      }
     }
     suffixWays.forEach(addWay);
 
