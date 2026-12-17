@@ -109,6 +109,7 @@
         <div id="stop-edit-title" class="stop-edit-title"></div>
         <div id="stop-edit-meta" class="stop-edit-meta"></div>
         <button id="area-show" class="primary">Показать</button>
+        <button id="area-delete">Удалить отношение</button>
         <div class="actions">
           <button id="stop-move">Переместить</button>
           <button id="stop-delete">Удалить</button>
@@ -167,6 +168,37 @@
           <option value="payment:*"></option>
           <option value="opening_hours"></option>
         </datalist>
+      </section>
+
+      <section id="road-node-edit" class="road-node-edit pro-only" data-modes="stops">
+        <label>Точки дорог</label>
+        <div class="actions">
+          <button id="road-edit-toggle" type="button" title="Редактирование вершин дорог: перемещение, вставка, удаление, типы (только Pro и режим «Остановки»)">Редактировать точки</button>
+          <button id="road-insert-toggle" type="button" disabled title="Кликните по дороге, чтобы вставить новую точку в way">+ Точка</button>
+        </div>
+        <div id="road-node-panel" class="road-node-panel hidden">
+          <div id="road-node-title" class="stop-edit-title"></div>
+          <div id="road-node-meta" class="stop-edit-meta"></div>
+          <div class="actions">
+            <button id="road-node-move" type="button">Переместить</button>
+            <button id="road-node-delete" type="button">Удалить</button>
+          </div>
+          <div class="road-node-types-title">Тип точки</div>
+          <div id="road-node-types" class="road-node-types">
+            <button type="button" data-road-type="stop_position">stop_position</button>
+            <button type="button" data-road-type="crossing">Переход</button>
+            <button type="button" data-road-type="crossing_signals">Переход со светофором</button>
+            <button type="button" data-road-type="yield_forward">Уступить →</button>
+            <button type="button" data-road-type="yield_backward">Уступить ←</button>
+            <button type="button" data-road-type="stop_forward">STOP →</button>
+            <button type="button" data-road-type="stop_backward">STOP ←</button>
+            <button type="button" data-road-type="bump">Полицейский узкий</button>
+            <button type="button" data-road-type="hump">Полицейский широкий</button>
+            <button type="button" data-road-type="table">Полицейский стол</button>
+            <button type="button" data-road-type="clear">Обычная точка</button>
+          </div>
+          <div id="road-node-status" class="road-node-status"></div>
+        </div>
       </section>
 
       <section class="drive" data-modes="route">

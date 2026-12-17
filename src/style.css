@@ -1899,3 +1899,25 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
   cursor: pointer;
   box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.22), 0 4px 12px rgba(0, 0, 0, 0.5);
 }
+
+/* Pro-редактор точек дорог */
+#area-delete { display: none; width: 100%; margin-bottom: 6px; }
+#stop-edit.area-mode #area-delete { display: block; }
+.road-node-edit .actions button.active { background: #2b4a86; border-color: #4f7fe0; color: #fff; }
+.road-node-panel { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.road-node-panel.hidden { display: none; }
+.road-node-types-title { margin: 8px 0 4px; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.road-node-types { display: flex; flex-wrap: wrap; gap: 4px; }
+.road-node-types button { padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px; background: #171c26; color: var(--muted); font-size: 10px; cursor: pointer; }
+.road-node-types button:hover { color: var(--text); border-color: #465066; }
+.road-node-types button.active { background: #23385f; border-color: #5079c7; color: #fff; }
+.road-node-status { margin-top: 6px; color: var(--muted); font-size: 10px; line-height: 1.35; min-height: 12px; }
+.road-node-marker {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 3px solid #ffd45c;
+  background: rgba(255, 212, 92, 0.25);
+  box-shadow: 0 0 0 3px rgba(255, 212, 92, 0.25), 0 0 10px rgba(255, 212, 92, 0.8);
+  pointer-events: none;
+}

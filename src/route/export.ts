@@ -1,4 +1,4 @@
-import type { OsmData, OsmMember, OsmRelation } from '../osm/types';
+import type { OsmData, OsmMember, OsmNode, OsmRelation } from '../osm/types';
 import type { CreatedStop, RouteDraft, RouteStop } from './drive';
 
 export interface RouteMeta {
@@ -386,6 +386,14 @@ export interface StopChanges {
   editedNodes?: Map<number, Record<string, string>>;
   editedWays?: Map<number, Record<string, string>>;
   editedRelations?: Map<number, Record<string, string>>;
+  /** Новые узлы-вершины дорог (отрицательные id). */
+  createdRoadNodes?: OsmNode[];
+  /** Удалённые вершины дорог (существующие id). */
+  deletedRoadNodes?: number[];
+  /** Изменённая геометрия существующих way: id → актуальный список узлов. */
+  editedWayNodes?: Map<number, number[]>;
+  /** Удалённые отношения (например, stop_area). */
+  deletedRelations?: number[];
 }
 
 function nodeXml(
@@ -424,6 +432,8 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
 
   const deleted = new Set(changes.deleted);
+  const deletedRoadNodes = new Set(changes.deletedRoadNodes ?? []);
+  const deletedRelations = new Set(changes.deletedRelations ?? []);
   const editedNodes = changes.editedNodes ?? new Map<number, Record<string, string>>();
   const editedWays = changes.editedWays ?? new Map<number, Record<string, string>>();
   const editedRelations = changes.editedRelations ?? new Map<number, Record<string, string>>();
@@ -431,7 +441,7 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
   // существующие узлы: перенос и/или правка тегов; один id — один элемент
   const nodes = new Map<number, { lat: number; lon: number; tags: Record<string, string> }>();
   for (const move of changes.moved) {
-    if (deleted.has(move.id) || nodes.has(move.id)) continue;
+    if (deleted.has(move.id) || deletedRoadNodes.has(move.id) || nodes.has(move.id)) continue;
     const node = data.nodes.get(move.id);
     if (!node) continue;
     nodes.set(move.id, {
@@ -441,7 +451,7 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
     });
   }
   for (const [id, tags] of editedNodes) {
-    if (deleted.has(id) || nodes.has(id)) continue;
+    if (deleted.has(id) || deletedRoadNodes.has(id) || nodes.has(id)) continue;
     const node = data.nodes.get(id);
     if (!node) continue;
     nodes.set(id, { lat: node.lat, lon: node.lon, tags });
@@ -451,6 +461,15 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
     const node = data.nodes.get(id);
     if (!node) continue;
     xml += '  <node id="' + id + '" version="' + node.version + '" action="delete"/>\n';
+  }
+  for (const id of deletedRoadNodes) {
+    if (deleted.has(id)) continue;
+    const node = data.nodes.get(id);
+    if (!node) continue;
+    xml += '  <node id="' + id + '" version="' + node.version + '" action="delete"/>\n';
+  }
+  for (const node of changes.createdRoadNodes ?? []) {
+    xml += nodeXml(node.id, 0, node.lat, node.lon, node.tags);
   }
 
   for (const stop of changes.created) {
@@ -472,12 +491,16 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
     xml += nodeXml(id, node.version, out.lat, out.lon, out.tags);
   }
 
-  // существующие way: только с правлеными тегами, полный набор, без повторов
-  for (const [id, tags] of editedWays) {
+  // существующие way: правленые теги и/или геометрия (nd), один раз на id
+  const editedWayNodes = changes.editedWayNodes ?? new Map<number, number[]>();
+  const wayIds = new Set<number>([...editedWays.keys(), ...editedWayNodes.keys()]);
+  for (const id of wayIds) {
     const way = data.ways.get(id);
     if (!way) continue;
+    const nodes = editedWayNodes.get(id) ?? way.nodes;
+    const tags = editedWays.get(id) ?? way.tags;
     xml += '  <way id="' + id + '" version="' + way.version + '">\n';
-    for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
+    for (const nodeId of nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
     xml += tagsXml(tags);
     xml += '  </way>\n';
   }
@@ -493,11 +516,16 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
     ], area.tags ?? defaultAreaTags(area.name));
   }
   for (const [id, tags] of editedRelations) {
-    if (emittedRelations.has(id)) continue;
+    if (emittedRelations.has(id) || deletedRelations.has(id)) continue;
     const relation = data.relations.get(id);
     if (!relation) continue;
     emittedRelations.add(id);
     xml += relationXml(id, relation.version, relation.members, tags);
+  }
+  for (const id of deletedRelations) {
+    const relation = data.relations.get(id);
+    if (!relation) continue;
+    xml += '  <relation id="' + id + '" version="' + relation.version + '" action="delete"/>\n';
   }
 
   xml += '</osm>\n';

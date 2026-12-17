@@ -332,7 +332,7 @@ function onewayArrowFeatures(coords: LonLat[], direction: number): Feature[] {
 
 export function initLayers(map: MapLibreMap): void {
   addOnewayArrowImage(map);
-  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road']) addSource(map, id);
+  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices']) addSource(map, id);
   // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
   // на отдалённых масштабах, где наши данные ещё не загружены.
   if (!map.getSource('place-labels')) {
@@ -808,6 +808,20 @@ export function initLayers(map: MapLibreMap): void {
     },
   }, map.getLayer('addresses') ? 'addresses' : undefined);
   map.addLayer({
+    id: 'road-vertices',
+    type: 'circle',
+    source: 'road-vertices',
+    minzoom: 13,
+    layout: { visibility: 'none' },
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 2, 17, 3.5],
+      'circle-color': '#ffd45c',
+      'circle-stroke-color': '#11151c',
+      'circle-stroke-width': 1,
+      'circle-opacity': 0.75,
+    },
+  });
+  map.addLayer({
     id: 'addresses',
     type: 'circle',
     source: 'addresses',
@@ -1093,6 +1107,13 @@ export function applyMapDetailStyle(
   map.triggerRepaint();
 }
 
+/** Показать/скрыть узлы дорог для Pro-редактора точек. */
+export function setRoadVerticesVisible(map: MapLibreMap, visible: boolean): void {
+  if (map.getLayer('road-vertices')) {
+    map.setLayoutProperty('road-vertices', 'visibility', visible ? 'visible' : 'none');
+  }
+}
+
 /** Переключить подложку: спутник Esri или векторная карта из данных OSM. */
 export function setBasemapVector(map: MapLibreMap, vector: boolean): void {
   const setVis = (id: string, visible: boolean): void => {
@@ -1133,10 +1154,15 @@ export function updateData(
   const stops: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const platforms: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const basemapLand: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const roadVertices: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const roadVertexIds = new Set<number>();
 
   for (const way of data.ways.values()) {
     const highway = way.tags.highway;
     const railway = way.tags.railway;
+    if (highway || railway) {
+      for (const id of way.nodes) roadVertexIds.add(id);
+    }
     if (highway && ROAD_CLASSES.includes(highway)) {
       const feature = wayFeature(way, data);
       if (feature) {
@@ -1311,7 +1337,17 @@ export function updateData(
   setData(map, 'pedestrian', pedestrian);
   setData(map, 'basemap-land', basemapLand);
   if (!skipBuildings) setData(map, 'buildings', buildings);
+  for (const id of roadVertexIds) {
+    const node = data.nodes.get(id);
+    if (!node) continue;
+    roadVertices.features.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [node.lon, node.lat] },
+      properties: { id },
+    });
+  }
   setData(map, 'rail', rail);
+  setData(map, 'road-vertices', roadVertices);
   setData(map, 'addresses', addresses);
   setData(map, 'stops', stops);
   setData(map, 'platforms', platforms);

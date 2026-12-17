@@ -10,7 +10,7 @@ import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './osm/
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
@@ -153,10 +153,12 @@ function setProUi(on: boolean): void {
   proUi = on;
   try { localStorage.setItem(PRO_UI_KEY, on ? '1' : '0'); } catch { /* не критично */ }
   syncProToggle();
+  if (!on) resetRoadNodeEditor();
   // В Pro возвращаем видимость слоёв по чипам; в простом — свои правила для
   // домов и адресов (сразу, без перезагрузки).
   if (on) restoreLayerChips();
   applyBasemapUi();
+  updateRoadNodeUi();
   // Кнопки +/− и добавление по номеру relation зависят от Pro-режима:
   // перерисовываем окошко мастера сразу, не дожидаясь перевыбора маршрута.
   updateMasterDock();
@@ -323,6 +325,21 @@ interface CreatedPlatformNode {
   tags?: Record<string, string>;
 }
 const createdPlatforms: CreatedPlatformNode[] = [];
+/** Pro-редактор точек дорог (только режим «Остановки»). */
+let roadNodeEdit = false;
+let roadInsertMode = false;
+let selectedRoadNodeId: number | null = null;
+let selectedRoadWayId: number | null = null;
+let moveTargetRoadNode: number | null = null;
+let nextRoadNodeId = -8001;
+const createdRoadNodes: OsmNode[] = [];
+const editedWayNodes = new Map<number, number[]>();
+const originalWayNodes = new Map<number, number[]>();
+const deletedRoadNodes = new Set<number>();
+const deletedRelations = new Set<number>();
+let roadNodeMarker: Marker | null = null;
+/** Исходные координаты узлов, которые были перенесены (для отмены и повторного применения). */
+const nodeOriginalCoords = new Map<number, { lon: number; lat: number }>();
 interface ExistingPlatformSel { id: number; type: 'node' | 'way'; name: string; lon: number; lat: number }
 let selectedExistingPlatform: ExistingPlatformSel | null = null;
 let selectedArea: { id: number; name: string; points: [number, number][]; kind: string } | null = null;
@@ -736,6 +753,7 @@ function setMode(mode: UiMode): void {
     if (addMemberMode) setAddMemberMode(false);
     if (driving) stopDrive();
   }
+  if (mode !== 'stops') resetRoadNodeEditor();
   renderDraftMembers();
   applyDetailStyle();
   if (map.getLayer(routes3d.id)) {
@@ -841,10 +859,12 @@ function writeBBoxFromMap(): void {
 }
 
 function refreshStopCandidates(): void {
-  const freshStops = collectStops(data, (id) => liveNodePoint(id));
+  const freshStops = collectStops(data, (id) => liveNodePoint(id))
+    .filter((stop) => !deletedRoadNodes.has(stop.node.id));
   stopCandidates.length = 0;
   stopCandidates.push(...freshStops);
-  const freshPlatforms = collectPlatforms(data, (id) => liveNodePoint(id));
+  const freshPlatforms = collectPlatforms(data, (id) => liveNodePoint(id))
+    .filter((platform) => platform.ref.type !== 'node' || !deletedRoadNodes.has(platform.ref.id));
   platformCandidates.length = 0;
   platformCandidates.push(...freshPlatforms);
   // созданные объекты живут в тех же списках: контроллер держит их по ссылке
@@ -942,6 +962,7 @@ async function ensureFullRelation(key: string): Promise<void> {
       const loaded = await fetchRelationFull(id);
       fullCache.set(id, loaded);
       mergeData(data, loaded);
+      reapplyRoadEdits();
       refreshGraph(false);
       fullRelations.add(id);
       render();
@@ -1967,6 +1988,423 @@ function updateGapMarkers(gaps: RouteGap[]): void {
   }
 }
 
+
+// ── Pro-редактор точек дорог (только режим «Остановки») ───────────────────
+interface RoadSegmentHit {
+  wayId: number;
+  index: number;
+  lon: number;
+  lat: number;
+  distance: number;
+}
+function projectOnSegmentLonLat(lon: number, lat: number, a: LonLat, b: LonLat): LonLat {
+  const latRad = (lat * Math.PI) / 180;
+  const mx = (v: number): number => v * 111320 * Math.cos(latRad);
+  const my = (v: number): number => v * 110540;
+  const ax = mx(a[0]);
+  const ay = my(a[1]);
+  const bx = mx(b[0]);
+  const by = my(b[1]);
+  const px = mx(lon);
+  const py = my(lat);
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+function roadWayPoint(way: OsmWay, nodeId: number): LonLat | null {
+  const node = data.nodes.get(nodeId);
+  return node ? [node.lon, node.lat] : null;
+}
+function nearestRoadSegment(lon: number, lat: number, maxMeters: number): RoadSegmentHit | null {
+  let best: RoadSegmentHit | null = null;
+  for (const way of data.ways.values()) {
+    if (!way.tags.highway && !way.tags.railway) continue;
+    const nodes = way.nodes;
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const a = roadWayPoint(way, nodes[i]);
+      const b = roadWayPoint(way, nodes[i + 1]);
+      if (!a || !b) continue;
+      const p = projectOnSegmentLonLat(lon, lat, a, b);
+      const d = distanceMeters([lon, lat], p);
+      if (d <= maxMeters && (!best || d < best.distance)) {
+        best = { wayId: way.id, index: i, lon: p[0], lat: p[1], distance: d };
+      }
+    }
+  }
+  return best;
+}
+function nodeWaysWithId(id: number): OsmWay[] {
+  const out: OsmWay[] = [];
+  for (const way of data.ways.values()) if (way.nodes.includes(id)) out.push(way);
+  return out;
+}
+function roadNodeInRelation(id: number): boolean {
+  for (const relation of data.relations.values()) {
+    if (relation.members.some((member) => member.type === 'node' && member.ref === id)) return true;
+  }
+  return false;
+}
+function canDeleteRoadNode(id: number): boolean {
+  const ways = nodeWaysWithId(id);
+  if (ways.length !== 1) return false;
+  const way = ways[0];
+  const index = way.nodes.indexOf(id);
+  if (index <= 0 || index >= way.nodes.length - 1) return false;
+  return !roadNodeInRelation(id);
+}
+function setWayNodesEdited(wayId: number, nodes: number[]): void {
+  const way = data.ways.get(wayId);
+  if (!way) return;
+  if (!originalWayNodes.has(wayId)) originalWayNodes.set(wayId, way.nodes.slice());
+  const orig = originalWayNodes.get(wayId)!;
+  way.nodes = nodes.slice();
+  if (nodes.length === orig.length && nodes.every((id, idx) => id === orig[idx])) {
+    editedWayNodes.delete(wayId);
+    originalWayNodes.delete(wayId);
+  } else {
+    editedWayNodes.set(wayId, nodes.slice());
+  }
+}
+const ROAD_NODE_SPECIAL_KEYS = [
+  'public_transport', 'bus', 'tram', 'train', 'subway', 'direction',
+  'traffic_calming', 'crossing', 'crossing:signals', 'crossing:markings',
+];
+const ROAD_NODE_SPECIAL_HIGHWAY = new Set(['crossing', 'traffic_signals', 'stop', 'give_way']);
+function roadNodeTypeState(tags: Record<string, string>): string | null {
+  if ((tags.public_transport ?? '') === 'stop_position') return 'stop_position';
+  if (tags.highway === 'crossing') return tags['crossing:signals'] === 'yes' ? 'crossing_signals' : 'crossing';
+  if (tags.highway === 'give_way') return tags.direction === 'backward' ? 'yield_backward' : 'yield_forward';
+  if (tags.highway === 'stop') return tags.direction === 'backward' ? 'stop_backward' : 'stop_forward';
+  if (tags.traffic_calming === 'bump') return 'bump';
+  if (tags.traffic_calming === 'hump') return 'hump';
+  if (tags.traffic_calming === 'table') return 'table';
+  return null;
+}
+function cleanedRoadNodeTags(tags: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = { ...tags };
+  for (const key of ROAD_NODE_SPECIAL_KEYS) delete out[key];
+  if (out.highway && ROAD_NODE_SPECIAL_HIGHWAY.has(out.highway)) delete out.highway;
+  return out;
+}
+function applyRoadNodeType(typeId: string): void {
+  if (selectedRoadNodeId === null) return;
+  const id = selectedRoadNodeId;
+  const node = data.nodes.get(id);
+  if (!node) return;
+  const prevTags = { ...node.tags };
+  const prevEdited = editedNodes.get(id);
+  const oldMarkings = node.tags['crossing:markings'];
+  const tags = cleanedRoadNodeTags(node.tags);
+  if (typeId === 'stop_position') {
+    tags.public_transport = 'stop_position';
+    const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(id)[0];
+    if (way?.tags.railway === 'tram') tags.tram = 'yes';
+    else if (way?.tags.railway) tags.train = 'yes';
+    else tags.bus = 'yes';
+  } else if (typeId === 'crossing' || typeId === 'crossing_signals') {
+    tags.highway = 'crossing';
+    tags['crossing:signals'] = typeId === 'crossing_signals' ? 'yes' : 'no';
+    tags['crossing:markings'] = oldMarkings || 'yes';
+  } else if (typeId === 'yield_forward' || typeId === 'yield_backward') {
+    tags.highway = 'give_way';
+    tags.direction = typeId === 'yield_backward' ? 'backward' : 'forward';
+  } else if (typeId === 'stop_forward' || typeId === 'stop_backward') {
+    tags.highway = 'stop';
+    tags.direction = typeId === 'stop_backward' ? 'backward' : 'forward';
+  } else if (typeId === 'bump' || typeId === 'hump' || typeId === 'table') {
+    tags.traffic_calming = typeId;
+  }
+  const setTags = (value: Record<string, string>): void => {
+    node.tags = value;
+    if (id > 0) editedNodes.set(id, value);
+  };
+  const nextTags = { ...tags };
+  pushHistory('тип точки #' + id + ': ' + typeId, () => {
+    node.tags = prevTags;
+    if (id > 0) {
+      if (prevEdited) editedNodes.set(id, prevEdited);
+      else editedNodes.delete(id);
+    }
+  }, () => {
+    setTags({ ...nextTags });
+  });
+  setTags(nextTags);
+  render();
+  renderStopEdit();
+  updateRoadNodeUi();
+}
+function updateRoadNodeUi(): void {
+  const section = document.getElementById('road-node-edit');
+  if (!section) return;
+  const active = proUi && uiMode === 'stops' && roadNodeEdit;
+  const toggle = document.getElementById('road-edit-toggle') as HTMLButtonElement | null;
+  const insertBtn = document.getElementById('road-insert-toggle') as HTMLButtonElement | null;
+  if (toggle) {
+    toggle.classList.toggle('active', active);
+    toggle.textContent = active ? 'Выйти из режима точек' : 'Редактировать точки';
+  }
+  if (insertBtn) {
+    insertBtn.disabled = !active;
+    insertBtn.classList.toggle('active', active && roadInsertMode);
+    insertBtn.textContent = roadInsertMode ? 'Отменить вставку' : '+ Точка';
+  }
+  // маркер выбранной точки
+  if (roadNodeMarker) {
+    roadNodeMarker.remove();
+    roadNodeMarker = null;
+  }
+  const node = active && selectedRoadNodeId !== null ? data.nodes.get(selectedRoadNodeId) : undefined;
+  if (node) {
+    const point = liveNodePoint(node.id) ?? [node.lon, node.lat];
+    const el = document.createElement('div');
+    el.className = 'road-node-marker';
+    roadNodeMarker = new Marker({ element: el, anchor: 'center' }).setLngLat(point).addTo(map);
+  }
+  const panel = document.getElementById('road-node-panel');
+  if (!panel) return;
+  panel.classList.toggle('hidden', !active);
+  if (!active) return;
+  const title = document.getElementById('road-node-title');
+  const meta = document.getElementById('road-node-meta');
+  const moveBtn = document.getElementById('road-node-move') as HTMLButtonElement | null;
+  const deleteBtn = document.getElementById('road-node-delete') as HTMLButtonElement | null;
+  const status = document.getElementById('road-node-status');
+  if (!node) {
+    if (title) title.textContent = roadInsertMode ? 'Вставка точки' : 'Точка не выбрана';
+    if (meta) meta.textContent = roadInsertMode
+      ? 'Кликните по дороге — вставим новую вершину в way'
+      : 'Кликните по жёлтой вершине дороги';
+    if (moveBtn) { moveBtn.disabled = true; moveBtn.classList.remove('active'); moveBtn.textContent = 'Переместить'; }
+    if (deleteBtn) deleteBtn.disabled = true;
+    if (status) status.textContent = '';
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-node-types button'))) {
+      btn.classList.remove('active');
+    }
+    return;
+  }
+  const isNew = createdRoadNodes.includes(node);
+  if (title) title.textContent = 'Точка #' + node.id + (isNew ? ' · новая' : '');
+  const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(node.id)[0];
+  const tagPairs = Object.entries(node.tags).filter(([k]) => k !== 'type');
+  if (meta) {
+    meta.textContent = (way ? 'way #' + way.id + (way.tags.name ? ' «' + way.tags.name + '»' : '') : 'вне way')
+      + (tagPairs.length ? ' · ' + tagPairs.map(([k, v]) => k + '=' + v).join(' ') : ' · без тегов');
+  }
+  if (moveBtn) {
+    const moving = moveTargetRoadNode === node.id;
+    moveBtn.disabled = false;
+    moveBtn.classList.toggle('active', moving);
+    moveBtn.textContent = moving ? 'Кликните по карте…' : 'Переместить';
+  }
+  if (deleteBtn) {
+    deleteBtn.disabled = !canDeleteRoadNode(node.id);
+    deleteBtn.title = '';
+  }
+  const state = roadNodeTypeState(node.tags);
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-node-types button'))) {
+    btn.classList.toggle('active', btn.dataset.roadType === state);
+  }
+  if (status) {
+    status.textContent = moveTargetRoadNode === node.id
+      ? 'Кликните по карте — точка переедет'
+      : '';
+  }
+}
+function resetRoadNodeEditor(): void {
+  roadNodeEdit = false;
+  roadInsertMode = false;
+  moveTargetRoadNode = null;
+  selectedRoadNodeId = null;
+  selectedRoadWayId = null;
+  map.getCanvas().style.cursor = '';
+}
+function selectRoadNode(id: number, wayId?: number | null, clickPoint?: LonLat): void {
+  selectedRoadNodeId = id;
+  const ways = nodeWaysWithId(id);
+  if (ways.length === 1) selectedRoadWayId = ways[0].id;
+  else if (wayId && ways.some((w) => w.id === wayId)) selectedRoadWayId = wayId;
+  else if (ways.length > 0) {
+    let best = ways[0];
+    let bestD = Infinity;
+    if (clickPoint) {
+      for (const way of ways) {
+        const coords = way.nodes.map((n) => roadWayPoint(way, n)).filter((p): p is LonLat => !!p);
+        if (coords.length < 2) continue;
+        // расстояние до ломаной way
+        let d = Infinity;
+        for (let i = 1; i < coords.length; i++) {
+          const p = projectOnSegmentLonLat(clickPoint[0], clickPoint[1], coords[i - 1], coords[i]);
+          d = Math.min(d, distanceMeters(clickPoint, p));
+        }
+        if (d < bestD) { bestD = d; best = way; }
+      }
+    }
+    selectedRoadWayId = best.id;
+  } else selectedRoadWayId = null;
+  selectedStop = null;
+  selectedArea = null;
+  selectedCreated = null;
+  selectedNewPlatform = null;
+  selectedExistingPlatform = null;
+  selectedDraftPlatform = null;
+  moveTarget = null;
+  render();
+  renderStopEdit();
+  updateRoadNodeUi();
+}
+function insertRoadNodeAt(hit: RoadSegmentHit): void {
+  const way = data.ways.get(hit.wayId);
+  if (!way) return;
+  const oldNodes = way.nodes.slice();
+  const id = nextRoadNodeId--;
+  const node: OsmNode = { type: 'node', id, version: 0, lat: hit.lat, lon: hit.lon, tags: {} };
+  const nextNodes = oldNodes.slice();
+  nextNodes.splice(hit.index + 1, 0, id);
+  const apply: () => void = () => {
+    data.nodes.set(id, node);
+    if (!createdRoadNodes.includes(node)) createdRoadNodes.push(node);
+    setWayNodesEdited(hit.wayId, nextNodes);
+  };
+  const revert: () => void = () => {
+    setWayNodesEdited(hit.wayId, oldNodes);
+    const idx = createdRoadNodes.indexOf(node);
+    if (idx >= 0) createdRoadNodes.splice(idx, 1);
+    data.nodes.delete(id);
+  };
+  apply();
+  pushHistory('новая точка на way #' + hit.wayId, () => {
+    revert();
+    if (selectedRoadNodeId === id) { selectedRoadNodeId = null; selectedRoadWayId = null; }
+    refreshGraph(true);
+  }, () => {
+    apply();
+    refreshGraph(true);
+  });
+  roadInsertMode = false;
+  moveTargetRoadNode = null;
+  selectedRoadNodeId = id;
+  selectedRoadWayId = hit.wayId;
+  refreshGraph(true);
+  render();
+  updateRoadNodeUi();
+  setDriveStatus('Точка #' + id + ' вставлена в way #' + hit.wayId);
+}
+function moveRoadNodeTo(id: number, lon: number, lat: number): void {
+  const node = data.nodes.get(id);
+  if (!node) return;
+  const isNew = createdRoadNodes.includes(node);
+  const prevPoint = { lon: node.lon, lat: node.lat };
+  const prevMoved = movedStops.get(id);
+  const point = { lon, lat };
+  const apply = (): void => {
+    if (isNew) { node.lon = point.lon; node.lat = point.lat; }
+    else setNodeMovedPoint(id, point);
+  };
+  const revert = (): void => {
+    if (isNew) { node.lon = prevPoint.lon; node.lat = prevPoint.lat; }
+    else setNodeMovedPoint(id, prevMoved ?? null);
+  };
+  apply();
+  pushHistory('перенос точки #' + id, () => {
+    revert();
+    refreshGraph(true);
+  }, () => {
+    apply();
+    refreshGraph(true);
+  });
+  moveTargetRoadNode = null;
+  refreshGraph(true);
+  render();
+  updateRoadNodeUi();
+  setDriveStatus('Точка #' + id + ' на новом месте');
+}
+function deleteRoadNode(id: number): void {
+  if (!canDeleteRoadNode(id)) return;
+  const ways = nodeWaysWithId(id);
+  const way = ways[0];
+  if (!way) return;
+  const oldNodes = way.nodes.slice();
+  const nextNodes = oldNodes.filter((n) => n !== id);
+  const node = data.nodes.get(id);
+  if (!node) return;
+  const isNew = createdRoadNodes.includes(node);
+  const prevMoved = movedStops.get(id);
+  const prevDeletedRoad = deletedRoadNodes.has(id);
+  const apply = (): void => {
+    setWayNodesEdited(way.id, nextNodes);
+    if (isNew) {
+      const idx = createdRoadNodes.indexOf(node);
+      if (idx >= 0) createdRoadNodes.splice(idx, 1);
+      data.nodes.delete(id);
+    } else {
+      deletedRoadNodes.add(id);
+      setNodeMovedPoint(id, null);
+    }
+  };
+  const revert = (): void => {
+    setWayNodesEdited(way.id, oldNodes);
+    if (isNew) {
+      data.nodes.set(id, node);
+      if (!createdRoadNodes.includes(node)) createdRoadNodes.push(node);
+    } else {
+      if (!prevDeletedRoad) deletedRoadNodes.delete(id);
+      if (prevMoved) setNodeMovedPoint(id, prevMoved);
+    }
+  };
+  apply();
+  pushHistory('удаление точки #' + id, () => {
+    revert();
+    refreshGraph(true);
+  }, () => {
+    apply();
+    refreshGraph(true);
+  });
+  if (selectedRoadNodeId === id) selectedRoadNodeId = null;
+  selectedRoadWayId = null;
+  moveTargetRoadNode = null;
+  refreshGraph(true);
+  render();
+  updateRoadNodeUi();
+  setDriveStatus('Точка #' + id + ' удалена');
+}
+function handleRoadNodeMapClick(event: any): boolean {
+  if (!(proUi && uiMode === 'stops' && roadNodeEdit)) return false;
+  if (moveTargetRoadNode !== null) {
+    moveRoadNodeTo(moveTargetRoadNode, event.lngLat.lng, event.lngLat.lat);
+    return true;
+  }
+  if (roadInsertMode) {
+    const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, 30);
+    if (hit) insertRoadNodeAt(hit);
+    return true;
+  }
+  const R = 12;
+  const box: [[number, number], [number, number]] = [
+    [event.point.x - R, event.point.y - R],
+    [event.point.x + R, event.point.y + R],
+  ];
+  let bestId: number | null = null;
+  let bestD = R;
+  for (const feature of map.queryRenderedFeatures(box, { layers: ['road-vertices'] })) {
+    const geom = feature.geometry;
+    if (!geom || geom.type !== 'Point') continue;
+    const pt = map.project(geom.coordinates as [number, number]);
+    const d = Math.hypot(pt.x - event.point.x, pt.y - event.point.y);
+    if (d < bestD) {
+      bestD = d;
+      bestId = Number(feature.properties?.id);
+    }
+  }
+  if (bestId !== null && Number.isFinite(bestId)) {
+    selectRoadNode(bestId, null, [event.lngLat.lng, event.lngLat.lat]);
+    return true;
+  }
+  return false;
+}
+
 function updateRoutePanel(): void {
   syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
@@ -2280,7 +2718,7 @@ function render(): void {
     : null;
   refreshDraftStops();
   updateData(map, data, {
-    hidden: deletedStops,
+    hidden: new Set([...deletedStops, ...deletedRoadNodes]),
     moved: movedStops,
     selected: selectedStop?.node.id ?? null,
     selectedPlatform: activePlatform,
@@ -2310,6 +2748,8 @@ function render(): void {
     : 'На карте маршрутов: ' + transitCount + ' · остановок: ' + stops);
   updateRoutePanel();
   if (uiMode === 'stops') renderStopRoutes();
+  setRoadVerticesVisible(map, proUi && uiMode === 'stops' && roadNodeEdit);
+  updateRoadNodeUi();
 }
 
 async function loadArea(bbox: BBox, auto = false): Promise<void> {
@@ -2322,6 +2762,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     data = loaded;
     // загруженные целиком отношения не должны теряться при смене области
     for (const cached of fullCache.values()) mergeData(data, cached);
+    reapplyRoadEdits();
     lastLoadedBBox = bbox;
     loadedAreas.length = 0;
     loadedAreas.push(bbox);
@@ -2359,6 +2800,7 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
     const loaded = await fetchRelationFull(id);
     fullCache.set(id, loaded);
     mergeData(data, loaded);
+    reapplyRoadEdits();
     if (!routeIds.includes(id)) routeIds.push(id);
     fullRelations.add(id);
     refreshGraph(false);
@@ -2543,7 +2985,7 @@ function renderCreatedStops(): void {
 
 function platformLinkedStop(platform: ExistingPlatformSel): StopCandidate | null {
   for (const relation of data.relations.values()) {
-    if (relation.tags['public_transport'] !== 'stop_area') continue;
+    if (relation.tags['public_transport'] !== 'stop_area' || deletedRelations.has(relation.id)) continue;
     const hasPlatform = relation.members.some(
       (member) => member.type === platform.type && member.ref === platform.id,
     );
@@ -2575,7 +3017,7 @@ function platformRelationExists(stopId: number): boolean {
 function coveredStops(): Set<number> {
   const covered = new Set<number>();
   for (const relation of data.relations.values()) {
-    if (relation.tags['public_transport'] !== 'stop_area') continue;
+    if (relation.tags['public_transport'] !== 'stop_area' || deletedRelations.has(relation.id)) continue;
     for (const member of relation.members) {
       if (member.type === 'node') covered.add(member.ref);
     }
@@ -2608,6 +3050,40 @@ function livePlatformPoint(ref: PlatformRef): LonLat | null {
 function stopCoords(stop: StopCandidate): [number, number] {
   return liveNodePoint(stop.node.id) ?? [stop.lon, stop.lat];
 }
+/** Перенести узел (существующий): обновляем и movedStops, и координаты в data.nodes,
+ *  чтобы геометрия way и все читатели data.nodes видели новое положение. */
+function setNodeMovedPoint(id: number, point: { lon: number; lat: number } | null): void {
+  const node = data.nodes.get(id);
+  if (point) {
+    if (node && !nodeOriginalCoords.has(id)) nodeOriginalCoords.set(id, { lon: node.lon, lat: node.lat });
+    movedStops.set(id, point);
+    if (node) { node.lon = point.lon; node.lat = point.lat; }
+  } else {
+    movedStops.delete(id);
+    const orig = nodeOriginalCoords.get(id);
+    if (node && orig) { node.lon = orig.lon; node.lat = orig.lat; }
+    nodeOriginalCoords.delete(id);
+  }
+}
+/** После перезагрузки/слияния данных вернуть перенесённым узлам их локальные координаты. */
+function reapplyMovedNodes(): void {
+  for (const [id, point] of movedStops) {
+    const node = data.nodes.get(id);
+    if (!node) continue;
+    if (!nodeOriginalCoords.has(id)) nodeOriginalCoords.set(id, { lon: node.lon, lat: node.lat });
+    node.lon = point.lon;
+    node.lat = point.lat;
+  }
+}
+/** После перезагрузки/слияния данных вернуть все локальные правки дорог: новые узлы и изменённые way. */
+function reapplyRoadEdits(): void {
+  reapplyMovedNodes();
+  for (const node of createdRoadNodes) data.nodes.set(node.id, node);
+  for (const [wayId, nodes] of editedWayNodes) {
+    const way = data.ways.get(wayId);
+    if (way) way.nodes = nodes.slice();
+  }
+}
 
 function wayCenter(wayId: number): [number, number] | null {
   const way = data.ways.get(wayId);
@@ -2635,7 +3111,7 @@ function collectOutlineGroups(): OutlineGroup[] {
   const selectedPlatform = selectedStop?.platform ?? null;
 
   for (const relation of data.relations.values()) {
-    if (relation.tags['public_transport'] !== 'stop_area') continue;
+    if (relation.tags['public_transport'] !== 'stop_area' || deletedRelations.has(relation.id)) continue;
     const points: [number, number][] = [];
     let active = false;
     for (const member of relation.members) {
@@ -3278,8 +3754,17 @@ function renderStopEditFields(): void {
     metaEl.textContent = selectedArea.kind === 'pair'
       ? 'отношения остановки ещё нет'
       : selectedArea.kind === 'existing'
-        ? 'отношение из OSM'
+        ? (Number.isFinite(selectedArea.id) && deletedRelations.has(Number(selectedArea.id))
+          ? 'будет удалено при экспорте'
+          : 'отношение из OSM')
         : 'черновик, ещё не залит';
+    const areaDeleteButton = document.getElementById('area-delete') as HTMLButtonElement | null;
+    if (areaDeleteButton) {
+      const id = Number(selectedArea.id ?? NaN);
+      areaDeleteButton.disabled = selectedArea.kind === 'pair'
+        || (selectedArea.kind === 'existing' && Number.isFinite(id) && deletedRelations.has(id));
+      areaDeleteButton.textContent = selectedArea.kind === 'existing' ? 'Удалить отношение' : 'Удалить черновик';
+    }
     updateExportButton();
     return;
   }
@@ -3687,7 +4172,7 @@ function toggleDelete(): void {
     if (wasDeleted) deletedStops.delete(id);
     else {
       deletedStops.add(id);
-      movedStops.delete(id);
+      setNodeMovedPoint(id, null);
     }
     pushHistory((wasDeleted ? 'возврат платформы «' : 'удаление платформы «') + name + '»', () => {
       if (wasDeleted) deletedStops.add(id);
@@ -3765,14 +4250,14 @@ function toggleDelete(): void {
     deletedStops.delete(id);
   } else {
     deletedStops.add(id);
-    movedStops.delete(id);
+    setNodeMovedPoint(id, null);
   }
   pushHistory((wasDeleted ? 'возврат «' : 'удаление «') + selectedStop.label + '»', () => {
     if (wasDeleted) {
       deletedStops.add(id);
     } else {
       deletedStops.delete(id);
-      if (prevMoved) movedStops.set(id, prevMoved);
+      if (prevMoved) setNodeMovedPoint(id, prevMoved);
     }
   });
   render();
@@ -3805,6 +4290,42 @@ function createArea(): void {
   renderOutlines();
   setDriveStatus('отношение остановки для «' + selectedStop.label + '» добавлено в черновик');
 }
+function deleteSelectedArea(): void {
+  if (!selectedArea) return;
+  const id = selectedArea.id;
+  if (selectedArea.kind === 'existing' && id > 0 && data.relations.has(id)) {
+    if (deletedRelations.has(id)) return;
+    if (editedRelations.has(id)) editedRelations.delete(id);
+    deletedRelations.add(id);
+    pushHistory('удаление отношения остановки #' + id, () => {
+      deletedRelations.delete(id);
+    }, () => {
+      deletedRelations.add(id);
+    });
+    selectedArea = null;
+    render();
+    renderStopEdit();
+    updateExportButton();
+    setDriveStatus('Отношение остановки #' + id + ' будет удалено при экспорте');
+    return;
+  }
+  if (Number.isFinite(id)) {
+    const index = newAreas.findIndex((area) => area.id === id);
+    if (index >= 0) {
+      const area = newAreas.splice(index, 1)[0];
+      pushHistory('удаление черновика отношения #' + id, () => {
+        if (!newAreas.includes(area)) newAreas.push(area);
+      }, () => {
+        const idx = newAreas.indexOf(area);
+        if (idx >= 0) newAreas.splice(idx, 1);
+      });
+      selectedArea = null;
+      render();
+      renderStopEdit();
+      updateExportButton();
+    }
+  }
+}
 
 function beginPlatform(stop: CreatedStop): void {
   platformTarget = stop;
@@ -3814,7 +4335,8 @@ function beginPlatform(stop: CreatedStop): void {
 
 function stopChangeCount(): number {
   return createdStops.length + createdPlatforms.length + movedStops.size + deletedStops.size
-    + newAreas.length + editedNodes.size + editedWays.size + editedRelations.size;
+    + newAreas.length + editedNodes.size + editedWays.size + editedRelations.size
+    + createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size + deletedRelations.size;
 }
 
 function updateExportButton(): void {
@@ -3860,6 +4382,10 @@ function exportStops(): void {
     editedNodes,
     editedWays,
     editedRelations,
+    createdRoadNodes: createdRoadNodes.filter((node) => data.nodes.has(node.id)),
+    deletedRoadNodes: [...deletedRoadNodes],
+    editedWayNodes,
+    deletedRelations: [...deletedRelations],
   }, data);
   downloadOsm(xml, 'stops-' + changes + '.osm');
   setDriveStatus('Экспортировано изменений по остановкам: ' + changes);
@@ -4696,7 +5222,7 @@ function askPairModal(opts: {
 }
 function stopInStopArea(stopId: number): boolean {
   for (const rel of data.relations.values()) {
-    if (rel.tags.public_transport !== 'stop_area') continue;
+    if (rel.tags.public_transport !== 'stop_area' || deletedRelations.has(rel.id)) continue;
     if (rel.members.some((member) => member.type === 'node' && member.ref === stopId)) return true;
   }
   return newAreas.some((area) => area.stopId === stopId);
@@ -5444,6 +5970,7 @@ async function ensureNodeRoads(node: GraphNode): Promise<void> {
   try {
     const loaded = await fetchBBox(bbox, { timeoutMs: 15000 });
     mergeData(data, loaded);
+    reapplyRoadEdits();
     graph?.addData(loaded);
     loadedAreas.push(bbox);
     surroundingsPrefetcher.markAreaCovered(bbox);
@@ -5494,7 +6021,7 @@ function renderBaseLayers(skipBuildings = false): void {
     : null;
   refreshDraftStops();
   updateData(map, data, {
-    hidden: deletedStops,
+    hidden: new Set([...deletedStops, ...deletedRoadNodes]),
     moved: movedStops,
     selected: selectedStop?.node.id ?? null,
     selectedPlatform: activePlatform,
@@ -5533,6 +6060,7 @@ function flushPrefetchFull(): void {
 
 function applyDrivePrefetch(loaded: OsmData, bbox: BBox): void {
   mergeData(data, loaded);
+  reapplyRoadEdits();
   graph?.addData(loaded);
   loadedAreas.push(bbox);
   drive?.refreshJunction();
@@ -6380,7 +6908,8 @@ async function exportAll(): Promise<void> {
     const parts: string[] = [];
     const hasStopChanges = createdStops.length + createdPlatforms.length
       + movedStops.size + deletedStops.size + newAreas.length
-      + editedNodes.size + editedWays.size + editedRelations.size > 0;
+      + editedNodes.size + editedWays.size + editedRelations.size
+      + createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size + deletedRelations.size > 0;
     if (hasStopChanges) {
       const areas: StopAreaDraft[] = newAreas.slice();
       for (const stop of createdStops) {
@@ -6410,6 +6939,10 @@ async function exportAll(): Promise<void> {
         editedNodes,
         editedWays,
         editedRelations,
+        createdRoadNodes: createdRoadNodes.filter((node) => data.nodes.has(node.id)),
+        deletedRoadNodes: [...deletedRoadNodes],
+        editedWayNodes,
+        deletedRelations: [...deletedRelations],
       }, data));
     }
     let split: SplitPlan | null = null;
@@ -8061,6 +8594,44 @@ function bindUi(): void {
   } catch {
     setMode('view');
   }
+  (document.getElementById('area-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedArea());
+  (document.getElementById('road-edit-toggle') as HTMLButtonElement).addEventListener('click', () => {
+    if (!proUi || uiMode !== 'stops') return;
+    if (roadNodeEdit) {
+      resetRoadNodeEditor();
+      render();
+      updateRoadNodeUi();
+      return;
+    }
+    roadNodeEdit = true;
+    selectedRoadNodeId = null;
+    selectedRoadWayId = null;
+    map.getCanvas().style.cursor = 'crosshair';
+    render();
+    updateRoadNodeUi();
+  });
+  (document.getElementById('road-insert-toggle') as HTMLButtonElement).addEventListener('click', () => {
+    if (!roadNodeEdit || !proUi || uiMode !== 'stops') return;
+    roadInsertMode = !roadInsertMode;
+    moveTargetRoadNode = null;
+    updateRoadNodeUi();
+  });
+  (document.getElementById('road-node-move') as HTMLButtonElement).addEventListener('click', () => {
+    if (selectedRoadNodeId === null) return;
+    moveTargetRoadNode = moveTargetRoadNode === selectedRoadNodeId ? null : selectedRoadNodeId;
+    roadInsertMode = false;
+    map.getCanvas().style.cursor = moveTargetRoadNode !== null ? 'crosshair' : '';
+    updateRoadNodeUi();
+  });
+  (document.getElementById('road-node-delete') as HTMLButtonElement).addEventListener('click', () => {
+    if (selectedRoadNodeId !== null && canDeleteRoadNode(selectedRoadNodeId)) deleteRoadNode(selectedRoadNodeId);
+  });
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-node-types button'))) {
+    btn.addEventListener('click', () => {
+      const type = btn.dataset.roadType;
+      if (type) applyRoadNodeType(type);
+    });
+  }
   (document.getElementById('area-show') as HTMLButtonElement).addEventListener('click', () => {
     if (!selectedArea) return;
     let minLon = Infinity;
@@ -8249,10 +8820,11 @@ function bindUi(): void {
       const platform = moveTargetExistingPlatform;
       const id = platform.id;
       const prev = movedStops.get(id);
-      movedStops.set(id, { lon: event.lngLat.lng, lat: event.lngLat.lat });
+      setNodeMovedPoint(id, { lon: event.lngLat.lng, lat: event.lngLat.lat });
       pushHistory('перенос платформы «' + platform.name + '»', () => {
-        if (prev) movedStops.set(id, prev);
-        else movedStops.delete(id);
+        setNodeMovedPoint(id, prev ?? null);
+      }, () => {
+        setNodeMovedPoint(id, { lon: event.lngLat.lng, lat: event.lngLat.lat });
       });
       render();
       renderStopEdit();
@@ -8393,11 +8965,13 @@ function bindUi(): void {
     if (moveTarget) {
       const movedId = moveTarget.node.id;
       const prevMove = movedStops.get(movedId);
-      movedStops.set(movedId, { lon: event.lngLat.lng, lat: event.lngLat.lat });
+      const movedPoint = { lon: event.lngLat.lng, lat: event.lngLat.lat };
+      setNodeMovedPoint(movedId, movedPoint);
       const name = moveTarget.label;
       pushHistory('перенос «' + name + '»', () => {
-        if (prevMove) movedStops.set(movedId, prevMove);
-        else movedStops.delete(movedId);
+        setNodeMovedPoint(movedId, prevMove ?? null);
+      }, () => {
+        setNodeMovedPoint(movedId, movedPoint);
       });
       render();
       renderStopEdit();
@@ -8433,6 +9007,7 @@ function bindUi(): void {
       setDriveStatus('Платформа и отношение остановки для «' + name + '» готовы');
       return;
     }
+    if (handleRoadNodeMapClick(event)) return;
     if (uiMode === 'stops') {
     // точки-кандидаты: ближайшие к курсору
     const R = 16;
