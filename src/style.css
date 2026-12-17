@@ -2093,3 +2093,7 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
   .osm-auth-btn { width: 34px; padding: 0; }
   .osm-auth-btn #osm-auth-text { display: none; }
 }
+
+.road-node-tag-table { max-height: 140px; overflow: auto; padding: 4px; }
+.road-node-tag-table .tag-row input { min-width: 0; }
+#road-node-tag-add { margin-top: 2px; }

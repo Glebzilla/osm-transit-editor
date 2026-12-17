@@ -2132,6 +2132,7 @@ function commitRoadNodeTags(label: string, tags: Record<string, string>): void {
   const prevTags = { ...node.tags };
   const prevEdited = id > 0 ? editedNodes.get(id) : undefined;
   const nextTags = { ...tags };
+  roadTagsTargetId = null;
   const apply = (value: Record<string, string>): void => {
     node.tags = value;
     if (id > 0) editedNodes.set(id, value);
@@ -2150,6 +2151,132 @@ function commitRoadNodeTags(label: string, tags: Record<string, string>): void {
   renderStopEdit();
   updateRoadNodeUi();
 }
+
+// Ручное редактирование тегов выбранной точки дороги
+let roadTagRows: Array<{ key: string; value: string }> = [];
+let roadTagsTargetId: number | null = null;
+let roadTagsBaseline: Record<string, string> = {};
+let roadTagsEditedBaseline: Record<string, string> | undefined;
+function roadTagsFromRows(): Record<string, string> {
+  const tags: Record<string, string> = {};
+  for (const row of roadTagRows) {
+    const key = row.key.trim();
+    const value = row.value.trim();
+    if (!key || !value) continue;
+    tags[key] = value;
+  }
+  return tags;
+}
+function applyRoadTagsLive(): void {
+  if (selectedRoadNodeId === null) return;
+  const node = data.nodes.get(selectedRoadNodeId);
+  if (!node) return;
+  const tags = roadTagsFromRows();
+  node.tags = tags;
+  if (node.id > 0) editedNodes.set(node.id, { ...tags });
+}
+function initRoadTagEditor(node: OsmNode): void {
+  roadTagsTargetId = node.id;
+  roadTagsBaseline = { ...node.tags };
+  roadTagsEditedBaseline = node.id > 0 && editedNodes.has(node.id) ? { ...editedNodes.get(node.id)! } : undefined;
+  roadTagRows = Object.entries(node.tags).map(([key, value]) => ({ key, value }));
+  if (roadTagRows.length === 0) roadTagRows.push({ key: '', value: '' });
+  renderRoadTagRows();
+}
+function clearRoadTagEditor(): void {
+  roadTagsTargetId = null;
+  roadTagsBaseline = {};
+  roadTagsEditedBaseline = undefined;
+  roadTagRows = [];
+  const list = document.getElementById('road-node-tag-table');
+  if (list) list.textContent = '';
+}
+function commitRoadTagEdit(field: string): void {
+  if (selectedRoadNodeId === null) return;
+  const id = selectedRoadNodeId;
+  const node = data.nodes.get(id);
+  if (!node) return;
+  const afterTags = { ...node.tags };
+  const beforeTags = { ...roadTagsBaseline };
+  if (sameTags(beforeTags, afterTags)) return;
+  const beforeEdited = roadTagsEditedBaseline ? { ...roadTagsEditedBaseline } : undefined;
+  const afterEdited = id > 0 && editedNodes.has(id) ? { ...editedNodes.get(id)! } : undefined;
+  roadTagsBaseline = afterTags;
+  roadTagsEditedBaseline = afterEdited;
+  const applyState = (tags: Record<string, string>, edited: Record<string, string> | undefined): void => {
+    node.tags = { ...tags };
+    if (id > 0) {
+      if (edited) editedNodes.set(id, { ...edited });
+      else editedNodes.delete(id);
+    }
+    roadTagsTargetId = null;
+  };
+  pushHistory('тег ' + field + ' у точки #' + id, () => {
+    applyState(beforeTags, beforeEdited);
+  }, () => {
+    applyState(afterTags, afterEdited);
+  });
+  render();
+  updateRoadNodeUi();
+}
+function renderRoadTagRows(): void {
+  const list = document.getElementById('road-node-tag-table');
+  if (!list) return;
+  list.textContent = '';
+  for (const row of roadTagRows) {
+    const line = document.createElement('div');
+    line.className = 'tag-row';
+    const key = document.createElement('input');
+    key.className = 'tag-key';
+    key.value = row.key;
+    key.placeholder = 'ключ';
+    key.spellcheck = false;
+    key.setAttribute('list', 'stop-tag-keys');
+    key.title = row.key;
+    const value = document.createElement('input');
+    value.className = 'tag-value';
+    value.value = row.value;
+    value.placeholder = stopTagPlaceholder(row.key);
+    value.spellcheck = false;
+    value.title = row.value;
+    key.addEventListener('input', () => {
+      row.key = key.value;
+      key.title = key.value;
+      value.placeholder = stopTagPlaceholder(row.key);
+      applyRoadTagsLive();
+    });
+    key.addEventListener('change', () => commitRoadTagEdit(row.key.trim() || 'ключ'));
+    value.addEventListener('input', () => {
+      row.value = value.value;
+      value.title = value.value;
+      applyRoadTagsLive();
+    });
+    value.addEventListener('change', () => commitRoadTagEdit(row.key.trim() || 'значение'));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'stop-remove';
+    remove.textContent = '×';
+    remove.title = 'Удалить тег';
+    remove.addEventListener('click', () => {
+      const index = roadTagRows.indexOf(row);
+      if (index >= 0) roadTagRows.splice(index, 1);
+      applyRoadTagsLive();
+      commitRoadTagEdit(row.key.trim() || 'значение');
+      renderRoadTagRows();
+      updateRoadNodeUi();
+    });
+    line.append(key, value, remove);
+    list.appendChild(line);
+  }
+}
+function addRoadNodeTag(): void {
+  if (selectedRoadNodeId === null) return;
+  roadTagRows.push({ key: '', value: '' });
+  renderRoadTagRows();
+  const inputs = document.querySelectorAll<HTMLInputElement>('#road-node-tag-table .tag-key');
+  inputs[inputs.length - 1]?.focus();
+}
+
 function setRoadNodeKind(kind: string): void {
   if (selectedRoadNodeId === null) return;
   const node = data.nodes.get(selectedRoadNodeId);
@@ -2468,8 +2595,7 @@ function updateRoadNodeUi(): void {
     for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-preset-table button'))) {
       btn.classList.remove('active');
     }
-    const tagTable = document.getElementById('road-node-tag-table');
-    if (tagTable) tagTable.textContent = '';
+    clearRoadTagEditor();
     document.getElementById('road-legacy-hint')?.classList.add('hidden');
     return;
   }
@@ -2518,30 +2644,7 @@ function updateRoadNodeUi(): void {
   if (markedBox) markedBox.checked = crossingNow.marked;
   if (signalsBox) signalsBox.checked = crossingNow.signals;
   if (raisedBox) raisedBox.checked = node.tags.traffic_calming === 'table';
-  const tagTable = document.getElementById('road-node-tag-table');
-  if (tagTable) {
-    tagTable.textContent = '';
-    const entries = Object.entries(node.tags).filter(([key]) => key !== 'type').sort(([a], [b]) => a.localeCompare(b));
-    if (entries.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'road-node-tag-empty';
-      empty.textContent = 'без тегов';
-      tagTable.appendChild(empty);
-    } else {
-      const table = document.createElement('table');
-      table.className = 'road-tag-table';
-      for (const [key, value] of entries) {
-        const tr = document.createElement('tr');
-        const th = document.createElement('th');
-        th.textContent = key;
-        const td = document.createElement('td');
-        td.textContent = value;
-        tr.append(th, td);
-        table.appendChild(tr);
-      }
-      tagTable.appendChild(table);
-    }
-  }
+  if (roadTagsTargetId !== node.id) initRoadTagEditor(node);
   if (status) {
     status.textContent = moveTargetRoadNode === node.id
       ? 'Кликните по карте — точка переедет'
@@ -9206,6 +9309,7 @@ function bindUi(): void {
     });
   }
   document.getElementById('road-migrate-crossing')?.addEventListener('click', () => migrateLegacyCrossing());
+  document.getElementById('road-node-tag-add')?.addEventListener('click', () => addRoadNodeTag());
   (document.getElementById('road-crossing-marked') as HTMLInputElement | null)?.addEventListener('change', (event) => {
     setRoadNodeOption('marked', (event.target as HTMLInputElement).checked);
   });
