@@ -34,6 +34,7 @@ import {
 } from './route/split';
 import { groupRoutes, isStopRole, routeBounds, routeColor, routeLines, routeMode, routeModeLabel, type RouteGroup, type RouteMode } from './osm/geo';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
+import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
 
 setWorkerUrl(workerUrl);
 
@@ -2747,6 +2748,34 @@ function handleRoadNodeMapClick(event: any): boolean {
   return false;
 }
 
+
+
+// ── Авторизация OpenStreetMap (OAuth 2.0 + PKCE) ───────────────────────────
+let osmUser: OsmUser | null = getStoredOsmUser();
+function refreshOsmAuthUi(): void {
+  const button = document.getElementById('osm-auth-btn');
+  const text = document.getElementById('osm-auth-text');
+  if (!button || !text) return;
+  const loggedIn = !!osmUser && !!getOsmToken();
+  button.classList.toggle('logged-in', loggedIn);
+  text.textContent = loggedIn ? osmUser!.displayName : 'OSM';
+  button.title = loggedIn
+    ? 'Вы вошли в OpenStreetMap как ' + osmUser!.displayName + ' · нажмите, чтобы выйти'
+    : (osmClientId() ? 'Войти через OpenStreetMap' : 'Вход через OSM не настроен: укажите OSM_CLIENT_ID');
+}
+async function initOsmAuth(): Promise<void> {
+  try {
+    const user = await completeOsmLogin();
+    if (user) {
+      osmUser = user;
+      setStatus('OpenStreetMap: выполнен вход как ' + user.displayName);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setStatus('Ошибка входа OSM: ' + message, 'error');
+  }
+  refreshOsmAuthUi();
+}
 
 // ── Обратная связь ─────────────────────────────────────────────────────────
 const FEEDBACK_FILE_LIMIT = 2 * 1024 * 1024;
@@ -9093,6 +9122,24 @@ function bindUi(): void {
     setMode('view');
   }
   (document.getElementById('area-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedArea());
+  document.getElementById('osm-auth-btn')?.addEventListener('click', () => {
+    if (osmUser && getOsmToken()) {
+      logoutOsm();
+      osmUser = null;
+      refreshOsmAuthUi();
+      setStatus('Вы вышли из OpenStreetMap');
+      return;
+    }
+    if (!osmClientId()) {
+      setStatus('Вход через OSM не настроен: зарегистрируйте OAuth-приложение и впишите OSM_CLIENT_ID (см. OSM_AUTH.md)', 'error');
+      return;
+    }
+    void beginOsmLogin().catch((error) => {
+      setStatus('Не удалось начать вход OSM: ' + (error instanceof Error ? error.message : String(error)), 'error');
+    });
+  });
+  refreshOsmAuthUi();
+  void initOsmAuth();
   document.getElementById('feedback-toggle')?.addEventListener('click', () => openFeedbackModal());
   document.getElementById('feedback-cancel')?.addEventListener('click', () => closeFeedbackModal());
   document.getElementById('feedback-send')?.addEventListener('click', () => void sendFeedback());

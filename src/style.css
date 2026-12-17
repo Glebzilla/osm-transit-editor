@@ -2082,3 +2082,14 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
   #history-panel header { align-items: center; }
   #history-panel .panel-toggle { width: 30px; height: 28px; font-size: 15px; }
 }
+
+/* Кнопка входа через OpenStreetMap */
+.osm-auth-btn { height: 32px; padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 1px solid #3b5f9e; border-radius: 8px; background: #1b2a44; color: #dfe9ff; font-size: 10px; font-weight: 600; white-space: nowrap; cursor: pointer; max-width: 130px; }
+.osm-auth-btn:hover { border-color: #6c98f0; background: #243a60; }
+.osm-auth-btn.logged-in { border-color: #3f6b4d; background: #16261d; color: #d9f2df; }
+.osm-auth-btn #osm-auth-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#panel.minimized .osm-auth-btn { display: none; }
+@media (max-width: 700px) {
+  .osm-auth-btn { width: 34px; padding: 0; }
+  .osm-auth-btn #osm-auth-text { display: none; }
+}
