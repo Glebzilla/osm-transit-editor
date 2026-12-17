@@ -1503,9 +1503,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
           if (frame > 0.5 && frame < 200) this.rafFrameMs = this.rafFrameMs * 0.85 + frame * 0.15;
         }
         this.rafLastTs = ts;
-        // Кратно кадрам дисплея (~30 fps): на 239 Гц это ровно каждый 8-й кадр,
-        // без чередования 8/9 кадров, которое выглядело как дрожание фигурок.
-        const every = Math.max(1, Math.round((1000 / 30) / this.rafFrameMs));
+        // Кратно кадрам дисплея (~60 fps): на 239 Гц это ровно каждый 4-й кадр,
+        // без чередования кадров и без рывков 30 fps на высокогерцовом мониторе.
+        const every = Math.max(1, Math.round((1000 / 60) / this.rafFrameMs));
         this.rafFrameCount++;
         if (this.rafFrameCount >= every) {
           this.rafFrameCount = 0;
