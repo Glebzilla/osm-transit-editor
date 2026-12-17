@@ -608,6 +608,7 @@ export function buildRouteModificationOsm(
   relation: OsmRelation,
   splitData: OsmData | null,
   originalData: OsmData | null,
+  otherRelations: OsmRelation[] = [],
 ): string {
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
@@ -632,6 +633,10 @@ export function buildRouteModificationOsm(
         xml += '  </way>\n';
       }
     }
+  }
+  for (const other of otherRelations) {
+    if (other.id === relation.id) continue;
+    xml += relationXml(other.id, other.version, other.members, other.tags);
   }
   xml += relationXml(relation.id, relation.version, relation.members, relation.tags);
   xml += '</osm>\n';
