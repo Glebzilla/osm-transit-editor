@@ -162,6 +162,7 @@ function setProUi(on: boolean): void {
   if (on) restoreLayerChips();
   applyBasemapUi();
   updateRoadNodeUi();
+  layoutPanels();
   // Кнопки +/− и добавление по номеру relation зависят от Pro-режима:
   // перерисовываем окошко мастера сразу, не дожидаясь перевыбора маршрута.
   updateMasterDock();
@@ -500,6 +501,7 @@ function renderHistory(): void {
   button.disabled = history.length === 0;
   const redoButton = document.getElementById('history-redo') as HTMLButtonElement;
   if (redoButton) redoButton.disabled = !undone.some((entry) => !!entry.redo);
+  layoutPanels();
 }
 
 function pushHistory(label: string, undo: () => void, redo?: () => void): void {
@@ -757,6 +759,9 @@ function setMode(mode: UiMode): void {
     if (driving) stopDrive();
   }
   if (mode !== 'stops') resetRoadNodeEditor();
+  // Секции с data-modes="stops" снова показываются при входе в «Остановки»;
+  // блок «Выбранная остановка» должен оставаться скрытым, пока ничего не выбрано.
+  renderStopEdit();
   renderDraftMembers();
   applyDetailStyle();
   if (map.getLayer(routes3d.id)) {
@@ -7538,13 +7543,23 @@ function layoutPanels(): void {
   panel.style.maxHeight = window.innerWidth <= 700
     ? Math.max(160, Math.round(window.innerHeight * 0.46)) + 'px'
     : Math.max(180, window.innerHeight - height - 36) + 'px';
-  // На телефоне поднимаем кнопки карты (зум, атрибуция) над нижней панелью «Данные»,
-  // чтобы они не перекрывались с её кнопкой сворачивания.
+  const routePanel = document.getElementById('route-panel');
+  const historyPanel = document.getElementById('history-panel');
+  const historyRect = historyPanel ? historyPanel.getBoundingClientRect() : null;
+  const historyHeight = historyRect && historyRect.height > 0 ? Math.round(historyRect.height) : 0;
   const controls = document.querySelector('.maplibregl-ctrl-bottom-right') as HTMLElement | null;
-  if (controls) {
-    controls.style.bottom = window.innerWidth <= 700
-      ? Math.max(0, Math.round(height) + 18) + 'px'
-      : '';
+  if (window.innerWidth > 700) {
+    // История правок — отдельная панель внизу справа; панель маршрутов и кнопки карты
+    // поднимаются/укорачиваются, чтобы не перекрываться с ней.
+    if (routePanel) {
+      routePanel.style.maxHeight = historyHeight > 0
+        ? Math.max(200, window.innerHeight - 12 - 12 - historyHeight - 8) + 'px'
+        : '';
+    }
+    if (controls) controls.style.bottom = historyHeight > 0 ? Math.round(historyHeight + 24) + 'px' : '';
+  } else {
+    if (routePanel) routePanel.style.maxHeight = '';
+    if (controls) controls.style.bottom = Math.max(0, Math.round(height) + 18) + 'px';
   }
   positionMasterDock();
 }
@@ -7625,6 +7640,11 @@ function setupCollapse(): void {
       const key = 'right.' + (section.id || section.className.split(' ')[0] || String(index));
       makeSectionCollapsible(section, key, 'Список маршрутов');
     });
+  }
+  const history = document.getElementById('history-panel');
+  if (history) {
+    const header = history.querySelector('header');
+    if (header) makePanelCollapsible(history, header as HTMLElement, 'panel.history');
   }
 }
 

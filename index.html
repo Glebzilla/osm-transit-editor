@@ -83,7 +83,7 @@
       </section>
 
       <section class="stops-new" data-modes="stops">
-        <label>Остановки вне маршрута</label>
+        <label>Остановки</label>
         <div class="actions">
           <button id="add-stop">+ Остановка</button>
           <button id="export-stops" disabled>Экспорт остановок</button>
@@ -332,15 +332,6 @@
         </div>
       </section>
 
-      <section class="history pro-only">
-        <h3>История правок</h3>
-        <div id="history-list" class="history-list"></div>
-        <div class="history-actions">
-          <button id="history-undo" disabled>Отменить</button>
-          <button id="history-redo" disabled>Повторить</button>
-        </div>
-      </section>
-
       <footer class="panel-footer pro-only">
         <a class="gh-link" href="https://github.com/Glebzilla/osm-transit-editor/blob/main/README.md" target="_blank" rel="noreferrer">README</a>
         <a class="gh-link" href="https://github.com/Glebzilla/osm-transit-editor/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">CHANGELOG</a>
@@ -437,6 +428,18 @@
         </div>
       </section>
     </aside>
+
+    <aside id="history-panel" class="history-panel pro-only" aria-label="История правок">
+      <header>
+        <h2>История правок</h2>
+      </header>
+      <div id="history-list" class="history-list"></div>
+      <div class="history-actions">
+        <button id="history-undo" disabled>Отменить</button>
+        <button id="history-redo" disabled>Повторить</button>
+      </div>
+    </aside>
+
     <div id="junction-actions" class="junction-actions hidden"></div>
     <div id="stop-actions" class="stop-actions hidden">
       <button id="stop-yes" title="включить в маршрут">✔</button>
