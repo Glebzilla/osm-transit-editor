@@ -4,7 +4,7 @@ import busFaceUrl from './assets/faces/bus.png';
 import ebusFaceUrl from './assets/faces/ebus.png';
 import trolleybusFaceUrl from './assets/faces/trolleybus.png';
 import tramFaceUrl from './assets/faces/tram.png';
-import { AttributionControl, Map as MapLibreMap, NavigationControl, setWorkerUrl } from 'maplibre-gl';
+import { AttributionControl, Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
@@ -1878,6 +1878,94 @@ function routeSearchCompact(value: string): string {
   return routeSearchKey(value).replace(/[\s\-–—]+/g, '');
 }
 
+
+// ── Проверка геометрии маршрута на разрывы ────────────────────────────────
+// Анализируем только полностью загруженные отношения (иначе часть way ещё не
+// подгружена и можно получить ложный разрыв).
+interface RouteGap {
+  kind: 'between' | 'closure';
+  afterWay: number | null;
+  beforeWay: number;
+  meters: number;
+  from: LonLat;
+  to: LonLat;
+  mid: LonLat;
+}
+function routeGapsFor(relation: OsmRelation): RouteGap[] {
+  const gaps: RouteGap[] = [];
+  const wayMembers = relation.members.filter((member) => member.type === 'way' && member.role !== 'platform');
+  let prevEnd: LonLat | null = null;
+  let prevWayId: number | null = null;
+  let chainStart: LonLat | null = null;
+  for (const member of wayMembers) {
+    const way = data.ways.get(member.ref);
+    if (!way) continue;
+    let coords = wayCoords(way, data);
+    if (coords.length < 2) continue;
+    if (prevEnd) {
+      const dStart = distanceMeters(prevEnd, coords[0]);
+      const dEnd = distanceMeters(prevEnd, coords[coords.length - 1]);
+      if (dEnd < dStart) coords = [...coords].reverse();
+      const gap = distanceMeters(prevEnd, coords[0]);
+      if (gap > 2) {
+        const from = prevEnd;
+        const to = coords[0];
+        gaps.push({
+          kind: 'between',
+          afterWay: prevWayId,
+          beforeWay: member.ref,
+          meters: gap,
+          from,
+          to,
+          mid: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2],
+        });
+      }
+    } else {
+      chainStart = coords[0];
+    }
+    prevEnd = coords[coords.length - 1];
+    prevWayId = member.ref;
+  }
+  const roundtrip = (relation.tags.roundtrip ?? '').trim().toLowerCase();
+  const isLoop = roundtrip === 'yes' || roundtrip === 'true' || roundtrip === '1';
+  if (isLoop && chainStart && prevEnd) {
+    const gap = distanceMeters(prevEnd, chainStart);
+    if (gap > 2) {
+      gaps.push({
+        kind: 'closure',
+        afterWay: prevWayId,
+        beforeWay: wayMembers[0]?.ref ?? 0,
+        meters: gap,
+        from: prevEnd,
+        to: chainStart,
+        mid: [(prevEnd[0] + chainStart[0]) / 2, (prevEnd[1] + chainStart[1]) / 2],
+      });
+    }
+  }
+  return gaps;
+}
+let routeGapMarkers: Marker[] = [];
+function updateGapMarkers(gaps: RouteGap[]): void {
+  for (const marker of routeGapMarkers) marker.remove();
+  routeGapMarkers = [];
+  if (gaps.length === 0) return;
+  for (const gap of gaps) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'map-gap-marker';
+    el.textContent = '⚠';
+    el.title = 'Разрыв линии маршрута: ' + Math.round(gap.meters) + ' м';
+    el.addEventListener('click', (event) => {
+      event.stopPropagation();
+      map.flyTo({ center: gap.mid, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
+    });
+    const marker = new Marker({ element: el, anchor: 'center' })
+      .setLngLat(gap.mid)
+      .addTo(map);
+    routeGapMarkers.push(marker);
+  }
+}
+
 function updateRoutePanel(): void {
   syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
@@ -1973,9 +2061,14 @@ function updateRoutePanel(): void {
     const transitGroup = isTransitGroup(group);
     if (transitGroup) requestMasterStatus(group.relation.id);
     const noMasterKnown = transitGroup && masterParents.has(group.relation.id) && !isRouteCoveredByMaster(group.relation.id);
+    const geometryGaps = transitGroup && fullRelations.has(group.relation.id)
+      ? routeGapsFor(group.relation)
+      : [];
+    const isBroken = geometryGaps.length > 0;
     row.className = 'route-item' + (group.key === selectedRouteKey ? ' active' : '')
       + (uiMode === 'view' && viewPinnedRoutes.has(group.key) ? ' pinned' : '')
       + (noMasterKnown ? ' no-master' : '')
+      + (isBroken ? ' broken-route' : '')
       + (isOff ? ' disabled' : '');
     row.dataset.key = group.key;
     const dot = document.createElement('span');
@@ -1992,6 +2085,13 @@ function updateRoutePanel(): void {
     const to = group.relation.tags.to ?? '';
     const infoText = group.name
       + (!routeFilterAll && !inView.some((item) => item.key === group.key) ? ' · вне экрана' : '');
+    if (isBroken) {
+      const brokenIcon = document.createElement('span');
+      brokenIcon.className = 'warn-geometry';
+      brokenIcon.textContent = '⚠ ';
+      brokenIcon.title = 'Линия маршрута разорвана: ' + geometryGaps.map((gap) => Math.round(gap.meters) + ' м').join(', ');
+      info.appendChild(brokenIcon);
+    }
     if (noMasterKnown) {
       const warn = document.createElement('span');
       warn.className = 'warn-master';
@@ -2021,6 +2121,43 @@ function updateRoutePanel(): void {
   const routeStopsEl = document.getElementById('route-stops') as HTMLDivElement;
   meta.textContent = '';
   routeStopsEl.textContent = '';
+  const gapsEl = document.getElementById('route-gaps') as HTMLDivElement | null;
+  const selectedGroupForGaps = selectedInView ? allGroups.find((group) => group.key === selectedRouteKey) ?? null : null;
+  const selectedGaps = selectedGroupForGaps
+    && isTransitGroup(selectedGroupForGaps)
+    && fullRelations.has(selectedGroupForGaps.relation.id)
+    ? routeGapsFor(selectedGroupForGaps.relation)
+    : [];
+  updateGapMarkers(selectedGaps);
+  if (gapsEl) {
+    gapsEl.textContent = '';
+    if (selectedGaps.length === 0 || !selectedGroupForGaps) {
+      gapsEl.classList.add('hidden');
+    } else {
+      gapsEl.classList.remove('hidden');
+      const head = document.createElement('div');
+      head.className = 'route-gaps-head';
+      head.textContent = '⚠ Линия маршрута разорвана (' + selectedGaps.length + ')';
+      gapsEl.appendChild(head);
+      for (const gap of selectedGaps) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'route-gap-row';
+        row.textContent = gap.kind === 'closure'
+          ? 'Кольцо не смыкается: ' + Math.round(gap.meters) + ' м (way ' + gap.afterWay + ' → way ' + gap.beforeWay + ')'
+          : 'Разрыв ' + Math.round(gap.meters) + ' м: way ' + gap.afterWay + ' → way ' + gap.beforeWay;
+        row.title = 'Показать разрыв на карте';
+        row.addEventListener('click', () => {
+          map.flyTo({ center: gap.mid, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
+        });
+        gapsEl.appendChild(row);
+      }
+      const note = document.createElement('div');
+      note.className = 'route-gaps-note';
+      note.textContent = 'Возможно, в отношении пропущен соединительный way.';
+      gapsEl.appendChild(note);
+    }
+  }
   // Выбранный не-ОТ маршрут (клик по фигурке/тонкой линии) показываем в панели деталей,
   // даже если его нет в списке.
   const selected = groups.find((group) => group.key === selectedRouteKey)
