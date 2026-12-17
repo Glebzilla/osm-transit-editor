@@ -64,6 +64,11 @@ export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
     current = [];
   };
 
+  const firstStop = relation.members.find((member) =>
+    member.type === 'node' && (member.role === 'stop' || member.role.startsWith('stop_')));
+  const firstStopNode = firstStop ? data.nodes.get(firstStop.ref) : undefined;
+  const firstAnchor: LonLat | null = firstStopNode ? [firstStopNode.lon, firstStopNode.lat] : null;
+  let firstWay = true;
   for (const member of relation.members) {
     if (member.type !== 'way') continue;
     // платформы-линии (role=platform) — не путь маршрута, а объект остановки
@@ -73,6 +78,12 @@ export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
     let coords = wayCoords(way, data);
     if (coords.length < 2) continue;
 
+    if (firstWay && firstAnchor) {
+      const dStart = distanceMeters(firstAnchor, coords[0]);
+      const dEnd = distanceMeters(firstAnchor, coords[coords.length - 1]);
+      if (dEnd < dStart) coords = [...coords].reverse();
+    }
+    firstWay = false;
     if (current.length > 0) {
       const last: LonLat = current[current.length - 1];
       const first = coords[0];

@@ -1939,11 +1939,18 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
   let prevEnd: LonLat | null = null;
   let prevWayId: number | null = null;
   let chainStart: LonLat | null = null;
+  const firstStopMember = relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
+  const firstStopAnchor = firstStopMember ? liveNodePoint(firstStopMember.ref) : null;
   for (const member of wayMembers) {
     const way = data.ways.get(member.ref);
     if (!way) continue;
     let coords = wayCoords(way, data);
     if (coords.length < 2) continue;
+    if (!prevEnd && firstStopAnchor) {
+      const dStart = distanceMeters(firstStopAnchor, coords[0]);
+      const dEnd = distanceMeters(firstStopAnchor, coords[coords.length - 1]);
+      if (dEnd < dStart) coords = [...coords].reverse();
+    }
     if (prevEnd) {
       const dStart = distanceMeters(prevEnd, coords[0]);
       const dEnd = distanceMeters(prevEnd, coords[coords.length - 1]);
@@ -3220,7 +3227,7 @@ function drawModifyMinimap(): void {
   ctx.fillStyle = '#7dffb0';
   ctx.beginPath(); ctx.arc(tx(sp[0]), ty(sp[1]), 3.5, 0, Math.PI * 2); ctx.fill();
 }
-function orientedRouteWaysFromIds(ids: number[], source: OsmData): Array<{ id: number; coords: LonLat[]; start: number; end: number }> {
+function orientedRouteWaysFromIds(ids: number[], source: OsmData, startAnchor?: LonLat | null): Array<{ id: number; coords: LonLat[]; start: number; end: number }> {
   const out: Array<{ id: number; coords: LonLat[]; start: number; end: number }> = [];
   let prevEnd: LonLat | null = null;
   let total = 0;
@@ -3229,7 +3236,13 @@ function orientedRouteWaysFromIds(ids: number[], source: OsmData): Array<{ id: n
     if (!way) continue;
     let coords = wayCoords(way, source);
     if (coords.length < 2) continue;
-    if (prevEnd) {
+    if (!prevEnd && startAnchor) {
+      // Первый way ориентируем к первой остановке маршрута: в OSM направление way
+      // не всегда совпадает с направлением движения маршрута.
+      const dStart = distanceMeters(startAnchor, coords[0]);
+      const dEnd = distanceMeters(startAnchor, coords[coords.length - 1]);
+      if (dEnd < dStart) coords = [...coords].reverse();
+    } else if (prevEnd) {
       const dStart = distanceMeters(prevEnd, coords[0]);
       const dEnd = distanceMeters(prevEnd, coords[coords.length - 1]);
       if (dEnd < dStart) coords = [...coords].reverse();
@@ -3579,7 +3592,9 @@ async function applyRouteModification(): Promise<void> {
     const modStartPoint = mod.startPoint;
     const oldData = data;
     const originalWayIds = relation.members.filter((m) => m.type === 'way' && !isPlatformMemberRole(m.role)).map((m) => m.ref);
-    const originalEntries = orientedRouteWaysFromIds(originalWayIds, oldData);
+    const firstStopIdForOrient = groups[0].stopId;
+    const firstStopPointForOrient = firstStopIdForOrient !== null ? liveNodePoint(firstStopIdForOrient) : null;
+    const originalEntries = orientedRouteWaysFromIds(originalWayIds, oldData, firstStopPointForOrient);
     const startProj = projectPointOnChain(originalEntries, modStartPoint);
     const returnProj = projectPointOnChain(originalEntries, returnPoint);
     if (!startProj || !returnProj) throw new Error('Не удалось привязаться к линии маршрута');
