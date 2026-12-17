@@ -970,40 +970,50 @@ footer {
   z-index: 20;
   pointer-events: none;
 }
-.stop-point-btn {
+.stop-point-controls {
   position: absolute;
-  transform: translate(-50%, -100%);
+  transform: translate(-50%, 0);
   pointer-events: auto;
   display: flex;
-  flex-direction: column;
+  gap: 4px;
+  padding: 3px;
+  background: rgba(17, 21, 28, 0.82);
+  border: 2px solid #11151c;
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08), 0 4px 12px rgba(0, 0, 0, 0.6);
+  image-rendering: pixelated;
+}
+.stop-decision-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 2px solid #11151c;
+  border-radius: 3px;
+  display: inline-flex;
   align-items: center;
-  gap: 1px;
-  min-width: 118px;
-  max-width: 200px;
-  padding: 5px 8px 4px;
-  border-radius: 9px;
-  background: #1b2030;
-  border: 1px solid #6b7cff;
-  color: #e8ecf5;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55);
-  font-size: 11px;
-  line-height: 1.2;
-  text-align: center;
+  justify-content: center;
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 1;
+  color: #1b222c;
+  background:
+    linear-gradient(135deg, #f4f8fd 0%, #cfd8e3 45%, #9aa7b8 100%);
+  box-shadow: inset 2px 2px 0 #ffffff, inset -2px -2px 0 #778394, 0 2px 0 #11151c;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+  transition: transform 0.06s ease, filter 0.1s ease;
 }
-.stop-point-btn .sp-kind { font-size: 9px; text-transform: uppercase; letter-spacing: 0.04em; color: #9fb2d9; }
-.stop-point-btn .sp-name { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stop-point-btn .sp-state {
-  margin-top: 2px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 700;
-  background: #22345c;
-  color: #9ec5ff;
+.stop-decision-btn:hover { filter: brightness(1.1); }
+.stop-decision-btn:active { transform: translateY(2px); box-shadow: inset 2px 2px 0 #ffffff, inset -2px -2px 0 #778394, 0 0 0 #11151c; }
+.stop-decision-yes { color: #0f6b3a; }
+.stop-decision-no { color: #a3242e; }
+.stop-decision-reset {
+  color: #8a4b00;
+  background: linear-gradient(135deg, #fff3cf 0%, #e7c98a 45%, #b8944d 100%);
 }
-.stop-point-btn.included { border-color: #43c98b; background: #12281f; }
-.stop-point-btn.included .sp-state { background: #6b2a2a; color: #ffb3b3; }
-.stop-point-btn:hover { filter: brightness(1.15); }
+.stop-point-controls.skipped .stop-decision-reset { filter: saturate(0.45); }
+.stop-point-controls.included .stop-decision-reset { filter: saturate(0.9); }
 .stop-continue-btn {
   position: fixed;
   left: 50%;
@@ -2211,6 +2221,6 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .modify-return-btn.hidden { display: none; }
 @media (max-width: 700px) {
   .modify-return-btn { bottom: 288px; right: 8px; padding: 7px 10px; font-size: 11px; }
-  .stop-point-btn { min-width: 96px; max-width: 150px; font-size: 10px; padding: 4px 6px; }
+  .stop-decision-btn { width: 28px; height: 28px; font-size: 15px; }
   .stop-continue-btn { bottom: 78px; }
 }

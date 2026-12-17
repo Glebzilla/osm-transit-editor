@@ -245,6 +245,8 @@ export class DriveController {
   private visitIncluded = new Map<NearStop, RouteStop>();
   /** Автоматически созданные stop_position для платформ без стопа (на текущей остановке). */
   private visitCompanionStops = new Map<NearStop, RouteStop>();
+  /** Пропущенные вручную объекты у текущей остановки (чтобы можно было сбросить решение). */
+  private visitSkipped = new Set<NearStop>();
   private readonly draft: RouteDraft;
   private readonly history: SegmentRecord[] = [];
 
@@ -481,6 +483,7 @@ export class DriveController {
     this.visitNear = [];
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
+    this.visitSkipped.clear();
     this.rollbackTarget = this.direction === 1 ? 0 : 1;
     this.duration = Math.max(0.05, Math.min(20,
       (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
@@ -509,27 +512,54 @@ export class DriveController {
     }
   }
 
-  /** Включить/вернуть объект у текущей остановки: добавляет член в маршрут или убирает его. */
-  toggleNear(near: NearStop): void {
-    if (this.state !== 'stop') return;
+  isNearSkipped(near: NearStop): boolean {
+    return this.visitSkipped.has(near);
+  }
+
+  private removeIncludedNear(near: NearStop): boolean {
     const existing = this.visitIncluded.get(near);
-    if (existing) {
-      const index = this.draft.stops.indexOf(existing);
-      if (index >= 0) this.draft.stops.splice(index, 1);
-      this.visitIncluded.delete(near);
-      const companion = this.visitCompanionStops.get(near);
-      if (companion) {
-        const ci = this.draft.stops.indexOf(companion);
-        if (ci >= 0) this.draft.stops.splice(ci, 1);
-        this.visitCompanionStops.delete(near);
-      }
-      this.callbacks.onDraft(this.snapshot());
-      return;
+    if (!existing) return false;
+    const index = this.draft.stops.indexOf(existing);
+    if (index >= 0) this.draft.stops.splice(index, 1);
+    this.visitIncluded.delete(near);
+    const companion = this.visitCompanionStops.get(near);
+    if (companion) {
+      const ci = this.draft.stops.indexOf(companion);
+      if (ci >= 0) this.draft.stops.splice(ci, 1);
+      this.visitCompanionStops.delete(near);
     }
+    return true;
+  }
+
+  /** ✔: включить объект в маршрут на этом цикле. */
+  includeNear(near: NearStop): void {
+    if (this.state !== 'stop' || this.visitIncluded.has(near)) return;
+    this.visitSkipped.delete(near);
     const member = this.memberFor(near);
     this.draft.stops.push(member);
     this.visitIncluded.set(near, member);
     this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** ✖: пропустить объект на этом цикле (решение можно сбросить через ↩). */
+  skipNear(near: NearStop): void {
+    if (this.state !== 'stop' || this.visitSkipped.has(near)) return;
+    this.visitSkipped.add(near);
+    if (this.removeIncludedNear(near)) this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** ↩: сбросить решение по объекту до выбора ✔/✖ (и исключить его из маршрута, если был выбран). */
+  resetNear(near: NearStop): void {
+    if (this.state !== 'stop') return;
+    this.visitSkipped.delete(near);
+    if (this.removeIncludedNear(near)) this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Включить/вернуть объект у текущей остановки: добавляет член в маршрут или убирает его. */
+  toggleNear(near: NearStop): void {
+    if (this.state !== 'stop') return;
+    if (this.visitIncluded.has(near) || this.visitSkipped.has(near)) this.resetNear(near);
+    else this.includeNear(near);
   }
 
   companionStopFor(near: NearStop): RouteStop | null {
@@ -568,6 +598,7 @@ export class DriveController {
     this.visitNear = [];
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
+    this.visitSkipped.clear();
     this.near = null;
     this.state = 'moving';
     this.callbacks.onStop(null);
@@ -630,6 +661,7 @@ export class DriveController {
     this.visitNear = [];
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
+    this.visitSkipped.clear();
     this.state = 'waiting';
     this.callbacks.onStop(null);
     this.callbacks.onDraft(this.snapshot());
@@ -716,6 +748,7 @@ export class DriveController {
     this.visitNear = [];
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
+    this.visitSkipped.clear();
     this.near = null;
     this.callbacks.onJunction(null);
     this.callbacks.onStop(null);
@@ -832,6 +865,7 @@ export class DriveController {
     this.visitNear = [];
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
+    this.visitSkipped.clear();
     this.callbacks.onEdge(edge);
 
     const wayAdded = this.draft.ways[this.draft.ways.length - 1] !== edge.wayId;
@@ -964,6 +998,7 @@ export class DriveController {
     this.visitNear = foundList;
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
+    this.visitSkipped.clear();
     this.near = foundList[0];
     this.state = 'stop';
     this.callbacks.onStop(this.near);

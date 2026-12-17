@@ -392,13 +392,13 @@ function pointAlong(coords: [number, number][], meters: number): [number, number
 function positionStopActions(): void {
   const el = document.getElementById('stop-actions');
   if (!el) return;
-  el.querySelectorAll<HTMLButtonElement>('.stop-point-btn').forEach((btn) => {
-    const lng = Number(btn.dataset.lng);
-    const lat = Number(btn.dataset.lat);
+  el.querySelectorAll<HTMLElement>('.stop-point-controls').forEach((box) => {
+    const lng = Number(box.dataset.lng);
+    const lat = Number(box.dataset.lat);
     if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
     const pt = map.project([lng, lat]);
-    btn.style.left = pt.x + 'px';
-    btn.style.top = (pt.y - 18) + 'px';
+    box.style.left = pt.x + 'px';
+    box.style.top = (pt.y + 16) + 'px';
   });
 }
 type UiMode = 'view' | 'route' | 'stops';
@@ -7748,14 +7748,23 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
   setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
 }
 
+function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'): void {
+  if (!drive) return;
+  if (decision === 'include') {
+    drive.includeNear(item);
+    if (item.kind === 'platform') ensureAutoStopForPlatformVisit(item);
+  } else if (decision === 'skip') {
+    drive.skipNear(item);
+  } else {
+    drive.resetNear(item);
+    if (item.kind === 'platform' && item.ref) cleanupAutoStopForPlatform(item.ref);
+  }
+}
+
 function toggleNearForVisit(item: NearStop): void {
   if (!drive) return;
-  const wasIncluded = drive.isNearIncluded(item);
-  drive.toggleNear(item);
-  if (item.kind === 'platform' && item.ref) {
-    if (wasIncluded) cleanupAutoStopForPlatform(item.ref);
-    else ensureAutoStopForPlatformVisit(item);
-  }
+  const decided = drive.isNearIncluded(item) || drive.isNearSkipped(item);
+  decideNear(item, decided ? 'reset' : 'include');
 }
 
 function showStop(near: NearStop | null): void {
@@ -7775,30 +7784,51 @@ function showStop(near: NearStop | null): void {
   actions.textContent = '';
   for (const item of list) {
     const included = drive.isNearIncluded(item);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'stop-point-btn' + (included ? ' included' : '');
-    btn.dataset.lng = String(item.lon);
-    btn.dataset.lat = String(item.lat);
-    btn.title = included
-      ? 'Вернуть и исключить из маршрута'
-      : 'Включить в маршрут';
-    const kindEl = document.createElement('span');
-    kindEl.className = 'sp-kind';
-    kindEl.textContent = item.kind === 'platform' ? 'Платформа' : 'Остановка';
-    const nameEl = document.createElement('span');
-    nameEl.className = 'sp-name';
-    nameEl.textContent = item.label;
-    const stateEl = document.createElement('span');
-    stateEl.className = 'sp-state';
-    stateEl.textContent = included ? '↩ вернуть' : '＋ включить';
-    btn.append(kindEl, nameEl, stateEl);
-    btn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      toggleNearForVisit(item);
-      showStop(near);
-    });
-    actions.appendChild(btn);
+    const skipped = drive.isNearSkipped(item);
+    const box = document.createElement('div');
+    box.className = 'stop-point-controls' + (included ? ' included' : skipped ? ' skipped' : '');
+    box.dataset.lng = String(item.lon);
+    box.dataset.lat = String(item.lat);
+    box.title = (item.kind === 'platform' ? 'Платформа «' : 'Остановка «') + item.label + '»';
+    if (!included && !skipped) {
+      const yes = document.createElement('button');
+      yes.type = 'button';
+      yes.className = 'stop-decision-btn stop-decision-yes';
+      yes.textContent = '✔';
+      yes.title = 'Включить в маршрут';
+      yes.setAttribute('aria-label', 'Включить в маршрут: ' + item.label);
+      yes.addEventListener('click', (event) => {
+        event.stopPropagation();
+        decideNear(item, 'include');
+        showStop(near);
+      });
+      const no = document.createElement('button');
+      no.type = 'button';
+      no.className = 'stop-decision-btn stop-decision-no';
+      no.textContent = '✖';
+      no.title = 'Пропустить';
+      no.setAttribute('aria-label', 'Пропустить: ' + item.label);
+      no.addEventListener('click', (event) => {
+        event.stopPropagation();
+        decideNear(item, 'skip');
+        showStop(near);
+      });
+      box.append(yes, no);
+    } else {
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'stop-decision-btn stop-decision-reset';
+      reset.textContent = '↩';
+      reset.title = included ? 'Сбросить: исключить из маршрута и выбрать заново' : 'Сбросить пропуск и выбрать заново';
+      reset.setAttribute('aria-label', 'Сбросить решение: ' + item.label);
+      reset.addEventListener('click', (event) => {
+        event.stopPropagation();
+        decideNear(item, 'reset');
+        showStop(near);
+      });
+      box.appendChild(reset);
+    }
+    actions.appendChild(box);
   }
   const cont = document.createElement('button');
   cont.type = 'button';
@@ -7814,9 +7844,11 @@ function showStop(near: NearStop | null): void {
   actions.classList.remove('hidden');
   positionStopActions();
   const includedCount = list.filter((item) => drive!.isNearIncluded(item)).length;
-  setDriveStatus('Остановка «' + near.label + '»: рядом объектов ' + list.length
-    + ', включено ' + includedCount + ' · нажмите «Ехать далее»');
-  showTip('stop', 'Остановка на пути', 'Кнопками у объектов включите нужные остановки и платформы. «Вернуть» исключает объект из маршрута. Затем «Ехать далее» (W).');
+  const skippedCount = list.filter((item) => drive!.isNearSkipped(item)).length;
+  const pendingCount = list.length - includedCount - skippedCount;
+  setDriveStatus('Остановка «' + near.label + '»: ✔ ' + includedCount + ' · ✖ ' + skippedCount
+    + ' · не выбрано ' + pendingCount + ' · ↩ сбрасывает решение · затем «Ехать далее»');
+  showTip('stop', 'Остановка на пути', 'У каждой остановки и платформы — ✔ включить или ✖ пропустить. После выбора остаётся ↩ — сбросить решение. Затем «Ехать далее» (W).');
 }
 
 /** Закончить выбор у остановки и поехать дальше. */
