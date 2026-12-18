@@ -9,6 +9,8 @@ export interface RouteMeta {
   route: string;
   operator: string;
   network: string;
+  /** Язык автоназвания маршрута (ru, en, fr, …); не задан — русский. */
+  nameLanguage?: string;
   /** Дополнительные теги из редактора: дополняют стандартные и переопределяют их. */
   tags?: Record<string, string>;
 }
@@ -20,11 +22,84 @@ function esc(value: string): string {
 
 const MODE_TAG: Record<string, string> = { bus: 'bus', tram: 'tram', trolleybus: 'trolleybus', rail: 'train' };
 
-/** Название по умолчанию: «Трамвай 5: откуда → куда». */
-export function defaultRouteName(meta: RouteMeta): string {
-  return (meta.route === 'tram' ? 'Трамвай' : meta.route === 'trolleybus' ? 'Троллейбус' : 'Автобус')
+interface RouteNameWords {
+  bus: string;
+  tram: string;
+  trolleybus: string;
+  colon: string;
+}
+
+/** Слова автоназвания маршрута по языкам (OSM-названия в стране). */
+const ROUTE_NAME_WORDS: Record<string, RouteNameWords> = {
+  ru: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', colon: ': ' },
+  uk: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', colon: ': ' },
+  be: { bus: 'Аўтобус', tram: 'Трамвай', trolleybus: 'Тралейбус', colon: ': ' },
+  en: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', colon: ': ' },
+  fr: { bus: 'Bus', tram: 'Tramway', trolleybus: 'Trolleybus', colon: ' : ' },
+  de: { bus: 'Bus', tram: 'Straßenbahn', trolleybus: 'Trolleybus', colon: ': ' },
+  es: { bus: 'Autobús', tram: 'Tranvía', trolleybus: 'Trolebús', colon: ': ' },
+  it: { bus: 'Autobus', tram: 'Tram', trolleybus: 'Filobus', colon: ': ' },
+  pt: { bus: 'Autocarro', tram: 'Elétrico', trolleybus: 'Trólei', colon: ': ' },
+  nl: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', colon: ': ' },
+  pl: { bus: 'Autobus', tram: 'Tramwaj', trolleybus: 'Trolejbus', colon: ': ' },
+  cs: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ' },
+  sk: { bus: 'Autobus', tram: 'Električka', trolleybus: 'Trolejbus', colon: ': ' },
+  tr: { bus: 'Otobüs', tram: 'Tramvay', trolleybus: 'Troleybüs', colon: ': ' },
+  ro: { bus: 'Autobuz', tram: 'Tramvai', trolleybus: 'Troleibuz', colon: ': ' },
+  hu: { bus: 'Autóbusz', tram: 'Villamos', trolleybus: 'Trolibusz', colon: ': ' },
+  bg: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', colon: ': ' },
+  el: { bus: 'Λεωφορείο', tram: 'Τραμ', trolleybus: 'Τρόλεϊ', colon: ': ' },
+  sv: { bus: 'Buss', tram: 'Spårvagn', trolleybus: 'Trådbuss', colon: ': ' },
+  no: { bus: 'Buss', tram: 'Trikk', trolleybus: 'Trolleybuss', colon: ': ' },
+  da: { bus: 'Bus', tram: 'Sporvogn', trolleybus: 'Trolleybus', colon: ': ' },
+  fi: { bus: 'Bussi', tram: 'Raitiovaunu', trolleybus: 'Johdinauto', colon: ': ' },
+  et: { bus: 'Buss', tram: 'Tramm', trolleybus: 'Troll', colon: ': ' },
+  lv: { bus: 'Autobuss', tram: 'Tramvajs', trolleybus: 'Trolejbuss', colon: ': ' },
+  lt: { bus: 'Autobusas', tram: 'Tramvajus', trolleybus: 'Troleibusas', colon: ': ' },
+  hr: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ' },
+  sr: { bus: 'Аутобус', tram: 'Трамвај', trolleybus: 'Тролејбус', colon: ': ' },
+  sl: { bus: 'Avtobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ' },
+  he: { bus: 'אוטובוס', tram: 'חשמלית', trolleybus: 'טרוליבוס', colon: ': ' },
+  ar: { bus: 'حافلة', tram: 'ترام', trolleybus: 'ترولي باص', colon: ': ' },
+  zh: { bus: '公交车', tram: '有轨电车', trolleybus: '无轨电车', colon: ': ' },
+  ja: { bus: 'バス', tram: '路面電車', trolleybus: 'トロリーバス', colon: ': ' },
+  ko: { bus: '버스', tram: '트램', trolleybus: '트롤리버스', colon: ': ' },
+};
+
+/** Страна (ISO 3166-1 alpha-2) → язык автоназвания маршрута. */
+const COUNTRY_ROUTE_LANG: Record<string, string> = {
+  ru: 'ru', by: 'ru', kz: 'ru', kg: 'ru', uz: 'ru', tj: 'ru', md: 'ru',
+  ua: 'uk',
+  fr: 'fr', mc: 'fr', lu: 'fr',
+  de: 'de', at: 'de', li: 'de', ch: 'de',
+  es: 'es', mx: 'es', ar: 'es', co: 'es', cl: 'es', pe: 'es', ve: 'es', ec: 'es', gt: 'es', cu: 'es', bo: 'es', do: 'es', hn: 'es', py: 'es', sv: 'es', ni: 'es', cr: 'es', pa: 'es', uy: 'es', pr: 'es',
+  it: 'it', sm: 'it',
+  pt: 'pt', br: 'pt', ao: 'pt', mz: 'pt', cv: 'pt', gw: 'pt', tl: 'pt',
+  nl: 'nl', sr: 'nl',
+  pl: 'pl', cz: 'cs', sk: 'sk',
+  tr: 'tr', ro: 'ro', hu: 'hu', bg: 'bg', gr: 'el', cy: 'el',
+  se: 'sv', no: 'no', dk: 'da', fi: 'fi', is: 'en',
+  ee: 'et', lv: 'lv', lt: 'lt', hr: 'hr', rs: 'sr', si: 'sl', ba: 'hr', me: 'sr', mk: 'sr',
+  il: 'he', sa: 'ar', ae: 'ar', eg: 'ar', ma: 'ar', dz: 'ar', tn: 'ar', jo: 'ar', lb: 'ar', kw: 'ar', qa: 'ar', bh: 'ar', om: 'ar', ye: 'ar', iq: 'ar', sy: 'ar', ly: 'ar', sd: 'ar', ps: 'ar',
+  cn: 'zh', tw: 'zh', hk: 'zh', mo: 'zh', sg: 'zh',
+  jp: 'ja', kr: 'ko',
+};
+
+/** Язык автоназвания по коду страны; без страны — русский (прежнее поведение), для незнакомых стран — английский. */
+export function routeNameLanguageForCountry(countryCode: string | null | undefined): string {
+  if (!countryCode || !countryCode.trim()) return 'ru';
+  const lang = COUNTRY_ROUTE_LANG[countryCode.trim().toLowerCase()];
+  return lang && ROUTE_NAME_WORDS[lang] ? lang : 'en';
+}
+
+/** Название по умолчанию: «Трамвай 5: откуда → куда» (или «Bus 5 : …» для подходящего языка/страны). */
+export function defaultRouteName(meta: RouteMeta, language?: string): string {
+  const lang = language && ROUTE_NAME_WORDS[language] ? language : 'ru';
+  const words = ROUTE_NAME_WORDS[lang];
+  const kind = meta.route === 'tram' ? words.tram : meta.route === 'trolleybus' ? words.trolleybus : words.bus;
+  return kind
     + (meta.ref ? ' ' + meta.ref : '')
-    + (meta.from || meta.to ? ': ' + meta.from + ' → ' + meta.to : '');
+    + (meta.from || meta.to ? words.colon + meta.from + ' → ' + meta.to : '');
 }
 
 /** Роль члена отношения: stop / platform плюс «_только вход/выход». */
@@ -418,7 +493,7 @@ export function buildRouteOsm(
     type: 'route',
     route: meta.route || 'bus',
     ref: meta.ref,
-    name: meta.name || defaultRouteName(meta),
+    name: meta.name || defaultRouteName(meta, meta.nameLanguage),
     from: meta.from,
     to: meta.to,
     operator: meta.operator,

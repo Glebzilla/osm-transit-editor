@@ -22,7 +22,7 @@ import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
-import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, routeNameLanguageForCountry, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -333,6 +333,36 @@ let wizardBulbCount: 0 | 1 | 2 = 0;
 let wizardBulbs: string[] = [];
 let wizardStep: 0 | 1 | 2 = 0;
 let wizardAfter: (() => void) | null = null;
+/** Страна текущей области (ISO-код из Nominatim) — для языка автоназвания маршрута. */
+const COUNTRY_KEY = 'otc.countryCode';
+let detectedCountryCode = '';
+try { detectedCountryCode = (localStorage.getItem(COUNTRY_KEY) ?? '').trim().toLowerCase(); } catch { /* приватный режим */ }
+function routeNameLanguage(): string {
+  return routeNameLanguageForCountry(detectedCountryCode);
+}
+function setDetectedCountry(code: string | null | undefined): void {
+  const cc = (code ?? '').trim().toLowerCase();
+  if (!/^[a-z]{2}$/.test(cc) || cc === detectedCountryCode) return;
+  detectedCountryCode = cc;
+  try { localStorage.setItem(COUNTRY_KEY, cc); } catch { /* не критично */ }
+  refreshRouteTagPlaceholders();
+  drawRouteFace();
+  const nameBox = document.getElementById('finish-name');
+  if (nameBox) nameBox.textContent = routeTagValue('name') || routeTagDefaultName();
+}
+async function resolveCountryForPoint(lat: number, lon: number): Promise<void> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 6000);
+    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=3&addressdetails=1&accept-language=ru&lat='
+      + lat.toFixed(6) + '&lon=' + lon.toFixed(6);
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+    window.clearTimeout(timer);
+    if (!res.ok) return;
+    const data = await res.json() as { address?: { country_code?: string } };
+    setDetectedCountry(data.address?.country_code);
+  } catch { /* не критично */ }
+}
 let welcomeJumpStandalone = false;
 let wizardShowTitle = false;
 let wizardEbusType = 'OC';
@@ -682,17 +712,18 @@ async function quickJump(): Promise<void> {
     const zoom = Math.max(map.getZoom(), 17);
     suppressFollowUntil = Date.now() + 1500;
     map.flyTo({ center: [geo.lon, geo.lat], zoom, duration: 900 });
+    void resolveCountryForPoint(geo.lat, geo.lon);
     setMsg('Переход: ' + geo.lat.toFixed(5) + ', ' + geo.lon.toFixed(5));
     input.blur();
     return;
   }
   setMsg('Поиск «' + text + '»…');
   try {
-    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=ru&q='
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=ru&q='
       + encodeURIComponent(text);
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[] }>;
+    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[]; address?: { country_code?: string } }>;
     const hit = Array.isArray(list) ? list[0] : null;
     if (!hit || !hit.lat || !hit.lon) {
       setMsg('Не найдено: ' + text, true);
@@ -701,6 +732,8 @@ async function quickJump(): Promise<void> {
     const lat = Number(hit.lat);
     const lon = Number(hit.lon);
     suppressFollowUntil = Date.now() + 1500;
+    if (hit.address?.country_code) setDetectedCountry(hit.address.country_code);
+    else void resolveCountryForPoint(lat, lon);
     const bb = hit.boundingbox;
     if (bb && bb.length === 4) {
       const south = Number(bb[0]);
@@ -4897,6 +4930,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
       .filter((r) => r.tags.type === 'route' && routeMode(r) !== null)
       .map((r) => r.id);
     refreshGraph(true);
+    refreshAltLangInputs();
     render();
   } catch (error) {
     if (seq !== loadSeq) return;
@@ -4927,6 +4961,7 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
     if (!routeIds.includes(id)) routeIds.push(id);
     fullRelations.add(id);
     refreshGraph(false);
+    refreshAltLangInputs();
     render();
     const relation = data.relations.get(id);
     if (relation) {
@@ -5080,9 +5115,128 @@ function stopAreaWithTags(area: StopAreaDraft): StopAreaDraft {
   return tags ? { ...area, tags } : area;
 }
 
+/** Язык дополнительных названий (name:<lang>) запоминается между формами и сессиями. */
+const ALT_LANG_KEY = 'otc.altLang';
+let detectedAltLang = '';
+function normalizeLangCode(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 12);
+}
+function getStoredAltLang(): string {
+  try { return normalizeLangCode(localStorage.getItem(ALT_LANG_KEY) ?? ''); } catch { return ''; }
+}
+function setAltLangInputs(lang: string): void {
+  if (!lang) return;
+  for (const id of ['stop-name-alt-lang', 'start-new-alt-lang']) {
+    const input = document.getElementById(id) as HTMLInputElement | null;
+    if (input && input.value !== lang) input.value = lang;
+  }
+}
+function isStopLikeTags(tags: Record<string, string> | undefined | null): boolean {
+  if (!tags) return false;
+  return tags.public_transport === 'platform' || tags.public_transport === 'stop_position'
+    || tags.highway === 'bus_stop' || tags.highway === 'platform'
+    || tags.railway === 'platform' || tags.railway === 'tram_stop' || tags.railway === 'halt'
+    || tags.railway === 'station' || tags.amenity === 'bus_station';
+}
+/** Наиболее частый дополнительный язык среди остановок/платформ загруженной области. */
+function detectAltLangFromData(): string {
+  const scan = (onlyStops: boolean): string => {
+    const counts = new Map<string, number>();
+    const consider = (lon: number, lat: number, tags?: Record<string, string>): void => {
+      if (!tags || (onlyStops && !isStopLikeTags(tags))) return;
+      for (const [key, value] of Object.entries(tags)) {
+        const match = /^name:([a-z]{2,3})$/.exec(key);
+        if (match && value && value.trim()) counts.set(match[1], (counts.get(match[1]) ?? 0) + 1);
+      }
+    };
+    for (const node of data.nodes.values()) {
+      consider(node.lon, node.lat, editedNodes.get(node.id) ?? node.tags);
+    }
+    for (const platform of createdPlatforms) consider(platform.lon, platform.lat, platform.tags);
+    for (const stop of createdStops) consider(stop.lon, stop.lat, stop.tags);
+    let best = '';
+    let bestCount = 0;
+    for (const [lang, count] of counts) {
+      if (count > bestCount) { best = lang; bestCount = count; }
+    }
+    return best;
+  };
+  return scan(true) || scan(false);
+}
+/** Обновить поля языка: сохранённый выбор пользователя важнее автоопределения по области. */
+function refreshAltLangInputs(): void {
+  const stored = getStoredAltLang();
+  if (stored) { setAltLangInputs(stored); return; }
+  detectedAltLang = detectAltLangFromData();
+  if (detectedAltLang) setAltLangInputs(detectedAltLang);
+}
+function effectiveAltLang(): string {
+  const stored = getStoredAltLang();
+  if (stored) return stored;
+  const input = document.getElementById('stop-name-alt-lang') as HTMLInputElement | null;
+  const current = normalizeLangCode(input?.value ?? '');
+  return current || detectedAltLang || 'tt';
+}
+/** Доп. название выбранного языка из ближайшей остановки/платформы (в радиусе 120 м). */
+function neighborAltName(lon: number, lat: number, lang: string): string {
+  const key = 'name:' + lang;
+  const kx = 111320 * Math.cos((lat * Math.PI) / 180);
+  const ky = 110540;
+  let best: { dist: number; value: string } | null = null;
+  const consider = (nlon: number, nlat: number, tags?: Record<string, string>): void => {
+    if (!tags || !isStopLikeTags(tags)) return;
+    const value = (tags[key] ?? '').trim();
+    if (!value) return;
+    const dist = Math.hypot((nlon - lon) * kx, (nlat - lat) * ky);
+    if (dist > 0.5 && dist <= 120 && (!best || dist < best.dist)) best = { dist, value };
+  };
+  for (const node of data.nodes.values()) consider(node.lon, node.lat, editedNodes.get(node.id) ?? node.tags);
+  for (const platform of createdPlatforms) consider(platform.lon, platform.lat, platform.tags);
+  for (const stop of createdStops) consider(stop.lon, stop.lat, stop.tags);
+  return best ? (best as { dist: number; value: string }).value : '';
+}
+function suggestAltNameFromNeighbors(lon: number, lat: number, lang: string, inputId: string): void {
+  const input = document.getElementById(inputId) as HTMLInputElement | null;
+  if (!input || input.value.trim() || !lang) return;
+  const value = neighborAltName(lon, lat, lang);
+  if (!value) return;
+  input.value = value;
+  input.dataset.auto = '1';
+  input.title = 'Подхвачено из ближайшей остановки/платформы (name:' + lang + ')';
+}
+function handleAltLangEdited(sourceId: string): void {
+  const source = document.getElementById(sourceId) as HTMLInputElement | null;
+  if (!source) return;
+  const code = normalizeLangCode(source.value);
+  if (source.value !== code) source.value = code;
+  const otherId = sourceId === 'stop-name-alt-lang' ? 'start-new-alt-lang' : 'stop-name-alt-lang';
+  const other = document.getElementById(otherId) as HTMLInputElement | null;
+  if (other && code && other.value !== code) other.value = code;
+  if (/^[a-z]{2,3}(-[a-z0-9]+)?$/.test(code)) {
+    detectedAltLang = code;
+    try { localStorage.setItem(ALT_LANG_KEY, code); } catch { /* не критично */ }
+  }
+  const forms: Array<{ altId: string; coords: [number, number] | null }> = [
+    { altId: 'stop-name-alt', coords: pendingStop ? [pendingStop.lon, pendingStop.lat] : null },
+    { altId: 'start-new-alt', coords: pendingNewStartStop ? [pendingNewStartStop.lon, pendingNewStartStop.lat] : null },
+  ];
+  for (const form of forms) {
+    const alt = document.getElementById(form.altId) as HTMLInputElement | null;
+    if (!alt) continue;
+    if (alt.dataset.auto === '1') {
+      alt.value = '';
+      delete alt.dataset.auto;
+      alt.title = '';
+    }
+    if (!alt.value.trim() && form.coords) {
+      suggestAltNameFromNeighbors(form.coords[0], form.coords[1], code || effectiveAltLang(), form.altId);
+    }
+  }
+}
+
 function altNameLangCode(id: string): string {
   const input = document.getElementById(id) as HTMLInputElement | null;
-  return (input?.value.trim().toLowerCase() ?? '').replace(/[^a-z0-9-]/g, '') || 'tt';
+  return normalizeLangCode(input?.value ?? '') || getStoredAltLang() || detectedAltLang || 'tt';
 }
 
 function altNameInputValue(id: string): string {
@@ -5117,7 +5271,7 @@ function wayAttachInfo(wayId: number, point: LonLat): CreatedStop['attachWay'] |
 
 const PRO_TIPS = [
   '💡 Pro: в «Остановках» выберите вершину дороги — пешеходный переход можно перевести на новую схему (crossing:signals + crossing:markings, приподнятый переход).',
-  '🎄 Pro: в «Данные» можно ставить новогодние объекты (ёлки, ярмарки, катки) — 3D-фигурка появляется сразу.',
+  '🎄 Pro: в «Остановках» есть раздел xmas:feature — ставьте новогодние объекты (ёлки, ярмарки, катки) кликом по карте, 3D-фигурка появляется сразу.',
   '✏️ В окне «Изменение маршрута» можно поправить тип, номер, фонари и кольцевой маршрут.',
   '🚏 Новые платформы создаются в «Остановках», а stop_position сам появится на текущей дороге при выборе платформы на маршруте.',
 ];
@@ -5252,8 +5406,15 @@ function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId
   const form = document.getElementById('stop-form') as HTMLDivElement;
   const input = document.getElementById('stop-name') as HTMLInputElement;
   input.value = '';
+  const lang = effectiveAltLang();
+  setAltLangInputs(lang);
   const altInput = document.getElementById('stop-name-alt') as HTMLInputElement | null;
-  if (altInput) altInput.value = '';
+  if (altInput) {
+    altInput.value = '';
+    delete altInput.dataset.auto;
+    altInput.title = '';
+    suggestAltNameFromNeighbors(lon, lat, normalizeLangCode((document.getElementById('stop-name-alt-lang') as HTMLInputElement | null)?.value ?? '') || lang, 'stop-name-alt');
+  }
   for (const id of ['stop-shelter', 'stop-bench', 'stop-bin', 'stop-lit']) {
     const box = document.getElementById(id) as HTMLInputElement | null;
     if (box) box.checked = false;
@@ -7147,8 +7308,15 @@ function openNewStartStopForm(snap: SnapResult): void {
     input.value = '';
     input.focus();
   }
+  const lang = effectiveAltLang();
+  setAltLangInputs(lang);
   const altInput = document.getElementById('start-new-alt') as HTMLInputElement | null;
-  if (altInput) altInput.value = '';
+  if (altInput) {
+    altInput.value = '';
+    delete altInput.dataset.auto;
+    altInput.title = '';
+    suggestAltNameFromNeighbors(snap.lon, snap.lat, normalizeLangCode((document.getElementById('start-new-alt-lang') as HTMLInputElement | null)?.value ?? '') || lang, 'start-new-alt');
+  }
 }
 function createNewStartStop(): void {
   const snap = pendingNewStartStop;
@@ -7891,6 +8059,7 @@ async function updateWelcomeLocation(): Promise<void> {
       display_name?: string;
     };
     const addr = data.address ?? {};
+    setDetectedCountry(addr.country_code);
     const city = addr.city || addr.town || addr.village || addr.municipality || addr.county || '';
     const rawRegion = addr.state || addr.region || addr.county || '';
     // Nominatim для Татарстана отдаёт просто «Татарстан» — добавляем «Республика».
@@ -7942,6 +8111,7 @@ async function welcomeJump(): Promise<void> {
   if (geo) {
     suppressFollowUntil = Date.now() + 1500;
     map.flyTo({ center: [geo.lon, geo.lat], zoom: Math.max(map.getZoom(), 17), duration: 900 });
+    void resolveCountryForPoint(geo.lat, geo.lon);
     setMsg('Переход: ' + geo.lat.toFixed(5) + ', ' + geo.lon.toFixed(5));
     if (welcomeJumpStandalone) { hideWelcome(); welcomeJumpStandalone = false; }
     else setWelcomeView('actions');
@@ -7949,11 +8119,11 @@ async function welcomeJump(): Promise<void> {
   }
   setMsg('Поиск «' + text + '»…');
   try {
-    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=ru&q='
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=ru&q='
       + encodeURIComponent(text);
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[] }>;
+    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[]; address?: { country_code?: string } }>;
     const hit = Array.isArray(list) ? list[0] : null;
     if (!hit || !hit.lat || !hit.lon) {
       setMsg('Не найдено: ' + text, true);
@@ -7962,6 +8132,8 @@ async function welcomeJump(): Promise<void> {
     const lat = Number(hit.lat);
     const lon = Number(hit.lon);
     suppressFollowUntil = Date.now() + 1500;
+    if (hit.address?.country_code) setDetectedCountry(hit.address.country_code);
+    else void resolveCountryForPoint(lat, lon);
     const bb = hit.boundingbox;
     if (bb && bb.length === 4) {
       const south = Number(bb[0]);
@@ -9771,7 +9943,7 @@ function routeTagDefaultName(): string {
     route: routeTagValue('route') || 'bus',
     operator: '',
     network: '',
-  });
+  }, routeNameLanguage());
 }
 
 const ROUTE_TAG_HINTS: Record<string, string> = {
@@ -10104,6 +10276,7 @@ function routeExportMeta(mode: GraphMode): RouteMeta {
     route: routeTagValue('route') || (mode === 'rail' ? 'tram' : 'bus'),
     operator: '',
     network: '',
+    nameLanguage: routeNameLanguage(),
     tags: routeTagsObject(),
   };
 }
@@ -11766,6 +11939,19 @@ function bindUi(): void {
     else if (savedFollow === '1') followEl.checked = true;
   } catch { /* ignore */ }
   setupCollapse();
+  refreshAltLangInputs();
+  for (const id of ['stop-name-alt-lang', 'start-new-alt-lang']) {
+    const langInput = document.getElementById(id) as HTMLInputElement | null;
+    langInput?.addEventListener('input', () => handleAltLangEdited(id));
+    langInput?.addEventListener('change', () => handleAltLangEdited(id));
+  }
+  for (const id of ['stop-name-alt', 'start-new-alt']) {
+    document.getElementById(id)?.addEventListener('input', (event) => {
+      const input = event.currentTarget as HTMLInputElement;
+      delete input.dataset.auto;
+      input.title = '';
+    });
+  }
   const loadButton = document.getElementById('load') as HTMLButtonElement;
   const kazanButton = document.getElementById('kazan') as HTMLButtonElement;
   const routeButton = document.getElementById('load-route') as HTMLButtonElement;
@@ -11778,10 +11964,12 @@ function bindUi(): void {
     }
     suppressFollowUntil = Date.now() + 1200;
     map.fitBounds([[bbox.west, bbox.south], [bbox.east, bbox.north]], { padding: 40 });
+    void resolveCountryForPoint((bbox.south + bbox.north) / 2, (bbox.west + bbox.east) / 2);
     void loadArea(bbox);
   });
 
   kazanButton.addEventListener('click', () => {
+    setDetectedCountry('ru');
     writeBBox(KAZAN);
     suppressFollowUntil = Date.now() + 1200;
     map.fitBounds([[KAZAN.west, KAZAN.south], [KAZAN.east, KAZAN.north]], { padding: 40 });

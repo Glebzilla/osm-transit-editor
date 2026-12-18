@@ -88,7 +88,7 @@
           <div class="platform-form-title">Новая платформа</div>
           <input id="stop-name" placeholder="Название платформы" />
           <div class="name-alt-row">
-            <input id="stop-name-alt-lang" value="tt" maxlength="12" title="Код языка: tt — татарский, en — английский, cv — чувашский…" aria-label="Код языка названия" />
+            <input id="stop-name-alt-lang" value="tt" maxlength="12" list="alt-lang-list" title="Код языка дополнительного названия (tt — татарский, cv — чувашский, en — английский…). Выбор запоминается для всех форм" aria-label="Код языка названия" />
             <input id="stop-name-alt" placeholder="Название на другом языке (необязательно)" autocomplete="off" aria-label="Название на другом языке" />
           </div>
           <div class="platform-amenities">
@@ -773,7 +773,7 @@
           <p id="start-new-coords" class="start-modal-hint"></p>
           <input id="start-new-name" type="text" placeholder="Название остановки" autocomplete="off" />
           <div class="name-alt-row">
-            <input id="start-new-alt-lang" type="text" value="tt" maxlength="12" title="Код языка: tt — татарский, en — английский, cv — чувашский…" aria-label="Код языка названия" />
+            <input id="start-new-alt-lang" type="text" value="tt" maxlength="12" list="alt-lang-list" title="Код языка дополнительного названия (tt — татарский, cv — чувашский, en — английский…). Выбор запоминается для всех форм" aria-label="Код языка названия" />
             <input id="start-new-alt" type="text" placeholder="Название на другом языке (необязательно)" autocomplete="off" aria-label="Название на другом языке" />
           </div>
           <div class="actions split-actions">
@@ -843,6 +843,50 @@
         </div>
       </div>
     </div>
+    <datalist id="alt-lang-list">
+      <option value="tt">татарский</option>
+      <option value="cv">чувашский</option>
+      <option value="ba">башкирский</option>
+      <option value="udm">удмуртский</option>
+      <option value="mhr">марийский</option>
+      <option value="mr">марийский (горный)</option>
+      <option value="uk">украинский</option>
+      <option value="be">белорусский</option>
+      <option value="kk">казахский</option>
+      <option value="uz">узбекский</option>
+      <option value="ky">киргизский</option>
+      <option value="tg">таджикский</option>
+      <option value="az">азербайджанский</option>
+      <option value="hy">армянский</option>
+      <option value="ka">грузинский</option>
+      <option value="en">английский</option>
+      <option value="fr">французский</option>
+      <option value="de">немецкий</option>
+      <option value="es">испанский</option>
+      <option value="it">итальянский</option>
+      <option value="pt">португальский</option>
+      <option value="tr">турецкий</option>
+      <option value="pl">польский</option>
+      <option value="nl">нидерландский</option>
+      <option value="cs">чешский</option>
+      <option value="sk">словацкий</option>
+      <option value="ro">румынский</option>
+      <option value="hu">венгерский</option>
+      <option value="bg">болгарский</option>
+      <option value="el">греческий</option>
+      <option value="sv">шведский</option>
+      <option value="no">норвежский</option>
+      <option value="da">датский</option>
+      <option value="fi">финский</option>
+      <option value="et">эстонский</option>
+      <option value="lv">латышский</option>
+      <option value="lt">литовский</option>
+      <option value="he">иврит</option>
+      <option value="ar">арабский</option>
+      <option value="zh">китайский</option>
+      <option value="ja">японский</option>
+      <option value="ko">корейский</option>
+    </datalist>
     <div id="stop-platform-list" class="platform-list hidden" role="listbox" aria-label="Существующая платформа рядом"></div>
     <script src="https://forms.yandex.ru/_static/embed.js"></script>
     <script type="module" src="/src/main.ts"></script>
