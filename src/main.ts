@@ -14656,6 +14656,17 @@ function bindUi(): void {
     .addEventListener('click', () => void startDrive());
   (document.getElementById('drive-stop') as HTMLButtonElement)
     .addEventListener('click', () => stopDrive('Маршрут остановлен', true));
+  document.getElementById('new-route')?.addEventListener('click', () => {
+    if (driving) {
+      setDriveStatus('Сначала закончите текущую запись');
+      return;
+    }
+    if (routeModification) {
+      setDriveStatus('Сначала завершите или отмените изменение маршрута');
+      return;
+    }
+    void beginNewRouteWithCheck();
+  });
   document.getElementById('draft-resume')?.addEventListener('click', () => resumeDraftEditing());
   document.getElementById('draft-cut-last')?.addEventListener('click', () => cutLastDraftTurn());
   document.getElementById('draft-cut-point')?.addEventListener('click', () => beginDraftCutPick());
