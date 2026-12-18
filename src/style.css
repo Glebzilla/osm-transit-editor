@@ -2599,3 +2599,25 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 
 #route-reference-info { border-color: #3b5f9e; background: #13213a; color: #cfe0ff; }
 #route-reference-bar button { border-color: #3b5f9e; background: #1b2a44; color: #dfe9ff; }
+
+/* Единая графа «Ориентир»: несколько маршрутов и несколько GPX-треков */
+.reference-box { margin: 6px 0 6px; padding: 6px 7px; border: 1px solid #35527f; border-radius: 8px; background: #111c2e; }
+.reference-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.reference-title { color: #cfe0ff; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.reference-add-btn { width: 26px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 17px; line-height: 1; border: 1px solid #4d6fa8; border-radius: 6px; background: #1b2d4a; color: #dce9ff; cursor: pointer; }
+.reference-add-btn:hover { background: #27446d; border-color: #7fa8ee; }
+.reference-list { display: grid; gap: 3px; }
+.reference-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 5px; padding: 4px 5px; border: 1px solid #2a3b58; border-radius: 6px; background: #162338; color: #dbe7fa; font-size: 10px; line-height: 1.3; }
+.reference-item-text { min-width: 0; word-break: break-word; flex: 1 1 auto; }
+.reference-remove { flex: 0 0 auto; width: 20px; height: 20px; padding: 0; border-radius: 4px; border: 1px solid #4a3a3a; background: #2a1c1c; color: #ffb3b3; font-size: 13px; line-height: 1; cursor: pointer; }
+.reference-remove:hover { background: #3d2020; border-color: #d66; }
+.reference-empty { color: var(--muted); font-size: 10px; line-height: 1.35; }
+.reference-empty.hidden { display: none; }
+.reference-add-card { width: min(620px, calc(100vw - 24px)); max-height: 90vh; overflow: auto; }
+.reference-pick-title { margin: 8px 0 4px; color: var(--muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; }
+.reference-route-options { max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; background: #0d1016; padding: 4px; display: grid; gap: 2px; }
+.reference-route-option { display: flex; align-items: flex-start; gap: 6px; padding: 5px 6px; border-radius: 5px; cursor: pointer; font-size: 11px; line-height: 1.3; color: var(--text); }
+.reference-route-option:hover { background: #182233; }
+.reference-route-option input { margin-top: 2px; flex: 0 0 auto; }
+.reference-pick-gpx-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.reference-picked-gpx { margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.35; word-break: break-word; }

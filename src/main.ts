@@ -11,7 +11,7 @@ import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
-import { Routes3DLayer, routeLineAltitude } from './render/routes3d';
+import { Routes3DLayer, GPX_TRACK_COLORS, routeLineAltitude } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3d';
@@ -329,15 +329,17 @@ let startPairPlatformToAdd: PlatformCandidate | null = null;
 let draft: RouteDraft | null = null;
 
 /**
- * GPX-трек-ориентир для создания/изменения маршрута.
+ * Единый список ориентиров: несколько маршрутов и несколько GPX-треков одновременно.
  *
- * Это НЕ импорт геометрии маршрута и НЕ перенос линии трека в OSM: трек не
- * попадает в черновик, экспорт и изменения OSM. Он нужен только во время
- * вождения — рисуется на карте такой же объёмной 3D-линией, как остальные
- * маршруты (и дополнительной линией при изменении существующего маршрута),
- * чтобы было видно, куда ехать. Маршрут по-прежнему записывается по дорогам OSM.
+ * Ориентиры — только визуальная подсказка при рисовании/изменении маршрута:
+ * они не попадают в черновик, экспорт и OSM. Маршруты рисуются яркими линиями,
+ * их остановки — конусами; GPX-треки — объёмными цветными линиями.
  */
-const GPX_TRACK_KEY = 'otc.gpxTrack.v1';
+const GPX_TRACK_KEY_OLD = 'otc.gpxTrack.v1';
+const REFERENCE_TRACKS_KEY = 'otc.referenceTracks.v1';
+const DRAFT_REFERENCE_KEY_OLD = 'otc.draftReferenceRoute.v1';
+const REFERENCE_ROUTES_KEY = 'otc.referenceRoutes.v1';
+
 function normalizeGpxTrack(raw: unknown): GpxTrack | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
@@ -368,56 +370,126 @@ function normalizeGpxTrack(raw: unknown): GpxTrack | null {
     lengthM: Number.isFinite(lengthM) && lengthM > 0 ? lengthM : 0,
   };
 }
-let gpxTrack: GpxTrack | null = null;
-try {
-  gpxTrack = normalizeGpxTrack(JSON.parse(localStorage.getItem(GPX_TRACK_KEY) ?? 'null'));
-} catch { /* приватный режим или битый JSON */ }
 
-function persistGpxTrack(): void {
+function loadStoredReferenceTracks(): GpxTrack[] {
   try {
-    if (gpxTrack) localStorage.setItem(GPX_TRACK_KEY, JSON.stringify(gpxTrack));
-    else localStorage.removeItem(GPX_TRACK_KEY);
-  } catch { /* переполнение хранилища — трек останется только в памяти */ }
+    const raw = JSON.parse(localStorage.getItem(REFERENCE_TRACKS_KEY) ?? 'null');
+    if (Array.isArray(raw)) {
+      return raw.map(normalizeGpxTrack).filter((track): track is GpxTrack => !!track);
+    }
+  } catch { /* приватный режим или битый JSON */ }
+  try {
+    const old = normalizeGpxTrack(JSON.parse(localStorage.getItem(GPX_TRACK_KEY_OLD) ?? 'null'));
+    if (old) return [old];
+  } catch { /* приватный режим */ }
+  return [];
 }
-function gpxTrackSummary(): string {
-  if (!gpxTrack) return '';
-  const length = gpxTrack.lengthM >= 1000
-    ? (gpxTrack.lengthM / 1000).toFixed(gpxTrack.lengthM >= 10000 ? 0 : 1) + ' км'
-    : Math.round(gpxTrack.lengthM) + ' м';
-  return '«' + gpxTrack.name + '» · ' + gpxTrack.pointCount + ' точек · ' + length;
+
+function loadStoredReferenceRouteIds(): number[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REFERENCE_ROUTES_KEY) ?? 'null');
+    if (Array.isArray(raw)) {
+      const ids = raw.map((value) => Number(value)).filter((id) => Number.isInteger(id) && id > 0);
+      return [...new Set(ids)];
+    }
+  } catch { /* приватный режим или битый JSON */ }
+  try {
+    const old = Number(localStorage.getItem(DRAFT_REFERENCE_KEY_OLD));
+    if (Number.isInteger(old) && old > 0) return [old];
+  } catch { /* приватный режим */ }
+  return [];
 }
-function updateGpxUi(): void {
-  const info = document.getElementById('gpx-info');
-  if (info) {
-    info.classList.toggle('hidden', !gpxTrack);
-    info.textContent = gpxTrack
-      ? '🧭 GPX-ориентир: ' + gpxTrackSummary()
-        + ' — объёмная линия на карте, как у маршрутов; в маршрут и OSM не экспортируется'
-      : '';
+
+let referenceGpxTracks: GpxTrack[] = loadStoredReferenceTracks();
+let referenceRouteIds: number[] = loadStoredReferenceRouteIds();
+let pendingReferenceGpxFiles: File[] = [];
+
+function persistReferences(): void {
+  try {
+    if (referenceGpxTracks.length > 0) localStorage.setItem(REFERENCE_TRACKS_KEY, JSON.stringify(referenceGpxTracks));
+    else localStorage.removeItem(REFERENCE_TRACKS_KEY);
+    if (referenceRouteIds.length > 0) localStorage.setItem(REFERENCE_ROUTES_KEY, JSON.stringify(referenceRouteIds));
+    else localStorage.removeItem(REFERENCE_ROUTES_KEY);
+    localStorage.removeItem(GPX_TRACK_KEY_OLD);
+    localStorage.removeItem(DRAFT_REFERENCE_KEY_OLD);
+  } catch { /* переполнение хранилища — ориентиры останутся только в памяти */ }
+}
+
+function gpxTrackSummary(track: GpxTrack): string {
+  const length = track.lengthM >= 1000
+    ? (track.lengthM / 1000).toFixed(track.lengthM >= 10000 ? 0 : 1) + ' км'
+    : Math.round(track.lengthM) + ' м';
+  return '«' + track.name + '» · ' + track.pointCount + ' точек · ' + length;
+}
+
+function referenceRouteRelation(id: number): OsmRelation | null {
+  if (deletedRelations.has(id)) return null;
+  return data.relations.get(id) ?? null;
+}
+
+function referenceRouteGroup(id: number): RouteGroup | null {
+  if (deletedRelations.has(id)) return null;
+  return groupRoutes(routeRelations()).find((group) => group.relation.id === id) ?? null;
+}
+
+function referenceGroupsList(): RouteGroup[] {
+  return referenceRouteIds
+    .map((id) => referenceRouteGroup(id))
+    .filter((group): group is RouteGroup => !!group);
+}
+
+function referenceRelationsList(): OsmRelation[] {
+  const out: OsmRelation[] = [];
+  const seen = new Set<number>();
+  for (const id of referenceRouteIds) {
+    const relation = referenceRouteGroup(id)?.relation ?? referenceRouteRelation(id);
+    if (!relation || seen.has(relation.id)) continue;
+    seen.add(relation.id);
+    out.push(relation);
   }
-  document.getElementById('gpx-clear')?.classList.toggle('hidden', !gpxTrack);
+  return out;
+}
+
+function referenceCountsText(): string {
+  const parts: string[] = [];
+  if (referenceRouteIds.length > 0) parts.push('маршрутов: ' + referenceRouteIds.length);
+  if (referenceGpxTracks.length > 0) parts.push('GPX-треков: ' + referenceGpxTracks.length);
+  return parts.join(', ');
+}
+
+function updateGpxUi(): void {
+  const counts = referenceCountsText();
   const startStatus = document.getElementById('start-gpx-status');
   if (startStatus) {
     startStatus.classList.remove('error');
-    startStatus.textContent = gpxTrack
-      ? 'Загружен GPX-трек-ориентир: ' + gpxTrackSummary()
-        + '. Выберите старт — трек будет виден при вождении объёмной линией.'
+    startStatus.textContent = counts
+      ? 'Ориентиры: ' + counts + '. Выберите старт — ориентиры будут видны при вождении (яркие линии/конусы на карте).'
       : '';
   }
   const modifyInfo = document.getElementById('modify-gpx-info');
   if (modifyInfo) {
-    modifyInfo.textContent = gpxTrack
-      ? 'Трек-ориентир: ' + gpxTrackSummary() + ' — показан объёмной линией на карте'
-      : 'GPX-трек как дополнительная линия-ориентир (необязательно)';
+    modifyInfo.textContent = counts
+      ? 'Ориентиры: ' + counts + ' — показаны на карте'
+      : 'Ориентир: маршруты и GPX-треки (необязательно)';
   }
-  document.getElementById('modify-gpx-clear')?.classList.toggle('hidden', !gpxTrack);
+  document.getElementById('modify-gpx-clear')?.classList.toggle('hidden', referenceRouteIds.length === 0 && referenceGpxTracks.length === 0);
 }
+
 function syncGpxTrackLayer(): void {
-  routes3d.setGpxTrack(gpxTrack ? gpxTrack.segments : null);
+  routes3d.setGpxTracks(referenceGpxTracks.map((track, index) => ({
+    segments: track.segments,
+    color: GPX_TRACK_COLORS[index % GPX_TRACK_COLORS.length],
+  })));
 }
-function fitGpxTrack(): void {
-  if (!gpxTrack) return;
-  const bounds = gpxTrackBounds(gpxTrack);
+
+function fitGpxTracks(tracks: GpxTrack[]): void {
+  if (tracks.length === 0) return;
+  const bounds = gpxTrackBounds({
+    name: '',
+    segments: tracks.flatMap((track) => track.segments),
+    pointCount: 0,
+    lengthM: 0,
+  });
   if (!bounds) return;
   const spanLon = bounds.east - bounds.west;
   const spanLat = bounds.north - bounds.south;
@@ -437,158 +509,259 @@ function fitGpxTrack(): void {
     [bounds.east + padLon, bounds.north + padLat],
   ], { padding: 70, pitch: 45, bearing: 0, duration: 700 });
 }
-function clearGpxTrack(message = 'GPX-трек убран с карты'): void {
-  if (!gpxTrack) return;
-  gpxTrack = null;
-  persistGpxTrack();
-  syncGpxTrackLayer();
-  updateGpxUi();
-  setDriveStatus(message);
-}
-async function loadGpxTrackFile(file: File): Promise<void> {
-  if (file.size > 25 * 1024 * 1024) {
-    const message = 'GPX-файл слишком большой (больше 25 МБ)';
-    setDriveStatus(message);
-    setStatus(message, 'error');
-    return;
+
+function updateDraftReferenceUi(): void {
+  const list = document.getElementById('reference-list');
+  const empty = document.getElementById('reference-empty');
+  if (list) {
+    list.textContent = '';
+    for (const id of referenceRouteIds.slice()) {
+      const group = referenceRouteGroup(id);
+      const relation = group?.relation ?? referenceRouteRelation(id);
+      const row = document.createElement('div');
+      row.className = 'reference-item';
+      const text = document.createElement('span');
+      text.className = 'reference-item-text';
+      if (relation) {
+        const label = group?.label ?? ((relation.tags.ref || relation.tags.name || ('#' + id)).trim());
+        const name = relation.tags.name ?? group?.name ?? '';
+        const wayCount = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).length;
+        const stopCount = relation.members.filter((member) => member.type === 'node'
+          && (isStopRole(member.role) || isPlatformMemberRole(member.role))).length;
+        text.textContent = '🧭 ' + label + (name && name !== label ? ' · ' + name : '')
+          + ' · дорог: ' + wayCount + ', остановок: ' + stopCount
+          + (wayCount === 0 ? ' (только остановки)' : '');
+      } else {
+        text.textContent = '🧭 Маршрут #' + id + ' — не загружен или удалён';
+      }
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'reference-remove';
+      remove.textContent = '×';
+      remove.title = 'Убрать маршрут из ориентиров';
+      remove.addEventListener('click', () => removeReferenceRoute(id));
+      row.append(text, remove);
+      list.appendChild(row);
+    }
+    referenceGpxTracks.forEach((track, index) => {
+      const row = document.createElement('div');
+      row.className = 'reference-item';
+      const text = document.createElement('span');
+      text.className = 'reference-item-text';
+      text.textContent = '📁 GPX: ' + gpxTrackSummary(track);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'reference-remove';
+      remove.textContent = '×';
+      remove.title = 'Убрать GPX-трек из ориентиров';
+      remove.addEventListener('click', () => removeReferenceTrack(index));
+      row.append(text, remove);
+      list.appendChild(row);
+    });
+    empty?.classList.toggle('hidden', list.childElementCount > 0);
   }
-  setDriveStatus('Читаем GPX-трек-ориентир…');
-  try {
-    const text = await file.text();
-    const track = parseGpxTrack(text, file.name);
-    gpxTrack = track;
-    persistGpxTrack();
-    syncGpxTrackLayer();
-    updateGpxUi();
-    if (!driving) fitGpxTrack();
-    const message = 'GPX-трек-ориентир: ' + gpxTrackSummary()
-      + ' — показан объёмной линией, как маршруты; в OSM не экспортируется';
-    setDriveStatus(message);
-    setStatus(message);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    setDriveStatus('GPX-трек не загружен: ' + message);
-    setStatus('GPX-трек не загружен: ' + message, 'error');
-    const startStatus = document.getElementById('start-gpx-status');
-    if (startStatus) {
-      startStatus.textContent = 'Не удалось прочитать GPX: ' + message;
-      startStatus.classList.add('error');
+  updateGpxUi();
+}
+
+function removeReferenceRoute(id: number): void {
+  referenceRouteIds = referenceRouteIds.filter((entry) => entry !== id);
+  persistReferences();
+  updateDraftReferenceUi();
+  render();
+  updateRoutePanel();
+  setDriveStatus('Маршрут убран из ориентиров');
+}
+
+function removeReferenceTrack(index: number): void {
+  if (index < 0 || index >= referenceGpxTracks.length) return;
+  const [removed] = referenceGpxTracks.splice(index, 1);
+  persistReferences();
+  syncGpxTrackLayer();
+  updateDraftReferenceUi();
+  setDriveStatus('GPX-трек «' + removed.name + '» убран из ориентиров');
+}
+
+function clearAllReferences(): void {
+  if (referenceRouteIds.length === 0 && referenceGpxTracks.length === 0) return;
+  referenceRouteIds = [];
+  referenceGpxTracks = [];
+  persistReferences();
+  syncGpxTrackLayer();
+  updateDraftReferenceUi();
+  render();
+  updateRoutePanel();
+  setDriveStatus('Все ориентиры убраны с карты');
+}
+
+function addReferenceRouteIds(ids: number[]): number {
+  let added = 0;
+  for (const id of ids) {
+    if (!Number.isInteger(id) || id <= 0 || referenceRouteIds.includes(id)) continue;
+    referenceRouteIds.push(id);
+    added++;
+  }
+  if (added > 0) {
+    persistReferences();
+    updateDraftReferenceUi();
+    void ensureReferenceRouteLoaded();
+    render();
+    updateRoutePanel();
+  }
+  return added;
+}
+
+async function loadGpxTrackFiles(files: File[], opts: { fit?: boolean; quiet?: boolean } = {}): Promise<{ added: GpxTrack[]; errors: string[] }> {
+  const added: GpxTrack[] = [];
+  const errors: string[] = [];
+  for (const file of files) {
+    if (file.size > 25 * 1024 * 1024) {
+      errors.push(file.name + ': файл больше 25 МБ');
+      continue;
+    }
+    try {
+      const text = await file.text();
+      const track = parseGpxTrack(text, file.name);
+      referenceGpxTracks.push(track);
+      added.push(track);
+    } catch (error) {
+      errors.push(file.name + ': ' + (error instanceof Error ? error.message : String(error)));
     }
   }
+  if (added.length > 0) {
+    persistReferences();
+    syncGpxTrackLayer();
+    updateDraftReferenceUi();
+    if (opts.fit !== false && !driving) fitGpxTracks(added);
+  }
+  if (!opts.quiet) {
+    const okText = added.length > 0
+      ? 'Добавлено GPX-треков: ' + added.length + ' (' + added.map((track) => '«' + track.name + '»').join(', ') + ')'
+      : 'GPX-треки не добавлены';
+    const errText = errors.length > 0 ? ' · ошибки: ' + errors.join('; ') : '';
+    setDriveStatus(okText + errText);
+    if (errors.length > 0) setStatus('GPX: ' + errText.replace(/^ · /, ''), 'error');
+    else if (added.length > 0) setStatus(okText);
+  }
+  return { added, errors };
 }
+
 function triggerGpxFilePicker(): void {
   const input = document.getElementById('gpx-file') as HTMLInputElement | null;
   if (!input) return;
   input.value = '';
   input.click();
 }
-/**
- * Маршрут-ориентир при рисовании нового маршрута: показываем его линию (или только
- * остановки, если way нет) и подсвечиваем остановки. В новый маршрут и OSM он не
- * переносится; сбрасывается после загрузки нового маршрута или кнопкой «Убрать ориентир».
- */
-const DRAFT_REFERENCE_KEY = 'otc.draftReferenceRoute.v1';
-let draftReferenceRelationId: number | null = null;
-try {
-  const raw = Number(localStorage.getItem(DRAFT_REFERENCE_KEY));
-  if (Number.isInteger(raw) && raw > 0) draftReferenceRelationId = raw;
-} catch { /* приватный режим */ }
 
-function persistDraftReference(): void {
-  try {
-    if (draftReferenceRelationId !== null) localStorage.setItem(DRAFT_REFERENCE_KEY, String(draftReferenceRelationId));
-    else localStorage.removeItem(DRAFT_REFERENCE_KEY);
-  } catch { /* не критично */ }
+function updatePickedReferenceGpxFiles(): void {
+  const box = document.getElementById('reference-picked-gpx');
+  if (!box) return;
+  box.textContent = pendingReferenceGpxFiles.length > 0
+    ? 'Выбрано файлов: ' + pendingReferenceGpxFiles.length + ' — ' + pendingReferenceGpxFiles.map((file) => file.name).join(', ')
+    : 'Файлы не выбраны';
 }
 
-function draftReferenceRelation(): OsmRelation | null {
-  const id = draftReferenceRelationId;
-  if (id === null || deletedRelations.has(id)) return null;
-  return data.relations.get(id) ?? null;
-}
-
-function draftReferenceGroup(): RouteGroup | null {
-  const id = draftReferenceRelationId;
-  if (id === null || deletedRelations.has(id)) return null;
-  return groupRoutes(routeRelations()).find((group) => group.relation.id === id) ?? null;
-}
-
-function updateDraftReferenceUi(): void {
-  const group = draftReferenceGroup();
-  const relation = group?.relation ?? draftReferenceRelation();
-  const bar = document.getElementById('route-reference-bar');
-  const info = document.getElementById('route-reference-info');
-  const addBtn = document.getElementById('route-reference-add') as HTMLButtonElement | null;
-  if (addBtn) {
+function openReferenceAddModal(): void {
+  pendingReferenceGpxFiles = [];
+  updatePickedReferenceGpxFiles();
+  const box = document.getElementById('reference-route-options');
+  if (box) {
+    box.textContent = '';
     const selected = selectedGroup();
-    const selectedTransit = selected && isTransitGroup(selected) ? selected : null;
-    if (selectedTransit && selectedTransit.relation.id === draftReferenceRelationId) {
-      addBtn.textContent = '🧭 Ориентир выбран: ' + selectedTransit.label;
-      addBtn.title = 'Этот маршрут уже выбран ориентиром';
-    } else if (selectedTransit) {
-      addBtn.textContent = '🧭 Взять ориентир: ' + selectedTransit.label;
-      addBtn.title = 'Взять выбранный маршрут «' + selectedTransit.name + '» как ориентир для рисования нового маршрута';
+    const transit = visibleGroups()
+      .filter(isTransitGroup)
+      .slice()
+      .sort((a, b) => routeCollator.compare(a.label || a.name, b.label || b.name));
+    const available = transit.filter((group) => !referenceRouteIds.includes(group.relation.id));
+    if (available.length === 0) {
+      const muted = document.createElement('div');
+      muted.className = 'reference-empty';
+      muted.textContent = 'Все загруженные маршруты уже добавлены в ориентиры';
+      box.appendChild(muted);
     } else {
-      addBtn.textContent = '🧭 Взять ориентир';
-      addBtn.title = 'Сначала выберите существующий маршрут в списке или на карте, затем нажмите — его линия/остановки будут видны при рисовании нового';
+      for (const group of available) {
+        const label = document.createElement('label');
+        label.className = 'reference-route-option';
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.value = String(group.relation.id);
+        if (selected && selected.relation.id === group.relation.id) check.checked = true;
+        const span = document.createElement('span');
+        span.textContent = group.label + ' · ' + group.name;
+        label.append(check, span);
+        box.appendChild(label);
+      }
     }
   }
-  if (!group || !relation) {
-    bar?.classList.add('hidden');
-    info?.classList.add('hidden');
-    return;
-  }
-  const wayCount = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).length;
-  const stopCount = relation.members.filter((member) => member.type === 'node'
-    && (isStopRole(member.role) || isPlatformMemberRole(member.role))).length;
-  bar?.classList.remove('hidden');
-  if (info) {
-    info.classList.remove('hidden');
-    info.textContent = '🧭 Ориентир: ' + group.label + ' · ' + group.name
-      + ' · дорог: ' + wayCount + ', остановок: ' + stopCount
-      + (wayCount === 0 ? ' — только остановки (дорог в отношении нет)' : ' — линия и остановки видны на карте');
-  }
+  document.getElementById('reference-add-modal')?.classList.remove('hidden');
+  (document.getElementById('reference-add-confirm') as HTMLButtonElement | null)?.focus();
 }
 
-function setDraftReferenceRoute(id: number | null, refresh = true): void {
-  draftReferenceRelationId = id;
-  persistDraftReference();
-  updateDraftReferenceUi();
-  if (refresh) {
+function closeReferenceAddModal(): void {
+  document.getElementById('reference-add-modal')?.classList.add('hidden');
+  pendingReferenceGpxFiles = [];
+  updatePickedReferenceGpxFiles();
+}
+
+async function confirmReferenceAdd(): Promise<void> {
+  const ids = Array.from(document.querySelectorAll<HTMLInputElement>('#reference-route-options input[type="checkbox"]:checked'))
+    .map((input) => Number(input.value))
+    .filter((id) => Number.isInteger(id) && id > 0);
+  const files = pendingReferenceGpxFiles.slice();
+  closeReferenceAddModal();
+  const addedRoutes = addReferenceRouteIds(ids);
+  const trackResult = files.length > 0
+    ? await loadGpxTrackFiles(files, { quiet: true })
+    : { added: [] as GpxTrack[], errors: [] as string[] };
+  if (addedRoutes > 0 || trackResult.added.length > 0) {
+    updateDraftReferenceUi();
     render();
     updateRoutePanel();
   }
+  const bits: string[] = [];
+  if (addedRoutes > 0) bits.push('маршрутов: ' + addedRoutes);
+  if (trackResult.added.length > 0) bits.push('GPX-треков: ' + trackResult.added.length);
+  const msg = bits.length > 0
+    ? 'Добавлены ориентиры: ' + bits.join(', ') + (trackResult.errors.length > 0 ? ' · ошибки: ' + trackResult.errors.join('; ') : '')
+    : 'Ничего не добавлено' + (trackResult.errors.length > 0 ? ': ' + trackResult.errors.join('; ') : '');
+  setDriveStatus(msg);
+  setStatus(msg, trackResult.errors.length > 0 && bits.length === 0 ? 'error' : 'info');
 }
 
-let referenceRouteLoading = false;
+let referenceRoutesLoading = false;
 async function ensureReferenceRouteLoaded(): Promise<void> {
-  const id = draftReferenceRelationId;
-  if (id === null || id <= 0) return;
-  if (data.relations.has(id) && fullRelations.has(id)) {
+  const ids = referenceRouteIds.filter((id) => id > 0 && !(data.relations.has(id) && fullRelations.has(id)));
+  if (ids.length === 0) {
     updateDraftReferenceUi();
     return;
   }
-  if (referenceRouteLoading) return;
-  referenceRouteLoading = true;
+  if (referenceRoutesLoading) return;
+  referenceRoutesLoading = true;
   try {
-    const loaded = await fetchRelationFull(id);
-    fullCache.set(id, loaded);
-    mergeData(data, loaded);
-    applyLocalDataModifications(data);
-    reapplyRoadEdits();
-    refreshGraph(false);
-    fullRelations.add(id);
-    if (!routeIds.includes(id)) routeIds.push(id);
-    render();
-    updateRoutePanel();
+    let changed = false;
+    for (const id of ids) {
+      try {
+        const loaded = await fetchRelationFull(id);
+        fullCache.set(id, loaded);
+        mergeData(data, loaded);
+        applyLocalDataModifications(data);
+        reapplyRoadEdits();
+        refreshGraph(false);
+        fullRelations.add(id);
+        if (!routeIds.includes(id)) routeIds.push(id);
+        changed = true;
+      } catch (error) {
+        console.warn('reference route load failed #' + id, error);
+      }
+    }
+    if (changed) {
+      render();
+      updateRoutePanel();
+    }
     updateDraftReferenceUi();
-  } catch (error) {
-    console.warn('reference route load failed', error);
   } finally {
-    referenceRouteLoading = false;
+    referenceRoutesLoading = false;
   }
 }
-
 let frameId = 0;
 let lastFrame = 0;
 let savedCamera: { center: [number, number]; bearing: number; pitch: number; zoom: number } | null = null;
@@ -6430,17 +6603,17 @@ function render(): void {
   updateNewStops(map, createdStops);
   renderOutlines();
   // Если маршрут выбран, подписи остальных не засоряют карту (линии остаются приглушёнными).
-  const referenceGroup = draftReferenceGroup();
+  const referenceGroups = referenceGroupsList();
   const labelKeys = new Set<string>();
   if (selectedGroup) labelKeys.add(selectedGroup.key);
-  if (referenceGroup) labelKeys.add(referenceGroup.key);
+  for (const group of referenceGroups) labelKeys.add(group.key);
   if (uiMode === 'view') for (const key of viewPinnedRoutes) labelKeys.add(key);
   const labelGroups = labelKeys.size > 0
     ? drawGroups.filter((group) => labelKeys.has(group.key))
     : drawGroups;
   updateRouteLabels(map, data, labelGroups);
-  routes3d.setReference(referenceGroup?.key ?? null);
-  updateReferenceRouteStops(map, referenceGroup ? referenceGroup.relation : null, data);
+  routes3d.setReferences(referenceGroups.map((group) => group.key));
+  updateReferenceRouteStops(map, referenceRelationsList(), data);
   updateDraftReferenceUi();
   updateModifyDirectionArrows();
   drawModifyMinimap();
@@ -11635,7 +11808,6 @@ function deleteDraftFromRepair(): void {
   discardDraftCutPick();
   draft = null;
   draftSnapshot = null;
-  if (!routeModification) setDraftReferenceRoute(null, false);
   updateDraftLine([]);
   refreshDraftStops();
   updateSplitWarning();
@@ -13918,7 +14090,6 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   routeModification = null;
   draft = null;
   draftSnapshot = null;
-  setDraftReferenceRoute(null, false);
   updateDraftLine([]);
   updateStart(map, null);
   setStart(null);
@@ -16072,38 +16243,32 @@ function bindUi(): void {
   document.getElementById('wizard-next')?.addEventListener('click', () => wizardNext());
   document.getElementById('wizard-back')?.addEventListener('click', () => wizardBack());
   document.getElementById('wizard-cancel')?.addEventListener('click', () => closeRouteWizard());
-  // GPX-трек-ориентир: загрузка/снятие (в панели вождения, в стартовом окне и в окне изменения маршрута).
-  document.getElementById('gpx-load')?.addEventListener('click', () => triggerGpxFilePicker());
-  document.getElementById('route-reference-clear')?.addEventListener('click', () => {
-    setDraftReferenceRoute(null);
-    setDriveStatus('Маршрут-ориентир убран');
+  // Ориентиры: «+» открывает окно добавления нескольких маршрутов и/или GPX-треков.
+  document.getElementById('reference-add')?.addEventListener('click', () => openReferenceAddModal());
+  document.getElementById('reference-add-cancel')?.addEventListener('click', () => closeReferenceAddModal());
+  document.getElementById('reference-add-confirm')?.addEventListener('click', () => void confirmReferenceAdd());
+  document.getElementById('reference-add-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeReferenceAddModal();
   });
-  document.getElementById('route-reference-add')?.addEventListener('click', () => {
-    const group = selectedGroup();
-    if (!group || !isTransitGroup(group)) {
-      setDriveStatus('Сначала выберите существующий маршрут в списке или на карте, затем нажмите «Взять ориентир»');
-      return;
-    }
-    if (draftReferenceRelationId === group.relation.id) {
-      setDriveStatus('Этот маршрут уже выбран ориентиром');
-      return;
-    }
-    setDraftReferenceRoute(group.relation.id);
-    const ways = group.relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).length;
-    setDriveStatus('Ориентир: ' + group.label + ' · ' + group.name
-      + (ways > 0 ? ' — линия выделена ярко, остановки отмечены конусами' : ' — дорог в отношении нет, его остановки отмечены конусами')
-      + '. Теперь можно начинать новый маршрут');
+  document.getElementById('reference-pick-gpx')?.addEventListener('click', () => {
+    const input = document.getElementById('reference-modal-gpx-file') as HTMLInputElement | null;
+    if (!input) return;
+    input.value = '';
+    input.click();
+  });
+  (document.getElementById('reference-modal-gpx-file') as HTMLInputElement | null)?.addEventListener('change', (event) => {
+    const input = event.target as HTMLInputElement;
+    pendingReferenceGpxFiles = Array.from(input.files ?? []);
+    updatePickedReferenceGpxFiles();
   });
   document.getElementById('start-gpx')?.addEventListener('click', () => triggerGpxFilePicker());
   document.getElementById('modify-gpx-load')?.addEventListener('click', () => triggerGpxFilePicker());
-  for (const id of ['gpx-clear', 'modify-gpx-clear']) {
-    document.getElementById(id)?.addEventListener('click', () => clearGpxTrack());
-  }
+  document.getElementById('modify-gpx-clear')?.addEventListener('click', () => clearAllReferences());
   (document.getElementById('gpx-file') as HTMLInputElement | null)?.addEventListener('change', (event) => {
     const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
+    const files = Array.from(input.files ?? []);
     input.value = '';
-    if (file) void loadGpxTrackFile(file);
+    if (files.length > 0) void loadGpxTrackFiles(files);
   });
   document.getElementById('route-wizard')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeRouteWizard();
@@ -17606,6 +17771,11 @@ function bindUi(): void {
     }
     if (controlsTutorialResolve) {
       if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault(); closeControlsTutorial(); }
+      return;
+    }
+    if (event.key === 'Escape' && !document.getElementById('reference-add-modal')?.classList.contains('hidden')) {
+      event.preventDefault();
+      closeReferenceAddModal();
       return;
     }
     if (event.key === 'Escape' && !document.getElementById('route-disable-modal')?.classList.contains('hidden')) {

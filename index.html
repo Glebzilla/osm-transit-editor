@@ -300,19 +300,15 @@
           <input id="route-from" placeholder="откуда" />
           <input id="route-to" placeholder="куда" />
         </div>
-        <div class="gpx-track-bar" title="GPX-трек — ориентир для вождения: рисуется объёмной 3D-линией, как маршруты, но не переносится в OSM и не экспортируется">
-          <button id="gpx-load" type="button">📁 GPX-трек</button>
-          <button id="gpx-clear" type="button" class="hidden" title="Убрать GPX-трек с карты">✖ Убрать трек</button>
-          <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden />
+        <div id="reference-box" class="reference-box">
+          <div class="reference-head">
+            <span class="reference-title">🧭 Ориентир</span>
+            <button id="reference-add" type="button" class="reference-add-btn" title="Добавить ориентиры: несколько маршрутов и/или несколько GPX-треков">＋</button>
+          </div>
+          <div id="reference-list" class="reference-list"></div>
+          <div id="reference-empty" class="reference-empty">Пока пусто — нажмите «+», чтобы добавить маршруты и/или GPX-треки</div>
         </div>
-        <div class="gpx-track-bar route-reference-add-bar" title="Выберите существующий маршрут в списке или на карте, затем нажмите — его линия/остановки будут видны во время рисования нового маршрута">
-          <button id="route-reference-add" type="button">🧭 Взять ориентир</button>
-        </div>
-        <div id="gpx-info" class="gpx-info hidden"></div>
-        <div id="route-reference-bar" class="gpx-track-bar hidden" title="Маршрут-ориентир: его линия и остановки видны на карте, пока вы рисуете новый маршрут; в новый маршрут и OSM он не переносится">
-          <button id="route-reference-clear" type="button">✖ Убрать ориентир</button>
-        </div>
-        <div id="route-reference-info" class="gpx-info hidden"></div>
+        <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" multiple hidden />
         <div id="drive-status">Маршрут не начат</div>
         <div id="draft-repair" class="draft-repair hidden">
           <div id="draft-repair-info" class="draft-repair-info"></div>
@@ -672,9 +668,9 @@
       <div class="modify-warning">⚠ Перед изменением проверьте, что все недостающие остановки уже нарисованы в режиме «Остановки».</div>
       <div class="modify-hint">Новый участок записывается до выбранной остановки возврата. Заканчивайте поездку («Закончить участок» / Esc) <b>ПОСЛЕ</b> места внесения изменений.</div>
       <div class="gpx-track-bar modify-gpx-bar" title="GPX-трек — дополнительная объёмная линия-ориентир при изменении маршрута; не переносится в OSM и не экспортируется">
-        <button type="button" id="modify-gpx-load" title="Загрузить GPX-трек как дополнительную линию-ориентир при изменении маршрута">📁 GPX-трек (ориентир)</button>
-        <button type="button" id="modify-gpx-clear" class="hidden" title="Убрать GPX-трек с карты">✖ Убрать</button>
-        <span id="modify-gpx-info" class="gpx-inline-info">GPX-трек как дополнительная линия-ориентир (необязательно)</span>
+        <button type="button" id="modify-gpx-load" title="Добавить один или несколько GPX-треков в ориентиры (можно несколько файлов сразу)">📁 Добавить GPX-треки</button>
+        <button type="button" id="modify-gpx-clear" class="hidden" title="Убрать все ориентиры (маршруты и GPX-треки) с карты">✖ Очистить ориентиры</button>
+        <span id="modify-gpx-info" class="gpx-inline-info">Ориентир: маршруты и GPX-треки (необязательно)</span>
       </div>
       <label class="feedback-label" for="modify-start-stop">С какой остановки меняем маршрут?</label>
       <select id="modify-start-stop"></select>
@@ -998,6 +994,24 @@
       </div>
     </div>
     <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
+    <div id="reference-add-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="reference-add-title">
+      <div class="split-card start-card reference-add-card">
+        <h3 id="reference-add-title">Добавить ориентир</h3>
+        <p class="start-modal-hint">Отметьте один или несколько маршрутов и/или добавьте несколько GPX-треков сразу — всё попадёт в общий список ориентиров.</p>
+        <div class="reference-pick-title">Маршруты из загруженных</div>
+        <div id="reference-route-options" class="reference-route-options"></div>
+        <div class="reference-pick-title">GPX-треки</div>
+        <div class="reference-pick-gpx-row">
+          <button type="button" id="reference-pick-gpx">📁 Выбрать GPX-файлы (можно несколько)</button>
+          <input id="reference-modal-gpx-file" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" multiple hidden />
+        </div>
+        <div id="reference-picked-gpx" class="reference-picked-gpx">Файлы не выбраны</div>
+        <div class="actions split-actions">
+          <button type="button" id="reference-add-confirm" class="primary">Добавить</button>
+          <button type="button" id="reference-add-cancel">Отмена</button>
+        </div>
+      </div>
+    </div>
     <div id="auto-stop-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="auto-stop-title">
       <div class="split-card start-card auto-stop-card">
         <h3 id="auto-stop-title">Создать stop_position автоматически?</h3>

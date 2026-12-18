@@ -1725,20 +1725,24 @@ export function setReferenceStopSink(sink: ((points: ReferenceStopPoint[]) => vo
   referenceStopSink = sink;
 }
 
-/** Остановки/платформы маршрута-ориентира: отдаём вниз в 3D-слой (конусы). */
+/** Остановки/платформы всех маршрутов-ориентиров: отдаём вниз в 3D-слой (конусы). */
 export function updateReferenceRouteStops(
   _map: MapLibreMap,
-  relation: { members: Array<{ type: string; ref: number; role: string }> } | null,
+  relations: Array<{ members: Array<{ type: string; ref: number; role: string }> }> | null,
   data: { nodes: Map<number, { lon: number; lat: number }> },
 ): void {
   const points: ReferenceStopPoint[] = [];
-  if (relation) {
+  const seen = new Set<string>();
+  for (const relation of relations ?? []) {
     for (const member of relation.members) {
       if (member.type !== 'node') continue;
       const node = data.nodes.get(member.ref);
       if (!node) continue;
       const isPlatform = member.role === 'platform' || member.role.startsWith('platform_');
       if (!isPlatform && !(member.role === 'stop' || member.role.startsWith('stop_'))) continue;
+      const key = member.ref + ':' + (isPlatform ? 'platform' : 'stop');
+      if (seen.has(key)) continue;
+      seen.add(key);
       points.push({ lon: node.lon, lat: node.lat, kind: isPlatform ? 'platform' : 'stop' });
     }
   }
