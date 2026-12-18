@@ -9,7 +9,14 @@ import { routeLines, type RouteGroup } from '../osm/geo';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 const BASE_ALTITUDE = 0.5;
-const STEP_ALTITUDE = 0.3;
+const STEP_ALTITUDE = 0.12;
+/** Максимум уровней «стопки»: новые/поздние маршруты не улетают на высоту дома. */
+const MAX_ROUTE_STACK_SLOTS = 12;
+/** Высота 3D-линии маршрута по его slot (с зацикливанием стопки, чтобы не было 30-го этажа). */
+export function routeLineAltitude(slot: number): number {
+  const index = Number.isFinite(slot) ? Math.max(0, Math.floor(slot)) : 0;
+  return BASE_ALTITUDE + (index % MAX_ROUTE_STACK_SLOTS) * STEP_ALTITUDE;
+}
 /** Длина куска линии одного цвета при чередовании цветов маршрута, м. */
 const COLOR_CHUNK_METERS = 80;
 /** GPX-трек-ориентир: яркая линия, чтобы её было видно и на спутнике, и поверх маршрутов. */
@@ -96,7 +103,7 @@ export class Routes3DLayer implements CustomLayerInterface {
    */
   private gpxSegments: LonLat[][] = [];
   private gpxLines: RouteLine[] = [];
-  private maxRouteSlot = -1;
+  private maxRouteAltitude = BASE_ALTITUDE;
   private gpxBuiltAltitude = Number.NaN;
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
@@ -183,7 +190,7 @@ export class Routes3DLayer implements CustomLayerInterface {
       this.map?.triggerRepaint();
       return;
     }
-    const altitude = BASE_ALTITUDE + (this.maxRouteSlot + 1) * STEP_ALTITUDE;
+    const altitude = this.maxRouteAltitude + STEP_ALTITUDE;
     for (const coords of this.gpxSegments) {
       if (coords.length < 2) continue;
       const positions: number[] = [];
@@ -222,10 +229,10 @@ export class Routes3DLayer implements CustomLayerInterface {
 
   setData(data: OsmData, groups: RouteGroup[]): void {
     this.clearRoutes();
-    this.maxRouteSlot = -1;
+    this.maxRouteAltitude = BASE_ALTITUDE;
     groups.forEach((group) => {
-      if (group.slot > this.maxRouteSlot) this.maxRouteSlot = group.slot;
-      const altitude = BASE_ALTITUDE + group.slot * STEP_ALTITUDE;
+      const altitude = routeLineAltitude(group.slot);
+      if (altitude > this.maxRouteAltitude) this.maxRouteAltitude = altitude;
       const palette = group.colors && group.colors.length > 0 ? group.colors : [group.color];
       for (const coords of routeLines(group.relation, data)) {
         if (coords.length < 2) continue;
@@ -261,7 +268,7 @@ export class Routes3DLayer implements CustomLayerInterface {
         }
       }
     });
-    const gpxAltitude = BASE_ALTITUDE + (this.maxRouteSlot + 1) * STEP_ALTITUDE;
+    const gpxAltitude = this.maxRouteAltitude + STEP_ALTITUDE;
     if (gpxAltitude !== this.gpxBuiltAltitude) this.rebuildGpxLines();
     this.scene.visible = this.visible;
     this.applyStyle();

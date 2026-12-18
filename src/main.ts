@@ -11,7 +11,7 @@ import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
-import { Routes3DLayer } from './render/routes3d';
+import { Routes3DLayer, routeLineAltitude } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3d';
@@ -1447,7 +1447,7 @@ function routeAt(point: { x: number; y: number }): RouteGroup | null {
     : visibleGroups();
   for (const group of hitGroups) {
     if (disabledRoutes.has(group.relation.id)) continue;
-    const altitude = 0.5 + group.slot * 0.3;
+    const altitude = routeLineAltitude(group.slot);
     for (const line of routeLines(group.relation, data)) {
       let previous: { x: number; y: number } | null = null;
       for (const coord of line) {
