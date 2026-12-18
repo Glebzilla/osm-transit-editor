@@ -343,6 +343,8 @@ interface CreatedPlatformNode {
   lat: number;
   name: string;
   stopId: number;
+  /** Вид транспорта платформы (bus/tram/trolleybus/rail) для тега вида транспорта. */
+  mode?: CreatedStop['mode'];
   /** Правленые теги: полный набор вместо defaultPlatformTags. */
   tags?: Record<string, string>;
 }
@@ -4886,7 +4888,7 @@ function areaTagsFromSources(name: string, ...sources: Array<Record<string, stri
 function liveTagsFor(type: 'node' | 'way', id: number): Record<string, string> | undefined {
   if (type === 'node') {
     const createdPlatform = createdPlatforms.find((item) => item.tempId === id);
-    if (createdPlatform) return createdPlatform.tags ?? defaultPlatformTags(createdPlatform.name);
+    if (createdPlatform) return createdPlatform.tags ?? defaultPlatformTags(createdPlatform.name, createdPlatform.mode);
     const createdStop = createdStops.find((item) => item.tempId === id);
     if (createdStop) return createdStop.tags ?? defaultStopTags(createdStop);
     return editedNodes.get(id) ?? data.nodes.get(id)?.tags;
@@ -5530,7 +5532,7 @@ function resolveStopTagTarget(): StopTagTarget | null {
       key: 'draft-platform:' + platform.tempId,
       title: 'Теги платформы',
       name: platform.name,
-      getTags: () => ({ ...(platform.tags ?? defaultPlatformTags(platform.name)) }),
+      getTags: () => ({ ...(platform.tags ?? defaultPlatformTags(platform.name, platform.mode)) }),
       setTags: (tags) => { platform.tags = { ...tags }; },
     };
   }
@@ -6686,6 +6688,7 @@ function exportStops(): void {
       lon: platform.lon,
       lat: platform.lat,
       name: platform.name,
+      mode: platform.mode,
       tags: platform.tags,
     })),
     areas,
@@ -10187,6 +10190,7 @@ async function exportAll(): Promise<void> {
           lon: platform.lon,
           lat: platform.lat,
           name: platform.name,
+          mode: platform.mode,
           tags: platform.tags,
         })),
         areas,
@@ -12255,17 +12259,20 @@ function bindUi(): void {
       const stop = pickingStartPlatformFor;
       const lon = event.lngLat.lng;
       const lat = event.lngLat.lat;
+      const stopTags = liveTagsFor('node', stop.node.id) ?? stop.node.tags;
+      const stopMode = stopModeForRpt(stopTags) as CreatedStop['mode'];
       const platform: CreatedPlatformNode = {
         tempId: nextPlatformId--,
         lon,
         lat,
         name: stop.label,
         stopId: stop.node.id,
+        mode: stopMode,
       };
-      const stopNameTags = altNameTags(liveTagsFor('node', stop.node.id));
+      const stopNameTags = altNameTags(stopTags);
       if (rptEnabled || Object.keys(stopNameTags).length > 0) {
         platform.tags = withAltNames(
-          rptEnabled ? refinedPlatformTags(stop.label, stopModeForRpt(stop.node.tags)) : defaultPlatformTags(stop.label, stopModeForRpt(stop.node.tags)),
+          rptEnabled ? refinedPlatformTags(stop.label, stopMode) : defaultPlatformTags(stop.label, stopMode),
           stopNameTags,
         );
       }
@@ -12396,17 +12403,20 @@ function bindUi(): void {
     }
     if (pendingPlatformForStop) {
       const stop = pendingPlatformForStop;
+      const stopTags = liveTagsFor('node', stop.node.id) ?? stop.node.tags;
+      const stopMode = stopModeForRpt(stopTags) as CreatedStop['mode'];
       const platform: CreatedPlatformNode = {
         tempId: nextPlatformId--,
         lon: event.lngLat.lng,
         lat: event.lngLat.lat,
         name: stop.label,
         stopId: stop.node.id,
+        mode: stopMode,
       };
-      const stopNameTags = altNameTags(liveTagsFor('node', stop.node.id));
+      const stopNameTags = altNameTags(stopTags);
       if (rptEnabled || Object.keys(stopNameTags).length > 0) {
         platform.tags = withAltNames(
-          rptEnabled ? refinedPlatformTags(stop.label, stopModeForRpt(stop.node.tags)) : defaultPlatformTags(stop.label, stopModeForRpt(stop.node.tags)),
+          rptEnabled ? refinedPlatformTags(stop.label, stopMode) : defaultPlatformTags(stop.label, stopMode),
           stopNameTags,
         );
       }

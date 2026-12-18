@@ -18,7 +18,7 @@ function esc(value: string): string {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-const MODE_TAG: Record<string, string> = { bus: 'bus', tram: 'tram', trolleybus: 'trolleybus', rail: 'rail' };
+const MODE_TAG: Record<string, string> = { bus: 'bus', tram: 'tram', trolleybus: 'trolleybus', rail: 'train' };
 
 /** Название по умолчанию: «Трамвай 5: откуда → куда». */
 export function defaultRouteName(meta: RouteMeta): string {
@@ -42,17 +42,14 @@ export function defaultStopTags(stop: CreatedStop): Record<string, string> {
   };
 }
 
-/** Теги новой платформы-узла по умолчанию. */
+/** Теги новой платформы-узла по умолчанию: современная схема PTv2 (без старых highway=bus_stop). */
 export function defaultPlatformTags(name: string, mode?: string): Record<string, string> {
   const modeKey = MODE_TAG[mode ?? 'bus'] ?? 'bus';
-  const tags: Record<string, string> = {
+  return {
     public_transport: 'platform',
     name,
     [modeKey]: 'yes',
   };
-  // Как у пресета остановки в iD: автобусная/троллейбусная платформа — ещё и highway=bus_stop.
-  if (modeKey === 'bus' || modeKey === 'trolleybus') tags.highway = 'bus_stop';
-  return tags;
 }
 
 /**
@@ -61,15 +58,17 @@ export function defaultPlatformTags(name: string, mode?: string): Record<string,
  * ЖД/электричка — railway=halt.
  */
 export function refinedStopTags(name: string, mode?: string): Record<string, string> {
-  if (mode === 'tram') return { railway: 'tram_stop', name };
-  if (mode === 'rail') return { railway: 'halt', name };
-  return { highway: 'bus_stop', name };
+  const modeKey = MODE_TAG[mode ?? 'bus'] ?? 'bus';
+  if (mode === 'tram') return { railway: 'tram_stop', name, [modeKey]: 'yes' };
+  if (mode === 'rail') return { railway: 'halt', name, [modeKey]: 'yes' };
+  return { highway: 'bus_stop', name, [modeKey]: 'yes' };
 }
 
 /** Refined Public Transport: отдельная платформа (если она вообще есть). */
 export function refinedPlatformTags(name: string, mode?: string): Record<string, string> {
-  if (mode === 'tram' || mode === 'rail') return { railway: 'platform', name };
-  return { highway: 'platform', name };
+  const modeKey = MODE_TAG[mode ?? 'bus'] ?? 'bus';
+  if (mode === 'tram' || mode === 'rail') return { railway: 'platform', name, [modeKey]: 'yes' };
+  return { highway: 'platform', name, [modeKey]: 'yes' };
 }
 
 /** Теги нового отношения stop_area по умолчанию. */
@@ -368,6 +367,8 @@ export interface CreatedPlatformNode {
   lon: number;
   lat: number;
   name: string;
+  /** Вид транспорта платформы (bus/tram/trolleybus/rail) для тега вида транспорта. */
+  mode?: string;
   /** Правленые теги новой платформы: полный набор вместо defaultPlatformTags. */
   tags?: Record<string, string>;
 }
@@ -484,7 +485,7 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
 
   for (const platform of changes.platforms) {
     xml += nodeXml(platform.tempId, 0, platform.lat, platform.lon,
-      platform.tags ?? defaultPlatformTags(platform.name));
+      platform.tags ?? defaultPlatformTags(platform.name, platform.mode));
   }
 
   for (const [id, out] of nodes) {
