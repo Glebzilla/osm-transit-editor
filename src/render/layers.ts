@@ -39,6 +39,9 @@ export const ROAD_CLASSES = [
   'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',
 ];
 
+/** Сервисные дороги (дворы, парковки, проезды) показываем только при приближении. */
+export const SERVICE_ROAD_MIN_ZOOM = 16;
+
 /** Пешеходные, велосипедные и прочие немоторизованные пути (отдельный выключаемый слой). */
 export const PEDESTRIAN_CLASSES: Record<string, { width: number; dashed: boolean }> = {
   footway: { width: 1.25, dashed: false },
@@ -463,18 +466,41 @@ export function initLayers(map: MapLibreMap): void {
   // оказывается поверх железной дороги, а тоннель — под дорогами.
   for (const level of LINEAR_LEVELS) {
     const onlyLevel = ['==', ['get', 'level'], level] as unknown as any;
+    const notService = ['!=', ['get', 'class'], 'service'] as unknown as any;
+    const onlyService = ['==', ['get', 'class'], 'service'] as unknown as any;
     map.addLayer({
       id: 'road-casing-' + level,
       type: 'line',
       source: 'roads',
-      filter: onlyLevel,
+      filter: ['all', onlyLevel, notService] as unknown as any,
       paint: { 'line-color': '#11151c', 'line-width': ['+', ['*', ['get', 'width'], 1.7], 2], 'line-opacity': 0.7 },
     });
     map.addLayer({
       id: 'roads-' + level,
       type: 'line',
       source: 'roads',
-      filter: onlyLevel,
+      filter: ['all', onlyLevel, notService] as unknown as any,
+      paint: {
+        'line-color': roadColor,
+        'line-width': ['*', ['get', 'width'], 1.7],
+        'line-opacity': 0.92,
+      },
+    });
+    // Сервисные дороги (дворы, парковки, проезды) — только начиная с zoom 16.
+    map.addLayer({
+      id: 'road-service-casing-' + level,
+      type: 'line',
+      source: 'roads',
+      minzoom: SERVICE_ROAD_MIN_ZOOM,
+      filter: ['all', onlyLevel, onlyService] as unknown as any,
+      paint: { 'line-color': '#11151c', 'line-width': ['+', ['*', ['get', 'width'], 1.7], 2], 'line-opacity': 0.7 },
+    });
+    map.addLayer({
+      id: 'road-service-' + level,
+      type: 'line',
+      source: 'roads',
+      minzoom: SERVICE_ROAD_MIN_ZOOM,
+      filter: ['all', onlyLevel, onlyService] as unknown as any,
       paint: {
         'line-color': roadColor,
         'line-width': ['*', ['get', 'width'], 1.7],
@@ -560,26 +586,37 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
 
+  const roadLabelLayout = {
+    'text-field': ['get', 'name'] as unknown as any,
+    'text-font': ['Noto Sans Regular'],
+    'text-size': ['interpolate', ['linear'], ['zoom'], 14, 8, 17, 11] as unknown as any,
+    'symbol-placement': 'line' as const,
+    'text-rotation-alignment': 'map' as const,
+    'text-allow-overlap': false,
+    'text-padding': 2,
+  };
+  const roadLabelPaint = {
+    'text-color': '#f2f4f8',
+    'text-halo-color': '#11151c',
+    'text-halo-width': 1.5,
+  };
   map.addLayer({
     id: 'road-labels',
     type: 'symbol',
     source: 'roads',
     minzoom: 14,
-    filter: ['has', 'name'],
-    layout: {
-      'text-field': ['get', 'name'],
-      'text-font': ['Noto Sans Regular'],
-      'text-size': ['interpolate', ['linear'], ['zoom'], 14, 8, 17, 11],
-      'symbol-placement': 'line',
-      'text-rotation-alignment': 'map',
-      'text-allow-overlap': false,
-      'text-padding': 2,
-    },
-    paint: {
-      'text-color': '#f2f4f8',
-      'text-halo-color': '#11151c',
-      'text-halo-width': 1.5,
-    },
+    filter: ['all', ['has', 'name'], ['!=', ['get', 'class'], 'service']] as unknown as any,
+    layout: roadLabelLayout,
+    paint: roadLabelPaint,
+  });
+  map.addLayer({
+    id: 'road-service-labels',
+    type: 'symbol',
+    source: 'roads',
+    minzoom: SERVICE_ROAD_MIN_ZOOM,
+    filter: ['all', ['has', 'name'], ['==', ['get', 'class'], 'service']] as unknown as any,
+    layout: roadLabelLayout,
+    paint: roadLabelPaint,
   });
 
   map.addLayer({
@@ -1714,8 +1751,12 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
   const ids: Record<string, string[]> = {
     roads: [
       'buildings-fill', 'buildings-line',
-      ...LINEAR_LEVELS.flatMap((level) => ['road-casing-' + level, 'roads-' + level, 'rail-casing-' + level, 'rail-' + level]),
-      'road-oneway-arrows', 'road-labels',
+      ...LINEAR_LEVELS.flatMap((level) => [
+        'road-casing-' + level, 'roads-' + level,
+        'road-service-casing-' + level, 'road-service-' + level,
+        'rail-casing-' + level, 'rail-' + level,
+      ]),
+      'road-oneway-arrows', 'road-labels', 'road-service-labels',
     ],
     foot: LINEAR_LEVELS.flatMap((level) => ['pedestrian-casing-' + level, 'pedestrian-paths-' + level, 'pedestrian-dashed-' + level]),
     addresses: ['addresses', 'address-labels'],

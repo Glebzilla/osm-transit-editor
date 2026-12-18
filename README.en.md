@@ -32,6 +32,8 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
   `stop_position` (falling back to the nearest road if there is no unambiguous pair);
 - winter 3D layer (`xmas:feature`, ice rinks, ski trails); in Pro you can place new winter objects
   by clicking the map in Stops mode;
+- service roads (`highway=service`: yards, parking, driveways) disappear when zoomed out
+  (threshold `SERVICE_ROAD_MIN_ZOOM = 16` in `src/render/layers.ts`) to reduce clutter;
 - **labels at planetary zoom**: countries, regions, capitals and cities from global
   OpenFreeMap OSM tiles (preferring `name:ru`); in vector basemap mode oceans and country
   borders are also shown at low zoom;
