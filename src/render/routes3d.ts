@@ -26,7 +26,7 @@ const GPX_TRACK_WIDTH = 4;
 const GPX_TRACK_OPACITY = 0.95;
 /** «Червь» черновика: самый низкий уровень (ниже маршрутов), толще линий маршрутов. */
 const WORM_ALTITUDE = 0.12;
-const WORM_SOLID_WIDTH = 10;
+const WORM_SOLID_WIDTH = 16;
 const WORM_COLOR = '#ffd166';
 
 /** Режет линию на куски с чередующимися цветами (соседние куски делят точку стыка). */

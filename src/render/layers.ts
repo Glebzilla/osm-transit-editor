@@ -882,7 +882,7 @@ export function initLayers(map: MapLibreMap): void {
     layout: { 'line-cap': 'round', 'line-join': 'round', visibility: 'none' },
     paint: {
       'line-color': '#141414',
-      'line-width': 12,
+      'line-width': 19,
       'line-opacity': 0.95,
     },
   });
@@ -893,7 +893,7 @@ export function initLayers(map: MapLibreMap): void {
     layout: { 'line-cap': 'round', 'line-join': 'round', visibility: 'none' },
     paint: {
       'line-color': '#ffd166',
-      'line-width': 7,
+      'line-width': 11,
       'line-dasharray': [2, 1.5],
       'line-opacity': 1,
     },
