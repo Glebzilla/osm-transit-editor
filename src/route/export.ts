@@ -42,12 +42,19 @@ export function defaultStopTags(stop: CreatedStop): Record<string, string> {
   };
 }
 
-/** Теги новой платформы-узла: только современная схема PTv2, без вида транспорта и старых тегов. */
-export function defaultPlatformTags(name: string, _mode?: string): Record<string, string> {
-  return {
+/**
+ * Теги новой платформы-узла: современная PTv2-схема + старый тег для совместимости
+ * с рендерами (highway=bus_stop для автобуса/троллейбуса, railway=platform для рельсового).
+ * Вид транспорта (bus=yes/tram=yes/...) на платформе не ставится.
+ */
+export function defaultPlatformTags(name: string, mode?: string): Record<string, string> {
+  const tags: Record<string, string> = {
     public_transport: 'platform',
     name,
   };
+  if (mode === 'tram' || mode === 'rail') tags.railway = 'platform';
+  else tags.highway = 'bus_stop';
+  return tags;
 }
 
 /**
@@ -364,6 +371,8 @@ export interface CreatedPlatformNode {
   lon: number;
   lat: number;
   name: string;
+  /** Вид транспорта владельца — нужен только чтобы выбрать highway=bus_stop или railway=platform. */
+  mode?: string;
   /** Правленые теги новой платформы: полный набор вместо defaultPlatformTags. */
   tags?: Record<string, string>;
 }
@@ -480,7 +489,7 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
 
   for (const platform of changes.platforms) {
     xml += nodeXml(platform.tempId, 0, platform.lat, platform.lon,
-      platform.tags ?? defaultPlatformTags(platform.name));
+      platform.tags ?? defaultPlatformTags(platform.name, platform.mode));
   }
 
   for (const [id, out] of nodes) {
