@@ -6,7 +6,45 @@ const API = 'https://api.openstreetmap.org/api/0.6';
 /** Сколько ждать ответа OSM API, прежде чем сдаться (медленный интернет). */
 const REQUEST_TIMEOUT_MS = 60000;
 
+/** OSM API вернул 429 (слишком много запросов/данных): глобальная пауза для всех запросов. */
+export class OsmRateLimitError extends Error {
+  retryAfterMs: number;
+  constructor(message: string, retryAfterMs: number) {
+    super(message);
+    this.name = 'OsmRateLimitError';
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+let apiBlockedUntil = 0;
+
+export function isOsmRateLimitError(error: unknown): error is OsmRateLimitError {
+  return error instanceof OsmRateLimitError
+    || (error instanceof Error && error.name === 'OsmRateLimitError');
+}
+
+/** Сколько ещё действует глобальная пауза OSM API, мс. */
+export function osmApiBlockedMs(): number {
+  return Math.max(0, apiBlockedUntil - Date.now());
+}
+
+function rateLimitDelayMs(response: Response, text: string): number {
+  const header = Number(response.headers.get('retry-after'));
+  if (Number.isFinite(header) && header > 0) return Math.round(header * 1000);
+  const match = /try again in\s+(\d+)\s*(?:sec|second)/i.exec(text)
+    ?? /через\s+(\d+)\s*сек/i.exec(text);
+  if (match) return Math.max(5000, Number(match[1]) * 1000);
+  return 60000;
+}
+
 async function getXml(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<string> {
+  const blocked = apiBlockedUntil - Date.now();
+  if (blocked > 0) {
+    throw new OsmRateLimitError(
+      'OSM API временно ограничил частоту запросов — повторите через ' + Math.ceil(blocked / 1000) + ' с',
+      blocked,
+    );
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -19,6 +57,17 @@ async function getXml(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<stri
     });
     if (!response.ok) {
       const text = await response.text();
+      if (response.status === 429) {
+        const delay = rateLimitDelayMs(response, text);
+        apiBlockedUntil = Math.max(apiBlockedUntil, Date.now() + delay + 1000);
+        // Не все fetch-ошибки несут русский текст — сохраняем исходный ответ OSM для логов.
+        const raw = text.replace(/\s+/g, ' ').slice(0, 160);
+        throw new OsmRateLimitError(
+          'OSM API 429: слишком много запросов/данных — пауза ' + Math.ceil(delay / 1000) + ' с'
+          + (raw ? ' (' + raw + ')' : ''),
+          delay,
+        );
+      }
       throw new Error('OSM API ' + response.status + ': ' + text.slice(0, 200));
     }
     return await response.text();

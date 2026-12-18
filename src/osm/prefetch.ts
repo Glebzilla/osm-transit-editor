@@ -1,4 +1,4 @@
-import { fetchBBox } from './api';
+import { fetchBBox, isOsmRateLimitError, osmApiBlockedMs } from './api';
 import type { BBox, LonLat, OsmData } from './types';
 import { distanceMeters } from './types';
 
@@ -12,7 +12,7 @@ import { distanceMeters } from './types';
 export const PREFETCH_TILE_LON = 0.002;
 export const PREFETCH_TILE_LAT = 0.0025;
 const TILE_TIMEOUT_MS = 15000;
-const REQUEST_INTERVAL_MS = 350;
+const REQUEST_INTERVAL_MS = 700;
 
 export interface PrefetchTile {
   ix: number;
@@ -63,9 +63,9 @@ export function lookaheadBBox(position: LonLat, heading: number): BBox {
   let south = Infinity;
   let east = -Infinity;
   let north = -Infinity;
-  // вперёд от -150 м (чуть позади) до 950 м, по бокам ±340 м
-  for (const fwd of [-150, 950]) {
-    for (const right of [-340, 340]) {
+  // вперёд от -150 м (чуть позади) до 700 м, по бокам ±260 м (меньше запросов к OSM API)
+  for (const fwd of [-150, 700]) {
+    for (const right of [-260, 260]) {
       const eastM = fx * fwd + rx * right;
       const northM = fy * fwd + ry * right;
       const lon = position[0] + eastM / mLon;
@@ -123,9 +123,11 @@ export class SurroundingsPrefetcher {
   private failures = new Map<string, number>();
   private active = 0;
   private lastRequestAt = 0;
+  private rateLimitedUntil = 0;
+  private resumeTimer: number | undefined;
 
   constructor(options: PrefetcherOptions) {
-    this.concurrency = Math.max(1, options.concurrency ?? 4);
+    this.concurrency = Math.max(1, options.concurrency ?? 2);
     this.onTile = options.onTile;
     this.onError = options.onError;
     this.onProgress = options.onProgress;
@@ -134,6 +136,11 @@ export class SurroundingsPrefetcher {
 
   reset(): void {
     this.generation += 1;
+    if (this.resumeTimer !== undefined) {
+      window.clearTimeout(this.resumeTimer);
+      this.resumeTimer = undefined;
+    }
+    this.rateLimitedUntil = 0;
     this.covered.clear();
     this.queued.clear();
     this.inFlight.clear();
@@ -154,9 +161,29 @@ export class SurroundingsPrefetcher {
     }
   }
 
+  private blockedMs(): number {
+    const now = Date.now();
+    return Math.max(this.rateLimitedUntil - now, osmApiBlockedMs());
+  }
+
+  private scheduleResume(delayMs: number): void {
+    if (this.resumeTimer !== undefined) return;
+    const wait = Math.max(500, Math.min(delayMs + 250, 130000));
+    this.resumeTimer = window.setTimeout(() => {
+      this.resumeTimer = undefined;
+      this.rateLimitedUntil = 0;
+      this.pump();
+      this.onProgress?.();
+    }, wait);
+  }
+
   /** Поставить в очередь тайлы вокруг позиции и впереди по курсу. */
   requestCorridor(position: LonLat, heading: number): void {
     const now = Date.now();
+    if (this.blockedMs() > 0) {
+      this.scheduleResume(this.blockedMs());
+      return;
+    }
     if (now - this.lastRequestAt < REQUEST_INTERVAL_MS) return;
     this.lastRequestAt = now;
     const bbox = lookaheadBBox(position, heading);
@@ -184,6 +211,11 @@ export class SurroundingsPrefetcher {
   }
 
   private pump(): void {
+    const blocked = this.blockedMs();
+    if (blocked > 0) {
+      this.scheduleResume(blocked);
+      return;
+    }
     while (this.active < this.concurrency && this.queued.size > 0) {
       let bestKey = '';
       let best: QueueEntry | null = null;
@@ -207,9 +239,20 @@ export class SurroundingsPrefetcher {
         this.onTile(loaded, tile);
       }).catch((error) => {
         if (generation !== this.generation) return;
+        if (isOsmRateLimitError(error)) {
+          // 429 общий для всего API: ставим паузу и возвращаем тайл в очередь,
+          // чтобы после паузы продолжить, а не долбить API каждые 5 секунд.
+          const wasBlocked = this.rateLimitedUntil > Date.now();
+          const delay = Math.max(5000, error.retryAfterMs || 60000);
+          this.rateLimitedUntil = Math.max(this.rateLimitedUntil, Date.now() + delay);
+          this.queued.set(tile.key, { tile, priority: best.priority });
+          this.scheduleResume(delay);
+          if (!wasBlocked) this.onError?.(tile, error);
+          return;
+        }
         const attempts = (this.failures.get(tile.key) ?? 0) + 1;
         this.failures.set(tile.key, attempts);
-        // Повторяем позже: 5, 10, 20… секунд, чтобы не долбить API при 429/сбоях.
+        // Повторяем позже: 5, 10, 20… секунд, чтобы не долбить API при сбоях.
         const cooldown = Math.min(60000, 5000 * 2 ** (attempts - 1));
         this.failedUntil.set(tile.key, Date.now() + cooldown);
         this.onError?.(tile, error);

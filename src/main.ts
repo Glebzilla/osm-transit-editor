@@ -8,7 +8,7 @@ import { AttributionControl, Map as MapLibreMap, Marker, NavigationControl, setW
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
-import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
+import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer, GPX_TRACK_COLORS, routeLineAltitude } from './render/routes3d';
@@ -1147,9 +1147,17 @@ let prefetchBaseTimer: number | undefined;
 let prefetchMediumTimer: number | undefined;
 let prefetchFullTimer: number | undefined;
 const surroundingsPrefetcher = new SurroundingsPrefetcher({
-  concurrency: 4,
+  concurrency: 2,
   onTile: (loaded, tile) => applyDrivePrefetch(loaded, tile.bbox),
-  onError: (tile, error) => console.warn('surroundings prefetch failed', tile.key, error),
+  onError: (tile, error) => {
+    if (isOsmRateLimitError(error)) {
+      const sec = Math.max(1, Math.ceil((error.retryAfterMs || 60000) / 1000));
+      console.warn('OSM API 429: загрузка окружения на паузе ' + sec + ' с (дальше продолжится автоматически)');
+      if (driving) setDriveStatus('OSM API временно ограничил загрузку — ждём ' + sec + ' с и продолжаем автоматически…');
+      return;
+    }
+    console.warn('surroundings prefetch failed', tile.key, error);
+  },
 });
 
 interface GeoPoint { lat: number; lon: number; }
@@ -6749,6 +6757,15 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     }
   } catch (error) {
     if (seq !== loadSeq) return;
+    if (isOsmRateLimitError(error)) {
+      const wait = Math.max(1000, error.retryAfterMs + 500);
+      setStatus('OSM API временно ограничил загрузку — пауза ' + Math.ceil(wait / 1000) + ' с, затем повторим автоматически…', 'loading');
+      window.setTimeout(() => {
+        if (seq !== loadSeq) return;
+        if (!driving && followEl.checked) void loadArea(bbox, auto);
+      }, wait);
+      return;
+    }
     console.error(error);
     const message = error instanceof Error ? error.message : String(error);
     setStatus(message.includes('too many nodes')
@@ -12536,6 +12553,22 @@ function bboxContains(bbox: BBox, lon: number, lat: number): boolean {
   return lon >= bbox.west && lon <= bbox.east && lat >= bbox.south && lat <= bbox.north;
 }
 
+async function fetchBBoxWithRateLimitRetry(bbox: BBox, timeoutMs: number, maxWaits = 2): Promise<OsmData> {
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await fetchBBox(bbox, { timeoutMs });
+    } catch (error) {
+      if (!isOsmRateLimitError(error) || attempt >= maxWaits) throw error;
+      attempt++;
+      const wait = Math.max(1000, error.retryAfterMs + 500);
+      if (driving) setDriveStatus('OSM API временно ограничил загрузку — ждём ' + Math.ceil(wait / 1000) + ' с и продолжаем…');
+      await new Promise<void>((resolve) => window.setTimeout(resolve, wait));
+      if (driving && !drive) throw error;
+    }
+  }
+}
+
 async function ensureNodeRoads(node: GraphNode): Promise<void> {
   if (loadedAreas.some((bbox) => bboxContains(bbox, node.lon, node.lat))) return;
   // Небольшой bbox вокруг узла: OSM API отдаёт большие области десятки секунд,
@@ -12550,7 +12583,7 @@ async function ensureNodeRoads(node: GraphNode): Promise<void> {
   };
   if (driving) setDriveStatus('Подгружаем дороги у развилки…');
   try {
-    const loaded = await fetchBBox(bbox, { timeoutMs: 15000 });
+    const loaded = await fetchBBoxWithRateLimitRetry(bbox, 15000);
     mergeData(data, loaded);
     applyLocalDataModifications(data);
     reapplyRoadEdits();
@@ -12561,6 +12594,10 @@ async function ensureNodeRoads(node: GraphNode): Promise<void> {
     render();
   } catch (error) {
     console.warn('junction area load failed', error);
+    if (isOsmRateLimitError(error)) {
+      const sec = Math.max(1, Math.ceil((error.retryAfterMs || 60000) / 1000));
+      setDriveStatus('OSM API временно ограничил загрузку — дороги у развилки не загрузились; повторите через ' + sec + ' с');
+    }
   }
 }
 
