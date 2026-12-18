@@ -6376,6 +6376,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
       if (pendingGroup) selectRoute(pendingGroup.key, false);
     }
     void ensurePendingRouteGeometryLoaded();
+    void ensureDraftRouteGeometryLoaded();
     if (localDraftRestoreNotice) {
       setStatus(localDraftRestoreNotice);
       localDraftRestoreNotice = '';
@@ -6419,6 +6420,7 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
     refreshAltLangInputs();
     render();
     void ensurePendingRouteGeometryLoaded();
+    void ensureDraftRouteGeometryLoaded();
     if (localDraftRestoreNotice) {
       setStatus(localDraftRestoreNotice);
       localDraftRestoreNotice = '';
@@ -13368,6 +13370,28 @@ async function collectChangesXml(): Promise<string | null> {
       deletedRelations: [...deletedRelations],
     }, data));
   }
+  // Новый маршрут без дорог загружать/экспортировать нельзя: сначала убеждаемся,
+  // что все way черновика есть в data (догружаем недостающие из OSM API после перезагрузки).
+  if (draft) {
+    if (draft.ways.length === 0 && (draft.stops.length > 0 || draft.path.length > 1)) {
+      const msg = 'В черновике нет дорог (way) — маршрут без дорог создать нельзя. Прокатитесь по маршруту заново или удалите черновик.';
+      setStatus(msg, 'error');
+      setDriveStatus(msg);
+      return null;
+    }
+    if (draft.ways.length > 0) {
+      const waysReady = await ensureDraftRouteGeometryLoaded();
+      if (!waysReady) {
+        const missing = draft.ways.filter((id) => !data.ways.has(id));
+        const sample = missing.slice(0, 8).map((id) => 'way ' + id).join(', ') + (missing.length > 8 ? ' …' : '');
+        const msg = 'Не удалось загрузить дороги черновика (' + sample + ') — экспорт и загрузка остановлены, '
+          + 'чтобы не создать маршрут без дорог. Проверьте интернет/область карты и повторите.';
+        setStatus(msg, 'error');
+        setDriveStatus(msg);
+        return null;
+      }
+    }
+  }
   let split: SplitPlan | null = null;
   if (draft && draft.ways.length > 0) {
     const prepared = await prepareSplit();
@@ -13392,6 +13416,14 @@ async function collectChangesXml(): Promise<string | null> {
       for (const pieces of split.replacements.values()) {
         for (const id of pieces) if (!used.has(id)) extraWays.push(id);
       }
+    }
+    const missingAfterSplit = routeDraft.ways.filter((id) => !routeData.ways.has(id));
+    if (missingAfterSplit.length > 0) {
+      const msg = 'В черновике не хватает дорог (' + missingAfterSplit.slice(0, 8).map((id) => 'way ' + id).join(', ')
+        + ') — экспорт и загрузка остановлены, чтобы не создать маршрут без дорог.';
+      setStatus(msg, 'error');
+      setDriveStatus(msg);
+      return null;
     }
     parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode), extraWays, { refined: rptEnabled }));
   }
@@ -17881,6 +17913,162 @@ function hydratePendingRouteGeometry(): void {
 }
 
 let pendingRouteGeometryLoading = false;
+
+function parseOsmXmlDocSafe(text: string): Document | null {
+  try {
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length > 0) return null;
+    return doc;
+  } catch {
+    return null;
+  }
+}
+
+function osmElementTagsOf(el: Element): Record<string, string> {
+  const tags: Record<string, string> = {};
+  for (const child of Array.from(el.children)) {
+    if (child.tagName !== 'tag') continue;
+    const k = child.getAttribute('k');
+    const v = child.getAttribute('v');
+    if (k !== null && v !== null) tags[k] = v;
+  }
+  return tags;
+}
+
+function chunkIdList<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/** Загрузить элементы OSM пачками; при 404 из-за отсутствующего id делим пакет пополам. */
+async function fetchOsmElementsBatched(
+  kind: 'ways' | 'nodes',
+  ids: number[],
+  consume: (doc: Document) => void,
+): Promise<void> {
+  if (ids.length === 0) return;
+  let res: Response;
+  try {
+    res = await fetch('https://api.openstreetmap.org/api/0.6/' + kind + '?' + kind + '=' + ids.join(','));
+  } catch {
+    return;
+  }
+  if (res.ok) {
+    const doc = parseOsmXmlDocSafe(await res.text());
+    if (doc) consume(doc);
+    return;
+  }
+  if (ids.length === 1 || (res.status !== 400 && res.status !== 404 && res.status !== 410)) return;
+  const mid = Math.ceil(ids.length / 2);
+  await fetchOsmElementsBatched(kind, ids.slice(0, mid), consume);
+  await fetchOsmElementsBatched(kind, ids.slice(mid), consume);
+}
+
+let draftGeometryPromise: Promise<boolean> | null = null;
+
+/**
+ * Дороги черновика нового маршрута (draft.ways) должны быть в data перед экспортом/загрузкой:
+ * после перезагрузки или смены области часть way могла не попасть в загруженный кусок карты.
+ * Без этого buildRouteOsm молча создал бы отношение маршрута без единого way.
+ */
+function ensureDraftRouteGeometryLoaded(): Promise<boolean> {
+  const currentDraft = draft;
+  if (!currentDraft || currentDraft.ways.length === 0) return Promise.resolve(true);
+  if (draftGeometryPromise) return draftGeometryPromise;
+  const run = (async (): Promise<boolean> => {
+    const missingWays = new Set<number>();
+    const missingNodes = new Set<number>();
+    const addWayNodes = (way: OsmWay | undefined): void => {
+      if (!way) return;
+      for (const nodeId of way.nodes) {
+        if (nodeId > 0 && !data.nodes.has(nodeId)) missingNodes.add(nodeId);
+      }
+    };
+    for (const wayId of currentDraft.ways) {
+      const way = data.ways.get(wayId);
+      if (way) addWayNodes(way);
+      else if (wayId > 0) missingWays.add(wayId);
+    }
+    for (const stop of currentDraft.stops) {
+      if (stop.created) continue;
+      if (stop.stopId > 0 && !data.nodes.has(stop.stopId)) missingNodes.add(stop.stopId);
+      if (stop.platform?.type === 'node' && stop.platform.id > 0 && !data.nodes.has(stop.platform.id)) missingNodes.add(stop.platform.id);
+    }
+    let changed = false;
+    try {
+      for (const batch of chunkIdList([...missingWays], 500)) {
+        await fetchOsmElementsBatched('ways', batch, (doc) => {
+          for (const el of Array.from(doc.getElementsByTagName('way'))) {
+            const id = Number(el.getAttribute('id'));
+            if (!Number.isFinite(id) || data.ways.has(id)) continue;
+            const nodes: number[] = [];
+            for (const child of Array.from(el.children)) {
+              if (child.tagName !== 'nd') continue;
+              const ref = Number(child.getAttribute('ref'));
+              if (!Number.isFinite(ref)) continue;
+              nodes.push(ref);
+              if (ref > 0 && !data.nodes.has(ref)) missingNodes.add(ref);
+            }
+            const version = Number(el.getAttribute('version') ?? '0');
+            data.ways.set(id, {
+              type: 'way',
+              id,
+              version: Number.isFinite(version) ? version : 0,
+              nodes,
+              tags: osmElementTagsOf(el),
+            });
+            changed = true;
+          }
+        });
+      }
+      const nodeIds = [...missingNodes].filter((id) => {
+        const existing = data.nodes.get(id);
+        return !existing || Object.keys(existing.tags).length === 0;
+      });
+      for (const batch of chunkIdList(nodeIds, 500)) {
+        await fetchOsmElementsBatched('nodes', batch, (doc) => {
+          for (const el of Array.from(doc.getElementsByTagName('node'))) {
+            const id = Number(el.getAttribute('id'));
+            if (!Number.isFinite(id)) continue;
+            const existing = data.nodes.get(id);
+            if (existing && Object.keys(existing.tags).length > 0) continue;
+            const lon = Number(el.getAttribute('lon'));
+            const lat = Number(el.getAttribute('lat'));
+            if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+            const version = Number(el.getAttribute('version') ?? '0');
+            data.nodes.set(id, {
+              type: 'node',
+              id,
+              version: Number.isFinite(version) ? version : 0,
+              lon,
+              lat,
+              tags: osmElementTagsOf(el),
+            });
+            changed = true;
+          }
+        });
+      }
+    } catch (error) {
+      console.warn('draft route geometry load failed', error);
+    }
+    if (changed) {
+      refreshGraph(false);
+      render();
+      updateRoutePanel();
+      renderDraftMembers();
+      updateExportButton();
+    }
+    const stillMissing = currentDraft.ways.filter((id) => !data.ways.has(id));
+    if (stillMissing.length > 0) {
+      console.warn('draft route ways still missing', stillMissing.slice(0, 20));
+    }
+    return stillMissing.length === 0;
+  })();
+  draftGeometryPromise = run.finally(() => { draftGeometryPromise = null; });
+  return draftGeometryPromise;
+}
+
 /**
  * После перезагрузки часть членов несохранённого маршрута может быть вне загруженной
  * области (его way/узлы не пришли с /map). Догружаем недостающие реальные way/узлы из OSM API.
