@@ -15570,9 +15570,10 @@ function bindUi(): void {
     }
     if (uiMode === 'stops' && !driving) {
       if (addStopMode) {
-        // Призрак остановки («шарик») следует за курсором и прилипает к дороге/рельсам.
-        const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
-        updateActiveStop(map, snap ? [snap.lon, snap.lat] : null, null);
+        // Платформа — первичный объект и ставится в реальной точке клика (не на оси дороги),
+        // поэтому призрак — зелёный шарик платформы прямо под курсором, а не жёлтый шарик
+        // stop_position, прилипающий к дороге. stop_position создастся позже при выборе на маршруте.
+        updateActiveStop(map, null, [event.lngLat.lng, event.lngLat.lat]);
         map.getCanvas().style.cursor = 'crosshair';
         return;
       }
