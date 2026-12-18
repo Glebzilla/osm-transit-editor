@@ -7188,6 +7188,15 @@ function moveButtonTooltip(moving: boolean, disabledReason = ''): string {
     : 'Переместить (M) · затем кликните новое место на карте; отмена — M или Esc';
 }
 
+/** Подсказка для кнопки «Удалить» с клавишей Delete. */
+function deleteButtonTooltip(deleted: boolean, disabledReason = '', draftObject = false): string {
+  if (disabledReason) return disabledReason;
+  if (draftObject) return 'Удалить из черновика (Delete) — в OSM не попадёт';
+  return deleted
+    ? 'Вернуть (Delete) — снять пометку на удаление'
+    : 'Удалить (Delete) — пометка в черновике; в OSM уйдёт только после загрузки, повторное нажатие вернёт';
+}
+
 function renderStopEditFields(): void {
   const section = document.getElementById('stop-edit') as HTMLElement;
   const moveButton = document.getElementById('stop-move') as HTMLButtonElement;
@@ -7273,10 +7282,11 @@ function renderStopEditFields(): void {
     moveButton.disabled = !canEdit;
     moveButton.classList.toggle('active', platformMoving && canEdit);
     moveButton.title = moveButtonTooltip(platformMoving && canEdit, canEdit ? '' : 'Перенос платформы-линии пока не поддержан');
+    const platformDeleted = deletedStops.has(platform.id);
     deleteButton.textContent = 'Удалить';
     deleteButton.disabled = !canEdit;
-    deleteButton.classList.toggle('active', canEdit && deletedStops.has(platform.id));
-    deleteButton.title = canEdit ? '' : 'Удаление платформы-линии пока не поддержано';
+    deleteButton.classList.toggle('active', canEdit && platformDeleted);
+    deleteButton.title = deleteButtonTooltip(platformDeleted, canEdit ? '' : 'Удаление платформы-линии пока не поддержано');
     areaButton.disabled = true;
     areaButton.textContent = 'отношение';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = true;
@@ -7300,6 +7310,7 @@ function renderStopEditFields(): void {
     moveButton.title = moveButtonTooltip(platformMoving);
     deleteButton.textContent = 'Удалить';
     deleteButton.classList.remove('active');
+    deleteButton.title = deleteButtonTooltip(false, '', true);
     areaButton.disabled = true;
     areaButton.textContent = 'отношение';
     areaButton.title = 'Остановку и платформу можно двигать по отдельности';
@@ -7359,6 +7370,7 @@ function renderStopEditFields(): void {
     moveButton.title = moveButtonTooltip(createdMoving);
     deleteButton.textContent = 'Удалить';
     deleteButton.classList.remove('active');
+    deleteButton.title = deleteButtonTooltip(false, '', true);
     areaButton.disabled = true;
     areaButton.textContent = 'отношение';
     areaButton.title = 'У новых остановок отношение остановки создаётся вместе с платформой';
@@ -7401,6 +7413,7 @@ function renderStopEditFields(): void {
     deleteButton.textContent = 'Удалить';
     deleteButton.disabled = false;
     deleteButton.classList.remove('active');
+    deleteButton.title = deleteButtonTooltip(false, '', true);
     areaButton.disabled = true;
     areaButton.textContent = 'отношение';
     areaButton.title = 'Отношение остановки уже создано вместе с платформой';
@@ -7467,6 +7480,7 @@ function renderStopEditFields(): void {
   moveButton.title = moveButtonTooltip(stopMoving, isDeleted ? 'Остановка помечена на удаление' : '');
   deleteButton.textContent = 'Удалить';
   deleteButton.classList.toggle('active', isDeleted);
+  deleteButton.title = deleteButtonTooltip(isDeleted);
   areaButton.disabled = area || (!stop.platform && !draftPlatform) || isDeleted;
   areaButton.textContent = 'отношение';
   (document.getElementById('make-platform') as HTMLButtonElement).disabled =
@@ -7686,6 +7700,13 @@ function endMoveMode(): void {
 /** Есть ли выбранный объект, который можно двигать в режиме «Остановки». */
 function hasStopMoveSelection(): boolean {
   return !!(selectedExistingPlatform || selectedDraftPlatform || selectedNewPlatform || selectedCreated || selectedStop);
+}
+
+/** Есть ли выбранный объект, который можно удалить/вернуть клавишей Delete. */
+function hasDeletableStopSelection(): boolean {
+  if (selectedExistingPlatform) return selectedExistingPlatform.type === 'node';
+  if (selectedNewPlatform) return !!selectedNewPlatform.platform;
+  return !!(selectedDraftPlatform || selectedCreated || selectedStop);
 }
 
 /** M в режиме «Остановки»: включить перемещение выбранного объекта или сбросить его. */
@@ -15643,6 +15664,15 @@ function bindUi(): void {
         && uiMode === 'stops' && (isMoving() || hasStopMoveSelection())) {
       event.preventDefault();
       toggleStopMoveMode();
+      return;
+    }
+    const isDeleteKey = event.key === 'Delete' || event.code === 'Delete';
+    if (isDeleteKey && !event.ctrlKey && !event.metaKey && !event.altKey
+        && uiMode === 'stops' && !driving && !isMoving()
+        && !document.querySelector('.split-modal:not(.hidden)')
+        && hasDeletableStopSelection()) {
+      event.preventDefault();
+      toggleDelete();
       return;
     }
     if (event.code === 'Escape' || event.key === 'Escape') {
