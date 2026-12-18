@@ -1059,7 +1059,62 @@ function renderHistory(): void {
   if (redoButton) redoButton.disabled = !undone.some((entry) => !!entry.redo);
   renderPendingRouteDeletions();
   renderPendingRouteEdits();
+  renderLocalDraftStatus();
   layoutPanels();
+}
+
+/** Всегда видимая строка о локальном черновике (он сохраняется в localStorage и после перезагрузки). */
+function renderLocalDraftStatus(): void {
+  const box = document.getElementById('local-draft-status');
+  if (!box) return;
+  const active = localDraftHasContent();
+  box.classList.toggle('hidden', !active);
+  box.textContent = '';
+  if (!active) return;
+  const bits: string[] = [];
+  if (draft) bits.push('маршрут: ' + draft.ways.length + ' way');
+  if (createdStops.length) bits.push('новых остановок: ' + createdStops.length);
+  if (createdPlatforms.length) bits.push('новых платформ: ' + createdPlatforms.length);
+  if (newAreas.length) bits.push('stop_area: ' + newAreas.length);
+  if (pendingModifiedRouteXmlParts.length) bits.push('изменённых маршрутов: ' + pendingModifiedRouteXmlParts.length);
+  if (movedStops.size) bits.push('перенесено остановок: ' + movedStops.size);
+  const extra = createdXmas.length + editedNodes.size + editedWays.size + editedRelations.size + disabledRoutes.size
+    + locallyModifiedNodes.size + locallyModifiedWays.size + locallyModifiedRelations.size;
+  if (extra) bits.push('прочих правок: ' + extra);
+  const label = document.createElement('span');
+  label.textContent = 'Локальный черновик: ' + (bits.length ? bits.join(' · ') : 'есть несохранённые правки');
+  label.title = 'Хранится в браузере (localStorage) и восстанавливается после перезагрузки. В OSM ещё не отправлено.';
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.textContent = 'Очистить';
+  clear.title = 'Убрать локальный черновик и все несохранённые правки (в OSM ничего не отправляется)';
+  wireClearLocalEditsButton(clear, 'Очистить');
+  box.append(label, clear);
+}
+
+/** Кнопка очистки локального черновика: первый клик — подтверждение, второй — очистка. */
+function wireClearLocalEditsButton(button: HTMLButtonElement, idleText: string): void {
+  let armed = false;
+  let timer: number | undefined;
+  button.addEventListener('click', () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = 'Точно очистить?';
+      timer = window.setTimeout(() => {
+        armed = false;
+        if (button.isConnected) button.textContent = idleText;
+      }, 4000);
+      return;
+    }
+    if (timer !== undefined) window.clearTimeout(timer);
+    armed = false;
+    button.textContent = idleText;
+    resetPendingStateAfterUpload();
+    saveLocalDraftNow();
+    const msg = 'Локальные несохранённые правки очищены (в OSM ничего не отправлялось)';
+    setStatus(msg);
+    setDriveStatus(msg);
+  });
 }
 
 /** Удалённые, но ещё не загруженные в OSM маршруты: показываем в истории с кнопкой возврата. */
@@ -12571,7 +12626,9 @@ function planAutoStopForPlatform(ref: PlatformRef, anchor: LonLat): AutoStopPlan
   if (!drive) return null;
   const proj = drive.projectOnCurrentOrContinuation(anchor);
   if (!proj || proj.dist > 35) return null;
-  if (platformHasStopNear(ref, proj.point, drive)) return null;
+  // В Pro-режиме спрашиваем про stop_position всегда, когда платформа у дороги,
+  // даже если подходящая stop_position уже есть на текущей дороге: тогда в окне
+  // можно выбрать «Использовать #id», «Создать новый», «Без stop_position» или «Не включать».
   const areaStopIds = stopIdsInAreaWithPlatform(ref);
   let existingStop: StopCandidate | null = null;
   let bestDist = Infinity;
@@ -12591,9 +12648,13 @@ function planAutoStopForPlatform(ref: PlatformRef, anchor: LonLat): AutoStopPlan
   };
 }
 function autoStopPromptText(platformName: string, plan: AutoStopPlan): string {
+  const onCurrentRoad = !!plan.existingStop && !!drive?.isStopOnCurrentRoad([plan.existingStop.lon, plan.existingStop.lat]);
   const reason = plan.existingStop
     ? 'У платформы «' + platformName + '» уже есть stop_position #' + plan.existingStop.node.id
-      + (plan.existingStop.label ? ' «' + plan.existingStop.label + '»' : '') + ', но она не на текущей дороге маршрута (другая полоса или проезжая часть).'
+      + (plan.existingStop.label ? ' «' + plan.existingStop.label + '»' : '')
+      + (onCurrentRoad
+        ? ' на текущей дороге маршрута.'
+        : ', но она не на текущей дороге маршрута (другая полоса или проезжая часть).')
     : 'У платформы «' + platformName + '» нет stop_position на текущей дороге маршрута.';
   const area = plan.areaRelation
     ? ' и будет добавлена в stop_area #' + plan.areaRelation.id
@@ -16839,28 +16900,7 @@ function bindUi(): void {
   document.getElementById('draft-delete')?.addEventListener('click', () => deleteDraftFromRepair());
   {
     const clearLocal = document.getElementById('clear-local-edits') as HTMLButtonElement | null;
-    if (clearLocal) {
-      let armed = false;
-      let timer: number | undefined;
-      clearLocal.addEventListener('click', () => {
-        if (!armed) {
-          armed = true;
-          clearLocal.textContent = 'Точно очистить?';
-          timer = window.setTimeout(() => {
-            armed = false;
-            if (clearLocal.isConnected) clearLocal.textContent = 'Очистить всё';
-          }, 4000);
-          return;
-        }
-        if (timer !== undefined) window.clearTimeout(timer);
-        armed = false;
-        clearLocal.textContent = 'Очистить всё';
-        resetPendingStateAfterUpload();
-        const msg = 'Локальные несохранённые правки очищены (в OSM ничего не отправлялось)';
-        setStatus(msg);
-        setDriveStatus(msg);
-      });
-    }
+    if (clearLocal) wireClearLocalEditsButton(clearLocal, 'Очистить всё');
   }
   document.getElementById('finish-close')?.addEventListener('click', () => closeFinishModal());
   document.getElementById('finish-modal')?.addEventListener('click', (event) => {
