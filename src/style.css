@@ -2453,3 +2453,21 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 
 #stop-area-remove { color: #ffb0a0; border-color: #6b3a3a; }
 #stop-area-remove:hover { background: #3a2020; border-color: #a25252; }
+
+/* Визуальный редактор тегов остановок и платформ */
+.stop-visual-tags { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.stop-visual-row { display: flex; align-items: center; gap: 6px; }
+.stop-visual-row > span { flex: 0 0 82px; color: var(--muted); font-size: 10px; line-height: 1.25; }
+.stop-visual-row input, .stop-visual-row select { flex: 1; min-width: 0; padding: 5px 6px; border: 1px solid var(--border); border-radius: 6px; background: #0f1622; color: var(--text); font-size: 11px; }
+.stop-visual-alt { display: flex; gap: 4px; flex: 1; min-width: 0; }
+.stop-visual-alt input:first-child { flex: 0 0 46px; max-width: 46px; text-align: center; }
+.stop-visual-alt input:last-child { flex: 1; min-width: 0; }
+.stop-visual-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.visual-tag-toggle { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 5px 6px; border: 1px solid var(--border); border-radius: 6px; background: #0f1622; color: var(--text); font-size: 10px; line-height: 1.2; text-align: left; cursor: pointer; }
+.visual-tag-toggle:hover { border-color: #4c6f9e; }
+.visual-tag-toggle.state-yes { border-color: #3f8f5c; background: #16281e; color: #bff5cf; }
+.visual-tag-toggle.state-no { border-color: #8a4040; background: #2a1717; color: #ffc0c0; }
+.visual-tag-toggle.state-unset { color: var(--muted); opacity: 0.8; }
+.stop-tags-raw { margin-top: 4px; }
+.stop-tags-raw > summary { cursor: pointer; color: var(--muted); font-size: 10px; margin-bottom: 5px; user-select: none; }
+.stop-tags-raw[open] > summary { margin-bottom: 6px; }

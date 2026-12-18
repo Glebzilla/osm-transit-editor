@@ -135,10 +135,14 @@
         </div>
         <div id="stop-tags-block" class="stop-tags hidden pro-only">
           <div id="stop-tags-label" class="stop-tags-title">Теги</div>
-          <div id="stop-tags" class="route-tags-list"></div>
-          <div class="stop-tags-actions">
-            <button id="stop-tag-add" type="button">+ добавить тег</button>
-          </div>
+          <div id="stop-visual-tags" class="stop-visual-tags"></div>
+          <details id="stop-tags-raw" class="stop-tags-raw">
+            <summary>Все теги (ключ — значение)</summary>
+            <div id="stop-tags" class="route-tags-list"></div>
+            <div class="stop-tags-actions">
+              <button id="stop-tag-add" type="button">+ добавить тег</button>
+            </div>
+          </details>
         </div>
         <datalist id="stop-tag-keys">
           <option value="public_transport"></option>

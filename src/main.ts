@@ -6109,6 +6109,256 @@ function commitStopTags(field: string): void {
     updateAutoRouteTags();
     renderStopTags();
   });
+  renderStopVisualEditor();
+}
+
+const STOP_VISUAL_BOOL_FIELDS: Array<{ key: string; label: string }> = [
+  { key: 'shelter', label: 'Навес' },
+  { key: 'bench', label: 'Скамейка' },
+  { key: 'bin', label: 'Мусорка' },
+  { key: 'lit', label: 'Освещение' },
+  { key: 'tactile_paving', label: 'Тактильная плитка' },
+  { key: 'wheelchair', label: 'Доступно для колясок' },
+  { key: 'covered', label: 'Накрытая' },
+  { key: 'indoor', label: 'В помещении' },
+];
+const STOP_VISUAL_MODE_FIELDS: Array<{ key: string; label: string }> = [
+  { key: 'bus', label: 'Автобус' },
+  { key: 'tram', label: 'Трамвай' },
+  { key: 'trolleybus', label: 'Троллейбус' },
+  { key: 'train', label: 'Поезд' },
+  { key: 'subway', label: 'Метро' },
+];
+const STOP_BOARD_VALUES: Array<{ value: string; label: string }> = [
+  { value: '', label: '— не указано —' },
+  { value: 'realtime', label: 'онлайн-табло (realtime)' },
+  { value: 'delay', label: 'задержки (delay)' },
+  { value: 'timetable', label: 'расписание (timetable)' },
+  { value: 'no', label: 'нет (no)' },
+];
+
+function stopTagRowsFromTags(tags: Record<string, string>): RouteTagRow[] {
+  const rows = Object.entries(tags).map(([key, value]) => ({ key, value }));
+  if (rows.length === 0) rows.push({ key: '', value: '' });
+  return rows;
+}
+
+function stopVisualKind(target: StopTagTarget): 'platform' | 'stop' | 'area' {
+  if (target.key.startsWith('platform') || target.key.includes('platform')) return 'platform';
+  if (target.key.includes('stop-node') || target.key.includes('created-stop')) return 'stop';
+  return 'area';
+}
+
+function pruneEmptyStopTags(tags: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(tags)) {
+    const k = key.trim();
+    const v = String(value ?? '').trim();
+    if (k && v) out[k] = v;
+  }
+  return out;
+}
+
+/** Живое обновление текстового поля визуального редактора (история — по change). */
+function applyStopVisualLive(mutate: (tags: Record<string, string>) => void): void {
+  const target = resolveStopTagTarget();
+  if (!target) return;
+  const next = { ...target.getTags() };
+  mutate(next);
+  target.setTags(pruneEmptyStopTags(next));
+  stopTagRows = stopTagRowsFromTags(target.getTags());
+  updateExportButton();
+  updateAutoRouteTags();
+}
+
+/** Дискретный визуальный элемент (тумблер/селект): сразу в историю. */
+function applyStopVisualDiscrete(field: string, mutate: (tags: Record<string, string>) => void): void {
+  const target = resolveStopTagTarget();
+  if (!target) return;
+  const next = { ...target.getTags() };
+  mutate(next);
+  const cleaned = pruneEmptyStopTags(next);
+  if (sameTags(target.getTags(), cleaned)) return;
+  target.setTags(cleaned);
+  stopTagRows = stopTagRowsFromTags(cleaned);
+  updateExportButton();
+  updateAutoRouteTags();
+  commitStopTags(field);
+  renderStopTagRows();
+  renderStopVisualEditor();
+  render();
+}
+
+function commitStopVisualTextField(field: string): void {
+  const target = resolveStopTagTarget();
+  if (!target) return;
+  const cleaned = pruneEmptyStopTags(target.getTags());
+  if (!sameTags(target.getTags(), cleaned)) target.setTags(cleaned);
+  stopTagRows = stopTagRowsFromTags(target.getTags());
+  updateExportButton();
+  updateAutoRouteTags();
+  commitStopTags(field);
+  renderStopTagRows();
+  render();
+}
+
+/** Визуальный редактор общих тегов выбранной остановки/платформы/stop_area. */
+function renderStopVisualEditor(): void {
+  const box = document.getElementById('stop-visual-tags');
+  if (!box) return;
+  box.textContent = '';
+  const target = resolveStopTagTarget();
+  if (!target) return;
+  const tags = target.getTags();
+  const kind = stopVisualKind(target);
+  const addRow = (labelText: string, control: HTMLElement): void => {
+    const row = document.createElement('div');
+    row.className = 'stop-visual-row';
+    const label = document.createElement('span');
+    label.textContent = labelText;
+    row.append(label, control);
+    box.appendChild(row);
+  };
+  const makeTextInput = (value: string, placeholder: string, field: string, mutate: (tags: Record<string, string>, value: string) => void): HTMLInputElement => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = value;
+    input.placeholder = placeholder;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.addEventListener('input', () => applyStopVisualLive((t) => mutate(t, input.value)));
+    input.addEventListener('change', () => commitStopVisualTextField(field));
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
+    });
+    return input;
+  };
+
+  // Название
+  addRow('Название', makeTextInput(tags.name ?? '', 'название', 'name', (t, value) => {
+    if (value.trim()) t.name = value;
+    else delete t.name;
+  }));
+
+  // Дополнительное название name:<lang>
+  const altKeys = Object.keys(tags).filter((key) => /^name:[a-z]{2,3}(?:-[a-z0-9]+)?$/i.test(key));
+  const preferredLang = effectiveAltLang();
+  let altLang = altKeys.includes('name:' + preferredLang) ? preferredLang : (altKeys[0] ? altKeys[0].slice(5) : preferredLang);
+  const altWrap = document.createElement('div');
+  altWrap.className = 'stop-visual-alt';
+  const langInput = document.createElement('input');
+  langInput.type = 'text';
+  langInput.value = altLang;
+  langInput.maxLength = 12;
+  langInput.setAttribute('list', 'alt-lang-list');
+  langInput.title = 'Код языка дополнительного названия (tt, cv, en…); выбор запоминается';
+  langInput.setAttribute('aria-label', 'Язык дополнительного названия');
+  const altInput = document.createElement('input');
+  altInput.type = 'text';
+  altInput.placeholder = 'название на другом языке';
+  altInput.autocomplete = 'off';
+  altInput.value = tags['name:' + altLang] ?? '';
+  altInput.addEventListener('input', () => {
+    const code = normalizeLangCode(langInput.value) || 'tt';
+    applyStopVisualLive((t) => {
+      const key = 'name:' + code;
+      if (altInput.value.trim()) t[key] = altInput.value;
+      else delete t[key];
+    });
+  });
+  altInput.addEventListener('change', () => {
+    const code = normalizeLangCode(langInput.value) || 'tt';
+    commitStopVisualTextField('name:' + code);
+  });
+  langInput.addEventListener('change', () => {
+    const code = normalizeLangCode(langInput.value) || 'tt';
+    langInput.value = code;
+    setAltLangInputs(code);
+    try { localStorage.setItem('otc.altLang', code); } catch { /* не критично */ }
+    const current = resolveStopTagTarget()?.getTags() ?? {};
+    altInput.value = current['name:' + code] ?? '';
+  });
+  altWrap.append(langInput, altInput);
+  addRow('Доп. название', altWrap);
+
+  if (kind === 'platform') {
+    // Тип совместимости платформы
+    const compat = tags.railway === 'platform' ? 'rail' : tags.highway === 'platform' ? 'platform' : 'bus';
+    const typeSelect = document.createElement('select');
+    typeSelect.title = 'Тег совместимости платформы';
+    for (const [value, label] of [['bus', 'автобус / троллейбус (highway=bus_stop)'], ['rail', 'трамвай / ЖД (railway=platform)'], ['platform', 'highway=platform (RPT)']] as const) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      typeSelect.appendChild(option);
+    }
+    typeSelect.value = compat;
+    typeSelect.addEventListener('change', () => applyStopVisualDiscrete('тип платформы', (t) => {
+      delete t.highway;
+      delete t.railway;
+      if (typeSelect.value === 'rail') t.railway = 'platform';
+      else if (typeSelect.value === 'platform') t.highway = 'platform';
+      else t.highway = 'bus_stop';
+    }));
+    addRow('Тип', typeSelect);
+
+    const toggles = document.createElement('div');
+    toggles.className = 'stop-visual-toggles';
+    for (const item of STOP_VISUAL_BOOL_FIELDS) {
+      const raw = (tags[item.key] ?? '').trim().toLowerCase();
+      const state = raw === 'yes' ? 'yes' : raw === 'no' ? 'no' : 'unset';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'visual-tag-toggle state-' + state;
+      btn.textContent = (state === 'yes' ? '✓ ' : state === 'no' ? '✕ ' : '· ') + item.label;
+      btn.title = state === 'yes' ? 'Да (yes) — клик: нет → не указано' : state === 'no' ? 'Нет (no) — клик: не указано' : 'Не указано — клик: да';
+      btn.addEventListener('click', () => applyStopVisualDiscrete(item.key, (t) => {
+        if (state === 'yes') t[item.key] = 'no';
+        else if (state === 'no') delete t[item.key];
+        else t[item.key] = 'yes';
+      }));
+      toggles.appendChild(btn);
+    }
+    box.appendChild(toggles);
+
+    const boardSelect = document.createElement('select');
+    boardSelect.title = 'Тип табло на остановке';
+    for (const opt of STOP_BOARD_VALUES) {
+      const option = document.createElement('option');
+      option.value = opt.value;
+      option.textContent = opt.label;
+      boardSelect.appendChild(option);
+    }
+    boardSelect.value = STOP_BOARD_VALUES.some((opt) => opt.value === (tags.departures_board ?? '')) ? (tags.departures_board ?? '') : '';
+    boardSelect.addEventListener('change', () => applyStopVisualDiscrete('departures_board', (t) => {
+      if (boardSelect.value) t.departures_board = boardSelect.value;
+      else delete t.departures_board;
+    }));
+    addRow('Табло', boardSelect);
+  } else if (kind === 'stop') {
+    addRow('Номер (ref)', makeTextInput(tags.ref ?? '', 'номер', 'ref', (t, value) => {
+      if (value.trim()) t.ref = value;
+      else delete t.ref;
+    }));
+    const toggles = document.createElement('div');
+    toggles.className = 'stop-visual-toggles';
+    for (const item of STOP_VISUAL_MODE_FIELDS) {
+      const raw = (tags[item.key] ?? '').trim().toLowerCase();
+      const state = raw === 'yes' ? 'yes' : raw === 'no' ? 'no' : 'unset';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'visual-tag-toggle state-' + state;
+      btn.textContent = (state === 'yes' ? '✓ ' : state === 'no' ? '✕ ' : '· ') + item.label;
+      btn.title = 'Вид транспорта останова: ' + item.label;
+      btn.addEventListener('click', () => applyStopVisualDiscrete(item.key, (t) => {
+        if (state === 'yes') t[item.key] = 'no';
+        else if (state === 'no') delete t[item.key];
+        else t[item.key] = 'yes';
+      }));
+      toggles.appendChild(btn);
+    }
+    box.appendChild(toggles);
+  }
 }
 
 function renderStopTagRows(): void {
@@ -6159,6 +6409,7 @@ function renderStopTagRows(): void {
       applyStopTags();
       commitStopTags(row.key.trim() || 'значение');
       renderStopTagRows();
+      renderStopVisualEditor();
     });
 
     line.append(key, value, remove);
@@ -6175,6 +6426,8 @@ function renderStopTags(): void {
     block.classList.add('hidden');
     stopTagRows = [];
     stopTagsTargetKey = null;
+    const visualBox = document.getElementById('stop-visual-tags');
+    if (visualBox) visualBox.textContent = '';
     return;
   }
   block.classList.remove('hidden');
@@ -6183,12 +6436,14 @@ function renderStopTags(): void {
   if (stopTagsTargetKey === target.key) return;
   stopTagsTargetKey = target.key;
   stopTagsBaseline = target.getTags();
-  stopTagRows = Object.entries(stopTagsBaseline).map(([key, value]) => ({ key, value }));
-  if (stopTagRows.length === 0) stopTagRows.push({ key: '', value: '' });
+  stopTagRows = stopTagRowsFromTags(stopTagsBaseline);
   renderStopTagRows();
+  renderStopVisualEditor();
 }
 
 function addStopTag(): void {
+  const details = document.getElementById('stop-tags-raw') as HTMLDetailsElement | null;
+  if (details) details.open = true;
   stopTagRows.push({ key: '', value: '' });
   renderStopTagRows();
   const inputs = document.querySelectorAll<HTMLInputElement>('#stop-tags .tag-key');
