@@ -2486,3 +2486,9 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .about-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .about-link { display: inline-flex; align-items: center; justify-content: center; padding: 7px 12px; border: 1px solid var(--border); border-radius: 8px; background: #121a28; color: #dfe9ff; font-size: 12px; text-decoration: none; }
 .about-link:hover { border-color: #4f7fe0; color: #fff; }
+
+/* RPT (PTv3) — экспериментальная идея, спрятана в «О программе» */
+.about-experiment { display: flex; flex-direction: column; gap: 5px; padding: 8px; border: 1px solid var(--border); border-radius: 9px; background: #111a29; }
+.about-experiment-title { color: var(--muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; }
+.about-experiment-hint { color: var(--muted); font-size: 10px; line-height: 1.4; }
+.about-experiment .rpt-toggle { align-self: flex-start; height: auto; padding: 6px 10px; font-size: 11px; }

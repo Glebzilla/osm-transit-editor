@@ -35,7 +35,6 @@
         </div>
         <div class="head-toggles">
           <button id="pro-toggle" type="button" class="pro-toggle" title="Pro-режим: все поля, теги, слои и история" aria-pressed="false">Pro</button>
-          <button id="rpt-toggle" type="button" class="rpt-toggle pro-only" title="Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform" aria-pressed="false">RPT (PTv3)</button>
           <button id="location-btn" type="button" class="loc-toggle" title="Перейти в другую локацию (город, адрес или координаты)">🧭</button>
           <button id="xmas-toggle" type="button" class="xmas-toggle active" title="Новогодние объекты: ёлки, катки, лыжни" aria-pressed="true">🎄</button>
           <button id="osm-auth-btn" type="button" class="osm-auth-btn" title="Войти через OpenStreetMap">👤<span id="osm-auth-text">OSM</span></button>
@@ -856,6 +855,11 @@
           <p>Это <b>alpha</b>-версия: возможны ошибки. Перед загрузкой в OSM проверяйте изменения в окне загрузки.</p>
           <p>Черновик сохраняется локально в браузере и восстанавливается после перезагрузки или входа через OSM; после успешной загрузки в OSM он очищается.</p>
           <p>Данные © участники OpenStreetMap · подложка © Esri.</p>
+        </div>
+        <div class="about-experiment pro-only">
+          <div class="about-experiment-title">Экспериментальная идея</div>
+          <button id="rpt-toggle" type="button" class="rpt-toggle" title="Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform" aria-pressed="false">RPT (PTv3)</button>
+          <div class="about-experiment-hint">Refined Public Transport: одна остановка = одна нода, без дублей stop_position/platform. Идея экспериментальная и пока не готова для обычной работы.</div>
         </div>
         <div class="about-links">
           <a class="about-link" href="https://github.com/Glebzilla/osm-transit-editor/blob/main/README.md" target="_blank" rel="noreferrer">README</a>
