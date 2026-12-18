@@ -139,7 +139,7 @@ function groupRouteStops(stops: RouteStop[]): { pairs: StopPairGroup[]; leftover
 }
 
 /** PTv2-порядок: stop → platform, пары идут по порядку остановок. */
-function orderRouteStops(stops: RouteStop[]): RouteStop[] {
+export function orderRouteStops(stops: RouteStop[]): RouteStop[] {
   const { pairs, leftovers } = groupRouteStops(stops);
   const ordered: RouteStop[] = [];
   for (const pair of pairs) {

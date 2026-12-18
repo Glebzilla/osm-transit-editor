@@ -21,7 +21,7 @@ import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
-import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -3145,17 +3145,19 @@ function applyLocalDataModifications(target: OsmData): void {
   for (const [id, relation] of locallyModifiedRelations) target.relations.set(id, relation);
 }
 
-function routeStopEntries(relation: OsmRelation): Array<{ nodeId: number; label: string; point: LonLat | null }> {
-  const out: Array<{ nodeId: number; label: string; point: LonLat | null }> = [];
-  for (const member of relation.members) {
-    if (member.type !== 'node' || !isStopRole(member.role)) continue;
-    const tags = editedNodes.get(member.ref) ?? data.nodes.get(member.ref)?.tags;
+function routeStopEntries(relation: OsmRelation): Array<{ groupIndex: number; nodeId: number; label: string; point: LonLat | null }> {
+  const out: Array<{ groupIndex: number; nodeId: number; label: string; point: LonLat | null }> = [];
+  const groups = extractStopGroupsForModify(relation);
+  groups.forEach((item, groupIndex) => {
+    if (item.stopId === null) return;
+    const stopId = item.stopId;
     out.push({
-      nodeId: member.ref,
-      label: tags?.name?.trim() || tags?.ref?.trim() || ('остановка ' + member.ref),
-      point: liveNodePoint(member.ref),
+      groupIndex,
+      nodeId: stopId,
+      label: stopLabelForModify(stopId),
+      point: liveNodePoint(stopId),
     });
-  }
+  });
   return out;
 }
 async function openModifyModal(): Promise<void> {
@@ -3217,7 +3219,7 @@ async function openModifyModal(): Promise<void> {
     select.textContent = '';
     entries.forEach((entry, idx) => {
       const option = document.createElement('option');
-      option.value = String(idx);
+      option.value = String(entry.groupIndex);
       option.textContent = (idx + 1) + '. ' + entry.label;
       select.appendChild(option);
     });
@@ -3227,7 +3229,7 @@ async function openModifyModal(): Promise<void> {
     trimSelect.textContent = '';
     entries.forEach((entry, idx) => {
       const option = document.createElement('option');
-      option.value = String(idx);
+      option.value = String(entry.groupIndex);
       option.textContent = (idx + 1) + '. ' + entry.label;
       trimSelect.appendChild(option);
     });
@@ -3246,17 +3248,20 @@ function startModificationFromModal(): void {
   if (!group || !isTransitGroup(group)) return;
   const select = document.getElementById('modify-start-stop') as HTMLSelectElement | null;
   const idx = Number(select?.value ?? '-1');
-  const entries = routeStopEntries(group.relation);
-  if (!Number.isInteger(idx) || idx < 0 || idx >= entries.length) return;
-  const entry = entries[idx];
-  if (!entry.point) {
-    const error = document.getElementById('modify-error');
+  const groups = extractStopGroupsForModify(group.relation);
+  const error = document.getElementById('modify-error');
+  if (!Number.isInteger(idx) || idx < 0 || idx >= groups.length || groups[idx].stopId === null) {
+    if (error) error.textContent = 'Выберите остановку';
+    return;
+  }
+  const startStopId = groups[idx].stopId!;
+  const startPointCoord = liveNodePoint(startStopId);
+  if (!startPointCoord) {
     if (error) error.textContent = 'Не найдена точка остановки';
     return;
   }
   // Хотя бы одна остановка после стартовой должна остаться для возврата.
-  if (idx >= entries.length - 1) {
-    const error = document.getElementById('modify-error');
+  if (!groups.slice(idx + 1).some((item) => item.stopId !== null)) {
     if (error) error.textContent = 'Выберите остановку, после которой есть куда вернуться на маршрут';
     return;
   }
@@ -3264,9 +3269,9 @@ function startModificationFromModal(): void {
     group,
     relationId: group.relation.id,
     startStopIndex: idx,
-    startNodeId: entry.nodeId,
-    startPoint: [entry.point[0], entry.point[1]],
-    startLabel: entry.label,
+    startNodeId: startStopId,
+    startPoint: [startPointCoord[0], startPointCoord[1]],
+    startLabel: stopLabelForModify(startStopId),
     props: readModifyProps(),
   };
   closeModifyModal();
@@ -3274,8 +3279,8 @@ function startModificationFromModal(): void {
   updateDraft(map, []);
   startStopCandidate = null;
   startPlatformCandidate = null;
-  startPoint = [entry.point[0], entry.point[1]];
-  startLabel = entry.label;
+  startPoint = [startPointCoord[0], startPointCoord[1]];
+  startLabel = stopLabelForModify(startStopId);
   newRouteKind = null;
   resumeDraftDirectly = false;
   selectedRouteKey = routeModification.group.key;
@@ -3526,15 +3531,58 @@ function createPathWay(source: OsmData, coords: LonLat[], preferredEndNodeId: nu
   source.ways.set(nextWay, { type: 'way', id: nextWay, version: 0, nodes: nodeIds, tags });
   return nextWay;
 }
+function memberDisplayNameForModify(member: OsmMember): string {
+  if (member.type === 'node') {
+    const tags = editedNodes.get(member.ref) ?? data.nodes.get(member.ref)?.tags;
+    return tags?.name?.trim() || '';
+  }
+  if (member.type === 'way') {
+    const tags = editedWays.get(member.ref) ?? data.ways.get(member.ref)?.tags;
+    return tags?.name?.trim() || '';
+  }
+  return '';
+}
+
+function memberPointForModify(member: OsmMember): LonLat | null {
+  if (member.type === 'node') return liveNodePoint(member.ref);
+  if (member.type === 'way') return platformPoint(data, { type: 'way', id: member.ref });
+  return null;
+}
+
+/**
+ * Группы остановок отношения: stop_position + его платформа(ы) по имени/близости.
+ * Платформа без stop_position (старая схема) становится отдельной группой,
+ * чтобы её можно было пропустить/заменить при изменении маршрута и она не
+ * приклеивалась к предыдущей остановке.
+ */
 function extractStopGroupsForModify(relation: OsmRelation): Array<{ stop: OsmMember | null; platforms: OsmMember[]; stopId: number | null }> {
   const groups: Array<{ stop: OsmMember | null; platforms: OsmMember[]; stopId: number | null }> = [];
   let current: { stop: OsmMember | null; platforms: OsmMember[]; stopId: number | null } | null = null;
+  const norm = (value: string): string => value.trim().toLowerCase().replace(/ё/g, 'е');
   for (const member of relation.members) {
     if (member.type === 'node' && isStopRole(member.role)) {
       current = { stop: member, platforms: [], stopId: member.ref };
       groups.push(current);
-    } else if (isPlatformMemberRole(member.role) && current) {
+      continue;
+    }
+    if (!isPlatformMemberRole(member.role)) continue;
+    let belongs = false;
+    if (current && current.stopId !== null) {
+      const stopName = norm(stopLabelForModify(current.stopId));
+      const platformName = norm(memberDisplayNameForModify(member));
+      if (stopName && platformName) {
+        belongs = stopName === platformName;
+      } else {
+        const stopPoint = liveNodePoint(current.stopId);
+        const platformPoint = memberPointForModify(member);
+        belongs = !!(stopPoint && platformPoint && distanceMeters(stopPoint, platformPoint) <= 100);
+      }
+    }
+    if (belongs && current) {
       current.platforms.push(member);
+    } else {
+      groups.push({ stop: null, platforms: [member], stopId: null });
+      current = null;
     }
   }
   return groups;
@@ -3974,7 +4022,7 @@ async function applyRouteModification(): Promise<void> {
       for (const platform of group.platforms) members.push({ ...platform });
     };
     for (let i = 0; i <= mod.startStopIndex; i++) pushGroup(groups[i]);
-    for (const stop of keptDraftStops) {
+    for (const stop of orderRouteStops(keptDraftStops)) {
       const isPlatform = (stop.role ?? 'stop') === 'platform';
       if (isPlatform) {
         const ref = stop.platform ?? { type: 'node' as const, id: stop.stopId };
@@ -4005,8 +4053,10 @@ async function applyRouteModification(): Promise<void> {
 
     const tags = { ...relation.tags };
     applyRoutePropEdits(tags, relation, mod.props);
-    const firstStopId = groups[0].stopId;
-    const lastStopId = groups[groups.length - 1].stopId;
+    const firstStopGroup = groups.find((g) => g.stopId !== null);
+    const lastStopGroup = [...groups].reverse().find((g) => g.stopId !== null);
+    const firstStopId = firstStopGroup?.stopId ?? null;
+    const lastStopId = lastStopGroup?.stopId ?? null;
     const firstLabel = firstStopId !== null ? stopLabelForModify(firstStopId) : '';
     const lastLabel = lastStopId !== null ? stopLabelForModify(lastStopId) : '';
     if (firstLabel) tags.from = firstLabel;
@@ -4122,11 +4172,12 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
   const trimSelect = document.getElementById('modify-trim-stop') as HTMLSelectElement | null;
   const idx = Number(trimSelect?.value ?? '-1');
   if (!Number.isInteger(idx) || idx < 0 || idx >= groups.length) return;
-  if (mode === 'start' && idx === 0) {
+  const stopGroupIndices = groups.map((item, gi) => (item.stopId !== null ? gi : -1)).filter((gi) => gi >= 0);
+  if (mode === 'start' && idx === stopGroupIndices[0]) {
     if (errorEl) errorEl.textContent = 'Маршрут уже начинается с этой остановки';
     return;
   }
-  if (mode === 'finish' && idx === groups.length - 1) {
+  if (mode === 'finish' && idx === stopGroupIndices[stopGroupIndices.length - 1]) {
     if (errorEl) errorEl.textContent = 'Маршрут уже заканчивается на этой остановке';
     return;
   }
@@ -4141,7 +4192,8 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
     const originalWayIds = relation.members
       .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
       .map((member) => member.ref);
-    const firstStopId = groups[0].stopId;
+    const firstStopGroup = groups.find((g) => g.stopId !== null);
+    const firstStopId = firstStopGroup?.stopId ?? null;
     const firstStopPoint = firstStopId !== null ? liveNodePoint(firstStopId) : null;
     const originalEntries = orientedRouteWaysFromIds(originalWayIds, oldData, firstStopPoint);
     const targetProj = projectPointOnChainDetailed(originalEntries, stopPoint);
@@ -4218,10 +4270,9 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
     for (const wayId of keptWayIds) members.push({ type: 'way', ref: wayId, role: '' });
     const tags = { ...relation.tags };
     applyRoutePropEdits(tags, relation, propEdits);
-    const firstIdx = mode === 'start' ? idx : 0;
-    const lastIdx = mode === 'finish' ? idx : groups.length - 1;
-    const firstId = groups[firstIdx].stopId;
-    const lastId = groups[lastIdx].stopId;
+    const keptGroups = mode === 'start' ? groups.slice(idx) : groups.slice(0, idx + 1);
+    const firstId = keptGroups.find((g) => g.stopId !== null)?.stopId ?? null;
+    const lastId = [...keptGroups].reverse().find((g) => g.stopId !== null)?.stopId ?? null;
     const firstLabel = firstId !== null ? stopLabelForModify(firstId) : '';
     const lastLabel = lastId !== null ? stopLabelForModify(lastId) : '';
     if (firstLabel) tags.from = firstLabel;
