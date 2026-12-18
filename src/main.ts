@@ -8651,8 +8651,6 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
     created: record.created,
   };
   drive.addCompanionStop(item, stopMember);
-  // Старый stop_position той же остановки, оставшийся на старой/соседней дороге,
-  // в этом заезде не предлагаем — вместо него новый стоп на текущей дороге.
   // Старый stop_position на другой дороге оставляем в выборе (✔/✖) — пользователь сам решит,
   // включать ли его; автоматически он не выбирается. Подсвечиваем созданный стоп и платформу.
   const platformPt = livePlatformPoint(item.ref);
