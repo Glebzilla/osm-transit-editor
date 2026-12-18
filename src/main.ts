@@ -14481,8 +14481,6 @@ function bindUi(): void {
     });
   }
 
-  (document.getElementById('pick-start') as HTMLButtonElement)
-    .addEventListener('click', () => openStartChoice(false));
   document.getElementById('start-existing')?.addEventListener('click', () => {
     hideStartModal();
     beginPickStart('existing');
