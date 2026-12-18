@@ -972,7 +972,9 @@ footer {
 }
 .split-card {
   width: min(540px, 100%);
-  max-height: min(76vh, 600px);
+  max-height: min(86vh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1513,6 +1515,12 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 
 /* ===== Визард нового маршрута: пиксельная морда и LED-табло ===== */
 .wizard-card { width: min(540px, calc(100vw - 24px)); }
+.wizard-card .route-face {
+  width: auto;
+  max-width: 100%;
+  max-height: min(280px, 32vh);
+  object-fit: contain;
+}
 .route-face {
   width: 100%;
   max-width: 440px;
