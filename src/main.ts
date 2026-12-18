@@ -17234,6 +17234,123 @@ function hydratePendingRouteGeometry(): void {
   }
 }
 
+let pendingRouteGeometryLoading = false;
+/**
+ * После перезагрузки часть членов несохранённого маршрута может быть вне загруженной
+ * области (его way/узлы не пришли с /map). Догружаем недостающие реальные way/узлы из OSM API.
+ */
+async function ensurePendingRouteGeometryLoaded(): Promise<void> {
+  if (pendingRouteGeometryLoading) return;
+  const missingWays = new Set<number>();
+  const missingNodes = new Set<number>();
+  for (const rel of locallyModifiedRelations.values()) {
+    const isRouteLike = rel.id < 0 || rel.tags.type === 'route' || rel.tags.type === 'route_master' || !!rel.tags.route || !!rel.tags.route_master;
+    if (!isRouteLike) continue;
+    for (const member of rel.members) {
+      if (member.type === 'way' && member.ref > 0 && !data.ways.has(member.ref)) missingWays.add(member.ref);
+      if (member.type === 'node' && member.ref > 0 && !data.nodes.has(member.ref)) missingNodes.add(member.ref);
+    }
+  }
+  for (const relId of [...deletedRelations]) {
+    const rel = data.relations.get(relId);
+    if (!rel || rel.id < 0) continue;
+    for (const member of rel.members) {
+      if (member.type === 'way' && member.ref > 0 && !data.ways.has(member.ref)) missingWays.add(member.ref);
+      if (member.type === 'node' && member.ref > 0 && !data.nodes.has(member.ref)) missingNodes.add(member.ref);
+    }
+  }
+  // Недостающие узлы у уже загруженных way (например, way пересекает границу области).
+  for (const rel of locallyModifiedRelations.values()) {
+    const isRouteLike = rel.id < 0 || rel.tags.type === 'route' || rel.tags.type === 'route_master' || !!rel.tags.route || !!rel.tags.route_master;
+    if (!isRouteLike) continue;
+    for (const member of rel.members) {
+      if (member.type !== 'way' || member.ref <= 0) continue;
+      const way = data.ways.get(member.ref);
+      if (!way) continue;
+      for (const nodeId of way.nodes) if (nodeId > 0 && !data.nodes.has(nodeId)) missingNodes.add(nodeId);
+    }
+  }
+  if (missingWays.size === 0 && missingNodes.size === 0) return;
+  pendingRouteGeometryLoading = true;
+  const parseDoc = (text: string): Document | null => {
+    try {
+      const doc = new DOMParser().parseFromString(text, 'application/xml');
+      if (doc.getElementsByTagName('parsererror').length > 0) return null;
+      return doc;
+    } catch { return null; }
+  };
+  const tagsOf = (el: Element): Record<string, string> => {
+    const tags: Record<string, string> = {};
+    for (const child of Array.from(el.children)) {
+      if (child.tagName !== 'tag') continue;
+      const k = child.getAttribute('k');
+      const v = child.getAttribute('v');
+      if (k !== null && v !== null) tags[k] = v;
+    }
+    return tags;
+  };
+  const batches = <T,>(items: T[], size: number): T[][] => {
+    const out: T[][] = [];
+    for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+    return out;
+  };
+  try {
+    let changed = false;
+    for (const batch of batches([...missingWays], 500)) {
+      const res = await fetch('https://api.openstreetmap.org/api/0.6/ways?ways=' + batch.join(','));
+      if (!res.ok) continue;
+      const doc = parseDoc(await res.text());
+      if (!doc) continue;
+      for (const el of Array.from(doc.getElementsByTagName('way'))) {
+        const id = Number(el.getAttribute('id'));
+        if (!Number.isFinite(id) || data.ways.has(id)) continue;
+        const nodes: number[] = [];
+        for (const child of Array.from(el.children)) {
+          if (child.tagName !== 'nd') continue;
+          const ref = Number(child.getAttribute('ref'));
+          if (Number.isFinite(ref)) {
+            nodes.push(ref);
+            if (ref > 0 && !data.nodes.has(ref)) missingNodes.add(ref);
+          }
+        }
+        const version = Number(el.getAttribute('version') ?? '0');
+        data.ways.set(id, { type: 'way', id, version: Number.isFinite(version) ? version : 0, nodes, tags: tagsOf(el) });
+        changed = true;
+      }
+    }
+    const nodeBatches = batches([...missingNodes].filter((id) => !data.nodes.has(id)), 500);
+    for (const batch of nodeBatches) {
+      if (batch.length === 0) continue;
+      const res = await fetch('https://api.openstreetmap.org/api/0.6/nodes?nodes=' + batch.join(','));
+      if (!res.ok) continue;
+      const doc = parseDoc(await res.text());
+      if (!doc) continue;
+      for (const el of Array.from(doc.getElementsByTagName('node'))) {
+        const id = Number(el.getAttribute('id'));
+        if (!Number.isFinite(id) || data.nodes.has(id)) continue;
+        const lon = Number(el.getAttribute('lon'));
+        const lat = Number(el.getAttribute('lat'));
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+        const version = Number(el.getAttribute('version') ?? '0');
+        data.nodes.set(id, { type: 'node', id, version: Number.isFinite(version) ? version : 0, lon, lat, tags: tagsOf(el) });
+        changed = true;
+      }
+    }
+    if (changed) {
+      refreshGraph(false);
+      render();
+      updateRoutePanel();
+      renderDraftMembers();
+      updateExportButton();
+      syncRelationUrl();
+    }
+  } catch (error) {
+    console.warn('pending route geometry load failed', error);
+  } finally {
+    pendingRouteGeometryLoading = false;
+  }
+}
+
 function restoreLocalDraftIfNeeded(): void {
   if (localDraftReady) return;
   localDraftReady = true;
@@ -17362,6 +17479,7 @@ function restoreLocalDraftIfNeeded(): void {
     localDraftRestoreNotice = 'Восстановлен локальный черновик' + (count > 0 ? ' · изменений: ' + count : '');
     setDriveStatus(localDraftRestoreNotice);
     savedLocalDraft = null;
+    void ensurePendingRouteGeometryLoaded();
   } catch (error) {
     console.warn('local draft restore failed', error);
     setStatus('Не удалось восстановить локальный черновик: ' + (error instanceof Error ? error.message : String(error)), 'error');
