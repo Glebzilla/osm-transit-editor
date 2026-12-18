@@ -4141,8 +4141,10 @@ async function applyRouteModification(): Promise<void> {
         if (!partWay) continue;
         const partCoords = wayCoords(partWay, workData);
         if (partCoords.length < 2) continue;
-        // Отсекаем куски разрезанного way, которых нет в записанном пути (до старта / после возврата).
-        if (wayCoverageByPath(partCoords, draftPath, 2).covered < 0.5) continue;
+        // Отсекаем куски разрезанного way, которых нет в записанном пути (до старта / после
+        // возврата / непроеханные куски при разрывном использовании той же улицы).
+        const coverage = wayCoverageByPath(partCoords, draftPath, 2);
+        if (coverage.length > 0 && coverage.covered < coverage.length * 0.5) continue;
         expandedDraftIds.push(part);
       }
     });
@@ -11157,6 +11159,14 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
     if (!set) { set = new Set<number>(); usedNodes.set(wayId, set); }
     for (const index of indices) set.add(index);
   };
+  // Пройденные рёбра way (между node[k] и node[k+1]) — нужны, чтобы резать way и при
+  // разрывном использовании (свернули с улицы и вернулись на неё в другом месте).
+  const usedEdges = new Map<number, Set<number>>();
+  const markEdge = (wayId: number, edgeIndex: number): void => {
+    let set = usedEdges.get(wayId);
+    if (!set) { set = new Set<number>(); usedEdges.set(wayId, set); }
+    set.add(edgeIndex);
+  };
   // Если старт/финиш в середине сегмента way — отмечаем только ту вершину,
   // к которой реально едем (а не оба конца сегмента, иначе лишний разрез).
   const markPartialVertex = (way: OsmWay, point: LonLat, neighbor: LonLat | null): void => {
@@ -11212,6 +11222,7 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
         if (!used) { used = new Set<number>(); usedNodes.set(wayId, used); }
         used.add(k - 1);
         used.add(k);
+        markEdge(wayId, k - 1);
       }
     }
   }
@@ -11242,6 +11253,18 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
     }
     if (min > 0 && min < last && min !== skipIndex) cutAt(min);
     if (max > 0 && max < last && max !== skipIndex) cutAt(max);
+    // Дополнительно режем на каждой границе «ребро пройдено / не пройдено»: так из
+    // way вырезаются все непроеханные куски, даже если на неё возвращались несколько раз.
+    const edges = usedEdges.get(wayId);
+    if (edges && edges.size > 0) {
+      for (let k = 1; k < way.nodes.length - 1; k++) {
+        const prevUsed = edges.has(k - 1);
+        const nextUsed = edges.has(k);
+        if (prevUsed === nextUsed) continue;
+        if (k === skipIndex) continue;
+        cutAt(k);
+      }
+    }
   }
   return requests;
 }
