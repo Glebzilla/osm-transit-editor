@@ -1387,6 +1387,20 @@ function refreshStopCandidates(): void {
       lat: platform.lat,
     });
   }
+  // Контроллер вождения держит свой список остановок: обновляем его, иначе
+  // догруженные prefetch'ем stop_position (например, 1570864027) не предлагаются.
+  if (drive) {
+    drive.updateCandidates(
+      stopCandidates.filter((stop) => stopAllowedForKind(stop, recordingKind())),
+      platformCandidates,
+    );
+    if (drive.stoppedAtStop()) {
+      const before = drive.nearbyStops().length;
+      drive.refreshNearAtStop();
+      const after = drive.nearbyStops();
+      if (after.length !== before) showStop(activeNear ?? after[0] ?? null);
+    }
+  }
 }
 
 function refreshGraph(reset = false): void {
@@ -11883,13 +11897,14 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
   setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
 }
 
-type AutoStopChoice = 'create' | 'without' | 'cancel';
+type AutoStopChoice = 'create' | 'existing' | 'without' | 'cancel';
 let autoStopResolve: ((choice: AutoStopChoice) => void) | null = null;
 let autoStopCanCancel = true;
+let autoStopHasExisting = false;
 
-function askAutoStopCreation(text: string, opts: { secondaryLabel?: string; cancelLabel?: string | null } = {}): Promise<AutoStopChoice> {
+function askAutoStopCreation(text: string, opts: { secondaryLabel?: string; cancelLabel?: string | null; existingLabel?: string | null } = {}): Promise<AutoStopChoice> {
   const modal = document.getElementById('auto-stop-modal');
-  if (!modal) return Promise.resolve('create');
+  if (!modal) return Promise.resolve(opts.existingLabel ? 'existing' : 'create');
   const textEl = document.getElementById('auto-stop-text');
   if (textEl) textEl.textContent = text;
   const withoutBtn = document.getElementById('auto-stop-without') as HTMLButtonElement | null;
@@ -11900,8 +11915,17 @@ function askAutoStopCreation(text: string, opts: { secondaryLabel?: string; canc
     cancelBtn.classList.toggle('hidden', !autoStopCanCancel);
     cancelBtn.textContent = opts.cancelLabel ?? 'Не включать';
   }
+  const existingBtn = document.getElementById('auto-stop-existing') as HTMLButtonElement | null;
+  autoStopHasExisting = !!opts.existingLabel;
+  if (existingBtn) {
+    existingBtn.classList.toggle('hidden', !autoStopHasExisting);
+    existingBtn.textContent = opts.existingLabel ?? 'Использовать существующий stop_position';
+    existingBtn.classList.toggle('primary', autoStopHasExisting);
+  }
+  const createBtn = document.getElementById('auto-stop-create') as HTMLButtonElement | null;
+  if (createBtn) createBtn.classList.toggle('primary', !autoStopHasExisting);
   modal.classList.remove('hidden');
-  (document.getElementById('auto-stop-create') as HTMLButtonElement | null)?.focus();
+  (autoStopHasExisting ? existingBtn : createBtn)?.focus();
   return new Promise((resolve) => { autoStopResolve = resolve; });
 }
 function closeAutoStopModal(choice: AutoStopChoice): void {
@@ -11949,6 +11973,10 @@ function autoStopPromptText(platformName: string, plan: AutoStopPlan): string {
   const area = plan.areaRelation
     ? ' и будет добавлена в stop_area #' + plan.areaRelation.id
     : '; stop_area будет создан';
+  if (plan.existingStop) {
+    return reason + '\n\nМожно использовать существующий stop_position #' + plan.existingStop.node.id
+      + ' или создать новый на текущей дороге (его место отмечено на карте; он скопирует name и name:* с платформы' + area + ').';
+  }
   return reason + '\n\nСоздать новую stop_position на текущей дороге (её место отмечено на карте)?\nОна скопирует name и name:* с платформы' + area + '.';
 }
 
@@ -11972,25 +12000,38 @@ async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'
       const anchor: LonLat = [item.lon, item.lat];
       const plan = planAutoStopForPlatform(item.ref, anchor);
       if (plan) {
-        // В Pro спрашиваем явно; в простом режиме механика та же, но без вопросов.
+        // В простом режиме не плодим новый stop, если рядом есть существующий.
         if (!proUi) {
           drive.includeNear(item);
           if (!wasIncluded) recordStopDecision(item);
-          const record = createAutoStopForPlatform(item.ref, item.label, plan.point, plan.attachWay);
-          if (record) {
-            drive.addCompanionStop(item, { stopId: record.created.tempId, role: 'stop', label: record.created.name, created: record.created });
-            const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
-            updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
-            setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
+          if (plan.existingStop) {
+            drive.addCompanionStop(item, {
+              stopId: plan.existingStop.node.id,
+              role: 'stop',
+              label: plan.existingStop.label,
+            });
+            setDriveStatus('Использован существующий stop_position #' + plan.existingStop.node.id + ' «' + plan.existingStop.label + '»');
+          } else {
+            const record = createAutoStopForPlatform(item.ref, item.label, plan.point, plan.attachWay);
+            if (record) {
+              drive.addCompanionStop(item, { stopId: record.created.tempId, role: 'stop', label: record.created.name, created: record.created });
+              const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
+              updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
+              setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
+            }
           }
           if (activeNear) showStop(activeNear);
           return;
         }
         // Заранее показываем на карте, где появится новая stop_position.
         updateActiveStop(map, plan.point, livePlatformPoint(item.ref, anchor));
+        const existingLabel = plan.existingStop
+          ? 'Использовать #' + plan.existingStop.node.id + (plan.existingStop.label ? ' «' + plan.existingStop.label + '»' : '')
+          : null;
         const choice = await askAutoStopCreation(autoStopPromptText(item.label, plan), {
           secondaryLabel: 'Без stop_position',
           cancelLabel: 'Не включать',
+          existingLabel,
         });
         if (!drive) return;
         if (choice === 'cancel') {
@@ -11999,7 +12040,16 @@ async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'
         }
         drive.includeNear(item);
         if (!wasIncluded) recordStopDecision(item);
-        if (choice === 'create') ensureAutoStopForPlatformVisit(item);
+        if (choice === 'existing' && plan.existingStop) {
+          drive.addCompanionStop(item, {
+            stopId: plan.existingStop.node.id,
+            role: 'stop',
+            label: plan.existingStop.label,
+          });
+          setDriveStatus('Использован существующий stop_position #' + plan.existingStop.node.id + ' «' + plan.existingStop.label + '»');
+        } else if (choice === 'create') {
+          ensureAutoStopForPlatformVisit(item);
+        }
         if (activeNear) showStop(activeNear);
         return;
       }
@@ -12635,17 +12685,25 @@ async function startDrive(): Promise<void> {
       const startAnchor: LonLat = startPoint ? nearestPointOnPlatformCandidate(startPlatform, startPoint) : [startPlatform.lon, startPlatform.lat];
       const plan = planAutoStopForPlatform(startPlatform.ref, startAnchor);
       if (plan) {
-        let createStop = true;
+        let createStop = !plan.existingStop;
+        let useExistingStop: StopCandidate | null = plan.existingStop;
         if (proUi) {
           updateActiveStop(map, plan.point, livePlatformPoint(startPlatform.ref, startAnchor));
+          const existingLabel = plan.existingStop
+            ? 'Использовать #' + plan.existingStop.node.id + (plan.existingStop.label ? ' «' + plan.existingStop.label + '»' : '')
+            : null;
           const choice = await askAutoStopCreation(autoStopPromptText(startPlatform.label, plan), {
             secondaryLabel: 'Без stop_position',
             cancelLabel: null,
+            existingLabel,
           });
           updateActiveStop(map, null, null);
           createStop = choice === 'create';
+          useExistingStop = choice === 'existing' ? plan.existingStop : null;
         }
-        if (createStop) {
+        if (useExistingStop) {
+          drive.addInitialStop(useExistingStop);
+        } else if (createStop) {
           const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, plan.point, plan.attachWay);
           if (record) {
             const created = record.created;
@@ -16451,6 +16509,7 @@ function bindUi(): void {
     if (event.target === event.currentTarget) closeAbout();
   });
   document.getElementById('auto-stop-create')?.addEventListener('click', () => closeAutoStopModal('create'));
+  document.getElementById('auto-stop-existing')?.addEventListener('click', () => closeAutoStopModal('existing'));
   document.getElementById('auto-stop-without')?.addEventListener('click', () => closeAutoStopModal('without'));
   document.getElementById('auto-stop-cancel')?.addEventListener('click', () => closeAutoStopModal('cancel'));
   document.getElementById('auto-stop-modal')?.addEventListener('click', (event) => {
@@ -17510,7 +17569,7 @@ function bindUi(): void {
     }
     if (autoStopResolve) {
       if (event.key === 'Escape') { event.preventDefault(); closeAutoStopModal(autoStopCanCancel ? 'cancel' : 'without'); }
-      else if (event.key === 'Enter') { event.preventDefault(); closeAutoStopModal('create'); }
+      else if (event.key === 'Enter') { event.preventDefault(); closeAutoStopModal(autoStopHasExisting ? 'existing' : 'create'); }
       return;
     }
     if (stopsCheckResolve) {

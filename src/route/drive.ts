@@ -222,8 +222,8 @@ function nearestEdge(graph: RoadGraph, point: LonLat, mode: GraphMode): GraphEdg
  */
 export class DriveController {
   private readonly graph: RoadGraph;
-  private readonly stops: StopCandidate[];
-  private readonly platforms: PlatformCandidate[];
+  private stops: StopCandidate[];
+  private platforms: PlatformCandidate[];
   private readonly callbacks: DriveCallbacks;
 
   private edge: GraphEdge;
@@ -304,6 +304,24 @@ export class DriveController {
     this.callbacks.onEdge(first);
     this.callbacks.onPose(this.position(), first.heading, 0);
     this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Обновить списки остановок/платформ на ходу: prefetch может догрузить новые объекты уже после старта. */
+  updateCandidates(stops: StopCandidate[], platforms: PlatformCandidate[]): void {
+    this.stops = stops;
+    this.platforms = platforms;
+  }
+
+  /** На остановке догрузились новые stop_position/платформы — обновить список выбора, сохранив решения. */
+  refreshNearAtStop(): void {
+    if (this.state !== 'stop') return;
+    const found = this.collectNear(this.position());
+    if (found.length === 0) return;
+    const byKey = new Map<string, NearStop>();
+    for (const item of this.visitNear) byKey.set(nearKey(item), item);
+    const merged = found.map((item) => byKey.get(nearKey(item)) ?? item);
+    this.visitNear = merged;
+    if (!this.near || !merged.includes(this.near)) this.near = merged[0] ?? this.near;
   }
 
   setSpeedFactor(factor: number): void {
