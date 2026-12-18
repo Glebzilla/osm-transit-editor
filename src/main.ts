@@ -37,7 +37,7 @@ import {
 import { groupRoutes, isStopRole, parseOsmBulbColors, routeBounds, routeColor, routeLines, routeMode, routeModeLabel, type RouteGroup, type RouteMode } from './osm/geo';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
-import { osmChangeFromOsm, uploadOsmChange } from './changeset';
+import { osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange } from './changeset';
 
 setWorkerUrl(workerUrl);
 
@@ -10715,6 +10715,223 @@ async function exportAll(): Promise<void> {
   }
 }
 
+/** Применить загруженный в OSM osmChange к локальным данным (с учётом new_id/new_version из diffResult). */
+function applyUploadedOsmChange(osmChangeXml: string, diffResultXml: string): void {
+  const diff = parseOsmDiffResult(diffResultXml);
+  const doc = new DOMParser().parseFromString(osmChangeXml, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length > 0) throw new Error('OSM вернул некорректный osmChange');
+  const createdIds: Record<'node' | 'way' | 'relation', Map<number, number>> = {
+    node: new Map(), way: new Map(), relation: new Map(),
+  };
+  const tagsOf = (el: Element): Record<string, string> => {
+    const tags: Record<string, string> = {};
+    for (const child of Array.from(el.children)) {
+      if (child.tagName !== 'tag') continue;
+      const k = child.getAttribute('k');
+      const v = child.getAttribute('v');
+      if (k !== null && v !== null) tags[k] = v;
+    }
+    return tags;
+  };
+  const createdEls = Array.from(doc.querySelectorAll('create > node, create > way, create > relation'));
+  for (const el of createdEls) {
+    const type = el.tagName as 'node' | 'way' | 'relation';
+    const oldId = Number(el.getAttribute('id'));
+    if (!Number.isFinite(oldId)) continue;
+    const entry = diff.get(type + ':' + oldId);
+    if (entry) createdIds[type].set(oldId, entry.newId);
+  }
+  const resolveId = (type: 'node' | 'way' | 'relation', id: number): number => createdIds[type].get(id) ?? id;
+  const versionOf = (el: Element, type: 'node' | 'way' | 'relation', oldId: number, isCreate: boolean): number => {
+    const entry = diff.get(type + ':' + oldId);
+    if (entry && entry.newVersion > 0) return entry.newVersion;
+    const raw = Number(el.getAttribute('version') ?? '0');
+    const version = Number.isFinite(raw) ? raw : 0;
+    return isCreate ? (version > 0 ? version : 1) : version + 1;
+  };
+  const applyElement = (el: Element, isCreate: boolean): void => {
+    const type = el.tagName;
+    if (type !== 'node' && type !== 'way' && type !== 'relation') return;
+    const oldId = Number(el.getAttribute('id'));
+    if (!Number.isFinite(oldId)) return;
+    const id = isCreate ? resolveId(type, oldId) : oldId;
+    if (type === 'node') {
+      const node: OsmNode = {
+        type: 'node',
+        id,
+        version: versionOf(el, 'node', oldId, isCreate),
+        lon: Number(el.getAttribute('lon')),
+        lat: Number(el.getAttribute('lat')),
+        tags: tagsOf(el),
+      };
+      if (Number.isFinite(node.lon) && Number.isFinite(node.lat)) data.nodes.set(id, node);
+    } else if (type === 'way') {
+      const nodes: number[] = [];
+      for (const child of Array.from(el.children)) {
+        if (child.tagName !== 'nd') continue;
+        const ref = Number(child.getAttribute('ref'));
+        if (Number.isFinite(ref)) nodes.push(resolveId('node', ref));
+      }
+      const way: OsmWay = {
+        type: 'way',
+        id,
+        version: versionOf(el, 'way', oldId, isCreate),
+        nodes,
+        tags: tagsOf(el),
+      };
+      data.ways.set(id, way);
+    } else {
+      const members: OsmMember[] = [];
+      for (const child of Array.from(el.children)) {
+        if (child.tagName !== 'member') continue;
+        const memberType = child.getAttribute('type');
+        const ref = Number(child.getAttribute('ref'));
+        if ((memberType === 'node' || memberType === 'way' || memberType === 'relation') && Number.isFinite(ref)) {
+          members.push({ type: memberType, ref: resolveId(memberType, ref), role: child.getAttribute('role') ?? '' });
+        }
+      }
+      const relation: OsmRelation = {
+        type: 'relation',
+        id,
+        version: versionOf(el, 'relation', oldId, isCreate),
+        members,
+        tags: tagsOf(el),
+      };
+      data.relations.set(id, relation);
+    }
+  };
+  for (const el of createdEls) applyElement(el, true);
+  for (const el of Array.from(doc.querySelectorAll('modify > node, modify > way, modify > relation'))) applyElement(el, false);
+  for (const el of Array.from(doc.querySelectorAll('delete > node, delete > way, delete > relation'))) {
+    const type = el.tagName;
+    const id = Number(el.getAttribute('id'));
+    if (!Number.isFinite(id)) continue;
+    if (type === 'node') data.nodes.delete(id);
+    else if (type === 'way') data.ways.delete(id);
+    else if (type === 'relation') data.relations.delete(id);
+  }
+  routeIds = [...data.relations.values()]
+    .filter((relation) => relation.tags.type === 'route' && routeMode(relation) !== null)
+    .map((relation) => relation.id);
+}
+
+/** После успешной загрузки в OSM сбрасываем черновики и кэши, чтобы не загрузить те же правки повторно и не ждать F5. */
+function resetPendingStateAfterUpload(): void {
+  if (driving || drive) stopDrive('Загружено в OSM');
+  stopRouteRun(false);
+  releaseFleetFollow(false);
+  document.getElementById('finish-modal')?.classList.add('hidden');
+  document.getElementById('modify-finish-modal')?.classList.add('hidden');
+  document.getElementById('modify-return-btn')?.classList.add('hidden');
+  document.getElementById('modify-minimap')?.classList.add('hidden');
+  routeModification = null;
+  draft = null;
+  draftSnapshot = null;
+  updateDraft(map, []);
+  updateStart(map, null);
+  setStart(null);
+  startPoint = null;
+  startLabel = 'старт';
+  startStopCandidate = null;
+  startPlatformCandidate = null;
+  pendingStart = false;
+  pendingNewStartStop = null;
+  pendingStop = null;
+  pendingPlatformForStop = null;
+  pendingStopForPlatform = null;
+  pickingExistingPlatformFor = null;
+  pickingStart = false;
+  addMemberMode = false;
+  if (addStopMode) setAddStopMode(false);
+  if (xmasAddMode) setXmasAddMode(false);
+  resetRoadNodeEditor();
+  hideStopForm();
+  // Накопленные правки уже в OSM и применены к data — очищаем очереди.
+  createdStops.length = 0;
+  createdPlatforms.length = 0;
+  createdXmas.length = 0;
+  createdRoadNodes.length = 0;
+  editedWayNodes.clear();
+  originalWayNodes.clear();
+  deletedRoadNodes.clear();
+  deletedRelations.clear();
+  nodeOriginalCoords.clear();
+  movedStops.clear();
+  deletedStops.clear();
+  newAreas.length = 0;
+  addedAreaStops.clear();
+  editedNodes.clear();
+  editedWays.clear();
+  editedRelations.clear();
+  createdAreaTags.clear();
+  pendingModifiedRouteXmlParts.length = 0;
+  // Кэш мастеров не сбрасываем целиком (иначе панель маршрутов заново запрашивает всех),
+  // а точечно обновляем затронутые маршруты и подменяем известные отношения свежими из data.
+  const affectedMasterRoutes = new Set<number>();
+  for (const create of pendingMasterCreates) for (const id of create.routeIds) affectedMasterRoutes.add(id);
+  for (const ids of pendingMasterJoins.values()) for (const id of ids) affectedMasterRoutes.add(id);
+  for (const ids of pendingMasterRemovals.values()) for (const id of ids) affectedMasterRoutes.add(id);
+  pendingMasterCreates.length = 0;
+  pendingMasterJoins.clear();
+  pendingMasterRemovals.clear();
+  for (const id of affectedMasterRoutes) {
+    masterParents.delete(id);
+    masterChildrenLoaded.delete(id);
+    masterChildrenLoading.delete(id);
+    masterFailed.delete(id);
+  }
+  for (const id of [...masterRelations.keys()]) if (id < 0) masterRelations.delete(id);
+  for (const rel of data.relations.values()) if (isRouteMaster(rel)) masterRelations.set(rel.id, rel);
+  for (const id of [...masterChildRelations.keys()]) {
+    const rel = data.relations.get(id);
+    if (rel) masterChildRelations.set(id, rel);
+    else if (id < 0) masterChildRelations.delete(id);
+  }
+  disabledRoutes.clear();
+  locallyModifiedRelations.clear();
+  locallyModifiedNodes.clear();
+  locallyModifiedWays.clear();
+  fullCache.clear();
+  fullRelations.clear();
+  relationLoads.clear();
+  // Выделение и история: старые ссылки на временные id больше не актуальны.
+  selectedStop = null;
+  selectedCreated = null;
+  selectedNewPlatform = null;
+  selectedExistingPlatform = null;
+  selectedArea = null;
+  selectedDraftPlatform = null;
+  moveTarget = null;
+  moveTargetCreated = null;
+  moveTargetNewPlatform = null;
+  moveTargetExistingPlatform = null;
+  moveTargetDraftPlatform = null;
+  moveTargetRoadNode = null;
+  selectedRoadNodeId = null;
+  selectedRoadWayId = null;
+  activeNear = null;
+  activeStopPoint = null;
+  history.length = 0;
+  undone.length = 0;
+  renderHistory();
+  selectRoute(null);
+  routeTagsViewState = '';
+  refreshAltLangInputs();
+  refreshGraph(true);
+  render();
+  renderCreatedStops();
+  renderCreatedXmasList();
+  renderStopEdit();
+  renderDraftMembers();
+  updateRoutePanel();
+  updateMasterDock();
+  updateExportButton();
+  applyStreetSignsVisibility();
+  updateDriveControls();
+  syncPlaybackBar();
+  syncRelationUrl();
+}
+
 let uploadPendingXml: string | null = null;
 let uploading = false;
 
@@ -10783,6 +11000,7 @@ async function confirmUpload(): Promise<void> {
     return;
   }
   if (!uploadPendingXml || uploading) return;
+  const sentXml = uploadPendingXml;
   uploading = true;
   const confirm = document.getElementById('upload-confirm') as HTMLButtonElement | null;
   if (confirm) confirm.disabled = true;
@@ -10794,11 +11012,21 @@ async function confirmUpload(): Promise<void> {
     const result = await uploadOsmChange(
       token,
       comment,
-      uploadPendingXml,
+      sentXml,
       review ? { review_requested: 'yes' } : undefined,
       (step) => setUploadStatus(step),
     );
     uploadPendingXml = null;
+    let syncOk = true;
+    let syncError = '';
+    try {
+      applyUploadedOsmChange(sentXml, result.diffResult);
+      resetPendingStateAfterUpload();
+    } catch (error) {
+      syncOk = false;
+      syncError = error instanceof Error ? error.message : String(error);
+      console.error('upload sync failed', error);
+    }
     const statusEl = document.getElementById('upload-status');
     if (statusEl) {
       statusEl.className = 'feedback-status ok';
@@ -10810,13 +11038,15 @@ async function confirmUpload(): Promise<void> {
       link.textContent = 'открыть в OSM';
       statusEl.appendChild(link);
       const hint = document.createElement('div');
-      hint.textContent = 'Обновите страницу (F5), чтобы подтянуть загруженное из OSM — иначе повторная загрузка создаст дубли.';
+      hint.textContent = syncOk
+        ? 'Данные в приложении обновлены (новые id подставлены автоматически) — перезагрузка не нужна, можно продолжать.'
+        : 'Загружено, но не удалось обновить локальные данные (' + syncError + '). Обновите страницу (F5).';
       statusEl.appendChild(hint);
     }
     const close = document.getElementById('upload-close');
     if (close) close.textContent = 'Закрыть';
-    setDriveStatus('Загружено в OSM: changeset #' + result.changesetId);
-    setStatus('Загружено в OSM: changeset #' + result.changesetId);
+    setDriveStatus(syncOk ? 'Загружено в OSM: changeset #' + result.changesetId + ' · данные обновлены' : 'Загружено в OSM: changeset #' + result.changesetId + ' · обновите страницу (F5)');
+    setStatus(syncOk ? 'Загружено в OSM: changeset #' + result.changesetId : 'Загружено в OSM: changeset #' + result.changesetId + ' · обновите страницу (F5)');
   } catch (error) {
     setUploadStatus(error instanceof Error ? error.message : String(error), 'error');
     if (confirm) confirm.disabled = false;

@@ -95,6 +95,34 @@ function shortOsmError(status: number, text: string): string {
 export interface OsmUploadResult {
   changesetId: number;
   url: string;
+  /** Ответ <diffResult> от OSM: old_id → new_id / new_version для созданных и изменённых объектов. */
+  diffResult: string;
+}
+
+export interface OsmDiffEntry {
+  newId: number;
+  newVersion: number;
+}
+/** Разобрать <diffResult> OSM API в карту «тип:old_id → { newId, newVersion }». */
+export function parseOsmDiffResult(xml: string): Map<string, OsmDiffEntry> {
+  const out = new Map<string, OsmDiffEntry>();
+  for (const match of xml.matchAll(/<(node|way|relation)\b([^>]*?)\/?>/g)) {
+    const attrs = match[2];
+    const attr = (name: string): string => {
+      const found = new RegExp('\\b' + name + '="([^"]*)"').exec(attrs);
+      return found ? found[1] : '';
+    };
+    const oldId = Number(attr('old_id'));
+    const newIdRaw = attr('new_id');
+    const newId = Number(newIdRaw || String(oldId));
+    const newVersion = Number(attr('new_version'));
+    if (!Number.isFinite(oldId) || !Number.isFinite(newId)) continue;
+    out.set(match[1] + ':' + oldId, {
+      newId,
+      newVersion: Number.isFinite(newVersion) && newVersion > 0 ? newVersion : 0,
+    });
+  }
+  return out;
 }
 
 /** Создать changeset, загрузить osmChange и закрыть changeset (при ошибке тоже закрываем). */
@@ -118,6 +146,7 @@ export async function uploadOsmChange(
   const changesetId = Number(createText.trim());
   if (!Number.isInteger(changesetId) || changesetId <= 0) throw new Error('OSM не вернул id пакета правок: ' + createText.slice(0, 120));
   let uploadError: Error | null = null;
+  let diffResult = '';
   try {
     onProgress?.('Загружаем изменения в changeset #' + changesetId + '…');
     const uploadRes = await fetch(OSM_API + '/changeset/' + changesetId + '/upload', {
@@ -129,6 +158,7 @@ export async function uploadOsmChange(
     if (!uploadRes.ok) {
       throw new Error('Не удалось загрузить изменения: ' + shortOsmError(uploadRes.status, uploadText));
     }
+    diffResult = uploadText;
   } catch (error) {
     uploadError = error instanceof Error ? error : new Error(String(error));
   } finally {
@@ -137,5 +167,5 @@ export async function uploadOsmChange(
     } catch { /* попробуем закрыть, даже если сеть моргнула */ }
   }
   if (uploadError) throw new Error(uploadError.message + ' (changeset #' + changesetId + ' закрыт)');
-  return { changesetId, url: 'https://www.openstreetmap.org/changeset/' + changesetId };
+  return { changesetId, url: 'https://www.openstreetmap.org/changeset/' + changesetId, diffResult };
 }
