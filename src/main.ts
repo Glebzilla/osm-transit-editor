@@ -6478,17 +6478,14 @@ function renderStopRoutes(): void {
   const block = document.getElementById('stop-routes-block');
   const list = document.getElementById('stop-routes');
   if (!block || !list) return;
+  // Показываем только маршруты, в которых реально состоит выбранный объект.
+  // Не добавляем сюда соседнюю по расстоянию платформу/остановку: иначе у разных
+  // точек возникает одинаковый «чужой» список маршрутов.
   const ids = new Set<string>();
   if (selectedStop) {
     ids.add('node:' + selectedStop.node.id);
-    if (selectedStop.platform) ids.add(selectedStop.platform.type + ':' + selectedStop.platform.id);
   } else if (selectedExistingPlatform) {
     ids.add(selectedExistingPlatform.type + ':' + selectedExistingPlatform.id);
-    const linked = platformLinkedStop(selectedExistingPlatform);
-    if (linked) {
-      ids.add('node:' + linked.node.id);
-      if (linked.platform) ids.add(linked.platform.type + ':' + linked.platform.id);
-    }
   } else {
     block.classList.add('hidden');
     list.textContent = '';
@@ -6605,22 +6602,13 @@ function openStopCardAt(point: { x: number; y: number }): boolean {
     if (best.layer === 'stops') {
       const stop = stopCandidates.find((item) => item.node.id === id) ?? null;
       if (stop) {
-        const ids = new Set<string>(['node:' + stop.node.id]);
-        if (stop.platform) ids.add(stop.platform.type + ':' + stop.platform.id);
-        openStopCard((stop.label || 'Остановка'), 'Остановка', ids);
+        openStopCard((stop.label || 'Остановка'), 'Остановка', new Set<string>(['node:' + stop.node.id]));
         return true;
       }
     } else if (best.layer === 'platform-points') {
       const geom = best.feature.geometry;
       const name = String(best.feature.properties?.name ?? '') || ('Платформа ' + id);
-      const ref = { type: 'node' as const, id };
-      const ids = new Set<string>(['node:' + id]);
-      const linked = platformLinkedStop({ id, type: 'node', name, lon: geom.coordinates[0], lat: geom.coordinates[1] });
-      if (linked) {
-        ids.add('node:' + linked.node.id);
-        if (linked.platform) ids.add(linked.platform.type + ':' + linked.platform.id);
-      }
-      openStopCard(name, 'Платформа', ids);
+      openStopCard(name, 'Платформа', new Set<string>(['node:' + id]));
       return true;
     } else if (best.layer === 'new-stops-dot') {
       const created = createdStops.find((item) => item.tempId === id);
