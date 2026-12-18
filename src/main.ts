@@ -1229,7 +1229,10 @@ function refreshGraph(reset = false): void {
 }
 
 function routeRelations(): OsmRelation[] {
-  return routeIds.map((id) => data.relations.get(id)).filter((r): r is OsmRelation => !!r);
+  // Отношения, помеченные на удаление, остаются в data для выгрузки action="delete",
+  // но на карте и в списке маршрутов больше не показываются.
+  return routeIds.map((id) => data.relations.get(id))
+    .filter((r): r is OsmRelation => !!r && !deletedRelations.has(r.id));
 }
 
 function visibleGroups(): RouteGroup[] {
@@ -5298,8 +5301,8 @@ function cancelModification(): void {
 function decodeXmlText(value: string): string {
   return value.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
-/** Названия маршрутов с несохранёнными (не загруженными в OSM) изменениями. */
-function pendingRouteSaveNames(): string {
+/** Названия маршрутов с несохранёнными изменениями/копиями (без учёта удалений). */
+function pendingRouteEditNames(): string {
   const names: string[] = [];
   for (const part of pendingModifiedRouteXmlParts) {
     // Берём теги именно отношения маршрута, а не встреченных по пути дорог/остановок.
@@ -5311,6 +5314,7 @@ function pendingRouteSaveNames(): string {
     else names.push('изменённый маршрут');
   }
   for (const [id, tags] of editedRelations) {
+    if (deletedRelations.has(id)) continue;
     const rel = data.relations.get(id);
     const merged = { ...(rel?.tags ?? {}), ...tags };
     const isRoute = merged.type === 'route' || merged.type === 'route_master' || !!merged.route || !!merged.route_master;
@@ -5319,27 +5323,66 @@ function pendingRouteSaveNames(): string {
   }
   return [...new Set(names)].join(', ');
 }
+/** Названия маршрутов/мастеров, помеченных на удаление (но ещё не загруженных в OSM). */
+function pendingDeletedRouteNames(): string {
+  const names: string[] = [];
+  for (const id of deletedRelations) {
+    const rel = data.relations.get(id);
+    if (!rel) continue;
+    const isRoute = rel.tags.type === 'route' || rel.tags.type === 'route_master' || !!rel.tags.route || !!rel.tags.route_master;
+    if (!isRoute) continue;
+    names.push((rel.tags.name || rel.tags.ref || ('#' + id)).trim());
+  }
+  return [...new Set(names)].join(', ');
+}
+/** Названия маршрутов с несохранёнными (не загруженными в OSM) изменениями. */
+function pendingRouteSaveNames(): string {
+  return [pendingRouteEditNames(), pendingDeletedRouteNames()].filter(Boolean).join(', ');
+}
 
-/** Причина, по которой сейчас нельзя менять выбранный маршрут (пустая строка — можно). */
+/** Причина, по которой сейчас нельзя менять/выключать выбранный маршрут (пустая строка — можно). */
 function modificationBlockReason(group: RouteGroup | null): string {
   if (!group || !isTransitGroup(group)) return 'Выберите маршрут общественного транспорта';
-  if (driving) return 'Идёт вождение/запись — сначала завершите запись (Esc или «Стоп»)';
+  if (driving) return 'Идёт вождение/запись — сначала завершите запись или удалите черновик';
   if (routeModification) {
     if (routeModification.relationId !== group.relation.id) {
-      return 'Сейчас изменяется маршрут ' + routeModification.group.label + ' — завершите или отмените изменение';
+      return 'Сейчас изменяется маршрут ' + routeModification.group.label + ' — сохраните изменение или отмените его';
     }
-    return 'Изменение этого маршрута уже идёт — завершите участок кнопкой «Закончить участок» или отмените изменение';
+    return 'Изменение этого маршрута уже идёт — сохраните изменение (экспорт/загрузка) или отмените его';
   }
   if (routeCopy) {
-    return 'Сейчас создаётся копия маршрута ' + routeCopy.group.label + ' — завершите или отмените создание копии';
+    return 'Сейчас создаётся копия маршрута ' + routeCopy.group.label + ' — сохраните или отмените создание копии';
   }
   const pendingRoutes = pendingRouteSaveNames();
   if (pendingRoutes) {
-    return 'Сначала сохраните изменения: ' + pendingRoutes
+    return 'Сначала сохраните или отмените изменения: ' + pendingRoutes
       + ' — загрузите в OSM или экспортируйте .osm; после этого можно менять другой маршрут';
   }
-  if (draft && (draft.ways.length > 0 || draft.stops.length > 0)) {
-    return 'Сначала завершите или сохраните черновик маршрута (экспорт .osm или «В OSM») — потом можно менять другой маршрут';
+  if (draft && (draft.ways.length > 0 || draft.stops.length > 0 || draft.path.length > 0)) {
+    return 'Есть незавершённый черновик маршрута: он будет резать улицы при экспорте и может изменить другие маршруты — сначала завершите/сохраните черновик или удалите его';
+  }
+  return '';
+}
+
+/** Причина, по которой нельзя удалить маршрут (удаление нескольких маршрутов подряд разрешено). */
+function routeDeleteBlockReason(group: RouteGroup | null): string {
+  if (!group || !isTransitGroup(group)) return 'Выберите маршрут общественного транспорта';
+  if (driving) return 'Идёт вождение/запись — сначала завершите запись или удалите черновик';
+  if (routeModification) {
+    return 'Сейчас изменяется маршрут ' + routeModification.group.label
+      + ' — сначала сохраните изменение (экспорт .osm / загрузка в OSM) или отмените его';
+  }
+  if (routeCopy) {
+    return 'Сейчас создаётся копия маршрута ' + routeCopy.group.label
+      + ' — сначала сохраните или отмените создание копии';
+  }
+  if (draft && (draft.ways.length > 0 || draft.stops.length > 0 || draft.path.length > 0)) {
+    return 'Есть незавершённый черновик маршрута: он будет резать улицы при экспорте и может изменить другие маршруты — сначала завершите/сохраните черновик или удалите его';
+  }
+  const pendingEdits = pendingRouteEditNames();
+  if (pendingEdits) {
+    return 'Внесены несохранённые изменения маршрутов: ' + pendingEdits
+      + ' — сначала сохраните их (экспорт .osm / загрузка в OSM) или отмените изменение';
   }
   return '';
 }
@@ -5359,18 +5402,34 @@ function updateRouteEditHint(reason: string): void {
     cancel.textContent = 'Отменить изменение маршрута';
     cancel.addEventListener('click', () => cancelModification());
     hint.appendChild(cancel);
-  } else if (!routeModification && pendingRouteSaveNames()) {
-    const exportBtn = document.createElement('button');
-    exportBtn.type = 'button';
-    exportBtn.textContent = 'Экспорт .osm';
-    exportBtn.title = 'Скачать накопленные изменения одним файлом .osm для JOSM';
-    exportBtn.addEventListener('click', () => void exportAll());
-    const uploadBtn = document.createElement('button');
-    uploadBtn.type = 'button';
-    uploadBtn.textContent = '⬆ В OSM';
-    uploadBtn.title = 'Загрузить изменения в OpenStreetMap (нужен вход через OSM)';
-    uploadBtn.addEventListener('click', () => void openUploadModal());
-    hint.append(exportBtn, uploadBtn);
+  } else if (routeCopy) {
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Отменить создание копии';
+    cancel.addEventListener('click', () => cancelModifyModal());
+    hint.appendChild(cancel);
+  } else if (!routeModification && !routeCopy) {
+    if (pendingRouteSaveNames()) {
+      const exportBtn = document.createElement('button');
+      exportBtn.type = 'button';
+      exportBtn.textContent = 'Экспорт .osm';
+      exportBtn.title = 'Скачать накопленные изменения одним файлом .osm для JOSM';
+      exportBtn.addEventListener('click', () => void exportAll());
+      const uploadBtn = document.createElement('button');
+      uploadBtn.type = 'button';
+      uploadBtn.textContent = '⬆ В OSM';
+      uploadBtn.title = 'Загрузить изменения в OpenStreetMap (нужен вход через OSM)';
+      uploadBtn.addEventListener('click', () => void openUploadModal());
+      hint.append(exportBtn, uploadBtn);
+    }
+    if (draft && (draft.ways.length > 0 || draft.stops.length > 0 || draft.path.length > 0)) {
+      const removeDraftBtn = document.createElement('button');
+      removeDraftBtn.type = 'button';
+      removeDraftBtn.textContent = 'Удалить черновик';
+      removeDraftBtn.title = 'Убрать черновик маршрута, чтобы он не резал улицы';
+      removeDraftBtn.addEventListener('click', () => deleteDraftFromRepair());
+      hint.appendChild(removeDraftBtn);
+    }
   }
 }
 
@@ -5426,26 +5485,7 @@ function updateRoutePanel(): void {
   const count = document.getElementById('route-count') as HTMLSpanElement;
   count.textContent = String(groups.length);
   list.textContent = '';
-  if (draft && (draft.ways.length > 0 || draft.stops.length > 0)) {
-    const draftRow = document.createElement('div');
-    draftRow.className = 'route-item draft';
-    const dot = document.createElement('span');
-    dot.className = 'dot';
-    dot.style.setProperty('--dot', '#ffd166');
-    const ref = document.createElement('span');
-    ref.className = 'ref';
-    ref.textContent = 'Черновик';
-    const info = document.createElement('span');
-    info.className = 'name';
-    info.textContent = 'way ' + draft.ways.length + ' · членов ' + draft.stops.length;
-    const dir = document.createElement('div');
-    dir.className = 'dir';
-    dir.textContent = driving ? 'запись идёт' : 'запись остановлена';
-    info.appendChild(dir);
-    draftRow.append(dot, ref, info);
-    list.appendChild(draftRow);
-  }
-  if (groups.length === 0 && !draft) {
+  if (groups.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'list-item muted';
     empty.textContent = 'Нет видимых маршрутов';
@@ -5584,6 +5624,21 @@ function updateRoutePanel(): void {
   document.getElementById('route-clear')?.classList.toggle('hidden', !selected);
   const editBlock = selected ? modificationBlockReason(selected) : '';
   updateRouteEditHint(selected ? editBlock : '');
+  const deleteAdvice = document.getElementById('route-delete-advice');
+  if (deleteAdvice) deleteAdvice.classList.toggle('hidden', !selected || !isTransitGroup(selected));
+  const disableButtonForAdvice = document.getElementById('route-disable') as HTMLButtonElement | null;
+  if (disableButtonForAdvice) {
+    disableButtonForAdvice.title = selected && editBlock
+      ? 'Выключение заблокировано: ' + editBlock
+      : 'Пометить маршрут как выключенный (disused:*) — если маршрут больше не нужен, лучше удалить его';
+  }
+  const deleteButtonForAdvice = document.getElementById('route-delete') as HTMLButtonElement | null;
+  if (deleteButtonForAdvice) {
+    const deleteBlock = selected ? routeDeleteBlockReason(selected) : '';
+    deleteButtonForAdvice.title = deleteBlock
+      ? 'Удаление заблокировано: ' + deleteBlock
+      : 'Удалить маршрут из OSM (несколько подтверждений; уйдёт при экспорте/загрузке изменений)';
+  }
   const changeBtn = document.getElementById('route-change') as HTMLButtonElement | null;
   if (changeBtn) {
     const showChange = !!selected && isTransitGroup(selected) && !proUi && !driving && !routeModification;
@@ -13074,6 +13129,8 @@ function buildAutoUploadComment(): string {
   const bits: string[] = [];
   const routeText = pendingRouteCommentText();
   if (routeText) bits.push(routeText);
+  const deletedRouteText = pendingDeletedRouteNames();
+  if (deletedRouteText) bits.push('удалён маршрут: ' + deletedRouteText);
   let stopEditedNodes = 0;
   let otherEditedNodes = 0;
   for (const [id, tags] of editedNodes) {
@@ -14237,23 +14294,267 @@ function updateRunButtons(): void {
   syncPlaybackBar();
 }
 
-function deleteSelectedRoute(): void {
-  const group = selectedGroup();
-  if (!group) return;
+// ── Удаление маршрута из OSM: 3 шага подтверждения ─────────────────────────
+interface RouteDeleteContext {
+  group: RouteGroup;
+  relation: OsmRelation;
+  relationId: number;
+}
+let routeDeleteContext: RouteDeleteContext | null = null;
+
+function setRouteDeleteStep(step: 1 | 2 | 3 | 'blocked'): void {
+  for (const [id, value] of [
+    ['route-delete-step-1', 1],
+    ['route-delete-step-2', 2],
+    ['route-delete-step-3', 3],
+    ['route-delete-step-blocked', 'blocked'],
+  ] as const) {
+    document.getElementById(id)?.classList.toggle('hidden', value !== step);
+  }
+}
+
+function closeRouteDeleteModal(): void {
+  document.getElementById('route-delete-modal')?.classList.add('hidden');
+  routeDeleteContext = null;
+}
+
+function clearBlockedActions(): void {
+  const actions = document.getElementById('route-delete-blocked-actions');
+  if (actions) actions.textContent = '';
+}
+
+/** Окно «действие/удаление заблокировано» с причиной и рекомендацией сохранить/отменить. */
+function openRouteActionBlocked(titleText: string, reason: string): void {
+  routeDeleteContext = null;
+  const title = document.querySelector<HTMLElement>('#route-delete-step-blocked h3');
+  if (title) title.textContent = titleText;
+  const reasonEl = document.getElementById('route-delete-blocked-reason');
+  if (reasonEl) reasonEl.textContent = reason;
+  const advice = document.getElementById('route-delete-blocked-advice');
+  if (advice) {
+    advice.textContent = 'Рекомендация: сохраните изменения (экспорт .osm или загрузка в OSM) либо отмените их'
+      + ' (черновик можно удалить). После этого действие станет доступно.';
+  }
+  const actions = document.getElementById('route-delete-blocked-actions');
+  if (actions) {
+    actions.textContent = '';
+    const addBtn = (label: string, primary: boolean, action: () => void): void => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (primary) btn.className = 'primary';
+      btn.textContent = label;
+      btn.addEventListener('click', action);
+      actions.appendChild(btn);
+    };
+    if (routeModification && !driving) {
+      addBtn('Отменить изменение маршрута', true, () => { closeRouteDeleteModal(); cancelModification(); });
+    }
+    if (routeCopy) {
+      addBtn('Отменить создание копии', true, () => { closeRouteDeleteModal(); cancelModifyModal(); });
+    }
+    if (draft && (draft.ways.length > 0 || draft.stops.length > 0 || draft.path.length > 0)) {
+      addBtn('Удалить черновик', true, () => { closeRouteDeleteModal(); deleteDraftFromRepair(); });
+    }
+    if (pendingRouteSaveNames()) {
+      addBtn('Экспорт .osm', true, () => { closeRouteDeleteModal(); void exportAll(); });
+      addBtn('⬆ В OSM', true, () => { closeRouteDeleteModal(); void openUploadModal(); });
+    }
+    addBtn('Закрыть', false, () => closeRouteDeleteModal());
+  }
+  setRouteDeleteStep('blocked');
+  document.getElementById('route-delete-modal')?.classList.remove('hidden');
+}
+
+function drawRouteDeletePreview(): void {
+  const ctx = routeDeleteContext;
+  if (!ctx) return;
+  const face = document.getElementById('route-delete-face') as HTMLCanvasElement | null;
+  if (face) drawRouteFace(face, faceOverrideFromProps(ctx.relation, undefined));
+  const canvas = document.getElementById('route-delete-canvas') as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const lines = routeLines(ctx.relation, data);
+  const stops = routeStopPoints(ctx.relation);
+  const rect = canvas.getBoundingClientRect();
+  const cssW = Math.max(300, Math.round(rect.width || canvas.clientWidth || 900));
+  const cssH = Math.max(180, Math.round(rect.height || canvas.clientHeight || 600));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.min(2800, Math.round(cssW * dpr));
+  const H = Math.min(2000, Math.round(cssH * dpr));
+  if (canvas.width !== W) canvas.width = W;
+  if (canvas.height !== H) canvas.height = H;
+  const g = canvas.getContext('2d');
+  if (!g) return;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = '#0d1522';
+  g.fillRect(0, 0, W, H);
+  const allPts = lines.flat();
+  if (allPts.length === 0 && stops.length === 0) return;
+  let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+  for (const [lon, lat] of [...allPts, ...stops]) {
+    minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
+    minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+  }
+  const k = Math.max(0.6, Math.min(W, H) / 600);
+  const pad = 28 * k;
+  const scale = Math.min((W - pad * 2) / Math.max(1e-7, maxLon - minLon), (H - pad * 2) / Math.max(1e-7, maxLat - minLat));
+  const ox = (W - (maxLon - minLon) * scale) / 2;
+  const oy = (H - (maxLat - minLat) * scale) / 2;
+  const tx = (lon: number): number => ox + (lon - minLon) * scale;
+  const ty = (lat: number): number => H - oy - (lat - minLat) * scale;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.strokeStyle = '#2f6f8f';
+  g.lineWidth = 5 * k;
+  for (const line of lines) {
+    if (line.length < 2) continue;
+    g.beginPath();
+    line.forEach((c, i) => { if (i === 0) g.moveTo(tx(c[0]), ty(c[1])); else g.lineTo(tx(c[0]), ty(c[1])); });
+    g.stroke();
+  }
+  for (const p of stops) {
+    g.fillStyle = '#f3f7ff';
+    g.strokeStyle = '#0d1522';
+    g.lineWidth = 1.5 * k;
+    g.beginPath();
+    g.arc(tx(p[0]), ty(p[1]), 4 * k, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+  }
+}
+
+function fillRouteDeleteStops(relation: OsmRelation): void {
+  const list = document.getElementById('route-delete-stops-list');
+  const count = document.getElementById('route-delete-stops-count');
+  if (!list) return;
+  list.textContent = '';
+  const stopMembers = relation.members.filter((member) =>
+    member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role)));
+  if (count) {
+    count.textContent = 'В маршруте остановок/платформ: ' + stopMembers.length
+      + '. Они останутся в OSM и в других маршрутах.';
+  }
+  if (stopMembers.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'split-row muted';
+    empty.textContent = 'В отношении маршрута нет остановок';
+    list.appendChild(empty);
+    return;
+  }
+  stopMembers.forEach((member, index) => {
+    if (member.type !== 'node') return;
+    const id = member.ref;
+    const created = createdStops.find((item) => item.tempId === id);
+    const tags = created?.tags ?? liveTagsFor('node', id) ?? data.nodes.get(id)?.tags;
+    const name = created?.name || tags?.name?.trim() || tags?.ref?.trim() || ('node #' + id);
+    const roleLabel = isPlatformMemberRole(member.role) ? 'платформа' : 'остановка';
+    const row = document.createElement('div');
+    row.className = 'split-row';
+    const num = document.createElement('b');
+    num.textContent = (index + 1) + '. ';
+    row.append(num, document.createTextNode(name + ' · ' + roleLabel + ' (' + member.role + ')'));
+    list.appendChild(row);
+  });
+}
+
+async function openRouteDeleteFlow(): Promise<void> {
+  let group = selectedGroup();
+  if (!group || !isTransitGroup(group)) return;
+  const block = routeDeleteBlockReason(group);
+  if (block) {
+    openRouteActionBlocked('Удаление заблокировано', block);
+    return;
+  }
+  if (!fullRelations.has(group.relation.id)) {
+    setStatus('Загружаем полный маршрут…');
+    await ensureFullRelation(group.key);
+  }
+  group = selectedGroup();
+  if (!group || !isTransitGroup(group)) return;
+  // Подгружаем возможные route_master, чтобы при удалении убрать маршрут из них.
+  ensureMastersForRoute(group.relation, true);
+  const masterTask = masterLoads.get(group.relation.id);
+  if (masterTask) {
+    await Promise.race([
+      masterTask,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 3500)),
+    ]);
+  }
+  const blockAfter = routeDeleteBlockReason(group);
+  if (blockAfter) {
+    openRouteActionBlocked('Удаление заблокировано', blockAfter);
+    return;
+  }
+  const relation = data.relations.get(group.relation.id) ?? group.relation;
+  routeDeleteContext = { group, relation, relationId: relation.id };
+  const stopsCount = relation.members.filter((member) =>
+    member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role))).length;
+  const info = document.getElementById('route-delete-info');
+  if (info) {
+    const from = relation.tags.from ?? group.relation.tags.from ?? '';
+    const to = relation.tags.to ?? group.relation.tags.to ?? '';
+    info.textContent = 'Маршрут: ' + group.label + ' · ' + group.name
+      + (from || to ? ' · ' + from + ' → ' + to : '')
+      + ' · остановок/платформ: ' + stopsCount + ' · relation #' + relation.id;
+  }
+  fillRouteDeleteStops(relation);
+  const finalText = document.getElementById('route-delete-final-text');
+  if (finalText) {
+    finalText.textContent = 'Удалить маршрут «' + group.name + '» (#' + relation.id + ') из OpenStreetMap? '
+      + 'Остановки и платформы останутся, удаляется только отношение маршрута.';
+  }
+  setRouteDeleteStep(1);
+  document.getElementById('route-delete-modal')?.classList.remove('hidden');
+  requestAnimationFrame(() => drawRouteDeletePreview());
+}
+
+function confirmRouteDeletion(): void {
+  const ctx = routeDeleteContext;
+  if (!ctx) return;
+  const freshGroup = visibleGroups().find((entry) => entry.relation.id === ctx.relationId) ?? null;
+  const block = freshGroup ? routeDeleteBlockReason(freshGroup) : '';
+  if (block) {
+    openRouteActionBlocked('Удаление заблокировано', block);
+    return;
+  }
+  const relation = data.relations.get(ctx.relationId) ?? ctx.relation;
   stopRouteRun(false);
   releaseFleetFollow(false);
-  data.relations.delete(group.relation.id);
-  routeIds = routeIds.filter((id) => id !== group.relation.id);
-  selectedRouteKey = null;
+  // Если маршрут входит в route_master — убираем его оттуда, иначе OSM не даст удалить отношение.
+  const parentMasterIds = new Set<number>(masterParents.get(relation.id) ?? []);
+  for (const master of data.relations.values()) {
+    if (isRouteMaster(master) && master.members.some((member) => member.type === 'relation' && member.ref === relation.id)) {
+      parentMasterIds.add(master.id);
+    }
+  }
+  for (const masterId of parentMasterIds) {
+    const master = masterRelations.get(masterId) ?? data.relations.get(masterId);
+    if (!master || !isRouteMaster(master)) continue;
+    const set = pendingMasterRemovals.get(masterId) ?? new Set<number>();
+    set.add(relation.id);
+    pendingMasterRemovals.set(masterId, set);
+  }
+  deletedRelations.add(relation.id);
+  closeRouteDeleteModal();
+  selectRoute(null);
   render();
   updateRoutePanel();
+  updateRunButtons();
+  updateExportButton();
   syncRelationUrl();
-  setDriveStatus('Маршрут #' + group.relation.id + ' убран с карты');
+  const label = relation.tags.name || relation.tags.ref || ('#' + relation.id);
+  const message = 'Маршрут «' + label + '» помечен на удаление — уйдёт из OSM при экспорте или загрузке (⬆ В OSM)';
+  setStatus(message);
+  setDriveStatus(message);
 }
 
 function toggleDisableSelectedRoute(): void {
   const group = selectedGroup();
   if (!group) return;
+  const reason = modificationBlockReason(group);
+  if (reason) {
+    openRouteActionBlocked('Нельзя выключить маршрут', reason);
+    return;
+  }
   const id = group.relation.id;
   if (disabledRoutes.has(id)) disabledRoutes.delete(id);
   else disabledRoutes.add(id);
@@ -15001,8 +15302,19 @@ function bindUi(): void {
   });
   (document.getElementById('route-clear') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
   document.getElementById('xmas-toggle')?.addEventListener('click', () => setXmasEnabled(!xmasEnabled));
-  (document.getElementById('route-delete') as HTMLButtonElement).addEventListener('click', () => deleteSelectedRoute());
+  (document.getElementById('route-delete') as HTMLButtonElement).addEventListener('click', () => void openRouteDeleteFlow());
   (document.getElementById('route-disable') as HTMLButtonElement).addEventListener('click', () => toggleDisableSelectedRoute());
+  document.getElementById('route-delete-cancel-1')?.addEventListener('click', () => closeRouteDeleteModal());
+  document.getElementById('route-delete-next-1')?.addEventListener('click', () => setRouteDeleteStep(2));
+  document.getElementById('route-delete-back-2')?.addEventListener('click', () => setRouteDeleteStep(1));
+  document.getElementById('route-delete-cancel-2')?.addEventListener('click', () => closeRouteDeleteModal());
+  document.getElementById('route-delete-next-2')?.addEventListener('click', () => setRouteDeleteStep(3));
+  document.getElementById('route-delete-back-3')?.addEventListener('click', () => setRouteDeleteStep(2));
+  document.getElementById('route-delete-cancel-3')?.addEventListener('click', () => closeRouteDeleteModal());
+  document.getElementById('route-delete-confirm')?.addEventListener('click', () => confirmRouteDeletion());
+  document.getElementById('route-delete-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeRouteDeleteModal();
+  });
   const filterButton = document.getElementById('route-filter') as HTMLButtonElement;
   const applyFilter = (all: boolean): void => {
     routeFilterAll = all;
@@ -16126,6 +16438,11 @@ function bindUi(): void {
     }
     if (controlsTutorialResolve) {
       if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault(); closeControlsTutorial(); }
+      return;
+    }
+    if (event.key === 'Escape' && !document.getElementById('route-delete-modal')?.classList.contains('hidden')) {
+      event.preventDefault();
+      closeRouteDeleteModal();
       return;
     }
     if (event.key === 'Escape' && !document.getElementById('edit-choice-modal')?.classList.contains('hidden')) {

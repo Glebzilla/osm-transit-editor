@@ -2551,3 +2551,17 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 #panel > header > .panel-toggle { position: absolute; top: 0; right: 0; z-index: 2; }
 #panel.minimized > header { padding-right: 0; min-height: 32px; }
 #panel.minimized > header > .panel-toggle { top: 0; right: 0; }
+
+/* Удаление маршрута: рекомендация вместо disused и многошаговое подтверждение */
+.route-delete-advice { margin: 0 0 8px; padding: 6px 8px; border: 1px solid #3e5f9a; border-radius: 7px; background: #152238; color: #cfe0ff; font-size: 10px; line-height: 1.35; }
+.route-delete-advice.hidden { display: none; }
+.route-delete-card { width: min(980px, calc(100vw - 24px)); max-height: min(92vh, 780px); overflow: auto; }
+.route-delete-step.hidden { display: none; }
+.route-delete-preview { height: min(44vh, 360px); min-height: 220px; flex: 0 0 auto; }
+.route-delete-step-2 .split-list { max-height: 42vh; overflow: auto; }
+.route-delete-cat-wrap { display: flex; justify-content: center; margin: 4px 0 6px; }
+.route-delete-cat { width: min(230px, 42vw); height: auto; image-rendering: pixelated; filter: drop-shadow(0 0 10px rgba(120, 180, 255, 0.25)); }
+@media (max-width: 700px) {
+  .route-delete-preview { flex-direction: column; max-height: 50vh; }
+  .route-delete-preview .route-face { max-height: 22vh; }
+}
