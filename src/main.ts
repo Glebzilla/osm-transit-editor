@@ -2444,17 +2444,113 @@ function roadNodeInRelation(id: number): boolean {
   }
   return false;
 }
-function canDeleteRoadNode(id: number): boolean {
+/**
+ * Причина, по которой точку дороги нельзя удалить (пустая строка — можно).
+ * Наличие тегов не блокирует: их сначала предлагается снести отдельным окном.
+ */
+function roadNodeDeleteBlockReason(id: number): string {
+  const node = data.nodes.get(id);
+  if (!node) return 'точка не найдена';
   const ways = nodeWaysWithId(id);
-  if (ways.length !== 1) return false;
+  if (ways.length === 0) return 'точка не принадлежит ни одной линии';
+  if (ways.length > 1) return 'точка является участником другой линии (пересечение нескольких линий)';
   const way = ways[0];
   const index = way.nodes.indexOf(id);
-  if (index <= 0 || index >= way.nodes.length - 1) return false;
-  // Искусственный запрет: не удаляем точки с тегами (фонари, знаки, ограничения
-  // скорости, названия и т. п.) — их правки не входят в этот инструмент.
+  if (index <= 0 || index >= way.nodes.length - 1) return 'точка является концом линии — её удаление разорвёт линию';
+  if (roadNodeInRelation(id)) return 'точка является участником отношения';
+  return '';
+}
+function roadNodeTagEntries(id: number): Array<[string, string]> {
   const node = data.nodes.get(id);
-  if (!node || Object.keys(node.tags).length > 0) return false;
-  return !roadNodeInRelation(id);
+  if (!node) return [];
+  return Object.entries(node.tags)
+    .filter(([key]) => key !== 'type')
+    .sort(([a], [b]) => a.localeCompare(b));
+}
+function canDeleteRoadNode(id: number): boolean {
+  return roadNodeDeleteBlockReason(id) === '' && roadNodeTagEntries(id).length === 0;
+}
+
+let roadTagsDeleteResolve: ((ok: boolean) => void) | null = null;
+/** Окно «удалить все теги с точки?»: Enter — да, Esc / ❌ — отмена. */
+function askRoadTagsDelete(id: number, tags: Array<[string, string]>): Promise<boolean> {
+  const modal = document.getElementById('road-tags-delete-modal');
+  const list = document.getElementById('road-tags-delete-list');
+  const text = document.getElementById('road-tags-delete-text');
+  if (!modal || !list) return Promise.resolve(true);
+  if (text) {
+    text.textContent = 'У точки #' + id + ' есть теги. Чтобы удалить саму точку, сначала нужно снести все теги. '
+      + 'Точка останется на линии; после очистки тегов нажмите Delete ещё раз.';
+  }
+  list.textContent = '';
+  for (const [key, value] of tags) {
+    const row = document.createElement('div');
+    row.className = 'split-row';
+    const keyEl = document.createElement('b');
+    keyEl.textContent = key;
+    row.append(keyEl, document.createTextNode(' = ' + value));
+    list.appendChild(row);
+  }
+  modal.classList.remove('hidden');
+  (document.getElementById('road-tags-delete-ok') as HTMLButtonElement | null)?.focus();
+  return new Promise((resolve) => { roadTagsDeleteResolve = resolve; });
+}
+function closeRoadTagsDeleteModal(ok: boolean): void {
+  document.getElementById('road-tags-delete-modal')?.classList.add('hidden');
+  const resolve = roadTagsDeleteResolve;
+  roadTagsDeleteResolve = null;
+  resolve?.(ok);
+}
+function clearRoadNodeTags(id: number): void {
+  const node = data.nodes.get(id);
+  if (!node) return;
+  const prevTags = { ...node.tags };
+  const prevEdited = id > 0 ? editedNodes.get(id) : undefined;
+  const apply = (tags: Record<string, string>, edited: Record<string, string> | undefined): void => {
+    node.tags = { ...tags };
+    if (id > 0) {
+      if (edited) editedNodes.set(id, { ...edited });
+      else editedNodes.delete(id);
+    }
+    roadTagsTargetId = null;
+  };
+  apply({}, id > 0 ? {} : undefined);
+  pushHistory('удаление всех тегов с точки #' + id, () => {
+    apply(prevTags, prevEdited);
+    render();
+    updateRoadNodeUi();
+  }, () => {
+    apply({}, id > 0 ? {} : undefined);
+    render();
+    updateRoadNodeUi();
+  });
+  render();
+  updateRoadNodeUi();
+  setDriveStatus('Все теги с точки #' + id + ' удалены · нажмите Delete ещё раз, чтобы удалить точку');
+}
+/** Delete или кнопка «Удалить» у точки дороги. */
+async function requestDeleteRoadNode(): Promise<void> {
+  if (!roadNodeEdit || selectedRoadNodeId === null) return;
+  const id = selectedRoadNodeId;
+  const node = data.nodes.get(id);
+  if (!node) return;
+  const block = roadNodeDeleteBlockReason(id);
+  if (block) {
+    setDriveStatus('Удалить точку нельзя: ' + block);
+    updateRoadNodeUi();
+    return;
+  }
+  const tags = roadNodeTagEntries(id);
+  if (tags.length > 0) {
+    const ok = await askRoadTagsDelete(id, tags);
+    if (!ok) {
+      setDriveStatus('Удаление тегов отменено');
+      return;
+    }
+    clearRoadNodeTags(id);
+    return;
+  }
+  deleteRoadNode(id);
 }
 function setWayNodesEdited(wayId: number, nodes: number[]): void {
   const way = data.ways.get(wayId);
@@ -2984,8 +3080,14 @@ function updateRoadNodeUi(): void {
       moveBtn.textContent = 'Переместить';
       moveBtn.title = 'Переместить точку (M) — сначала выберите точку';
     }
-    if (deleteBtn) deleteBtn.disabled = true;
-    if (status) status.textContent = '';
+    if (deleteBtn) {
+      deleteBtn.disabled = true;
+      deleteBtn.title = 'Удалить точку (Delete) — сначала выберите точку';
+    }
+    if (status) {
+      status.textContent = '';
+      status.classList.remove('warn');
+    }
     for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-preset-table button'))) {
       btn.classList.remove('active');
     }
@@ -2997,9 +3099,16 @@ function updateRoadNodeUi(): void {
   if (title) title.textContent = 'Точка #' + node.id + (isNew ? ' · новая' : '');
   const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(node.id)[0];
   const tagPairs = Object.entries(node.tags).filter(([k]) => k !== 'type');
+  const deleteBlock = roadNodeDeleteBlockReason(node.id);
+  const nodeTagCount = roadNodeTagEntries(node.id).length;
   if (meta) {
     meta.textContent = (way ? 'way #' + way.id + (way.tags.name ? ' «' + way.tags.name + '»' : '') : 'вне way')
-      + (tagPairs.length ? ' · ' + tagPairs.map(([k, v]) => k + '=' + v).join(' ') : ' · без тегов');
+      + (tagPairs.length ? ' · ' + tagPairs.map(([k, v]) => k + '=' + v).join(' ') : ' · без тегов')
+      + (deleteBlock
+        ? ' · удаление запрещено: ' + deleteBlock
+        : nodeTagCount > 0
+          ? ' · есть теги: Delete сначала снесёт все теги'
+          : '');
   }
   if (moveBtn) {
     const moving = moveTargetRoadNode === node.id;
@@ -3011,8 +3120,13 @@ function updateRoadNodeUi(): void {
       : 'Переместить точку (M) · затем кликните новое место на карте; отмена — M или Esc';
   }
   if (deleteBtn) {
-    deleteBtn.disabled = !canDeleteRoadNode(node.id);
-    deleteBtn.title = '';
+    deleteBtn.disabled = !!deleteBlock;
+    deleteBtn.classList.remove('active');
+    deleteBtn.title = deleteBlock
+      ? 'Удалить нельзя: ' + deleteBlock
+      : nodeTagCount > 0
+        ? 'Удалить точку (Delete): сначала предложит удалить все теги (' + nodeTagCount + ')'
+        : 'Удалить точку (Delete) — пустая точка удаляется без подтверждения';
   }
   const kind = roadNodeKind(node.tags);
   const setRow = (rowKey: string, visible: boolean): void => {
@@ -3045,7 +3159,12 @@ function updateRoadNodeUi(): void {
   if (status) {
     status.textContent = moveTargetRoadNode === node.id
       ? 'Кликните по карте — точка переедет'
-      : '';
+      : deleteBlock
+        ? 'Удаление запрещено: ' + deleteBlock
+        : nodeTagCount > 0
+          ? 'Есть теги (' + nodeTagCount + '): Delete сначала предложит удалить их все, затем точку можно удалить'
+          : '';
+    status.classList.toggle('warn', moveTargetRoadNode !== node.id && (!!deleteBlock || nodeTagCount > 0));
   }
 }
 function resetRoadNodeEditor(): void {
@@ -3165,14 +3284,16 @@ function toggleRoadNodeMoveMode(): void {
   updateRoadNodeUi();
 }
 function deleteRoadNode(id: number): void {
-  if (!canDeleteRoadNode(id)) return;
+  if (roadNodeDeleteBlockReason(id)) return;
+  const node = data.nodes.get(id);
+  if (!node) return;
+  // Теги должны быть снесены заранее (через окно подтверждения), пустая точка удаляется сразу.
+  if (roadNodeTagEntries(id).length > 0) return;
   const ways = nodeWaysWithId(id);
   const way = ways[0];
   if (!way) return;
   const oldNodes = way.nodes.slice();
   const nextNodes = oldNodes.filter((n) => n !== id);
-  const node = data.nodes.get(id);
-  if (!node) return;
   const isNew = createdRoadNodes.includes(node);
   const prevMoved = movedStops.get(id);
   const prevDeletedRoad = deletedRoadNodes.has(id);
@@ -14562,8 +14683,11 @@ function bindUi(): void {
     updateRoadNodeUi();
   });
   (document.getElementById('road-node-move') as HTMLButtonElement).addEventListener('click', () => toggleRoadNodeMoveMode());
-  (document.getElementById('road-node-delete') as HTMLButtonElement).addEventListener('click', () => {
-    if (selectedRoadNodeId !== null && canDeleteRoadNode(selectedRoadNodeId)) deleteRoadNode(selectedRoadNodeId);
+  (document.getElementById('road-node-delete') as HTMLButtonElement).addEventListener('click', () => void requestDeleteRoadNode());
+  document.getElementById('road-tags-delete-ok')?.addEventListener('click', () => closeRoadTagsDeleteModal(true));
+  document.getElementById('road-tags-delete-cancel')?.addEventListener('click', () => closeRoadTagsDeleteModal(false));
+  document.getElementById('road-tags-delete-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeRoadTagsDeleteModal(false);
   });
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="kind"] button'))) {
     btn.addEventListener('click', () => {
@@ -15552,6 +15676,11 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    if (roadTagsDeleteResolve) {
+      if (event.key === 'Enter') { event.preventDefault(); closeRoadTagsDeleteModal(true); }
+      else if (event.key === 'Escape') { event.preventDefault(); closeRoadTagsDeleteModal(false); }
+      return;
+    }
     if (autoStopResolve) {
       if (event.key === 'Escape') { event.preventDefault(); closeAutoStopModal(autoStopCanCancel ? 'cancel' : 'without'); }
       else if (event.key === 'Enter') { event.preventDefault(); closeAutoStopModal('create'); }
@@ -15669,11 +15798,17 @@ function bindUi(): void {
     const isDeleteKey = event.key === 'Delete' || event.code === 'Delete';
     if (isDeleteKey && !event.ctrlKey && !event.metaKey && !event.altKey
         && uiMode === 'stops' && !driving && !isMoving()
-        && !document.querySelector('.split-modal:not(.hidden)')
-        && hasDeletableStopSelection()) {
-      event.preventDefault();
-      toggleDelete();
-      return;
+        && !document.querySelector('.split-modal:not(.hidden)')) {
+      if (roadNodeEdit && proUi && selectedRoadNodeId !== null) {
+        event.preventDefault();
+        void requestDeleteRoadNode();
+        return;
+      }
+      if (!roadNodeEdit && hasDeletableStopSelection()) {
+        event.preventDefault();
+        toggleDelete();
+        return;
+      }
     }
     if (event.code === 'Escape' || event.key === 'Escape') {
       if (addMemberMode) {

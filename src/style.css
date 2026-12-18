@@ -2001,6 +2001,8 @@ body:has(#tip-toast:not(.hidden)) .master-dock { bottom: 86px; }
 .road-node-types button:hover { color: var(--text); border-color: #465066; }
 .road-node-types button.active { background: #23385f; border-color: #5079c7; color: #fff; }
 .road-node-status { margin-top: 6px; color: var(--muted); font-size: 10px; line-height: 1.35; min-height: 12px; }
+.road-node-status.warn { color: #f0c27a; }
+.road-tags-delete-card .split-list { max-height: 46vh; overflow: auto; }
 .road-node-marker {
   width: 18px;
   height: 18px;
