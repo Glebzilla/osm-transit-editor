@@ -337,6 +337,19 @@ let wizardAfter: (() => void) | null = null;
 const COUNTRY_KEY = 'otc.countryCode';
 let detectedCountryCode = '';
 try { detectedCountryCode = (localStorage.getItem(COUNTRY_KEY) ?? '').trim().toLowerCase(); } catch { /* приватный режим */ }
+const CITY_KEY = 'otc.city';
+let detectedCity = '';
+try { detectedCity = (localStorage.getItem(CITY_KEY) ?? '').trim(); } catch { /* приватный режим */ }
+function cityFromAddress(addr: Record<string, string> | undefined): string {
+  if (!addr) return '';
+  return (addr.city || addr.town || addr.village || addr.municipality || addr.county || '').trim();
+}
+function setDetectedCity(city: string | null | undefined): void {
+  const value = (city ?? '').trim();
+  if (!value || value === detectedCity) return;
+  detectedCity = value;
+  try { localStorage.setItem(CITY_KEY, value); } catch { /* не критично */ }
+}
 function routeNameLanguage(): string {
   return routeNameLanguageForCountry(detectedCountryCode);
 }
@@ -354,13 +367,14 @@ async function resolveCountryForPoint(lat: number, lon: number): Promise<void> {
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 6000);
-    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=3&addressdetails=1&accept-language=ru&lat='
+    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=ru&lat='
       + lat.toFixed(6) + '&lon=' + lon.toFixed(6);
     const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
     window.clearTimeout(timer);
     if (!res.ok) return;
-    const data = await res.json() as { address?: { country_code?: string } };
+    const data = await res.json() as { address?: Record<string, string> };
     setDetectedCountry(data.address?.country_code);
+    setDetectedCity(cityFromAddress(data.address));
   } catch { /* не критично */ }
 }
 let welcomeJumpStandalone = false;
@@ -724,7 +738,7 @@ async function quickJump(): Promise<void> {
       + encodeURIComponent(text);
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[]; address?: { country_code?: string } }>;
+    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[]; address?: Record<string, string> }>;
     const hit = Array.isArray(list) ? list[0] : null;
     if (!hit || !hit.lat || !hit.lon) {
       setMsg('Не найдено: ' + text, true);
@@ -734,7 +748,9 @@ async function quickJump(): Promise<void> {
     const lon = Number(hit.lon);
     suppressFollowUntil = Date.now() + 1500;
     if (hit.address?.country_code) setDetectedCountry(hit.address.country_code);
-    else void resolveCountryForPoint(lat, lon);
+    const hitCity = cityFromAddress(hit.address);
+    if (hitCity) setDetectedCity(hitCity);
+    if (!hit.address?.country_code || !hitCity) void resolveCountryForPoint(lat, lon);
     const bb = hit.boundingbox;
     if (bb && bb.length === 4) {
       const south = Number(bb[0]);
@@ -8489,6 +8505,7 @@ async function updateWelcomeLocation(): Promise<void> {
     const addr = data.address ?? {};
     setDetectedCountry(addr.country_code);
     const city = addr.city || addr.town || addr.village || addr.municipality || addr.county || '';
+    setDetectedCity(city);
     const rawRegion = addr.state || addr.region || addr.county || '';
     // Nominatim для Татарстана отдаёт просто «Татарстан» — добавляем «Республика».
     const region = rawRegion === 'Татарстан' ? 'Республика Татарстан' : rawRegion;
@@ -8551,7 +8568,7 @@ async function welcomeJump(): Promise<void> {
       + encodeURIComponent(text);
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[]; address?: { country_code?: string } }>;
+    const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[]; address?: Record<string, string> }>;
     const hit = Array.isArray(list) ? list[0] : null;
     if (!hit || !hit.lat || !hit.lon) {
       setMsg('Не найдено: ' + text, true);
@@ -8561,7 +8578,9 @@ async function welcomeJump(): Promise<void> {
     const lon = Number(hit.lon);
     suppressFollowUntil = Date.now() + 1500;
     if (hit.address?.country_code) setDetectedCountry(hit.address.country_code);
-    else void resolveCountryForPoint(lat, lon);
+    const hitCity = cityFromAddress(hit.address);
+    if (hitCity) setDetectedCity(hitCity);
+    if (!hit.address?.country_code || !hitCity) void resolveCountryForPoint(lat, lon);
     const bb = hit.boundingbox;
     if (bb && bb.length === 4) {
       const south = Number(bb[0]);
@@ -11493,6 +11512,109 @@ function setUploadStatus(text: string, kind: 'info' | 'error' | 'ok' = 'info'): 
   el.textContent = text;
 }
 
+/** Человекочитаемый комментарий changeset по накопленным правкам. */
+function isStopChangeTags(tags: Record<string, string> | undefined): boolean {
+  if (!tags) return false;
+  return tags.public_transport === 'platform' || tags.public_transport === 'stop_position' || tags.public_transport === 'stop_area'
+    || tags.highway === 'bus_stop' || tags.highway === 'platform'
+    || tags.railway === 'platform' || tags.railway === 'tram_stop' || tags.railway === 'halt' || tags.railway === 'station';
+}
+function routeKindWord(route: string | undefined, mode?: string): string {
+  const r = (route ?? '').toLowerCase();
+  const md = (mode ?? '').toLowerCase();
+  if (md === 'ebus') return 'электробус';
+  if (r === 'tram' || md === 'tram') return 'трамвай';
+  if (r === 'trolleybus' || md === 'trolleybus') return 'троллейбус';
+  if (r === 'train' || r === 'rail' || md === 'train' || md === 'rail') return 'поезд';
+  return 'автобус';
+}
+function pendingRouteCommentText(): string {
+  if (draft && draft.ways.length > 0) {
+    const ref = routeTagValue('ref') || routeFieldValue('ref') || '';
+    const route = routeTagValue('route') || (draft.mode === 'rail' ? 'tram' : 'bus');
+    const mode = routeModification ? undefined : (newRouteKind ?? undefined);
+    const word = routeKindWord(route, mode === 'ebus' ? 'ebus' : mode);
+    return (routeModification ? 'изменён маршрут: ' : 'новый маршрут: ') + word + (ref ? ' ' + ref : '');
+  }
+  if (routeModification) {
+    const relTags = routeModification.group.relation.tags;
+    const ref = relTags.ref || routeModification.group.ref || '';
+    const word = routeKindWord(relTags.route, routeModification.group.mode);
+    return 'изменён маршрут: ' + word + (ref ? ' ' + ref : '');
+  }
+  for (const part of pendingModifiedRouteXmlParts) {
+    const route = /<tag k="route" v="([^"]*)"/.exec(part)?.[1];
+    if (!route) continue;
+    const ref = /<tag k="ref" v="([^"]*)"/.exec(part)?.[1] || '';
+    return 'изменён маршрут: ' + routeKindWord(route) + (ref ? ' ' + ref : '');
+  }
+  for (const [id, tags] of editedRelations) {
+    const original = data.relations.get(id)?.tags;
+    if ((tags.type === 'route' || original?.type === 'route') && tags.public_transport !== 'stop_area') {
+      const merged = { ...(original ?? {}), ...tags };
+      const route = merged.route || 'bus';
+      const ref = merged.ref || '';
+      return 'изменены теги маршрута: ' + routeKindWord(route) + (ref ? ' ' + ref : '');
+    }
+  }
+  return '';
+}
+
+function buildAutoUploadComment(): string {
+  const bits: string[] = [];
+  const routeText = pendingRouteCommentText();
+  if (routeText) bits.push(routeText);
+  let stopEditedNodes = 0;
+  let otherEditedNodes = 0;
+  for (const [id, tags] of editedNodes) {
+    if (isStopChangeTags(tags) || isStopChangeTags(data.nodes.get(id)?.tags)) stopEditedNodes++;
+    else otherEditedNodes++;
+  }
+  let stopEditedWays = 0;
+  let otherEditedWays = 0;
+  for (const [id, tags] of editedWays) {
+    if (isStopChangeTags(tags) || isStopChangeTags(data.ways.get(id)?.tags)) stopEditedWays++;
+    else otherEditedWays++;
+  }
+  let stopAreasEdited = 0;
+  let otherRelations = 0;
+  for (const [id, tags] of editedRelations) {
+    const original = data.relations.get(id)?.tags;
+    if (tags.public_transport === 'stop_area' || original?.public_transport === 'stop_area') stopAreasEdited++;
+    else otherRelations++;
+  }
+  const stopBits: string[] = [];
+  if (createdPlatforms.length) stopBits.push('платформ +' + createdPlatforms.length);
+  if (createdStops.length) stopBits.push('stop_position +' + createdStops.length);
+  if (movedStops.size) stopBits.push('перенесено ' + movedStops.size);
+  if (deletedStops.size) stopBits.push('удалено ' + deletedStops.size);
+  const editedStops = stopEditedNodes + stopEditedWays + stopAreasEdited;
+  if (editedStops) stopBits.push('изменено ' + editedStops);
+  if (newAreas.length) stopBits.push('stop_area +' + newAreas.length);
+  const addedToAreas = [...addedAreaStops.values()].reduce((sum, ids) => sum + ids.length, 0);
+  if (addedToAreas) stopBits.push('в stop_area +' + addedToAreas);
+  if (stopBits.length) bits.push('остановки: ' + stopBits.join(', '));
+
+  const otherBits: string[] = [];
+  const otherTagEdits = otherEditedNodes + otherEditedWays;
+  if (otherTagEdits) otherBits.push('изменено тегов: ' + otherTagEdits);
+  if (otherRelations) otherBits.push('изменено отношений: ' + otherRelations);
+  if (deletedRelations.size) otherBits.push('удалено отношений: ' + deletedRelations.size);
+  const roadEdits = createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size;
+  if (roadEdits) otherBits.push('точек дорог: ' + roadEdits);
+  if (createdXmas.length) otherBits.push('xmas: ' + createdXmas.length);
+  const masterEdits = pendingMasterCreates.filter((item) => item.routeIds.length > 0).length
+    + pendingMasterJoins.size + pendingMasterRemovals.size;
+  if (masterEdits) otherBits.push('мастера маршрутов: ' + masterEdits);
+  if (disabledRoutes.size) otherBits.push('выключено маршрутов: ' + disabledRoutes.size);
+  if (otherBits.length) bits.push(otherBits.join(', '));
+
+  const cityPart = detectedCity ? detectedCity + ' — ' : '';
+  let text = 'OSM Transit Editor: ' + cityPart + (bits.length ? bits.join('; ') : 'правки остановок и маршрутов');
+  if (text.length > 240) text = text.slice(0, 237).trimEnd() + '…';
+  return text;
+}
+
 async function openUploadModal(): Promise<void> {
   const token = getOsmToken();
   if (!token) {
@@ -11521,9 +11643,7 @@ async function openUploadModal(): Promise<void> {
     }
     const comment = document.getElementById('upload-comment') as HTMLInputElement | null;
     if (comment) {
-      comment.value = 'OSM Transit Editor: ' + (draft && draft.stops.length > 0
-        ? 'маршрут ' + (routeTagValue('ref') || routeFieldValue('ref') || '') + ' — правка маршрута и остановок'
-        : 'правки остановок и маршрутов').replace(/\s+/g, ' ').trim();
+      comment.value = buildAutoUploadComment();
     }
     const review = document.getElementById('upload-review') as HTMLInputElement | null;
     if (review) review.checked = false;
