@@ -70,6 +70,11 @@ map.addControl(new AttributionControl({ compact: true }), 'bottom-right');
 map.on('error', (event) => {
   console.error('MapLibre error', event && event.error ? event.error : event);
 });
+// Во время перетаскивания/движения карты не считаем hover-попадания по всем маршрутам:
+// это самая тяжёлая операция mousemove и именно она вешала панорамирование.
+let mapPointerDragging = false;
+map.on('dragstart', () => { mapPointerDragging = true; });
+map.on('dragend', () => { mapPointerDragging = false; });
 
 const routes3d = new Routes3DLayer();
 const fleet3d = new Fleet3DLayer();
@@ -1746,16 +1751,59 @@ function segmentDistance(point: { x: number; y: number }, a: { x: number; y: num
   return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
 }
 
+let routeAtLinesCache = new Map<number, LonLat[][]>();
+function cachedRouteLines(relation: OsmRelation): LonLat[][] {
+  let lines = routeAtLinesCache.get(relation.id);
+  if (!lines) {
+    lines = routeLines(relation, data);
+    routeAtLinesCache.set(relation.id, lines);
+  }
+  return lines;
+}
+// Проекции линий в экранные координаты кэшируются для текущего положения камеры:
+// при простом движении мыши камера не меняется, и hover больше не пересчитывает
+// проекцию тысяч точек каждый mousemove.
+let routeAtScreenCache = new Map<number, Array<Array<{ x: number; y: number }>>>();
+let routeAtScreenKey = '';
+function routeAtCameraKey(): string {
+  const c = map.getCenter();
+  const canvas = map.getCanvas();
+  return c.lng + ',' + c.lat + ',' + map.getZoom() + ',' + map.getBearing() + ',' + map.getPitch()
+    + ',' + canvas.clientWidth + 'x' + canvas.clientHeight;
+}
+function cachedProjectedLines(relation: OsmRelation, altitude: number): Array<Array<{ x: number; y: number }>> {
+  let projected = routeAtScreenCache.get(relation.id);
+  if (projected) return projected;
+  projected = [];
+  for (const line of cachedRouteLines(relation)) {
+    const pts: Array<{ x: number; y: number }> = [];
+    for (const coord of line) {
+      const p = routes3d.projectPoint(coord[0], coord[1], altitude);
+      if (p) pts.push(p);
+    }
+    if (pts.length > 1) projected.push(pts);
+  }
+  routeAtScreenCache.set(relation.id, projected);
+  return projected;
+}
+
 /** Поиск ближайшей цветной 3D-линии в экранных координатах. */
 function routeAt(point: { x: number; y: number }): RouteGroup | null {
   // Во время записи или изменения маршрута чужие маршруты остаются видны
   // (приглушёнными) как ориентир, но не должны перехватывать клик/наведение:
   // иначе легко случайно ткнуть в почти прозрачный чужой маршрут.
   if (driving || routeModification) return null;
+  // При панорамировании/движении камеры hover не нужен — не тратим кадр на перебор линий.
+  if (mapPointerDragging || map.isMoving()) return null;
   let best: RouteGroup | null = null;
   let bestDistance = 14;
   let bestAltitude = -Infinity;
   let bestSelected = false;
+  const cameraKey = routeAtCameraKey();
+  if (cameraKey !== routeAtScreenKey) {
+    routeAtScreenCache = new Map();
+    routeAtScreenKey = cameraKey;
+  }
   // Когда в просмотре выбраны маршруты, остальные невидимые не должны ловить клик.
   const hitGroups = uiMode === 'view' && viewPinnedRoutes.size > 0
     ? visibleGroups().filter((group) => viewPinnedRoutes.has(group.key))
@@ -1764,11 +1812,9 @@ function routeAt(point: { x: number; y: number }): RouteGroup | null {
     if (disabledRoutes.has(group.relation.id)) continue;
     const altitude = routes3d.getGroupAltitude(group.key, group.slot);
     const selected = group.key === selectedRouteKey;
-    for (const line of routeLines(group.relation, data)) {
+    for (const line of cachedProjectedLines(group.relation, altitude)) {
       let previous: { x: number; y: number } | null = null;
-      for (const coord of line) {
-        const current = routes3d.projectPoint(coord[0], coord[1], altitude);
-        if (!current) continue;
+      for (const current of line) {
         if (previous) {
           const d = segmentDistance(point, previous, current);
           if (d < bestDistance) {
@@ -6554,6 +6600,9 @@ function collectAmenityPlatforms(): AmenityPlatform[] {
 }
 
 function render(): void {
+  routeAtLinesCache.clear();
+  routeAtScreenCache.clear();
+  routeAtScreenKey = '';
   refreshStopCandidates();
   const groups = visibleGroups();
   // После правки тегов ref/name ключ группы может измениться — держим выбор по relation id.
