@@ -3730,6 +3730,12 @@ function openEditRouteChoice(): void {
     setDriveStatus(reason);
     return;
   }
+  // Новый несохранённый маршрут/копия или уже изменённый маршрут: это тот же самый
+  // маршрут, который ещё не в OSM — предлагать создать с него копию не нужно.
+  if (routeIsPendingNewOrModified(group.relation.id)) {
+    void openModifyModalChecked();
+    return;
+  }
   const routeEl = document.getElementById('edit-choice-route');
   if (routeEl) {
     routeEl.textContent = group.label + ' · ' + group.name
@@ -3746,6 +3752,10 @@ async function chooseCopyRoute(): Promise<void> {
   hideEditChoiceModal();
   const group = selectedGroup();
   if (!group || !isTransitGroup(group)) return;
+  if (routeIsPendingNewOrModified(group.relation.id)) {
+    await openModifyModalChecked();
+    return;
+  }
   const reason = modificationBlockReason(group);
   if (reason) {
     updateRouteEditHint(reason);
@@ -5725,13 +5735,19 @@ function updateRoutePanel(): void {
     const showChange = !!selected && isTransitGroup(selected) && !proUi && !driving && !routeModification;
     changeBtn.classList.toggle('hidden', !showChange);
     changeBtn.disabled = !!editBlock;
-    changeBtn.title = editBlock || 'Изменить маршрут или создать копию на его базе';
+    const changeTitle = selected && routeIsPendingNewOrModified(selected.relation.id)
+      ? 'Изменить этот несохранённый маршрут'
+      : 'Изменить маршрут или создать копию на его базе';
+    changeBtn.title = editBlock || changeTitle;
   }
   const editBtn = document.getElementById('route-edit') as HTMLButtonElement | null;
   if (editBtn) {
     editBtn.disabled = !selected || !isTransitGroup(selected) || !!editBlock;
     editBtn.classList.toggle('blocked', !!editBlock);
-    editBtn.title = editBlock || 'Изменить маршрут или создать копию на его базе';
+    const editTitle = selected && routeIsPendingNewOrModified(selected.relation.id)
+      ? 'Изменить этот несохранённый маршрут'
+      : 'Изменить маршрут или создать копию на его базе';
+    editBtn.title = editBlock || editTitle;
   }
   if (!selected) {
     title.textContent = 'Маршрут не выбран';
@@ -10149,6 +10165,20 @@ function focusExistingMember(member: { type: string; ref: number }): void {
     padding: 80, pitch: 45, duration: 500,
   });
 }
+/** Это новый (копия) или уже изменённый несохранённый маршрут? Копию с него не предлагаем. */
+function routeIsPendingNewOrModified(relationId: number): boolean {
+  if (relationId < 0) return true;
+  const relRe = new RegExp('<relation\\b[^>]*\\bid="' + relationId + '"');
+  for (const part of pendingModifiedRouteXmlParts) if (relRe.test(part)) return true;
+  if (editedRelations.has(relationId)) {
+    const rel = data.relations.get(relationId);
+    const merged = { ...(rel?.tags ?? {}), ...editedRelations.get(relationId) };
+    const isRoute = merged.type === 'route' || merged.type === 'route_master' || !!merged.route || !!merged.route_master;
+    if (isRoute) return true;
+  }
+  return false;
+}
+
 /** Есть ли несохранённые правки ДРУГИХ маршрутов (кроме relationId). */
 function pendingRouteEditsForOther(relationId: number): boolean {
   // Часть очереди, относящаяся к тому же маршруту (в т.ч. копии с отрицательным id), не мешает
