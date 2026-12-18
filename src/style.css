@@ -2623,3 +2623,27 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .reference-route-option span { min-width: 0; flex: 1 1 auto; word-break: break-word; }
 .reference-pick-gpx-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .reference-picked-gpx { margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.35; word-break: break-word; }
+
+/* Расширенное окно завершения нового маршрута: визуал, схема, теги, члены */
+.finish-card { width: min(1100px, calc(100vw - 24px)); max-height: 92vh; overflow: auto; padding: 14px 16px; }
+.finish-top { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 12px; align-items: start; }
+.finish-visual { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.finish-visual .route-face { width: 100%; max-width: 340px; height: auto; }
+.finish-scheme-wrap { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.finish-schematic { width: 100%; height: 260px; min-height: 220px; border: 1px solid #2a3b58; border-radius: 8px; background: #0d1522; }
+.finish-schematic-legend { font-size: 10px; }
+.finish-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 10px; align-items: start; }
+.finish-block { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: #101826; padding: 8px; }
+.finish-block-title { margin: 0 0 6px; color: var(--muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; }
+.finish-tags-block .route-tags-list { max-height: 220px; overflow: auto; }
+.finish-members-list { max-height: 260px; overflow: auto; display: grid; gap: 2px; font-size: 11px; line-height: 1.35; }
+.finish-members-list .row { padding: 2px 4px; border-radius: 4px; }
+.finish-members-list .row:nth-child(odd) { background: rgba(255, 255, 255, 0.025); }
+.finish-actions-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.finish-actions-grid .start-choice { min-width: 0; }
+@media (max-width: 760px) {
+  .finish-top { grid-template-columns: 1fr; }
+  .finish-columns { grid-template-columns: 1fr; }
+  .finish-actions-grid { grid-template-columns: 1fr; }
+  .finish-schematic { height: 220px; }
+}

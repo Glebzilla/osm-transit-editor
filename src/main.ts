@@ -10529,14 +10529,115 @@ function syncFaceFromRoute(): void {
   });
 }
 
-function openFinishModal(): void {
-  if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) return;
-  if (!routeModification && alignNewRouteToStops(draft)) {
-    updateDraftLine(draft.path);
-    refreshDraftStops();
+const finishSchematicView = { zoom: 1, panX: 0, panY: 0 };
+
+function finishSchematicGeometry(): { lines: LonLat[][]; stops: LonLat[]; platforms: LonLat[] } {
+  const lines: LonLat[][] = [];
+  const stops: LonLat[] = [];
+  const platforms: LonLat[] = [];
+  if (!draft) return { lines, stops, platforms };
+  if (draft.path.length > 1) {
+    lines.push(draft.path.map((p) => [p[0], p[1]] as LonLat));
+  } else if (draft.ways.length > 0) {
+    const chain: LonLat[] = [];
+    for (const wayId of draft.ways) {
+      const way = data.ways.get(wayId);
+      if (!way) continue;
+      let coords = wayCoords(way, data);
+      if (coords.length < 2) continue;
+      if (chain.length > 0) {
+        const last = chain[chain.length - 1];
+        const dStart = distanceMeters(last, coords[0]);
+        const dEnd = distanceMeters(last, coords[coords.length - 1]);
+        if (dEnd < dStart) coords = [...coords].reverse();
+      }
+      for (const c of coords) {
+        const prev = chain[chain.length - 1];
+        if (!prev || distanceMeters(prev, c) > 0.2) chain.push(c);
+      }
+    }
+    if (chain.length > 1) lines.push(chain);
   }
-  syncFaceFromRoute();
-  wizardShowTitle = true;
+  for (const member of draft.stops) {
+    if ((member.role ?? 'stop') === 'platform') {
+      const p = livePlatformPoint(member.platform ?? { type: 'node', id: member.stopId });
+      if (p) platforms.push(p);
+      continue;
+    }
+    const p = liveNodePoint(member.stopId);
+    if (p) stops.push(p);
+    if (member.platform) {
+      const pp = livePlatformPoint(member.platform);
+      if (pp) platforms.push(pp);
+    }
+  }
+  return { lines, stops, platforms };
+}
+
+function drawFinishSchematic(): void {
+  const canvas = document.getElementById('finish-schematic') as HTMLCanvasElement | null;
+  if (!canvas || !draft) return;
+  const rect = canvas.getBoundingClientRect();
+  const cssW = Math.max(280, Math.round(rect.width || canvas.clientWidth || 520));
+  const cssH = Math.max(180, Math.round(rect.height || canvas.clientHeight || 260));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.min(2800, Math.round(cssW * dpr));
+  const H = Math.min(2000, Math.round(cssH * dpr));
+  if (canvas.width !== W) canvas.width = W;
+  if (canvas.height !== H) canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const k = Math.max(0.6, Math.min(W, H) / 600);
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0d1522';
+  ctx.fillRect(0, 0, W, H);
+  const geo = finishSchematicGeometry();
+  const allPts = [...geo.lines.flat(), ...geo.stops, ...geo.platforms];
+  if (allPts.length === 0) return;
+  let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+  for (const [lon, lat] of allPts) {
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  const pad = 28 * k;
+  const baseScale = Math.min((W - pad * 2) / Math.max(1e-7, maxLon - minLon), (H - pad * 2) / Math.max(1e-7, maxLat - minLat));
+  const ox = (W - (maxLon - minLon) * baseScale) / 2;
+  const oy = (H - (maxLat - minLat) * baseScale) / 2;
+  const v = finishSchematicView;
+  const tx = (lon: number): number => (ox + (lon - minLon) * baseScale - W / 2) * v.zoom + W / 2 + v.panX;
+  const ty = (lat: number): number => (H - oy - (lat - minLat) * baseScale - H / 2) * v.zoom + H / 2 + v.panY;
+  const zoomLine = Math.max(1, Math.min(2.4, Math.sqrt(v.zoom)));
+  const strokeLine = (coords: LonLat[], color: string, width: number): void => {
+    if (coords.length < 2) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * k * zoomLine;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    coords.forEach((c, i) => { if (i === 0) ctx.moveTo(tx(c[0]), ty(c[1])); else ctx.lineTo(tx(c[0]), ty(c[1])); });
+    ctx.stroke();
+    ctx.restore();
+  };
+  for (const line of geo.lines) strokeLine(line, '#2f6f8f', 5);
+  for (const p of geo.platforms) {
+    ctx.fillStyle = '#ffa94d';
+    ctx.strokeStyle = '#0d1522';
+    ctx.lineWidth = 1.5 * k;
+    ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 4.2 * k * zoomLine, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  for (const p of geo.stops) {
+    ctx.fillStyle = '#f3f7ff';
+    ctx.strokeStyle = '#0d1522';
+    ctx.lineWidth = 1.5 * k;
+    ctx.beginPath(); ctx.arc(tx(p[0]), ty(p[1]), 4.2 * k * zoomLine, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+
+function updateFinishHeader(): void {
+  if (!draft) return;
   const nameBox = document.getElementById('finish-name');
   if (nameBox) nameBox.textContent = routeTagValue('name') || routeTagDefaultName();
   const summary = document.getElementById('finish-summary');
@@ -10548,9 +10649,139 @@ function openFinishModal(): void {
       + ' · членов маршрута: ' + draft.stops.length + ' · ways: ' + draft.ways.length
       + (from || to ? ' · ' + from + ' → ' + to : '');
   }
+  syncFaceFromRoute();
+  drawRouteFace(document.getElementById('finish-face') as HTMLCanvasElement | null);
+}
+
+function syncFinishTagToLeftPanel(row: RouteTagRow): void {
+  const left = tagInputs.get(row);
+  if (!left) return;
+  if (document.activeElement !== left.key) left.key.value = row.key;
+  if (document.activeElement !== left.value) left.value.value = row.value;
+  left.key.title = row.key;
+  left.value.title = row.value;
+  left.value.placeholder = routeTagPlaceholder(row.key.trim());
+}
+
+function renderFinishTags(focusRow?: RouteTagRow): void {
+  const list = document.getElementById('finish-tags');
+  if (!list) return;
+  list.textContent = '';
+  let focusTarget: HTMLInputElement | null = null;
+  for (const row of routeTags) {
+    const line = document.createElement('div');
+    line.className = 'tag-row';
+    const key = document.createElement('input');
+    key.className = 'tag-key';
+    key.value = row.key;
+    key.placeholder = 'ключ';
+    key.spellcheck = false;
+    key.setAttribute('list', 'route-tag-keys');
+    key.title = row.key;
+    const value = document.createElement('input');
+    value.className = 'tag-value';
+    value.value = row.value;
+    value.placeholder = routeTagPlaceholder(row.key.trim());
+    value.spellcheck = false;
+    value.title = row.value;
+    key.addEventListener('input', () => {
+      row.key = key.value;
+      key.title = key.value;
+      value.placeholder = routeTagPlaceholder(row.key.trim());
+      if (row.key.trim() === 'route') routeTagAuto = false;
+      const field = routeFieldInput(row.key.trim());
+      if (field && row.value.trim() && field.value !== row.value) field.value = row.value;
+      syncFinishTagToLeftPanel(row);
+      updateFinishHeader();
+      scheduleLocalDraftSave();
+    });
+    value.addEventListener('input', () => {
+      row.value = value.value;
+      value.title = value.value;
+      const tagKey = row.key.trim();
+      if (tagKey === 'route') routeTagAuto = false;
+      if (tagKey === 'from') autoFromTag = false;
+      if (tagKey === 'to') autoToTag = false;
+      const field = routeFieldInput(tagKey);
+      if (field && field.value !== row.value) field.value = row.value;
+      refreshRouteTagPlaceholders();
+      syncFinishTagToLeftPanel(row);
+      updateFinishHeader();
+      scheduleLocalDraftSave();
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'stop-remove';
+    remove.textContent = '×';
+    remove.title = 'Удалить тег';
+    remove.addEventListener('click', () => {
+      const index = routeTags.indexOf(row);
+      if (index >= 0) routeTags.splice(index, 1);
+      renderFinishTags();
+      renderRouteTags();
+      updateFinishHeader();
+      scheduleLocalDraftSave();
+    });
+    line.append(key, value, remove);
+    list.appendChild(line);
+    if (focusRow === row) focusTarget = key;
+  }
+  if (focusTarget) focusTarget.focus();
+}
+
+function renderFinishMembers(): void {
+  const box = document.getElementById('finish-members');
+  const title = document.getElementById('finish-members-title');
+  if (!box) return;
+  box.textContent = '';
+  if (!draft) return;
+  const stopMembers = draft.stops;
+  if (title) {
+    title.textContent = 'Члены маршрута: остановок/платформ ' + stopMembers.length + ' · дорог ' + draft.ways.length;
+  }
+  const addRow = (text: string, muted = false): void => {
+    const row = document.createElement('div');
+    row.className = 'row' + (muted ? ' muted' : '');
+    row.textContent = text;
+    box.appendChild(row);
+  };
+  if (stopMembers.length === 0) {
+    addRow('Остановок и платформ пока нет', true);
+  } else {
+    stopMembers.forEach((member, index) => {
+      const isPlatform = (member.role ?? 'stop') === 'platform';
+      const access = member.access === 'entry' ? ' · только вход' : member.access === 'exit' ? ' · только выход' : '';
+      addRow((index + 1) + '. ' + liveDraftMemberLabel(member)
+        + ' · ' + (isPlatform ? 'платформа' : 'остановка') + access);
+    });
+  }
+  if (draft.ways.length > 0) {
+    addRow('Дороги (way): ' + draft.ways.length, true);
+    draft.ways.forEach((wayId, index) => {
+      const way = data.ways.get(wayId);
+      const name = way?.tags.name?.trim() || way?.tags.ref?.trim() || '';
+      addRow((index + 1) + '. way ' + wayId + (name ? ' · ' + name : ''));
+    });
+  }
+}
+
+function openFinishModal(): void {
+  if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) return;
+  if (!routeModification && alignNewRouteToStops(draft)) {
+    updateDraftLine(draft.path);
+    refreshDraftStops();
+  }
+  syncFaceFromRoute();
+  wizardShowTitle = true;
+  updateFinishHeader();
+  renderFinishTags();
+  renderFinishMembers();
+  finishSchematicView.zoom = 1;
+  finishSchematicView.panX = 0;
+  finishSchematicView.panY = 0;
   hideTip();
   document.getElementById('finish-modal')?.classList.remove('hidden');
-  drawRouteFace(document.getElementById('finish-face') as HTMLCanvasElement | null);
+  requestAnimationFrame(() => drawFinishSchematic());
 }
 function closeFinishModal(): void {
   document.getElementById('finish-modal')?.classList.add('hidden');
@@ -16414,6 +16645,75 @@ function bindUi(): void {
     box?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     setDriveStatus('Исправьте черновик: «Убрать поворот», «Обрезать по карте» или «Продолжить»');
   });
+  document.getElementById('finish-tag-add')?.addEventListener('click', () => {
+    const row: RouteTagRow = { key: '', value: '' };
+    routeTags.push(row);
+    renderFinishTags(row);
+    renderRouteTags();
+    updateFinishHeader();
+    scheduleLocalDraftSave();
+  });
+  {
+    const canvas = document.getElementById('finish-schematic') as HTMLCanvasElement | null;
+    if (canvas) {
+      const reset = (): void => {
+        finishSchematicView.zoom = 1;
+        finishSchematicView.panX = 0;
+        finishSchematicView.panY = 0;
+        drawFinishSchematic();
+      };
+      const pointOf = (event: MouseEvent | WheelEvent): { x: number; y: number; sx: number; sy: number } => {
+        const rect = canvas.getBoundingClientRect();
+        const sx = canvas.width / Math.max(1, rect.width);
+        const sy = canvas.height / Math.max(1, rect.height);
+        return { x: (event.clientX - rect.left) * sx, y: (event.clientY - rect.top) * sy, sx, sy };
+      };
+      canvas.addEventListener('wheel', (event) => {
+        event.preventDefault();
+        const pt = pointOf(event);
+        const W = canvas.width;
+        const H = canvas.height;
+        const oldZoom = finishSchematicView.zoom;
+        const factor = Math.exp(-event.deltaY * 0.0015);
+        const nextZoom = Math.max(0.5, Math.min(25, oldZoom * factor));
+        if (nextZoom === oldZoom) return;
+        const wx = (pt.x - W / 2 - finishSchematicView.panX) / oldZoom;
+        const wy = (pt.y - H / 2 - finishSchematicView.panY) / oldZoom;
+        finishSchematicView.zoom = nextZoom;
+        finishSchematicView.panX = pt.x - W / 2 - wx * nextZoom;
+        finishSchematicView.panY = pt.y - H / 2 - wy * nextZoom;
+        drawFinishSchematic();
+      }, { passive: false });
+      let drag: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
+      canvas.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        const pt = pointOf(event);
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, sx: pt.sx, sy: pt.sy };
+        canvas.setPointerCapture(event.pointerId);
+        canvas.classList.add('dragging');
+        event.preventDefault();
+      });
+      canvas.addEventListener('pointermove', (event) => {
+        if (!drag || event.pointerId !== drag.id) return;
+        finishSchematicView.panX += (event.clientX - drag.x) * drag.sx;
+        finishSchematicView.panY += (event.clientY - drag.y) * drag.sy;
+        drag.x = event.clientX;
+        drag.y = event.clientY;
+        drawFinishSchematic();
+      });
+      const endDrag = (event: PointerEvent): void => {
+        if (!drag || event.pointerId !== drag.id) return;
+        drag = null;
+        canvas.classList.remove('dragging');
+      };
+      canvas.addEventListener('pointerup', endDrag);
+      canvas.addEventListener('pointercancel', endDrag);
+      canvas.addEventListener('dblclick', (event) => {
+        event.preventDefault();
+        reset();
+      });
+    }
+  }
   document.getElementById('modify-compare-upload')?.addEventListener('click', () => void openUploadModal());
   (document.getElementById('export-route') as HTMLButtonElement)
     .addEventListener('click', () => void exportAll());
@@ -16552,6 +16852,9 @@ function bindUi(): void {
   window.addEventListener('resize', () => {
     if (!document.getElementById('modify-compare-modal')?.classList.contains('hidden')) {
       requestAnimationFrame(() => drawModifyCompareCanvas());
+    }
+    if (!document.getElementById('finish-modal')?.classList.contains('hidden')) {
+      requestAnimationFrame(() => drawFinishSchematic());
     }
   });
   document.getElementById('modify-compare-close')?.addEventListener('click', () => {
