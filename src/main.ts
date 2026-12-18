@@ -518,6 +518,21 @@ function updateDraftReferenceUi(): void {
   const relation = group?.relation ?? draftReferenceRelation();
   const bar = document.getElementById('route-reference-bar');
   const info = document.getElementById('route-reference-info');
+  const addBtn = document.getElementById('route-reference-add') as HTMLButtonElement | null;
+  if (addBtn) {
+    const selected = selectedGroup();
+    const selectedTransit = selected && isTransitGroup(selected) ? selected : null;
+    if (selectedTransit && selectedTransit.relation.id === draftReferenceRelationId) {
+      addBtn.textContent = '🧭 Ориентир выбран: ' + selectedTransit.label;
+      addBtn.title = 'Этот маршрут уже выбран ориентиром';
+    } else if (selectedTransit) {
+      addBtn.textContent = '🧭 Взять ориентир: ' + selectedTransit.label;
+      addBtn.title = 'Взять выбранный маршрут «' + selectedTransit.name + '» как ориентир для рисования нового маршрута';
+    } else {
+      addBtn.textContent = '🧭 Взять ориентир';
+      addBtn.title = 'Сначала выберите существующий маршрут в списке или на карте, затем нажмите — его линия/остановки будут видны при рисовании нового';
+    }
+  }
   if (!group || !relation) {
     bar?.classList.add('hidden');
     info?.classList.add('hidden');
@@ -3828,10 +3843,6 @@ function closeStopsChecklist(ok: boolean): void {
 }
 async function beginNewRouteWithCheck(): Promise<void> {
   if (!(await askStopsChecklist())) return;
-  const refGroup = selectedGroup();
-  if (refGroup && isTransitGroup(refGroup) && refGroup.relation.id > 0) {
-    setDraftReferenceRoute(refGroup.relation.id, false);
-  }
   hideWelcome();
   setMode('route');
   selectRoute(null);
@@ -16066,6 +16077,22 @@ function bindUi(): void {
   document.getElementById('route-reference-clear')?.addEventListener('click', () => {
     setDraftReferenceRoute(null);
     setDriveStatus('Маршрут-ориентир убран');
+  });
+  document.getElementById('route-reference-add')?.addEventListener('click', () => {
+    const group = selectedGroup();
+    if (!group || !isTransitGroup(group)) {
+      setDriveStatus('Сначала выберите существующий маршрут в списке или на карте, затем нажмите «Взять ориентир»');
+      return;
+    }
+    if (draftReferenceRelationId === group.relation.id) {
+      setDriveStatus('Этот маршрут уже выбран ориентиром');
+      return;
+    }
+    setDraftReferenceRoute(group.relation.id);
+    const ways = group.relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).length;
+    setDriveStatus('Ориентир: ' + group.label + ' · ' + group.name
+      + (ways > 0 ? ' — линия выделена ярко, остановки отмечены конусами' : ' — дорог в отношении нет, его остановки отмечены конусами')
+      + '. Теперь можно начинать новый маршрут');
   });
   document.getElementById('start-gpx')?.addEventListener('click', () => triggerGpxFilePicker());
   document.getElementById('modify-gpx-load')?.addEventListener('click', () => triggerGpxFilePicker());
