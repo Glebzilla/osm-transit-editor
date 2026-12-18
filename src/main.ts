@@ -22,7 +22,7 @@ import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
-import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -181,7 +181,11 @@ function setProUi(on: boolean): void {
   proUi = on;
   try { localStorage.setItem(PRO_UI_KEY, on ? '1' : '0'); } catch { /* не критично */ }
   syncProToggle();
-  if (!on) resetRoadNodeEditor();
+  if (!on) {
+    resetRoadNodeEditor();
+    if (xmasAddMode) setXmasAddMode(false);
+  }
+  updateProTip();
   // В Pro возвращаем видимость слоёв по чипам; в простом — свои правила для
   // домов и адресов (сразу, без перезагрузки).
   if (on) restoreLayerChips();
@@ -358,6 +362,10 @@ interface CreatedPlatformNode {
   tags?: Record<string, string>;
 }
 const createdPlatforms: CreatedPlatformNode[] = [];
+/** Новые новогодние 3D-объекты (Pro): узлы xmas:feature, которые сразу видны в 3D-слое. */
+const createdXmas: OsmNode[] = [];
+let nextXmasId = -40001;
+let xmasAddMode = false;
 /** Pro-редактор точек дорог (только режим «Остановки»). */
 let roadNodeEdit = false;
 let roadInsertMode = false;
@@ -4733,6 +4741,14 @@ function updateRoutePanel(): void {
   updateMasterDock();
 }
 
+/** Данные для 3D-слоя Xmas с учётом только что добавленных объектов. */
+function xmasPreviewData(): OsmData {
+  if (createdXmas.length === 0) return data;
+  const nodes = new Map(data.nodes);
+  for (const node of createdXmas) nodes.set(node.id, node);
+  return { nodes, ways: data.ways, relations: data.relations };
+}
+
 /** Платформы (существующие, правленые и новые) с тегами для 3D-слоя обустройства. */
 function collectAmenityPlatforms(): AmenityPlatform[] {
   const out: AmenityPlatform[] = [];
@@ -4828,7 +4844,7 @@ function render(): void {
   renderOutlines();
   updateRouteLabels(map, data, drawGroups);
   updateRouteHit(map, data, drawGroups);
-  xmas3d.setData(data);
+  xmas3d.setData(xmasPreviewData());
   signals3d.setData(data);
   streetSigns3d.setData(data);
   stopAmenities3d.setData(data, collectAmenityPlatforms());
@@ -5096,6 +5112,69 @@ function wayAttachInfo(wayId: number, point: LonLat): CreatedStop['attachWay'] |
     if (!best || dist < best.dist) best = { nodeA: way.nodes[i - 1], nodeB: way.nodes[i], dist };
   }
   return best ? { wayId, nodeA: best.nodeA, nodeB: best.nodeB } : undefined;
+}
+
+const PRO_TIPS = [
+  '💡 Pro: в «Остановках» выберите вершину дороги — пешеходный переход можно перевести на новую схему (crossing:signals + crossing:markings, приподнятый переход).',
+  '🎄 Pro: в «Данные» можно ставить новогодние объекты (ёлки, ярмарки, катки) — 3D-фигурка появляется сразу.',
+  '✏️ В окне «Изменение маршрута» можно поправить тип, номер, фонари и кольцевой маршрут.',
+  '🚏 Новые платформы создаются в «Остановках», а stop_position сам появится на текущей дороге при выборе платформы на маршруте.',
+];
+let proTipIndex = 0;
+function updateProTip(): void {
+  const el = document.getElementById('pro-tip');
+  if (!el) return;
+  el.textContent = proUi ? PRO_TIPS[proTipIndex % PRO_TIPS.length] : '';
+}
+window.setInterval(() => {
+  proTipIndex = (proTipIndex + 1) % PRO_TIPS.length;
+  updateProTip();
+}, 15000);
+
+function renderCreatedXmasList(): void {
+  const box = document.getElementById('xmas-created-list');
+  if (!box) return;
+  box.textContent = '';
+  for (const node of createdXmas) {
+    const row = document.createElement('div');
+    row.className = 'xmas-created-row';
+    const label = document.createElement('span');
+    const kind = node.tags['xmas:feature'] ?? 'xmas';
+    label.textContent = (node.tags.name ? node.tags.name + ' · ' : '') + kind;
+    row.appendChild(label);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.title = 'Удалить новый новогодний объект';
+    remove.addEventListener('click', () => {
+      const idx = createdXmas.indexOf(node);
+      if (idx < 0) return;
+      createdXmas.splice(idx, 1);
+      pushHistory('удаление новогоднего объекта', () => { createdXmas.splice(idx, 0, node); }, () => {
+        const i = createdXmas.indexOf(node);
+        if (i >= 0) createdXmas.splice(i, 1);
+      });
+      renderCreatedXmasList();
+      render();
+    });
+    row.appendChild(remove);
+    box.appendChild(row);
+  }
+}
+
+function setXmasAddMode(on: boolean): void {
+  if (on && !proUi) return;
+  xmasAddMode = on;
+  const button = document.getElementById('xmas-add');
+  button?.classList.toggle('active', on);
+  if (map.getCanvas) map.getCanvas().style.cursor = on ? 'crosshair' : '';
+  if (on) {
+    if (!xmasEnabled) applyXmasVisible(true, false);
+    setStatus('Кликните по карте — куда поставить новогодний объект; Esc — закончить');
+    setDriveStatus('Кликните по карте — 3D-объект появится сразу');
+  } else {
+    setStatus('Режим добавления новогодних объектов выключен');
+  }
 }
 
 function platformPointForValue(value: string): [number, number] | null {
@@ -9306,7 +9385,7 @@ function flushPrefetchBase(): void {
 /** Средний приоритет: ёлки/катки/лыжни обновляем реже дорог, но ещё в движении. */
 function flushPrefetchMedium(): void {
   prefetchMediumTimer = undefined;
-  xmas3d.setData(data);
+  xmas3d.setData(xmasPreviewData());
 }
 
 function flushPrefetchFull(): void {
@@ -10399,6 +10478,7 @@ async function collectChangesXml(): Promise<string | null> {
     const relationXml = buildSplitOsm(split);
     if (relationXml) parts.push(relationXml);
   }
+  if (createdXmas.length > 0) parts.push(buildCreatedNodesOsm(createdXmas));
   for (const xml of pendingModifiedRouteXmlParts) parts.push(xml);
   // Выключенные маршруты: изменение отношения с префиксом disused: (route → disused:route)
   // Черновики мастеров: новые route_master и добавление маршрутов в существующие.
@@ -12206,7 +12286,10 @@ function bindUi(): void {
   syncPlaybackBar();
 
   const addStopButton = document.getElementById('add-stop') as HTMLButtonElement;
-  addStopButton.addEventListener('click', () => setAddStopMode(!addStopMode));
+  addStopButton?.addEventListener('click', () => setAddStopMode(!addStopMode));
+  document.getElementById('xmas-add')?.addEventListener('click', () => setXmasAddMode(!xmasAddMode));
+  updateProTip();
+  renderCreatedXmasList();
   (document.getElementById('stop-save') as HTMLButtonElement)
     .addEventListener('click', () => saveStop());
   (document.getElementById('stop-cancel') as HTMLButtonElement)
@@ -12555,6 +12638,36 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (xmasAddMode) {
+      const kind = (document.getElementById('xmas-kind') as HTMLSelectElement | null)?.value || 'tree';
+      const name = ((document.getElementById('xmas-name') as HTMLInputElement | null)?.value ?? '').trim();
+      const tags: Record<string, string> = { 'xmas:feature': kind };
+      if (name) tags.name = name;
+      const node: OsmNode = {
+        type: 'node',
+        id: nextXmasId--,
+        version: 0,
+        lon: event.lngLat.lng,
+        lat: event.lngLat.lat,
+        tags,
+      } as OsmNode;
+      createdXmas.push(node);
+      pushHistory('новогодний объект ' + kind, () => {
+        const idx = createdXmas.indexOf(node);
+        if (idx >= 0) createdXmas.splice(idx, 1);
+        renderCreatedXmasList();
+        render();
+      }, () => {
+        createdXmas.push(node);
+        renderCreatedXmasList();
+        render();
+      });
+      renderCreatedXmasList();
+      render();
+      setDriveStatus('Новогодний объект добавлен: ' + (name || kind) + ' · кликайте дальше или Esc');
+      setStatus('Новый объект xmas:feature=' + kind + ' добавлен в черновик');
+      return;
+    }
     if (pickingStartPlatformFor) {
       const stop = pickingStartPlatformFor;
       const lon = event.lngLat.lng;
@@ -13285,6 +13398,11 @@ function bindUi(): void {
     if (event.key === 'Escape' && !document.getElementById('upload-modal')?.classList.contains('hidden')) {
       event.preventDefault();
       closeUploadModal();
+      return;
+    }
+    if (event.key === 'Escape' && xmasAddMode) {
+      event.preventDefault();
+      setXmasAddMode(false);
       return;
     }
     if (event.key === 'Escape' && !document.getElementById('stop-card-modal')?.classList.contains('hidden')) {

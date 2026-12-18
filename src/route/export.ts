@@ -838,3 +838,15 @@ export function buildRouteModificationOsm(
   xml += '</osm>\n';
   return xml;
 }
+
+/** Новые отдельные узлы (например, новогодние 3D-объекты) для экспорта/загрузки в OSM. */
+export function buildCreatedNodesOsm(nodes: OsmNode[]): string {
+  if (nodes.length === 0) return '';
+  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+  xml += '<osm version="0.6" generator="osm-transit-editor">\n';
+  for (const node of nodes) {
+    xml += nodeXml(node.id, 0, node.lat, node.lon, node.tags ?? {});
+  }
+  xml += '</osm>\n';
+  return xml;
+}

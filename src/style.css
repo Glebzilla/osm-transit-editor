@@ -2435,3 +2435,14 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 #upload-status.ok { color: #8ef0b0; }
 #upload-status.error { color: #ff9a9a; }
 #upload-status a { color: #8fb8ff; }
+
+/* Pro: создание новогодних 3D-объектов */
+.xmas-create { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
+.xmas-create label { font-size: 10px; color: var(--muted); }
+.xmas-create select, .xmas-create input { width: 100%; box-sizing: border-box; padding: 5px 6px; border: 1px solid var(--border); border-radius: 6px; background: #0f1622; color: var(--text); font-size: 11px; }
+.xmas-create button.active { border-color: #ffd166; background: #3d3218; color: #ffe08a; }
+.xmas-created-list { display: flex; flex-direction: column; gap: 2px; font-size: 11px; }
+.xmas-created-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: #121a28; color: #e2ecff; }
+.xmas-created-row button { border: none; background: transparent; color: #ff9a9a; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 3px; }
+.pro-tip { margin: 6px 0 0; padding: 5px 7px; border: 1px solid #3b4f78; border-radius: 7px; background: #121c2e; color: #b9d7ff; font-size: 10px; line-height: 1.35; }
+.pro-tip:empty { display: none; }
