@@ -200,8 +200,8 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  private wormMaterial(color: string, width: number): LineMaterial {
-    const key = color + ':' + width;
+  private wormMaterial(color: string, width: number, dashed = false): LineMaterial {
+    const key = color + ':' + width + (dashed ? ':dash' : '');
     let material = this.wormMaterials.get(key);
     if (!material) {
       material = new LineMaterial({
@@ -213,6 +213,11 @@ export class Routes3DLayer implements CustomLayerInterface {
         transparent: true,
         opacity: 0.98,
       });
+      if (dashed) {
+        material.dashed = true;
+        material.dashScale = 1;
+        material.dashOffset = 0;
+      }
       material.resolution.copy(this.resolution);
       this.wormMaterials.set(key, material);
     }
@@ -220,10 +225,12 @@ export class Routes3DLayer implements CustomLayerInterface {
   }
 
   private clearWormLines(): void {
+    const geometries = new Set<THREE.BufferGeometry>();
     for (const entry of this.wormLines) {
       this.scene.remove(entry.line);
-      entry.line.geometry.dispose();
+      geometries.add(entry.line.geometry);
     }
+    for (const geometry of geometries) geometry.dispose();
     this.wormLines = [];
   }
 
@@ -233,16 +240,22 @@ export class Routes3DLayer implements CustomLayerInterface {
       this.map?.triggerRepaint();
       return;
     }
-    const addLine = (coords: LonLat[], color: string, width: number, altitude: number, renderOrder: number): void => {
-      if (coords.length < 2) return;
-      const positions: number[] = [];
-      for (const coord of coords) {
-        const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
-        positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
-      }
-      const geometry = new LineGeometry();
-      geometry.setPositions(positions);
-      const material = this.wormMaterial(color, width);
+    // Геометрия одна на все три Line2; рисунок полосок делает шейдер dashed-материала.
+    // Вместо до 160 отдельных Line2 (160 draw-call'ов) — 3 объекта и 3 draw-call'а.
+    const positions: number[] = [];
+    let totalMeters = 0;
+    for (let i = 0; i < this.draftPath.length; i++) {
+      const coord = this.draftPath[i];
+      const m = MercatorCoordinate.fromLngLat(coord as [number, number], WORM_ALTITUDE);
+      positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
+      if (i > 0) totalMeters += distanceMeters(this.draftPath[i - 1], coord);
+    }
+    const geometry = new LineGeometry();
+    geometry.setPositions(positions);
+    const chunkMeters = Math.max(WORM_CHUNK_METERS, totalMeters / WORM_MAX_CHUNKS);
+    const mid = this.draftPath[Math.floor(this.draftPath.length / 2)];
+    const unit = MercatorCoordinate.fromLngLat(mid as [number, number], 0).meterInMercatorCoordinateUnits();
+    const addLine = (material: LineMaterial, width: number, renderOrder: number): void => {
       material.resolution.copy(this.resolution);
       const line = new Line2(geometry, material);
       line.renderOrder = renderOrder;
@@ -250,17 +263,16 @@ export class Routes3DLayer implements CustomLayerInterface {
       this.scene.add(line);
       this.wormLines.push({ key: '__draft_worm__', line, material, baseWidth: width, baseOpacity: 0.98 });
     };
-    // Длинный черновик — полосы длиннее (не больше WORM_MAX_CHUNKS сегментов), чтобы не плодить
-    // тысячи Line2/draw-call'ов и не пересобирать их тяжёлым циклом на каждом way.
-    let totalMeters = 0;
-    for (let i = 1; i < this.draftPath.length; i++) {
-      totalMeters += distanceMeters(this.draftPath[i - 1], this.draftPath[i]);
-    }
-    const chunkMeters = Math.max(WORM_CHUNK_METERS, totalMeters / WORM_MAX_CHUNKS);
-    // Тёмный контур-основа, затем чередующиеся белые и чёрные сегменты поверх.
-    addLine(this.draftPath, '#0b0b0b', WORM_OUTLINE_WIDTH, WORM_ALTITUDE - 0.01, 98);
-    const chunks = splitColoredLine(this.draftPath, ['#f8f8f8', '#141414'], chunkMeters);
-    for (const chunk of chunks) addLine(chunk.coords, chunk.color, WORM_BODY_WIDTH, WORM_ALTITUDE, 99);
+    addLine(this.wormMaterial('#0b0b0b', WORM_OUTLINE_WIDTH), WORM_OUTLINE_WIDTH, 98);
+    addLine(this.wormMaterial('#f8f8f8', WORM_BODY_WIDTH), WORM_BODY_WIDTH, 99);
+    // Чёрные полосы поверх белой основы; промежутки дают белые участки.
+    const dash = this.wormMaterial('#141414', WORM_BODY_WIDTH, true);
+    dash.dashed = true;
+    dash.dashScale = 1;
+    dash.dashOffset = 0;
+    dash.dashSize = chunkMeters * unit;
+    dash.gapSize = chunkMeters * unit;
+    addLine(dash, WORM_BODY_WIDTH, 99.5);
     this.map?.triggerRepaint();
   }
 

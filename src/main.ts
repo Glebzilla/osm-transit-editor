@@ -1264,6 +1264,8 @@ let fleetPaused = false;
 let prefetchBaseTimer: number | undefined;
 let prefetchMediumTimer: number | undefined;
 let prefetchFullTimer: number | undefined;
+/** Тяжёлые 3D-слои отложены до остановки/паузы записи, чтобы не подвешивать рисование. */
+let prefetchHeavyPending = false;
 const surroundingsPrefetcher = new SurroundingsPrefetcher({
   concurrency: 2,
   onTile: (loaded, tile) => applyDrivePrefetch(loaded, tile.bbox),
@@ -4612,9 +4614,10 @@ interface ModifyMinimapViewState {
   scale: number;
   ready: boolean;
   lastT: number;
+  lastDraw: number;
   sourceKey: string;
 }
-const modifyMinimapView: ModifyMinimapViewState = { lon: 0, lat: 0, scale: 0, ready: false, lastT: 0, sourceKey: '' };
+const modifyMinimapView: ModifyMinimapViewState = { lon: 0, lat: 0, scale: 0, ready: false, lastT: 0, lastDraw: 0, sourceKey: '' };
 let modifyMinimapOldCache: { relation: OsmRelation; data: OsmData; lines: LonLat[][] } | null = null;
 
 /** Поставить круглую миникарту к левому краю правых панелей (касается их), ближе к центру экрана. */
@@ -4684,6 +4687,12 @@ function drawModifyMinimap(): void {
     modifyMinimapView.lastT = 0;
     modifyMinimapView.sourceKey = sourceKey;
   }
+  // Во время движения перерисовываем кружок не чаще ~30 раз в секунду: остальные
+  // кадры тратятся на карту/3D, а миллисекундные вызовы getBoundingClientRect
+  // в positionModifyMinimap дороги при каждом кадре.
+  const drawNow = performance.now();
+  if (driving && modifyMinimapView.ready && drawNow - modifyMinimapView.lastDraw < 33) return;
+  modifyMinimapView.lastDraw = drawNow;
   canvas.classList.remove('hidden');
   canvas.setAttribute('aria-label', mod ? 'Схема старого и нового маршрута' : 'Схема черновика маршрута');
   positionModifyMinimap(canvas);
@@ -11139,6 +11148,20 @@ function memberAccessLabel(access?: StopAccess): string {
   return 'обычная роль';
 }
 
+/** Сравнить состав остановок черновика (без создания временных подписей/строк). */
+function draftStopsSame(a: RouteStop[], b: RouteStop[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.stopId !== y.stopId || (x.role ?? 'stop') !== (y.role ?? 'stop')
+        || (x.access ?? '') !== (y.access ?? '') || x.label !== y.label) return false;
+    if ((x.platform?.type ?? '') !== (y.platform?.type ?? '') || (x.platform?.id ?? 0) !== (y.platform?.id ?? 0)) return false;
+    if ((x.created?.tempId ?? 0) !== (y.created?.tempId ?? 0)) return false;
+  }
+  return true;
+}
+
 function refreshDraftStops(): void {
   const points: StopDomePoint[] = [];
   for (const stop of draft?.stops ?? []) {
@@ -12976,7 +12999,7 @@ function cancelPrefetchRender(): void {
  * Лёгкое обновление 2D-карты без тяжёлых 3D-слоёв.
  * skipBuildings: во время движения дома не пересобираем — они в самом низком приоритете.
  */
-function renderBaseLayers(skipBuildings = false): void {
+function renderBaseLayers(skipBuildings = false, skipDraftStops = false, skipOutlines = false): void {
   const activePlatform = selectedExistingPlatform
     ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
     : null;
@@ -12988,7 +13011,7 @@ function renderBaseLayers(skipBuildings = false): void {
       .filter((member) => member.type === 'node')
       .map((member) => member.ref))
     : null;
-  refreshDraftStops();
+  if (!skipDraftStops) refreshDraftStops();
   updateData(map, data, {
     hidden: new Set([...deletedStops, ...deletedRoadNodes]),
     moved: movedStops,
@@ -12997,19 +13020,23 @@ function renderBaseLayers(skipBuildings = false): void {
     routeStops,
   }, { skipBuildings });
   updateNewStops(map, createdStops);
-  renderOutlines();
+  if (!skipOutlines) renderOutlines();
 }
 
 function flushPrefetchBase(): void {
   prefetchBaseTimer = undefined;
   refreshStopCandidates();
-  // Дороги/остановки — сразу; дома дождёмся полного обновления на паузе.
-  renderBaseLayers(true);
+  // Дороги/остановки — сразу; дома, контуры и 3D-слои дождёмся полного обновления на паузе.
+  renderBaseLayers(true, true, true);
 }
 
 /** Средний приоритет: ёлки/катки/лыжни обновляем реже дорог, но ещё в движении. */
 function flushPrefetchMedium(): void {
   prefetchMediumTimer = undefined;
+  if (driving) {
+    prefetchHeavyPending = true;
+    return;
+  }
   xmas3d.setData(xmasPreviewData());
 }
 
@@ -13024,6 +13051,13 @@ function flushPrefetchFull(): void {
     prefetchMediumTimer = undefined;
   }
   refreshStopCandidates();
+  if (driving) {
+    // Во время записи не пересобираем все 3D-маршруты/светофоры/указатели/ёлку:
+    // на остановках и развилках это давало заметный фриз. Только база + отложенный full render.
+    renderBaseLayers(true, true, true);
+    prefetchHeavyPending = true;
+    return;
+  }
   render();
 }
 
@@ -13039,7 +13073,7 @@ function applyDrivePrefetch(loaded: OsmData, bbox: BBox): void {
   // только когда тайлы перестали приходить (остановка, пауза, развилка),
   // чтобы не подвешивать анимацию во время движения.
   if (prefetchBaseTimer === undefined) {
-    prefetchBaseTimer = window.setTimeout(flushPrefetchBase, 120);
+    prefetchBaseTimer = window.setTimeout(flushPrefetchBase, driving ? 300 : 120);
   }
   if (prefetchMediumTimer === undefined) {
     prefetchMediumTimer = window.setTimeout(flushPrefetchMedium, 1000);
@@ -13259,14 +13293,16 @@ async function startDrive(): Promise<void> {
     },
       ensureRoads: (node) => ensureNodeRoads(node),
       onDraft: (next) => {
+        const prevDraft = draft;
+        const stopsChanged = !prevDraft || !draftStopsSame(prevDraft.stops, next.stops);
         draft = next;
         updateDraftLine(next.path);
-        refreshDraftStops();
+        if (stopsChanged) refreshDraftStops();
         updateDriveStatus();
         updateRoutePanel();
         scheduleLocalDraftSave();
         drawModifyMinimap();
-        if (!routeModification) updateAutoRouteTags();
+        if (!routeModification && stopsChanged) updateAutoRouteTags();
         if (manualMemberEdit) {
           draftSnapshot = { ways: next.ways.length, stops: next.stops.length };
           return;
@@ -13404,6 +13440,13 @@ function stopDrive(message = 'Маршрут остановлен', offerFinish 
     openFinishModal();
   }
   drawModifyMinimap();
+  if (prefetchHeavyPending) {
+    window.setTimeout(() => {
+      if (driving || !prefetchHeavyPending) return;
+      prefetchHeavyPending = false;
+      render();
+    }, 60);
+  }
 }
 
 interface RouteTagRow {

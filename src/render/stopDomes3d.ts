@@ -22,6 +22,13 @@ interface ConeModelEntry {
   height: number;
 }
 
+interface DomeEntry {
+  outer: THREE.Group;
+  model: THREE.Group;
+  mesh: THREE.Mesh;
+  isCone: boolean;
+}
+
 const ORIGIN: [number, number] = [49.105, 55.774];
 const DEFAULT_RADIUS_M = 5;
 
@@ -40,6 +47,7 @@ export class StopDomes3DLayer implements CustomLayerInterface {
   private geometry = new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
   private coneGeometry = new THREE.ConeGeometry(1, 1, 20, 1, false);
   private coneModels: ConeModelEntry[] = [];
+  private entries: DomeEntry[] = [];
   private mats = new Map<string, THREE.Material>();
 
   constructor() {
@@ -60,6 +68,7 @@ export class StopDomes3DLayer implements CustomLayerInterface {
   onRemove(): void {
     this.map?.off('resize', this.resize);
     this.root.clear();
+    this.entries = [];
     this.geometry.dispose();
     this.coneGeometry.dispose();
     for (const mat of this.mats.values()) mat.dispose();
@@ -85,30 +94,44 @@ export class StopDomes3DLayer implements CustomLayerInterface {
   }
 
   setPoints(points: StopDomePoint[]): void {
-    this.root.clear();
+    // Переиспользуем меши по индексу: при выборе остановок/платформ и обновлении
+    // черновика не пересоздаём сотни групп/мешей (и не мигаем reference-конусами).
+    while (this.entries.length > points.length) {
+      const extra = this.entries.pop();
+      if (extra) this.root.remove(extra.outer);
+    }
+    if (points.length === 0) this.root.clear();
     this.coneModels = [];
-    for (const point of points) {
+    for (let i = 0; i < points.length; i++) {
+      const point = points[i];
       const merc = MercatorCoordinate.fromLngLat([point.lon, point.lat], 0);
       const unit = merc.meterInMercatorCoordinateUnits();
-      const outer = new THREE.Group();
-      outer.position.set(merc.x - this.origin.x, merc.y - this.origin.y, 0.12 * unit);
-      const model = new THREE.Group();
-      // Локальная фигура поднята по +Y; поворачиваем, чтобы +Y стал высотой (Z) в Mercator.
-      model.rotation.x = Math.PI / 2;
       const isCone = point.shape === 'cone';
+      let entry = this.entries[i];
+      if (!entry || entry.isCone !== isCone) {
+        if (entry) this.root.remove(entry.outer);
+        const outer = new THREE.Group();
+        const model = new THREE.Group();
+        const mesh = new THREE.Mesh(isCone ? this.coneGeometry : this.geometry);
+        model.add(mesh);
+        outer.add(model);
+        this.root.add(outer);
+        entry = { outer, model, mesh, isCone };
+        this.entries[i] = entry;
+      }
+      entry.outer.position.set(merc.x - this.origin.x, merc.y - this.origin.y, 0.12 * unit);
+      // Локальная фигура поднята по +Y; поворачиваем, чтобы +Y стал высотой (Z) в Mercator.
+      entry.model.rotation.x = Math.PI / 2;
       const radius = point.radius ?? DEFAULT_RADIUS_M;
       const height = point.height ?? 8;
       const mat = this.material(point.color, point.opacity ?? (isCone ? 0.34 : 0.4));
+      entry.mesh.material = mat;
       if (isCone) {
-        model.scale.set(unit * radius, unit * height, unit * radius);
-        model.add(new THREE.Mesh(this.coneGeometry, mat));
-        this.coneModels.push({ model, unit, radius, height });
+        entry.model.scale.set(unit * radius, unit * height, unit * radius);
+        this.coneModels.push({ model: entry.model, unit, radius, height });
       } else {
-        model.scale.setScalar(unit * radius);
-        model.add(new THREE.Mesh(this.geometry, mat));
+        entry.model.scale.setScalar(unit * radius);
       }
-      outer.add(model);
-      this.root.add(outer);
     }
     this.map?.triggerRepaint();
   }
