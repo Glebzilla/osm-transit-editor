@@ -303,6 +303,34 @@ function addOnewayArrowImage(map: MapLibreMap): void {
   map.addImage('road-oneway-arrow', ctx.getImageData(0, 0, size, size));
 }
 
+/** Большая стрелка направления движения по существующему маршруту (при изменении). */
+function addRouteDirectionArrowImage(map: MapLibreMap): void {
+  if (map.hasImage('route-direction-arrow')) return;
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, size, size);
+  ctx.beginPath();
+  ctx.moveTo(32, 3);
+  ctx.lineTo(60, 30);
+  ctx.lineTo(43.5, 30);
+  ctx.lineTo(43.5, 60);
+  ctx.lineTo(20.5, 60);
+  ctx.lineTo(20.5, 30);
+  ctx.lineTo(4, 30);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255, 244, 170, 0.97)';
+  ctx.strokeStyle = 'rgba(17, 21, 28, 0.95)';
+  ctx.lineWidth = 5;
+  ctx.lineJoin = 'round';
+  ctx.fill();
+  ctx.stroke();
+  map.addImage('route-direction-arrow', ctx.getImageData(0, 0, size, size));
+}
+
 /** Направление односторонней дороги: 1 — по порядку точек way, -1 — против, 0 — не односторонняя. */
 function onewayDirection(tags: Record<string, string>): number {
   const value = (tags.oneway ?? '').trim().toLowerCase();
@@ -360,7 +388,8 @@ function onewayArrowFeatures(coords: LonLat[], direction: number): Feature[] {
 
 export function initLayers(map: MapLibreMap): void {
   addOnewayArrowImage(map);
-  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices']) addSource(map, id);
+  addRouteDirectionArrowImage(map);
+  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices']) addSource(map, id);
   // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
   // на отдалённых масштабах, где наши данные ещё не загружены.
   if (!map.getSource('place-labels')) {
@@ -1194,6 +1223,24 @@ export function initLayers(map: MapLibreMap): void {
   });
 
   map.addLayer({
+    id: 'route-direction-arrows',
+    type: 'symbol',
+    source: 'route-direction-arrows',
+    layout: {
+      'icon-image': 'route-direction-arrow',
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.5, 17, 0.72, 19, 0.92, 21, 1.02] as unknown as any,
+      'icon-rotate': ['get', 'bearing'],
+      'icon-rotation-alignment': 'map',
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+      'symbol-placement': 'point',
+    },
+    paint: {
+      'icon-opacity': 0.98,
+    },
+  });
+
+  map.addLayer({
     id: 'route-hit',
     type: 'line',
     source: 'route-hit',
@@ -1702,6 +1749,21 @@ export function showJunctionArrows(map: MapLibreMap, options: TurnOption[] | nul
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 
+/** Показать/скрыть большие стрелки направления существующего маршрута при его изменении. */
+export function updateRouteDirectionArrows(
+  map: MapLibreMap,
+  arrows: Array<{ lon: number; lat: number; bearing: number }> | null,
+): void {
+  const source = map.getSource('route-direction-arrows');
+  if (!source) return;
+  const features: Feature[] = (arrows ?? []).map((arrow) => ({
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [arrow.lon, arrow.lat] },
+    properties: { bearing: Math.round(arrow.bearing * 10) / 10 },
+  }));
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
 export function updateRouteHit(map: MapLibreMap, data: OsmData, groups: RouteGroup[]): void {
   const source = map.getSource('route-hit');
   if (!source) return;
@@ -1761,7 +1823,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     foot: LINEAR_LEVELS.flatMap((level) => ['pedestrian-casing-' + level, 'pedestrian-paths-' + level, 'pedestrian-dashed-' + level]),
     addresses: ['addresses', 'address-labels'],
     stops: ['platform-fill', 'platform-line', 'stops', 'stop-labels'],
-    routes: ['route-hit', 'route-labels', 'junction-arrows'],
+    routes: ['route-hit', 'route-labels', 'junction-arrows', 'route-direction-arrows'],
   };
   for (const id of ids[group] ?? []) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');

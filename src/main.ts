@@ -10,7 +10,7 @@ import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } f
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer, routeLineAltitude } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
@@ -4201,6 +4201,98 @@ function projectPointOnChain(entries: RouteWayChainEntry[], point: LonLat): { di
   return detailed ? { distance: detailed.distance, wayId: detailed.wayId } : null;
 }
 
+function bearingBetween(a: LonLat, b: LonLat): number {
+  const lat1 = a[1] * Math.PI / 180;
+  const lat2 = b[1] * Math.PI / 180;
+  const dLon = (b[0] - a[0]) * Math.PI / 180;
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+/** Цепочка way существующего маршрута в порядке движения (от первой остановки к последней). */
+function orientedRelationChain(relation: OsmRelation): RouteWayChainEntry[] {
+  const wayIds = relation.members
+    .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
+    .map((member) => member.ref);
+  const firstStopId = extractStopGroupsForModify(relation).find((group) => group.stopId !== null)?.stopId ?? null;
+  const firstPoint = firstStopId !== null ? liveNodePoint(firstStopId) : null;
+  return orientedRouteWaysFromIds(wayIds, data, firstPoint ?? undefined);
+}
+
+/** Точка и направление движения по цепочке маршрута на расстоянии dist от её начала. */
+function chainPointAt(entries: RouteWayChainEntry[], dist: number): { point: LonLat; bearing: number } | null {
+  if (entries.length === 0) return null;
+  const total = entries[entries.length - 1].end;
+  const d = Math.max(0, Math.min(total, dist));
+  for (const entry of entries) {
+    if (d < entry.start - 0.01 || d > entry.end + 0.01) continue;
+    let along = entry.start;
+    for (let i = 1; i < entry.coords.length; i++) {
+      const a = entry.coords[i - 1];
+      const b = entry.coords[i];
+      const segLen = distanceMeters(a, b);
+      if (segLen < 0.01) continue;
+      const lastSeg = entry === entries[entries.length - 1] && i === entry.coords.length - 1;
+      if (d <= along + segLen + 0.01 || lastSeg) {
+        const t = Math.max(0, Math.min(1, segLen > 0 ? (d - along) / segLen : 0));
+        return { point: lerpLonLat(a, b, t), bearing: bearingBetween(a, b) };
+      }
+      along += segLen;
+    }
+  }
+  return null;
+}
+
+/**
+ * Куда шёл существующий маршрут в точке старта изменения:
+ * 'forward' — от старта к следующим остановкам, 'into' — как маршрут приходил в конечную точку.
+ */
+function routeTravelHeadingAt(relation: OsmRelation, point: LonLat, mode: 'forward' | 'into'): number | null {
+  const entries = orientedRelationChain(relation);
+  const proj = projectPointOnChainDetailed(entries, point);
+  if (!proj) return null;
+  const total = entries[entries.length - 1].end;
+  const delta = 8;
+  let a = mode === 'into' ? proj.distance - delta : proj.distance;
+  let b = mode === 'into' ? proj.distance : proj.distance + delta;
+  a = Math.max(0, Math.min(total, a));
+  b = Math.max(0, Math.min(total, b));
+  if (b - a < 1) return null;
+  const pa = chainPointAt(entries, a)?.point;
+  const pb = chainPointAt(entries, b)?.point;
+  if (!pa || !pb || distanceMeters(pa, pb) < 0.3) return null;
+  return bearingBetween(pa, pb);
+}
+
+/** Большие стрелки вдоль исходного маршрута при его изменении: показывают, куда он шёл. */
+function updateModifyDirectionArrows(): void {
+  if (!routeModification) {
+    updateRouteDirectionArrows(map, null);
+    return;
+  }
+  const mod = routeModification;
+  const relation = data.relations.get(mod.relationId) ?? mod.group.relation;
+  const entries = orientedRelationChain(relation);
+  if (entries.length === 0) {
+    updateRouteDirectionArrows(map, null);
+    return;
+  }
+  const total = entries[entries.length - 1].end;
+  const proj = projectPointOnChainDetailed(entries, mod.startPoint);
+  const startDist = proj ? proj.distance : 0;
+  const arrows: Array<{ lon: number; lat: number; bearing: number }> = [];
+  const addArrow = (dist: number): void => {
+    if (dist < 4 || dist > total - 4) return;
+    const hit = chainPointAt(entries, dist);
+    if (hit) arrows.push({ lon: hit.point[0], lat: hit.point[1], bearing: hit.bearing });
+  };
+  for (let dist = startDist + 32; dist <= total - 4; dist += 95) addArrow(dist);
+  for (let dist = startDist - 58; dist >= 4; dist -= 95) addArrow(dist);
+  if (arrows.length === 0) addArrow(Math.min(total - 6, startDist + 20));
+  updateRouteDirectionArrows(map, arrows);
+}
+
 /** Ориентация цепочки way по реальному записанному пути (первый way — от его начала). */
 function orientedRouteWaysAlongPath(ids: number[], source: OsmData, path: LonLat[]): RouteWayChainEntry[] {
   const out: RouteWayChainEntry[] = [];
@@ -6014,6 +6106,7 @@ function render(): void {
     ? drawGroups.filter((group) => labelKeys.has(group.key))
     : drawGroups;
   updateRouteLabels(map, data, labelGroups);
+  updateModifyDirectionArrows();
   updateRouteHit(map, data, drawGroups);
   xmas3d.setData(xmasPreviewData());
   signals3d.setData(data);
@@ -11887,7 +11980,7 @@ function showStartChoice(): void {
     ? ' · старт на: ' + (startWay.tags.name || ('way ' + startWayId)) + ' (' + (startWay.tags.highway || startWay.tags.railway || '?') + ')'
     : '';
   const modNote = routeModification
-    ? ' · старт «' + routeModification.startLabel + '» уже в маршруте · заканчивайте участок ПОСЛЕ места внесения изменений'
+    ? ' · старт «' + routeModification.startLabel + '» уже в маршруте · большие жёлтые стрелки показывают, куда шёл исходный маршрут · заканчивайте участок ПОСЛЕ места внесения изменений'
     : '';
   junctionEl.textContent = 'Кликните по дороге в ту сторону, куда ехать' + startWhere + modNote + ' · Esc — отмена';
   setDriveStatus('Куда едем: кликните по дороге или нажмите стрелку' + modNote);
@@ -11902,7 +11995,11 @@ function showStartChoice(): void {
     button.textContent = target.reverse ? 'S' : 'W';
     button.dataset.lng = String(target.point[0]);
     button.dataset.lat = String(target.point[1]);
-    button.title = 'ехать в эту сторону';
+    button.title = routeModification
+      ? (target.reverse
+        ? 'развернуться и ехать против направления исходного маршрута'
+        : 'ехать по направлению исходного маршрута (по большим стрелкам)')
+      : 'ехать в эту сторону';
     button.addEventListener('click', () => {
       if (!drive) return;
       if (target.reverse) drive.flipStart();
@@ -12029,6 +12126,22 @@ async function startDrive(): Promise<void> {
     refreshStopCandidates();
     const kind = recordingKind();
     const stopsForDrive = stopCandidates.filter((stop) => stopAllowedForKind(stop, kind));
+    let modStartOptions: { heading?: number | null; wayIds?: number[] } | undefined;
+    if (isModification && routeModification) {
+      const relation = data.relations.get(routeModification.relationId) ?? routeModification.group.relation;
+      const wayIds = relation.members
+        .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
+        .map((member) => member.ref);
+      let heading: number | null = null;
+      if (!continueDraft && routeModification.extension !== 'start') {
+        heading = routeTravelHeadingAt(
+          relation,
+          start,
+          routeModification.extension === 'end' ? 'into' : 'forward',
+        );
+      }
+      modStartOptions = { heading, wayIds };
+    }
     drive = new DriveController(graph, stopsForDrive, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
         const kind = recordingKind();
@@ -12085,7 +12198,7 @@ async function startDrive(): Promise<void> {
         }
       },
       onFinished: () => stopDrive('Маршрут завершён', true),
-    }, initialDraft);
+    }, initialDraft, modStartOptions);
     drive.setDoubleStep(doubleStep);
     if (isModification) {
       drive.markStartNearPassed();

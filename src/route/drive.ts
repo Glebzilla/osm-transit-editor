@@ -262,14 +262,31 @@ export class DriveController {
     mode: GraphMode,
     callbacks: DriveCallbacks,
     initialDraft?: RouteDraft,
+    startOptions?: { heading?: number | null; wayIds?: Iterable<number> | null },
   ) {
     this.graph = graph;
     this.stops = stops;
     this.platforms = platforms;
     this.callbacks = callbacks;
-    const first = nearestEdge(graph, start, mode);
+    // При изменении существующего маршрута стартуем с его же дороги и разворачиваем
+    // автобус по направлению движения исходного маршрута (а не как легло первое ребро).
+    const preferredWays = startOptions?.wayIds ? new Set(startOptions.wayIds) : null;
+    let first: GraphEdge | null = null;
+    if (preferredWays && preferredWays.size > 0) {
+      let bestDist = Infinity;
+      for (const edge of graph.edges) {
+        if (edge.mode !== mode || !preferredWays.has(edge.wayId)) continue;
+        const d = distanceToSegment(start, edge.coords[0], edge.coords[1]);
+        if (d < bestDist) { bestDist = d; first = edge; }
+      }
+    }
+    if (!first) first = nearestEdge(graph, start, mode);
     if (!first) throw new Error('Нет подходящей дороги для старта');
     this.edge = first;
+    if (startOptions?.heading !== undefined && startOptions.heading !== null && Number.isFinite(startOptions.heading)) {
+      const delta = angleDelta(first.heading, startOptions.heading);
+      this.direction = Math.abs(delta) <= 90 ? 1 : -1;
+    }
     this.progress = projectOnEndpoints(
       first.coords[0],
       first.coords[first.coords.length - 1],
