@@ -26,11 +26,8 @@ const GPX_TRACK_WIDTH = 4;
 const GPX_TRACK_OPACITY = 0.95;
 /** «Червь» черновика: самый низкий уровень (ниже маршрутов), толще линий маршрутов. */
 const WORM_ALTITUDE = 0.12;
-const WORM_OUTLINE_WIDTH = 12.5;
-const WORM_BODY_WIDTH = 9;
-const WORM_CHUNK_METERS = 7;
-/** Максимум сегментов червя: длинный черновик рисуется более длинными полосами, но не сотнями draw-call'ов. */
-const WORM_MAX_CHUNKS = 160;
+const WORM_SOLID_WIDTH = 10;
+const WORM_COLOR = '#ffd166';
 
 /** Режет линию на куски с чередующимися цветами (соседние куски делят точку стыка). */
 function splitColoredLine(coords: LonLat[], colors: string[], chunkMeters = COLOR_CHUNK_METERS): { coords: LonLat[]; color: string }[] {
@@ -221,8 +218,8 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  private wormMaterial(color: string, width: number, dashed = false): LineMaterial {
-    const key = color + ':' + width + (dashed ? ':dash' : '');
+  private wormMaterial(color: string, width: number): LineMaterial {
+    const key = color + ':' + width;
     let material = this.wormMaterials.get(key);
     if (!material) {
       material = new LineMaterial({
@@ -234,11 +231,6 @@ export class Routes3DLayer implements CustomLayerInterface {
         transparent: true,
         opacity: 0.98,
       });
-      if (dashed) {
-        material.dashed = true;
-        material.dashScale = 1;
-        material.dashOffset = 0;
-      }
       material.resolution.copy(this.resolution);
       this.wormMaterials.set(key, material);
     }
@@ -261,43 +253,26 @@ export class Routes3DLayer implements CustomLayerInterface {
       this.map?.triggerRepaint();
       return;
     }
-    // Геометрия одна на все три Line2; рисунок полосок делает шейдер dashed-материала.
-    // Вместо до 160 отдельных Line2 (160 draw-call'ов) — 3 объекта и 3 draw-call'а.
+    // Простая толстая одноцветная линия: один Line2, один draw-call, без dashed-шейдера.
     const positions: number[] = [];
-    let totalMeters = 0;
-    for (let i = 0; i < this.draftPath.length; i++) {
-      const coord = this.draftPath[i];
+    for (const coord of this.draftPath) {
       const m = MercatorCoordinate.fromLngLat(coord as [number, number], WORM_ALTITUDE);
       positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
-      if (i > 0) totalMeters += distanceMeters(this.draftPath[i - 1], coord);
     }
     const geometry = new LineGeometry();
     geometry.setPositions(positions);
-    const chunkMeters = Math.max(WORM_CHUNK_METERS, totalMeters / WORM_MAX_CHUNKS);
-    const mid = this.draftPath[Math.floor(this.draftPath.length / 2)];
-    const unit = MercatorCoordinate.fromLngLat(mid as [number, number], 0).meterInMercatorCoordinateUnits();
-    let distancesReady = false;
-    const addLine = (material: LineMaterial, width: number, renderOrder: number): void => {
-      material.resolution.copy(this.resolution);
-      const line = new Line2(geometry, material);
-      line.renderOrder = renderOrder;
-      if (!distancesReady) {
-        line.computeLineDistances();
-        distancesReady = true;
-      }
-      this.scene.add(line);
-      this.wormLines.push({ key: '__draft_worm__', line, material, baseWidth: width, baseOpacity: 0.98 });
-    };
-    addLine(this.wormMaterial('#0b0b0b', WORM_OUTLINE_WIDTH), WORM_OUTLINE_WIDTH, 98);
-    addLine(this.wormMaterial('#f8f8f8', WORM_BODY_WIDTH), WORM_BODY_WIDTH, 99);
-    // Чёрные полосы поверх белой основы; промежутки дают белые участки.
-    const dash = this.wormMaterial('#141414', WORM_BODY_WIDTH, true);
-    dash.dashed = true;
-    dash.dashScale = 1;
-    dash.dashOffset = 0;
-    dash.dashSize = chunkMeters * unit;
-    dash.gapSize = chunkMeters * unit;
-    addLine(dash, WORM_BODY_WIDTH, 99.5);
+    const material = this.wormMaterial(WORM_COLOR, WORM_SOLID_WIDTH);
+    material.resolution.copy(this.resolution);
+    const line = new Line2(geometry, material);
+    line.renderOrder = 99;
+    this.scene.add(line);
+    this.wormLines.push({
+      key: '__draft_worm__',
+      line,
+      material,
+      baseWidth: WORM_SOLID_WIDTH,
+      baseOpacity: 0.98,
+    });
     this.map?.triggerRepaint();
   }
 
