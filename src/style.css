@@ -2580,3 +2580,5 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .pending-deletion-row { display: flex; align-items: center; gap: 6px; padding: 4px 5px; border: 1px solid #4a3a22; border-radius: 6px; background: #1c1710; font-size: 10px; line-height: 1.3; }
 .pending-deletion-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pending-deletion-row button { flex: none; padding: 2px 6px; font-size: 10px; }
+
+.wizard-roundtrip { margin-top: 8px; }

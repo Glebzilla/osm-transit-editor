@@ -493,6 +493,8 @@ let wizardStep: 0 | 1 | 2 = 0;
 let wizardAfter: (() => void) | null = null;
 /** В мастере копии не перезаписываем общие настройки нового маршрута. */
 let wizardApplyConfig = true;
+/** Кольцевой маршрут (roundtrip=yes), выбирается в мастере нового маршрута. */
+let wizardRoundtrip = false;
 /** Страна текущей области (ISO-код из Nominatim) — для языка автоназвания маршрута. */
 const COUNTRY_KEY = 'otc.countryCode';
 let detectedCountryCode = '';
@@ -3765,6 +3767,7 @@ async function chooseCopyRoute(): Promise<void> {
     ref,
     bulbs: tokens.slice(0, 2),
     ebusType: (relation.tags['electric_bus:type'] ?? '').trim() || 'OC',
+    roundtrip: isRoundtripTags(relation.tags),
   };
   openRouteWizard(() => {
     const chosenKind = wizardKind as RoutePropKind;
@@ -3772,7 +3775,7 @@ async function chooseCopyRoute(): Promise<void> {
       kind: chosenKind,
       ref: wizardRef.trim(),
       bulbs: wizardBulbCount > 0 ? wizardBulbs.slice(0, wizardBulbCount) : [],
-      roundtrip: isRoundtripTags(relation.tags),
+      roundtrip: wizardRoundtrip,
       ...(chosenKind === 'ebus' ? { ebusType: wizardEbusType } : {}),
     };
     void openModifyModal({
@@ -9420,7 +9423,7 @@ function renderWizard(): void {
   if (stepLabel) {
     stepLabel.textContent = wizardStep === 0 ? 'Шаг 1 из 3 · Тип транспорта'
       : wizardStep === 1 ? 'Шаг 2 из 3 · Номер маршрута'
-        : 'Шаг 3 из 3 · Фонари';
+        : 'Шаг 3 из 3 · Фонари и кольцевой';
   }
   const fill = document.getElementById('wizard-progress-fill');
   if (fill) fill.style.width = ((wizardStep + 1) / 3 * 100).toFixed(1) + '%';
@@ -9448,6 +9451,8 @@ function renderWizard(): void {
   }
   const input = document.getElementById('wizard-ref') as HTMLInputElement | null;
   if (input && input.value !== wizardRef) input.value = wizardRef;
+  const roundtripBox = document.getElementById('wizard-roundtrip') as HTMLInputElement | null;
+  if (roundtripBox) roundtripBox.checked = wizardRoundtrip;
   document.getElementById('wizard-back')?.classList.toggle('hidden', wizardStep === 0);
   const next = document.getElementById('wizard-next');
   if (next) next.textContent = wizardStep === 2 ? 'Готово' : 'Далее';
@@ -9459,6 +9464,7 @@ interface RouteWizardPrefill {
   ref: string;
   bulbs: string[];
   ebusType?: string;
+  roundtrip?: boolean;
 }
 function openRouteWizard(after?: () => void, prefill?: RouteWizardPrefill, applyConfig = true): void {
   wizardAfter = after ?? null;
@@ -9470,6 +9476,7 @@ function openRouteWizard(after?: () => void, prefill?: RouteWizardPrefill, apply
   const tokens = prefill?.bulbs ?? [];
   wizardBulbCount = tokens.length >= 2 ? 2 : tokens.length === 1 ? 1 : 0;
   wizardBulbs = tokens.slice(0, 2);
+  wizardRoundtrip = !!prefill?.roundtrip;
   normalizeWizardBulbs();
   wizardStep = 0;
   wizardShowTitle = false;
@@ -9535,6 +9542,7 @@ function applyNewRouteConfig(): void {
   setRouteTagValue('electric_bus:type', wizardKind === 'ebus' ? wizardEbusType : '');
   const bulbs = wizardBulbCount > 0 ? wizardBulbs.slice(0, wizardBulbCount) : [];
   setRouteTagValue('colour:route_bulb', bulbs.join(';'));
+  setRouteTagValue('roundtrip', wizardRoundtrip ? 'yes' : '');
   refreshRouteTagPlaceholders();
 }
 
@@ -15005,6 +15013,9 @@ function bindUi(): void {
   (document.getElementById('wizard-ref') as HTMLInputElement | null)?.addEventListener('input', (event) => {
     wizardRef = (event.target as HTMLInputElement).value;
     drawRouteFace();
+  });
+  (document.getElementById('wizard-roundtrip') as HTMLInputElement | null)?.addEventListener('change', (event) => {
+    wizardRoundtrip = (event.target as HTMLInputElement).checked;
   });
   (document.getElementById('wizard-ref') as HTMLInputElement | null)?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
