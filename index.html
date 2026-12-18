@@ -471,6 +471,34 @@
       <h3 id="modify-title">Изменение маршрута</h3>
       <canvas id="modify-face" class="route-face" width="440" height="280" aria-label="Текущие настройки маршрута"></canvas>
       <div id="modify-route-info" class="modify-info"></div>
+      <details id="modify-props" class="modify-props" open>
+        <summary>Свойства маршрута <span class="modify-props-sub">тип · номер · фонари · кольцевой</span></summary>
+        <div class="modify-props-body">
+          <div class="modify-props-row">
+            <label>Тип
+              <select id="modify-prop-kind">
+                <option value="bus">Автобус</option>
+                <option value="ebus">Электробус</option>
+                <option value="trolleybus">Троллейбус</option>
+                <option value="tram">Трамвай</option>
+                <option value="rail">ЖД / поезд</option>
+              </select>
+            </label>
+            <label>Номер
+              <input id="modify-prop-ref" type="text" maxlength="16" autocomplete="off" placeholder="например 89" />
+            </label>
+          </div>
+          <div class="modify-props-bulbs">
+            <span class="modify-props-caption">Фонари:</span>
+            <button type="button" class="wizard-bulb-count-btn modify-bulb-count-btn" data-modify-bulb-count="0">Без фонарей</button>
+            <button type="button" class="wizard-bulb-count-btn modify-bulb-count-btn" data-modify-bulb-count="1">Один цвет</button>
+            <button type="button" class="wizard-bulb-count-btn modify-bulb-count-btn" data-modify-bulb-count="2">Два цвета</button>
+          </div>
+          <div id="modify-bulb-single" class="wizard-palette modify-bulb-palette hidden"></div>
+          <div id="modify-bulb-pair" class="wizard-bulb-pair modify-bulb-pair hidden"></div>
+          <label class="modify-prop-check"><input type="checkbox" id="modify-prop-roundtrip" /> <span>Кольцевой маршрут <small>(roundtrip=yes)</small></span></label>
+        </div>
+      </details>
       <div class="modify-warning">⚠ Перед изменением проверьте, что все недостающие остановки уже нарисованы в режиме «Остановки».</div>
       <div class="modify-hint">Новый участок записывается до выбранной остановки возврата. Заканчивайте поездку («Закончить участок» / Esc) <b>ПОСЛЕ</b> места внесения изменений.</div>
       <label class="feedback-label" for="modify-start-stop">С какой остановки меняем маршрут?</label>

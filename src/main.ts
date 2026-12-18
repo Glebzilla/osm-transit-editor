@@ -33,7 +33,7 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from './route/split';
-import { groupRoutes, isStopRole, routeBounds, routeColor, routeLines, routeMode, routeModeLabel, type RouteGroup, type RouteMode } from './osm/geo';
+import { groupRoutes, isStopRole, parseOsmBulbColors, routeBounds, routeColor, routeLines, routeMode, routeModeLabel, type RouteGroup, type RouteMode } from './osm/geo';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
 
@@ -3118,6 +3118,8 @@ interface RouteModificationState {
   startNodeId: number;
   startPoint: LonLat;
   startLabel: string;
+  /** Изменённые свойства маршрута из окна «Изменение маршрута». */
+  props?: RoutePropEdits;
 }
 let routeModification: RouteModificationState | null = null;
 const pendingModifiedRouteXmlParts: string[] = [];
@@ -3207,6 +3209,7 @@ async function openModifyModal(): Promise<void> {
     info.textContent = group.label + ' · ' + group.name + (from || to ? ' · ' + from + ' → ' + to : '')
       + ' · остановок: ' + entries.length;
   }
+  setupModifyProps(relation);
   const select = document.getElementById('modify-start-stop') as HTMLSelectElement | null;
   if (select) {
     select.textContent = '';
@@ -3234,6 +3237,7 @@ async function openModifyModal(): Promise<void> {
 }
 function closeModifyModal(): void {
   document.getElementById('modify-modal')?.classList.add('hidden');
+  modifyPropsRelation = null;
 }
 function startModificationFromModal(): void {
   const group = selectedGroup();
@@ -3261,6 +3265,7 @@ function startModificationFromModal(): void {
     startNodeId: entry.nodeId,
     startPoint: [entry.point[0], entry.point[1]],
     startLabel: entry.label,
+    props: readModifyProps(),
   };
   closeModifyModal();
   draft = null;
@@ -3574,16 +3579,7 @@ function openModifyFinishModal(): void {
     if (d < bestD) { bestD = d; bestIdx = gi; }
   }
   select.value = String(bestIdx);
-  drawRouteFace(document.getElementById('modify-finish-face') as HTMLCanvasElement | null, {
-    kind: kindForGroupLike(mod.group),
-    ref: mod.group.ref,
-    showTitle: true,
-    from: relation.tags.from ?? '',
-    to: relation.tags.to ?? '',
-    name: relation.tags.name ?? mod.group.name,
-    bulbCount: Math.min(2, (mod.group.bulbColors ?? []).length),
-    bulbs: (mod.group.bulbColors ?? []).slice(0, 2),
-  });
+  drawRouteFace(document.getElementById('modify-finish-face') as HTMLCanvasElement | null, faceOverrideFromProps(relation, mod.props));
   const summary = document.getElementById('modify-finish-summary');
   if (summary) {
     summary.textContent = 'Записано: way ' + draft.ways.length + ' · остановок в новом участке: ' + draft.stops.length
@@ -4006,6 +4002,7 @@ async function applyRouteModification(): Promise<void> {
     }
 
     const tags = { ...relation.tags };
+    applyRoutePropEdits(tags, relation, mod.props);
     const firstStopId = groups[0].stopId;
     const lastStopId = groups[groups.length - 1].stopId;
     const firstLabel = firstStopId !== null ? stopLabelForModify(firstStopId) : '';
@@ -4052,14 +4049,7 @@ async function applyRouteModification(): Promise<void> {
     // Экран сравнения в плоском виде.
     const compareModal = document.getElementById('modify-compare-modal');
     if (compareModal) {
-      drawRouteFace(document.getElementById('modify-compare-face') as HTMLCanvasElement | null, {
-        kind: kindForGroupLike(mod.group),
-        ref: mod.group.ref,
-        showTitle: true,
-        from: tags.from ?? '',
-        to: tags.to ?? '',
-        name: tags.name ?? mod.group.name,
-      });
+      drawRouteFace(document.getElementById('modify-compare-face') as HTMLCanvasElement | null, faceOverrideFromProps(newRelation, mod.props));
       const oldRelLines = routeLines(relation, oldData);
       const newRelLines = routeLines(newRelation, data);
       const oldWaySet = new Set(originalWayIds);
@@ -4111,6 +4101,7 @@ async function applyRouteModification(): Promise<void> {
 async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
   const group = selectedGroup();
   if (!group || !isTransitGroup(group)) return;
+  const propEdits = readModifyProps();
   const errorEl = document.getElementById('modify-error');
   if (errorEl) errorEl.textContent = '';
   if (driving || routeModification) {
@@ -4218,6 +4209,7 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
     }
     for (const wayId of keptWayIds) members.push({ type: 'way', ref: wayId, role: '' });
     const tags = { ...relation.tags };
+    applyRoutePropEdits(tags, relation, propEdits);
     const firstIdx = mode === 'start' ? idx : 0;
     const lastIdx = mode === 'finish' ? idx : groups.length - 1;
     const firstId = groups[firstIdx].stopId;
@@ -6971,6 +6963,214 @@ function normalizeWizardBulbs(): void {
   }
   const second = wizardBulbs[1] ?? (['blue', 'red', 'green', 'white', 'orange'].find((token) => token !== first) ?? 'blue');
   wizardBulbs = [first, second];
+}
+
+// ── Свойства существующего маршрута (окно «Изменение маршрута») ─────────────
+type RoutePropKind = 'bus' | 'ebus' | 'trolleybus' | 'tram' | 'rail';
+interface RoutePropEdits {
+  kind: RoutePropKind;
+  ref: string;
+  bulbs: string[];
+  roundtrip: boolean;
+}
+const ROUTE_PROP_KIND_LABELS: Record<RoutePropKind, string> = {
+  bus: 'Автобус',
+  ebus: 'Электробус',
+  trolleybus: 'Троллейбус',
+  tram: 'Трамвай',
+  rail: 'Поезд',
+};
+let modifyPropsRelation: OsmRelation | null = null;
+let modifyPropsKind: RoutePropKind = 'bus';
+let modifyPropsBulbCount: 0 | 1 | 2 = 0;
+let modifyPropsBulbs: string[] = [];
+
+function routeKindFromTags(tags: Record<string, string>): RoutePropKind {
+  const route = (tags.route ?? '').trim().toLowerCase();
+  if (route === 'trolleybus' || route === 'tram') return route;
+  if (route === 'rail' || route === 'train' || route === 'light_rail' || route === 'subway' || route === 'narrow_gauge') return 'rail';
+  if (route === 'bus' || route === '') {
+    const eb = (tags.electric_bus ?? '').trim().toLowerCase();
+    const text = (tags.name ?? '') + ' ' + (tags.ref ?? '');
+    if (eb === 'yes' || (tags.bus ?? '').trim().toLowerCase() === 'electric' || /электробус/i.test(text)) return 'ebus';
+    return 'bus';
+  }
+  return 'bus';
+}
+
+function isRoundtripTags(tags: Record<string, string>): boolean {
+  const v = (tags.roundtrip ?? '').trim().toLowerCase();
+  return v === 'yes' || v === 'true' || v === '1';
+}
+
+function bulbTokensFromTags(tags: Record<string, string>): string[] {
+  const rawBulbs = parseOsmBulbColors(tags['colour:route_bulb']);
+  const raw = rawBulbs.length > 0 ? rawBulbs : parseOsmBulbColors(tags.colour);
+  return raw.slice(0, 2).map((hex, index) => {
+    const found = WIZARD_BULB_PALETTE.find((item) => item.hex.toLowerCase() === hex.toLowerCase());
+    return found ? found.token : (index === 0 ? 'yellow' : 'blue');
+  });
+}
+
+function normalizeModifyBulbs(): void {
+  if (modifyPropsBulbCount === 0) {
+    modifyPropsBulbs = [];
+    return;
+  }
+  const tokens = WIZARD_BULB_PALETTE.map((item) => item.token);
+  const first = modifyPropsBulbs[0] && tokens.includes(modifyPropsBulbs[0]) ? modifyPropsBulbs[0] : 'yellow';
+  if (modifyPropsBulbCount === 1) {
+    modifyPropsBulbs = [first];
+    return;
+  }
+  const second = modifyPropsBulbs[1] && tokens.includes(modifyPropsBulbs[1])
+    ? modifyPropsBulbs[1]
+    : (tokens.find((token) => token !== first) ?? 'blue');
+  modifyPropsBulbs = [first, second];
+}
+
+function buildModifyPalette(container: HTMLElement): void {
+  container.textContent = '';
+  for (const color of WIZARD_BULB_PALETTE) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wizard-bulb-swatch modify-bulb-swatch';
+    btn.dataset.token = color.token;
+    btn.title = color.label;
+    btn.style.background = color.hex;
+    container.appendChild(btn);
+  }
+}
+
+function ensureModifyPalette(): void {
+  const single = document.getElementById('modify-bulb-single');
+  if (single && !single.dataset.built) {
+    buildModifyPalette(single);
+    single.dataset.built = '1';
+  }
+  const pair = document.getElementById('modify-bulb-pair');
+  if (pair && !pair.dataset.built) {
+    pair.textContent = '';
+    for (const slot of [0, 1]) {
+      const side = document.createElement('div');
+      side.className = 'wizard-bulb-side';
+      side.dataset.modifySlot = String(slot);
+      const caption = document.createElement('span');
+      caption.className = 'wizard-bulb-caption';
+      caption.textContent = slot === 0 ? 'Левый фонарь' : 'Правый фонарь';
+      side.appendChild(caption);
+      const palette = document.createElement('div');
+      palette.className = 'wizard-palette';
+      buildModifyPalette(palette);
+      side.appendChild(palette);
+      pair.appendChild(side);
+    }
+    pair.dataset.built = '1';
+  }
+}
+
+function faceOverrideFromProps(relation: OsmRelation, props?: RoutePropEdits): RouteFaceOverride {
+  const origKind = routeKindFromTags(relation.tags);
+  const origRef = (relation.tags.ref ?? '').trim();
+  const kind = props?.kind ?? origKind;
+  const ref = props ? props.ref.trim() : origRef;
+  const tokens = props ? props.bulbs : bulbTokensFromTags(relation.tags);
+  let name = relation.tags.name ?? '';
+  if ((kind !== origKind || ref !== origRef) && name.includes(': ')) {
+    const colon = name.indexOf(': ');
+    name = ROUTE_PROP_KIND_LABELS[kind] + (ref ? ' ' + ref : '') + name.slice(colon);
+  }
+  return {
+    kind: kind === 'rail' ? 'tram' : kind,
+    ref,
+    showTitle: true,
+    from: relation.tags.from ?? '',
+    to: relation.tags.to ?? '',
+    name,
+    bulbCount: Math.min(2, tokens.length),
+    bulbs: tokens.slice(0, 2),
+  };
+}
+
+function renderModifyProps(): void {
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.modify-bulb-count-btn'))) {
+    btn.classList.toggle('active', Number(btn.dataset.modifyBulbCount) === modifyPropsBulbCount);
+  }
+  document.getElementById('modify-bulb-single')?.classList.toggle('hidden', modifyPropsBulbCount !== 1);
+  document.getElementById('modify-bulb-pair')?.classList.toggle('hidden', modifyPropsBulbCount !== 2);
+  for (const sw of Array.from(document.querySelectorAll<HTMLButtonElement>('.modify-bulb-swatch'))) {
+    const token = sw.dataset.token ?? '';
+    const slotEl = sw.closest<HTMLElement>('[data-modify-slot]');
+    const slot = slotEl ? Number(slotEl.dataset.modifySlot) : 0;
+    sw.classList.toggle('picked', modifyPropsBulbCount > 0 && modifyPropsBulbs[slot] === token);
+  }
+  const relation = modifyPropsRelation;
+  const canvas = document.getElementById('modify-face') as HTMLCanvasElement | null;
+  if (!relation || !canvas) return;
+  drawRouteFace(canvas, faceOverrideFromProps(relation, readModifyProps()));
+}
+
+function setupModifyProps(relation: OsmRelation): void {
+  modifyPropsRelation = relation;
+  modifyPropsKind = routeKindFromTags(relation.tags);
+  const kindSelect = document.getElementById('modify-prop-kind') as HTMLSelectElement | null;
+  if (kindSelect) kindSelect.value = modifyPropsKind;
+  const refInput = document.getElementById('modify-prop-ref') as HTMLInputElement | null;
+  if (refInput) refInput.value = relation.tags.ref ?? '';
+  const roundtrip = document.getElementById('modify-prop-roundtrip') as HTMLInputElement | null;
+  if (roundtrip) roundtrip.checked = isRoundtripTags(relation.tags);
+  const tokens = bulbTokensFromTags(relation.tags);
+  modifyPropsBulbCount = tokens.length >= 2 ? 2 : tokens.length === 1 ? 1 : 0;
+  modifyPropsBulbs = tokens.slice(0, 2);
+  normalizeModifyBulbs();
+  ensureModifyPalette();
+  renderModifyProps();
+}
+
+function readModifyProps(): RoutePropEdits {
+  const kindSelect = document.getElementById('modify-prop-kind') as HTMLSelectElement | null;
+  const kind = (kindSelect?.value as RoutePropKind | undefined) ?? modifyPropsKind ?? 'bus';
+  const ref = ((document.getElementById('modify-prop-ref') as HTMLInputElement | null)?.value ?? '').trim();
+  const roundtrip = !!(document.getElementById('modify-prop-roundtrip') as HTMLInputElement | null)?.checked;
+  const bulbs = modifyPropsBulbCount > 0 ? modifyPropsBulbs.slice(0, modifyPropsBulbCount) : [];
+  return { kind: kind || 'bus', ref, bulbs, roundtrip };
+}
+
+function applyRoutePropEdits(tags: Record<string, string>, relation: OsmRelation, props: RoutePropEdits | undefined): void {
+  if (!props) return;
+  const origKind = routeKindFromTags(relation.tags);
+  const origRef = (relation.tags.ref ?? '').trim();
+  const origBulbs = bulbTokensFromTags(relation.tags);
+  const origRoundtrip = isRoundtripTags(relation.tags);
+  const ref = props.ref.trim();
+  if (props.kind !== origKind) {
+    if (props.kind === 'ebus') {
+      tags.route = 'bus';
+      tags.electric_bus = 'yes';
+      tags['electric_bus:type'] = relation.tags['electric_bus:type'] || 'OC';
+    } else {
+      tags.route = props.kind;
+      delete tags.electric_bus;
+      delete tags['electric_bus:type'];
+    }
+  }
+  if (ref !== origRef) {
+    if (ref) tags.ref = ref;
+    else delete tags.ref;
+  }
+  if (props.bulbs.join(';') !== origBulbs.join(';')) {
+    if (props.bulbs.length > 0) tags['colour:route_bulb'] = props.bulbs.join(';');
+    else delete tags['colour:route_bulb'];
+  }
+  if (props.roundtrip !== origRoundtrip) {
+    if (props.roundtrip) tags.roundtrip = 'yes';
+    else delete tags.roundtrip;
+  }
+  const name = tags.name ?? '';
+  if ((props.kind !== origKind || ref !== origRef) && name.includes(': ')) {
+    const colon = name.indexOf(': ');
+    tags.name = ROUTE_PROP_KIND_LABELS[props.kind] + (ref ? ' ' + ref : '') + name.slice(colon);
+  }
 }
 
 /** Спрайты морд из пиксельного парка; координаты табло и фонарей — в пикселях исходного спрайта. */
@@ -11504,6 +11704,36 @@ function bindUi(): void {
   (document.getElementById('route-edit') as HTMLButtonElement | null)
     ?.addEventListener('click', () => void openModifyModal());
   document.getElementById('modify-cancel')?.addEventListener('click', () => closeModifyModal());
+  const modifyKindSelect = document.getElementById('modify-prop-kind') as HTMLSelectElement | null;
+  modifyKindSelect?.addEventListener('change', () => {
+    modifyPropsKind = (modifyKindSelect.value as RoutePropKind) || 'bus';
+    renderModifyProps();
+  });
+  (document.getElementById('modify-prop-ref') as HTMLInputElement | null)?.addEventListener('input', () => renderModifyProps());
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.modify-bulb-count-btn'))) {
+    btn.addEventListener('click', () => {
+      const count = Number(btn.dataset.modifyBulbCount);
+      modifyPropsBulbCount = count === 1 ? 1 : count === 2 ? 2 : 0;
+      normalizeModifyBulbs();
+      renderModifyProps();
+    });
+  }
+  const onModifyBulbClick = (event: Event): void => {
+    const btn = (event.target as HTMLElement).closest('.modify-bulb-swatch') as HTMLButtonElement | null;
+    if (!btn?.dataset.token) return;
+    const slotEl = btn.closest<HTMLElement>('[data-modify-slot]');
+    const slot = slotEl ? Number(slotEl.dataset.modifySlot) : 0;
+    if (modifyPropsBulbCount === 0) return;
+    if (modifyPropsBulbCount === 1) {
+      modifyPropsBulbs = [btn.dataset.token];
+    } else {
+      normalizeModifyBulbs();
+      modifyPropsBulbs[slot === 1 ? 1 : 0] = btn.dataset.token;
+    }
+    renderModifyProps();
+  };
+  document.getElementById('modify-bulb-single')?.addEventListener('click', onModifyBulbClick);
+  document.getElementById('modify-bulb-pair')?.addEventListener('click', onModifyBulbClick);
   document.getElementById('modify-trim-start')?.addEventListener('click', () => void applyRouteTrim('start'));
   document.getElementById('modify-trim-end')?.addEventListener('click', () => void applyRouteTrim('finish'));
   document.getElementById('modify-start')?.addEventListener('click', () => startModificationFromModal());

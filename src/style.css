@@ -2369,3 +2369,20 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
   text-align: center;
   text-shadow: 0 1px 0 #000000;
 }
+
+/* Свойства маршрута в окне «Изменение маршрута» */
+.modify-props { border: 1px solid var(--border); border-radius: 8px; background: #101827; font-size: 11px; }
+.modify-props > summary { cursor: pointer; padding: 7px 9px; color: #dbe7fa; user-select: none; }
+.modify-props > summary::marker { color: #7fa7e8; }
+.modify-props-sub { margin-left: 6px; color: var(--muted); font-size: 10px; }
+.modify-props-body { display: flex; flex-direction: column; gap: 6px; padding: 0 9px 8px; }
+.modify-props-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.modify-props-row label, .modify-props-body label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted); }
+.modify-props-row select, .modify-props-row input { width: 100%; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px; background: #0f1622; color: var(--text); font-size: 11px; }
+.modify-props-row select:focus, .modify-props-row input:focus { outline: none; border-color: #5a86dc; }
+.modify-props-bulbs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.modify-props-caption { font-size: 10px; color: var(--muted); }
+.modify-prop-check { flex-direction: row !important; align-items: center; gap: 6px !important; color: var(--text) !important; font-size: 11px !important; cursor: pointer; }
+.modify-prop-check input { width: auto; margin: 0; }
+.modify-prop-check small { color: var(--muted); font-size: 10px; }
+.modify-bulb-palette, .modify-bulb-pair { margin: 0; }
