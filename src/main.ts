@@ -10827,7 +10827,9 @@ function resumeDraftEditing(): void {
 function updateDraftRepairUi(): void {
   const box = document.getElementById('draft-repair');
   if (!box) return;
-  const active = !!draft && draft.ways.length > 0 && draft.path.length >= 2 && !driving;
+  // Черновик может содержать только остановки/члены без дорог (например, после правок
+  // или восстановления) — блок исправления и удаления должен быть виден в любом случае.
+  const active = !!draft && (draft.ways.length > 0 || draft.stops.length > 0 || draft.path.length > 0) && !driving;
   box.classList.toggle('hidden', !active);
   if (!active) {
     if (pickingDraftCut) {
@@ -10839,9 +10841,20 @@ function updateDraftRepairUi(): void {
   }
   const info = document.getElementById('draft-repair-info');
   if (info) {
+    const parts: string[] = [];
+    if (draft!.ways.length > 0) parts.push('way ' + draft!.ways.length);
+    if (draft!.stops.length > 0) parts.push('остановок ' + draft!.stops.length);
     info.textContent = (routeModification ? 'Записан новый участок' : 'Черновик маршрута')
-      + ': way ' + draft!.ways.length + ' · остановок ' + draft!.stops.length
-      + ' — можно исправить и продолжить запись';
+      + (parts.length > 0 ? ': ' + parts.join(' · ') : '')
+      + (draft!.path.length >= 2 ? ' — можно исправить и продолжить запись' : ' — можно удалить');
+  }
+  const resume = document.getElementById('draft-resume') as HTMLButtonElement | null;
+  if (resume) {
+    const canResume = draft!.path.length > 0;
+    resume.disabled = !canResume;
+    resume.title = canResume
+      ? 'Продолжить запись с последней точки черновика — даже если вы уже выходили из режима создания'
+      : 'В черновике нет записанной линии, продолжать нечего — можно удалить черновик';
   }
   const cutLast = document.getElementById('draft-cut-last') as HTMLButtonElement | null;
   if (cutLast) {
@@ -10852,8 +10865,12 @@ function updateDraftRepairUi(): void {
   }
   const cutPoint = document.getElementById('draft-cut-point') as HTMLButtonElement | null;
   if (cutPoint) {
+    cutPoint.disabled = draft!.path.length < 2;
     cutPoint.classList.toggle('active', pickingDraftCut);
     cutPoint.textContent = pickingDraftCut ? '✂ Кликните по линии…' : '✂ Обрезать по карте';
+    cutPoint.title = draft!.path.length < 2
+      ? 'В черновике нет линии, которую можно обрезать'
+      : 'Кликните по линии черновика в месте, где должен закончиться маршрут; всё после этой точки будет убрано';
   }
 }
 
