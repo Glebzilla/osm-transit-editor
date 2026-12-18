@@ -8654,14 +8654,18 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
   // Старый stop_position той же остановки, оставшийся на старой/соседней дороге,
   // в этом заезде не предлагаем — вместо него новый стоп на текущей дороге.
   const areaStopIds = stopIdsInAreaWithPlatform(item.ref);
-  for (const near of drive.nearbyStops()) {
+  for (const near of [...drive.nearbyStops()]) {
     if (near.kind !== 'stop' || !near.node) continue;
     const linked = (near.platform && near.platform.type === item.ref.type && near.platform.id === item.ref.id)
       || areaStopIds.has(near.node.id);
     if (!linked) continue;
     if (drive.isStopOnCurrentRoad([near.lon, near.lat])) continue;
-    drive.skipNear(near);
+    // Старый stop_position на другой дороге не включаем и не помечаем как выбранный — просто убираем из выбора.
+    drive.discardNear(near);
   }
+  // Подсвечиваем созданный стоп и платформу; старый стоп на другой дороге больше не «активен».
+  const platformPt = livePlatformPoint(item.ref);
+  updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
   setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
 }
 
@@ -8688,16 +8692,20 @@ function showStop(near: NearStop | null): void {
   const actions = document.getElementById('stop-actions');
   stopPromptEl.classList.add('hidden');
   stopPromptEl.textContent = '';
-  activeNear = near;
   if (!near || !actions || !drive) {
+    activeNear = near;
     actions?.classList.add('hidden');
     if (actions) actions.textContent = '';
     activeStopPoint = null;
     return;
   }
-  activeStopPoint = [near.lon, near.lat];
   const list = drive.nearbyStops();
   if (list.length === 0) list.push(near);
+  // Если активный объект убрали из выбора (например, старый стоп на другой дороге) —
+  // переключаемся на первый оставшийся.
+  const current = list.includes(near) ? near : list[0];
+  activeNear = current;
+  activeStopPoint = [current.lon, current.lat];
   actions.textContent = '';
   for (const item of list) {
     const included = drive.isNearIncluded(item);
@@ -8752,7 +8760,7 @@ function showStop(near: NearStop | null): void {
   const includedCount = list.filter((item) => drive!.isNearIncluded(item)).length;
   const skippedCount = list.filter((item) => drive!.isNearSkipped(item)).length;
   const pendingCount = list.length - includedCount - skippedCount;
-  setDriveStatus('Остановка «' + near.label + '»: ✔ ' + includedCount + ' · ✖ ' + skippedCount
+  setDriveStatus('Остановка «' + current.label + '»: ✔ ' + includedCount + ' · ✖ ' + skippedCount
     + ' · не выбрано ' + pendingCount + ' · ↩ сбрасывает решение · кликните по дороге впереди или W — ехать дальше');
   showTip('stop', 'Остановка на пути', 'У каждой остановки и платформы — ✔ включить или ✖ пропустить, ↩ сбрасывает решение. Чтобы поехать дальше, кликните по дороге впереди или нажмите W.');
 }
