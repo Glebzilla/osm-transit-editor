@@ -798,6 +798,7 @@ function setMode(mode: UiMode): void {
     pendingStopForPlatform = null;
     pickingExistingPlatformFor = null;
     if (addStopMode) setAddStopMode(false);
+    if (xmasAddMode) setXmasAddMode(false);
     if (isMoving()) endMoveMode();
     updateActiveStop(map, null, null);
     renderStopEdit();
