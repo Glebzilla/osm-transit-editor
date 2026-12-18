@@ -3929,7 +3929,7 @@ async function applyRouteModification(): Promise<void> {
     // Цепочка старого маршрута: куски разрезанных way встают в направлении движения маршрута.
     const chainEntries: RouteWayChainEntry[] = [];
     let chainTotal = 0;
-    const seenChainWay = new Set<number>();
+    // Повторное прохождение того же way (A→B→A) сохраняем: не схлопываем повторы.
     for (const origEntry of originalEntries) {
       const rawWay = oldData.ways.get(origEntry.id);
       const rawCoords = rawWay ? wayCoords(rawWay, oldData) : [];
@@ -3938,7 +3938,6 @@ async function applyRouteModification(): Promise<void> {
       const parts = plan?.replacements.get(origEntry.id) ?? [origEntry.id];
       const orderedParts = reversedFlag ? [...parts].reverse() : parts;
       for (const partId of orderedParts) {
-        if (seenChainWay.has(partId)) continue;
         const partWay = workData.ways.get(partId);
         if (!partWay) continue;
         let coords = wayCoords(partWay, workData);
@@ -3954,7 +3953,6 @@ async function applyRouteModification(): Promise<void> {
         for (let i = 1; i < coords.length; i++) len += distanceMeters(coords[i - 1], coords[i]);
         chainEntries.push({ id: partId, coords, start: chainTotal, end: chainTotal + len });
         chainTotal += len;
-        seenChainWay.add(partId);
       }
     }
     const startChain = projectPointOnChain(chainEntries, modStartPoint);
@@ -3989,7 +3987,8 @@ async function applyRouteModification(): Promise<void> {
 
     // Ways черновика с учётом разрезов граничных way и направления движения.
     const expandedDraftIds: number[] = [];
-    const seenDraftWay = new Set<number>();
+    // Если маршрут дважды проезжает одну и ту же улицу (A→B→A или туда-обратно),
+    // сохраняем обе записи way в relation, а не только первую.
     draftEntries0.forEach((entry, entryIndex) => {
       const raw = oldData.ways.get(entry.id);
       if (!raw) return;
@@ -3999,14 +3998,12 @@ async function applyRouteModification(): Promise<void> {
       const parts = plan?.replacements.get(entry.id) ?? [entry.id];
       const ordered = reversed ? [...parts].reverse() : parts;
       for (const part of ordered) {
-        if (seenDraftWay.has(part)) continue;
         const partWay = workData.ways.get(part);
         if (!partWay) continue;
         const partCoords = wayCoords(partWay, workData);
         if (partCoords.length < 2) continue;
         // Отсекаем куски разрезанного way, которых нет в записанном пути (до старта / после возврата).
         if (wayCoverageByPath(partCoords, draftPath, 2).covered < 0.5) continue;
-        seenDraftWay.add(part);
         expandedDraftIds.push(part);
       }
     });
