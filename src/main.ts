@@ -10100,6 +10100,98 @@ function focusExistingMember(member: { type: string; ref: number }): void {
     padding: 80, pitch: 45, duration: 500,
   });
 }
+/** Есть ли несохранённые правки ДРУГИХ маршрутов (кроме relationId). */
+function pendingRouteEditsForOther(relationId: number): boolean {
+  for (const part of pendingModifiedRouteXmlParts) {
+    for (const match of part.matchAll(/<relation\b[^>]*\bid="(-?\d+)"/g)) {
+      if (Number(match[1]) !== relationId) return true;
+    }
+  }
+  if (pendingDeletedRouteNames()) return true;
+  for (const [id, tags] of editedRelations) {
+    if (id === relationId) continue;
+    const rel = data.relations.get(id);
+    const merged = { ...(rel?.tags ?? {}), ...tags };
+    const isRoute = merged.type === 'route' || merged.type === 'route_master' || !!merged.route || !!merged.route_master;
+    if (isRoute) return true;
+  }
+  return false;
+}
+
+function existingMembersBlockReason(relation: OsmRelation): string {
+  if (driving) return 'Идёт вождение/запись';
+  if (routeModification) return 'Сейчас идёт изменение маршрута';
+  if (routeCopy) return 'Сейчас открыто создание копии';
+  if (draft && (draft.ways.length > 0 || draft.stops.length > 0 || draft.path.length > 0)) {
+    return 'Есть незавершённый черновик маршрута';
+  }
+  if (pendingRouteEditsForOther(relation.id)) {
+    return 'Сначала сохраните или отмените изменения другого маршрута';
+  }
+  return '';
+}
+
+/** Обновить XML-часть очереди для отношения после правки его состава. */
+function updatePendingRouteXmlForRelation(relation: OsmRelation): void {
+  const xml = buildRouteModificationOsm(relation, null, null, []);
+  const block = /<relation\b[^>]*>[\s\S]*?<\/relation>/.exec(xml)?.[0];
+  if (!block) return;
+  const re = new RegExp('<relation\\b[^>]*\\bid="' + relation.id + '"[^>]*>[\\s\\S]*?<\\/relation>');
+  for (let i = 0; i < pendingModifiedRouteXmlParts.length; i++) {
+    const part = pendingModifiedRouteXmlParts[i];
+    if (!re.test(part)) continue;
+    pendingModifiedRouteXmlParts[i] = part.replace(re, block);
+    return;
+  }
+  pendingModifiedRouteXmlParts.push('<?xml version="1.0" encoding="UTF-8"?>\n<osm version="0.6" generator="osm-transit-editor">\n' + block + '\n</osm>\n');
+}
+
+/** Изменить состав отношения выбранного маршрута (роль входа/выхода, удаление члена). */
+function editRouteRelationMembers(relationId: number, nextMembers: OsmMember[], historyLabel: string): void {
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  const prevMembers = relation.members.map((member) => ({ ...member }));
+  const apply = (members: OsmMember[]): void => {
+    const rel = data.relations.get(relationId);
+    if (!rel) return;
+    rel.members = members.map((member) => ({ ...member }));
+    locallyModifiedRelations.set(relationId, rel);
+    updatePendingRouteXmlForRelation(rel);
+    render();
+    updateRoutePanel();
+    renderDraftMembers();
+    updateExportButton();
+    scheduleLocalDraftSave();
+  };
+  apply(nextMembers);
+  pushHistory(historyLabel, () => apply(prevMembers), () => apply(nextMembers));
+}
+
+function existingMemberAccessSelect(member: OsmMember, onChange: (access: StopAccess | undefined) => void): HTMLSelectElement {
+  const select = document.createElement('select');
+  select.className = 'member-role';
+  select.title = 'Роль в отношении';
+  const isPlatform = isPlatformMemberRole(member.role);
+  const access: StopAccess | undefined = member.role.endsWith('_entry_only') ? 'entry'
+    : member.role.endsWith('_exit_only') ? 'exit' : undefined;
+  const options: Array<[string, StopAccess | undefined]> = [
+    [isPlatform ? 'платформа' : 'остановка', undefined],
+    ['только вход', 'entry'],
+    ['только выход', 'exit'],
+  ];
+  for (const [text, value] of options) {
+    const option = document.createElement('option');
+    option.textContent = text;
+    option.value = value ?? '';
+    option.selected = access === value;
+    select.appendChild(option);
+  }
+  select.addEventListener('change', () => {
+    onChange(select.value === 'entry' ? 'entry' : select.value === 'exit' ? 'exit' : undefined);
+  });
+  return select;
+}
+
 function renderExistingRouteMembers(box: HTMLElement, group: RouteGroup): void {
   const relation = group.relation;
   const stopMembers = relation.members.filter((member) =>
@@ -10123,10 +10215,19 @@ function renderExistingRouteMembers(box: HTMLElement, group: RouteGroup): void {
     });
     return;
   }
+  const blockReason = existingMembersBlockReason(relation);
   const state = document.createElement('div');
   state.className = 'row muted';
-  state.textContent = 'маршрут из OSM · relation ' + relation.id;
+  state.textContent = relation.id < 0
+    ? 'новый маршрут (копия/черновик) · relation ' + relation.id
+    : 'маршрут из OSM · relation ' + relation.id;
   box.appendChild(state);
+  if (blockReason) {
+    const note = document.createElement('div');
+    note.className = 'row muted';
+    note.textContent = 'Редактирование состава заблокировано: ' + blockReason;
+    box.appendChild(note);
+  }
   const stopsHeading = document.createElement('div');
   stopsHeading.className = 'row muted';
   stopsHeading.textContent = 'Члены маршрута: ' + stopMembers.length;
@@ -10141,12 +10242,42 @@ function renderExistingRouteMembers(box: HTMLElement, group: RouteGroup): void {
     label.className = 'member-label';
     label.textContent = existingMemberLabel(member);
     label.title = existingMemberRoleLabel(member.role) + ': ' + member.type + '/' + member.ref;
-    const role = document.createElement('span');
-    role.className = 'member-role-badge';
-    role.textContent = existingMemberRoleLabel(member.role);
-    row.title = 'Двойной щелчок — приблизить';
-    row.addEventListener('dblclick', () => focusExistingMember(member));
-    row.append(num, label, role);
+    row.title = 'Кликните — приблизить';
+    row.style.cursor = 'pointer';
+    row.addEventListener('click', (event) => {
+      if ((event.target as HTMLElement).closest('button, select, input, option, label, a')) return;
+      focusExistingMember(member);
+    });
+    if (!blockReason) {
+      const role = existingMemberAccessSelect(member, (access) => {
+        const current = data.relations.get(relation.id);
+        if (!current) return;
+        const base = isPlatformMemberRole(member.role) ? 'platform' : 'stop';
+        const nextRole = base + (access === 'entry' ? '_entry_only' : access === 'exit' ? '_exit_only' : '');
+        const next = current.members.map((item) => item === member ? { ...item, role: nextRole } : { ...item });
+        editRouteRelationMembers(relation.id, next,
+          'роль «' + existingMemberLabel(member) + '»: ' + (access === 'entry' ? 'только вход' : access === 'exit' ? 'только выход' : 'обычная'));
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'member-remove';
+      remove.textContent = '×';
+      remove.title = 'Убрать из отношения маршрута';
+      remove.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const current = data.relations.get(relation.id);
+        if (!current) return;
+        const next = current.members.filter((item) => item !== member).map((item) => ({ ...item }));
+        const roleWord = isPlatformMemberRole(member.role) ? 'платформа' : 'остановка';
+        editRouteRelationMembers(relation.id, next, 'убрана ' + roleWord + ' «' + existingMemberLabel(member) + '» из маршрута');
+      });
+      row.append(num, label, role, remove);
+    } else {
+      const role = document.createElement('span');
+      role.className = 'member-role-badge';
+      role.textContent = existingMemberRoleLabel(member.role);
+      row.append(num, label, role);
+    }
     box.appendChild(row);
   });
   const waysHeading = document.createElement('div');
@@ -10160,9 +10291,9 @@ function renderExistingRouteMembers(box: HTMLElement, group: RouteGroup): void {
     const row = document.createElement('div');
     row.className = 'row';
     row.textContent = (index + 1) + '. ' + name + (kind ? ' (' + kind + ')' : '');
-    row.title = 'Двойной щелчок — приблизить';
+    row.title = 'Кликните — приблизить';
     row.style.cursor = 'pointer';
-    row.addEventListener('dblclick', () => focusExistingMember(member));
+    row.addEventListener('click', () => focusExistingMember(member));
     box.appendChild(row);
   });
 }
@@ -10244,8 +10375,12 @@ function renderDraftMembers(): void {
     remove.textContent = '×';
     remove.title = 'Убрать из отношения маршрута';
     remove.addEventListener('click', () => removeDraftMember(index));
-    row.title = 'Двойной щелчок — приблизить';
-    row.addEventListener('dblclick', () => focusMember(stop));
+    row.title = 'Кликните — приблизить';
+    row.style.cursor = 'pointer';
+    row.addEventListener('click', (event) => {
+      if ((event.target as HTMLElement).closest('button, select, input, option, label, a')) return;
+      focusMember(stop);
+    });
     const move = document.createElement('span');
     move.className = 'member-move';
     const up = document.createElement('button');
@@ -10276,9 +10411,9 @@ function renderDraftMembers(): void {
     const row = document.createElement('div');
     row.className = 'row';
     row.textContent = (index + 1) + '. ' + name + (kind ? ' (' + kind + ')' : '');
-    row.title = 'Двойной щелчок — приблизить';
+    row.title = 'Кликните — приблизить';
     row.style.cursor = 'pointer';
-    row.addEventListener('dblclick', () => focusWay(id));
+    row.addEventListener('click', () => focusWay(id));
     box.appendChild(row);
   });
 
