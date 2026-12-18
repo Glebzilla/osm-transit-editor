@@ -32,3 +32,102 @@ export function buildCreateChangesetXml(summary: string, extra?: Record<string, 
   xml += '  </changeset>\n</osm>\n';
   return xml;
 }
+
+export interface OsmChangeParts {
+  create: string[];
+  modify: string[];
+  delete: string[];
+}
+
+const OSM_ELEMENT_RE = /<(node|way|relation)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1>)/g;
+
+/**
+ * Превратить .osm (JOSM-формат с action="modify"/"delete" и отрицательными id)
+ * в osmChange для загрузки через OSM API. Неизменённые существующие объекты
+ * (контекст для JOSM) пропускаются.
+ */
+export function osmChangeFromOsm(osmXml: string): { xml: string; created: number; modified: number; deleted: number; total: number; osmChange: string } {
+  const parts: OsmChangeParts = { create: [], modify: [], delete: [] };
+  for (const match of osmXml.matchAll(OSM_ELEMENT_RE)) {
+    const block = match[0];
+    const openEnd = block.indexOf('>');
+    const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
+    const idMatch = /\bid="(-?\d+)"/.exec(openTag);
+    if (!idMatch) continue;
+    const id = Number(idMatch[1]);
+    const action = /\baction="([^"]+)"/.exec(openTag)?.[1] ?? '';
+    const cleaned = block.replace(/^(\s*<(?:node|way|relation)\b[^>]*?)\s+action="[^"]*"/, '$1');
+    if (action === 'delete') {
+      parts.delete.push(cleaned);
+    } else if (action === 'modify') {
+      parts.modify.push(cleaned);
+    } else if (!action && id < 0) {
+      parts.create.push(cleaned);
+    }
+    // существующие объекты без action — контекст для JOSM, в загрузку не идут
+  }
+  let body = '';
+  for (const key of ['create', 'modify', 'delete'] as const) {
+    if (parts[key].length === 0) continue;
+    body += '  <' + key + '>\n';
+    for (const block of parts[key]) body += block.split('\n').map((line) => '    ' + line).join('\n') + '\n';
+    body += '  </' + key + '>\n';
+  }
+  const osmChange = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<osmChange version="0.6" generator="' + EDITOR_CHANGESET_NAME + '">\n'
+    + body
+    + '</osmChange>\n';
+  const created = parts.create.length;
+  const modified = parts.modify.length;
+  const deleted = parts.delete.length;
+  return { xml: osmChange, created, modified, deleted, total: created + modified + deleted, osmChange };
+}
+
+const OSM_API = 'https://api.openstreetmap.org/api/0.6';
+
+export interface OsmUploadResult {
+  changesetId: number;
+  url: string;
+}
+
+/** Создать changeset, загрузить osmChange и закрыть changeset (при ошибке тоже закрываем). */
+export async function uploadOsmChange(
+  token: string,
+  summary: string,
+  osmChangeXml: string,
+  extraTags?: Record<string, string>,
+  onProgress?: (step: string) => void,
+): Promise<OsmUploadResult> {
+  const headers = { Authorization: 'Bearer ' + token };
+  onProgress?.('Создаём пакет правок…');
+  const createRes = await fetch(OSM_API + '/changeset/create', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'text/xml; charset=utf-8' },
+    body: buildCreateChangesetXml(summary, extraTags),
+  });
+  const createText = await createRes.text().catch(() => '');
+  if (!createRes.ok) throw new Error('OSM changeset/create ' + createRes.status + (createText ? ': ' + createText.slice(0, 300) : ''));
+  const changesetId = Number(createText.trim());
+  if (!Number.isInteger(changesetId) || changesetId <= 0) throw new Error('OSM не вернул id пакета правок: ' + createText.slice(0, 120));
+  let uploadError: Error | null = null;
+  try {
+    onProgress?.('Загружаем изменения в changeset #' + changesetId + '…');
+    const uploadRes = await fetch(OSM_API + '/changeset/' + changesetId + '/upload', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'text/xml; charset=utf-8' },
+      body: osmChangeXml,
+    });
+    const uploadText = await uploadRes.text().catch(() => '');
+    if (!uploadRes.ok) {
+      throw new Error('OSM upload ' + uploadRes.status + (uploadText ? ': ' + uploadText.replace(/\s+/g, ' ').slice(0, 500) : ''));
+    }
+  } catch (error) {
+    uploadError = error instanceof Error ? error : new Error(String(error));
+  } finally {
+    try {
+      await fetch(OSM_API + '/changeset/' + changesetId + '/close', { method: 'PUT', headers });
+    } catch { /* попробуем закрыть, даже если сеть моргнула */ }
+  }
+  if (uploadError) throw new Error(uploadError.message + ' (changeset #' + changesetId + ' закрыт)');
+  return { changesetId, url: 'https://www.openstreetmap.org/changeset/' + changesetId };
+}

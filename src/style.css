@@ -2425,3 +2425,13 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 /* Единые всплывающие подсказки */
 .ui-tooltip { position: fixed; z-index: 120; max-width: 270px; padding: 5px 8px; border: 1px solid #3b4f78; border-radius: 6px; background: rgba(11, 17, 28, 0.96); color: #e8f1ff; font-size: 11px; line-height: 1.35; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55); pointer-events: none; }
 .ui-tooltip.hidden { display: none; }
+
+/* Загрузка в OSM */
+.upload-card { width: min(540px, calc(100vw - 24px)); max-height: 90vh; overflow: auto; }
+.upload-card #upload-comment { width: 100%; box-sizing: border-box; padding: 7px 8px; border: 1px solid var(--border); border-radius: 7px; background: #0f1622; color: var(--text); font-size: 12px; }
+.upload-review { display: flex; align-items: flex-start; gap: 6px; font-size: 11px; color: #dbe7fa; line-height: 1.35; }
+.upload-review input { margin-top: 2px; }
+.upload-review code { padding: 1px 3px; border-radius: 4px; background: #1b2a40; color: #b9d7ff; font-size: 10px; }
+#upload-status.ok { color: #8ef0b0; }
+#upload-status.error { color: #ff9a9a; }
+#upload-status a { color: #8fb8ff; }

@@ -82,6 +82,7 @@
         <div class="actions">
           <button id="add-stop" title="Поставить платформу в реальном месте на карте; stop_position создастся автоматически при выборе платформы на маршруте">+ Платформа</button>
           <button id="export-stops" disabled>Экспорт остановок</button>
+          <button type="button" class="upload-osm-btn" title="Загрузить накопленные изменения в OpenStreetMap (нужен вход через OSM)">⬆ В OSM</button>
         </div>
         <div id="stop-form" class="stop-form platform-form hidden">
           <div class="platform-form-title">Новая платформа</div>
@@ -263,6 +264,7 @@
           <button id="drive-start" class="primary" title="Начать запись маршрута; если старт ещё не выбран — сначала спросим, с какой остановки начать">▶ Поехали</button>
           <button id="drive-stop" title="Закончить запись маршрута и открыть итоги">⏹ Закончить</button>
           <button id="export-route">Экспорт .osm</button>
+          <button type="button" class="upload-osm-btn primary" title="Загрузить накопленные изменения в OpenStreetMap (нужен вход через OSM)">⬆ В OSM</button>
         </div>
         <div class="route-meta">
           <input id="route-ref" placeholder="ref" />
@@ -804,6 +806,21 @@
       </div>
     </div>
     <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
+    <div id="upload-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="upload-title">
+      <div class="split-card start-card upload-card">
+        <h3 id="upload-title">Загрузка в OpenStreetMap</h3>
+        <div id="upload-summary" class="modify-info"></div>
+        <div class="modify-warning">⚠ Проверьте изменения перед загрузкой: они сразу попадут в OSM. Конфликты с чужими правками OSM API отклонит с ошибкой.</div>
+        <label class="feedback-label" for="upload-comment">Комментарий к пакету правок</label>
+        <input id="upload-comment" type="text" maxlength="240" placeholder="OSM Transit Editor: правки маршрутов и остановок" />
+        <label class="upload-review"><input type="checkbox" id="upload-review" /> <span>Пометить для проверки <code>review_requested=yes</code> (удобно искать в OSMCha)</span></label>
+        <div id="upload-status" class="feedback-status" role="status" aria-live="polite"></div>
+        <div class="actions split-actions">
+          <button type="button" id="upload-confirm" class="primary">Загрузить в OSM</button>
+          <button type="button" id="upload-close">Отмена</button>
+        </div>
+      </div>
+    </div>
     <div id="stop-platform-list" class="platform-list hidden" role="listbox" aria-label="Существующая платформа рядом"></div>
     <script src="https://forms.yandex.ru/_static/embed.js"></script>
     <script type="module" src="/src/main.ts"></script>

@@ -37,6 +37,7 @@ import {
 import { groupRoutes, isStopRole, parseOsmBulbColors, routeBounds, routeColor, routeLines, routeMode, routeModeLabel, type RouteGroup, type RouteMode } from './osm/geo';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
+import { osmChangeFromOsm, uploadOsmChange } from './changeset';
 
 setWorkerUrl(workerUrl);
 
@@ -10323,133 +10324,250 @@ function updateSplitWarning(): void {
 
 let exporting = false;
 
+async function collectChangesXml(): Promise<string | null> {
+  const parts: string[] = [];
+  const hasStopChanges = createdStops.length + createdPlatforms.length
+    + movedStops.size + deletedStops.size + newAreas.length
+    + editedNodes.size + editedWays.size + editedRelations.size + addedAreaStops.size
+    + createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size + deletedRelations.size > 0;
+  if (hasStopChanges) {
+    const areas: StopAreaDraft[] = newAreas.map(stopAreaWithTags);
+    for (const stop of createdStops) {
+      if (stop.platform && stop.areaId) {
+        areas.push({
+          id: stop.areaId,
+          name: stop.name,
+          stopId: stop.tempId,
+          platformType: 'node',
+          platformId: stop.platform.tempId,
+          tags: createdAreaTags.get(stop.areaId) ?? areaTagsFromSources(stop.name, stop.tags, stop.platform.tags),
+        });
+      }
+    }
+    const moved = [...movedStops].map(([id, point]) => ({ id, lat: point.lat, lon: point.lon }));
+    parts.push(buildStopsOsm({
+      created: createdStops,
+      platforms: createdPlatforms.map((platform) => ({
+        tempId: platform.tempId,
+        lon: platform.lon,
+        lat: platform.lat,
+        name: platform.name,
+        mode: platform.mode,
+        tags: platform.tags,
+      })),
+      areas,
+      moved,
+      deleted: [...deletedStops],
+      editedNodes,
+      editedWays,
+      editedRelations,
+      areaAddedStops: addedAreaStops,
+      createdRoadNodes: createdRoadNodes.filter((node) => data.nodes.has(node.id)),
+      deletedRoadNodes: [...deletedRoadNodes],
+      editedWayNodes,
+      deletedRelations: [...deletedRelations],
+    }, data));
+  }
+  let split: SplitPlan | null = null;
+  if (draft && draft.ways.length > 0) {
+    const prepared = await prepareSplit();
+    if (typeof prepared === 'string') {
+      setDriveStatus('Резка невозможна: ' + prepared);
+      showSplitNotice('⚠ Резка невозможна: ' + prepared, true);
+      return null;
+    }
+    split = prepared;
+    if (split && !(await askSplitConfirm(split))) {
+      setDriveStatus('Экспорт отменён: way не разрезан');
+      return null;
+    }
+  }
+  if (draft && draft.ways.length > 0) {
+    const routeDraft = split ? replaceDraftWays(draft, split) : draft;
+    const routeData = split ? split.data : data;
+    let extraWays: number[] | undefined;
+    if (split) {
+      const used = new Set(routeDraft.ways);
+      extraWays = [];
+      for (const pieces of split.replacements.values()) {
+        for (const id of pieces) if (!used.has(id)) extraWays.push(id);
+      }
+    }
+    parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode), extraWays, { refined: rptEnabled }));
+  }
+  if (split) {
+    const relationXml = buildSplitOsm(split);
+    if (relationXml) parts.push(relationXml);
+  }
+  for (const xml of pendingModifiedRouteXmlParts) parts.push(xml);
+  // Выключенные маршруты: изменение отношения с префиксом disused: (route → disused:route)
+  // Черновики мастеров: новые route_master и добавление маршрутов в существующие.
+  if (pendingMasterCreates.length > 0 || pendingMasterJoins.size > 0 || pendingMasterRemovals.size > 0) {
+    const creates = pendingMasterCreates
+      .filter((create) => create.routeIds.length > 0)
+      .map((create) => ({
+        tempId: create.tempId,
+        routeMaster: create.routeMaster,
+        ref: create.ref,
+        name: create.name,
+        routeIds: create.routeIds.slice(),
+      }));
+    const updateIds = new Set<number>([...pendingMasterJoins.keys(), ...pendingMasterRemovals.keys()]);
+    const updates: Array<{ relation: OsmRelation; addRouteIds: number[]; removeRouteIds: number[] }> = [];
+    for (const mid of updateIds) {
+      const relation = masterRelations.get(mid) ?? data.relations.get(mid);
+      if (!relation || !isRouteMaster(relation)) continue;
+      const adds = pendingMasterJoins.get(mid) ?? new Set<number>();
+      const removes = pendingMasterRemovals.get(mid) ?? new Set<number>();
+      const memberIds = new Set(relation.members.filter((member) => member.type === 'relation').map((member) => member.ref));
+      const addRouteIds = [...adds].filter((id) => !memberIds.has(id) && !removes.has(id));
+      const removeRouteIds = [...removes].filter((id) => memberIds.has(id) && !adds.has(id));
+      if (addRouteIds.length > 0 || removeRouteIds.length > 0) updates.push({ relation, addRouteIds, removeRouteIds });
+    }
+    const masterXml = buildMastersOsm(creates, updates);
+    if (masterXml) parts.push(masterXml);
+  }
+  if (disabledRoutes.size > 0) {
+    const allGroups = groupRoutes(routeRelations());
+    const relations: OsmRelation[] = [];
+    for (const id of disabledRoutes) {
+      const group = allGroups.find((item) => item.relation.id === id);
+      if (!group) continue;
+      await ensureFullRelation(group.key);
+      const relation = data.relations.get(id);
+      if (relation) relations.push(relation);
+    }
+    const disabledXml = buildDisabledRoutesOsm(relations);
+    if (disabledXml) parts.push(disabledXml);
+  }
+  if (parts.length === 0) {
+    setDriveStatus('Нечего экспортировать');
+    return null;
+  }
+  if (split) setDriveStatus('Way разрезан при подготовке экспорта');
+  return mergeOsm(parts);
+}
+
 async function exportAll(): Promise<void> {
   if (exporting) return;
   exporting = true;
   try {
-    const parts: string[] = [];
-    const hasStopChanges = createdStops.length + createdPlatforms.length
-      + movedStops.size + deletedStops.size + newAreas.length
-      + editedNodes.size + editedWays.size + editedRelations.size + addedAreaStops.size
-      + createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size + deletedRelations.size > 0;
-    if (hasStopChanges) {
-      const areas: StopAreaDraft[] = newAreas.map(stopAreaWithTags);
-      for (const stop of createdStops) {
-        if (stop.platform && stop.areaId) {
-          areas.push({
-            id: stop.areaId,
-            name: stop.name,
-            stopId: stop.tempId,
-            platformType: 'node',
-            platformId: stop.platform.tempId,
-            tags: createdAreaTags.get(stop.areaId) ?? areaTagsFromSources(stop.name, stop.tags, stop.platform.tags),
-          });
-        }
-      }
-      const moved = [...movedStops].map(([id, point]) => ({ id, lat: point.lat, lon: point.lon }));
-      parts.push(buildStopsOsm({
-        created: createdStops,
-        platforms: createdPlatforms.map((platform) => ({
-          tempId: platform.tempId,
-          lon: platform.lon,
-          lat: platform.lat,
-          name: platform.name,
-          mode: platform.mode,
-          tags: platform.tags,
-        })),
-        areas,
-        moved,
-        deleted: [...deletedStops],
-        editedNodes,
-        editedWays,
-        editedRelations,
-        areaAddedStops: addedAreaStops,
-        createdRoadNodes: createdRoadNodes.filter((node) => data.nodes.has(node.id)),
-        deletedRoadNodes: [...deletedRoadNodes],
-        editedWayNodes,
-        deletedRelations: [...deletedRelations],
-      }, data));
-    }
-    let split: SplitPlan | null = null;
-    if (draft && draft.ways.length > 0) {
-      const prepared = await prepareSplit();
-      if (typeof prepared === 'string') {
-        setDriveStatus('Резка невозможна: ' + prepared);
-        showSplitNotice('⚠ Резка невозможна: ' + prepared, true);
-        return;
-      }
-      split = prepared;
-      if (split && !(await askSplitConfirm(split))) {
-        setDriveStatus('Экспорт отменён: way не разрезан');
-        return;
-      }
-    }
-    if (draft && draft.ways.length > 0) {
-      const routeDraft = split ? replaceDraftWays(draft, split) : draft;
-      const routeData = split ? split.data : data;
-      let extraWays: number[] | undefined;
-      if (split) {
-        const used = new Set(routeDraft.ways);
-        extraWays = [];
-        for (const pieces of split.replacements.values()) {
-          for (const id of pieces) if (!used.has(id)) extraWays.push(id);
-        }
-      }
-      parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode), extraWays, { refined: rptEnabled }));
-    }
-    if (split) {
-      const relationXml = buildSplitOsm(split);
-      if (relationXml) parts.push(relationXml);
-    }
-    for (const xml of pendingModifiedRouteXmlParts) parts.push(xml);
-    // Выключенные маршруты: изменение отношения с префиксом disused: (route → disused:route)
-    // Черновики мастеров: новые route_master и добавление маршрутов в существующие.
-    if (pendingMasterCreates.length > 0 || pendingMasterJoins.size > 0 || pendingMasterRemovals.size > 0) {
-      const creates = pendingMasterCreates
-        .filter((create) => create.routeIds.length > 0)
-        .map((create) => ({
-          tempId: create.tempId,
-          routeMaster: create.routeMaster,
-          ref: create.ref,
-          name: create.name,
-          routeIds: create.routeIds.slice(),
-        }));
-      const updateIds = new Set<number>([...pendingMasterJoins.keys(), ...pendingMasterRemovals.keys()]);
-      const updates: Array<{ relation: OsmRelation; addRouteIds: number[]; removeRouteIds: number[] }> = [];
-      for (const mid of updateIds) {
-        const relation = masterRelations.get(mid) ?? data.relations.get(mid);
-        if (!relation || !isRouteMaster(relation)) continue;
-        const adds = pendingMasterJoins.get(mid) ?? new Set<number>();
-        const removes = pendingMasterRemovals.get(mid) ?? new Set<number>();
-        const memberIds = new Set(relation.members.filter((member) => member.type === 'relation').map((member) => member.ref));
-        const addRouteIds = [...adds].filter((id) => !memberIds.has(id) && !removes.has(id));
-        const removeRouteIds = [...removes].filter((id) => memberIds.has(id) && !adds.has(id));
-        if (addRouteIds.length > 0 || removeRouteIds.length > 0) updates.push({ relation, addRouteIds, removeRouteIds });
-      }
-      const masterXml = buildMastersOsm(creates, updates);
-      if (masterXml) parts.push(masterXml);
-    }
-    if (disabledRoutes.size > 0) {
-      const allGroups = groupRoutes(routeRelations());
-      const relations: OsmRelation[] = [];
-      for (const id of disabledRoutes) {
-        const group = allGroups.find((item) => item.relation.id === id);
-        if (!group) continue;
-        await ensureFullRelation(group.key);
-        const relation = data.relations.get(id);
-        if (relation) relations.push(relation);
-      }
-      const disabledXml = buildDisabledRoutesOsm(relations);
-      if (disabledXml) parts.push(disabledXml);
-    }
-    if (parts.length === 0) {
-      setDriveStatus('Нечего экспортировать');
-      return;
-    }
-    downloadOsm(mergeOsm(parts), 'changes.osm');
-    setDriveStatus('Экспортировано: changes.osm' + (split ? ' · way разрезан' : ''));
+    const xml = await collectChangesXml();
+    if (!xml) return;
+    downloadOsm(xml, 'changes.osm');
+    setDriveStatus('Экспортировано: changes.osm');
   } finally {
     exporting = false;
+  }
+}
+
+let uploadPendingXml: string | null = null;
+let uploading = false;
+
+function setUploadStatus(text: string, kind: 'info' | 'error' | 'ok' = 'info'): void {
+  const el = document.getElementById('upload-status');
+  if (!el) return;
+  el.className = 'feedback-status' + (kind === 'error' ? ' error' : kind === 'ok' ? ' ok' : '');
+  el.textContent = text;
+}
+
+async function openUploadModal(): Promise<void> {
+  const token = getOsmToken();
+  if (!token) {
+    setDriveStatus('Сначала войдите через OSM (кнопка 👤 OSM). Войти нужно до начала правок — после перехода черновик не сохраняется.');
+    setStatus('Сначала войдите через OSM (кнопка 👤 OSM) — вход до начала правок', 'error');
+    return;
+  }
+  if (exporting || uploading) return;
+  exporting = true;
+  try {
+    const xml = await collectChangesXml();
+    if (!xml) return;
+    const converted = osmChangeFromOsm(xml);
+    if (converted.total === 0) {
+      setDriveStatus('Нет изменений для загрузки в OSM');
+      setStatus('Нет изменений для загрузки в OSM', 'error');
+      return;
+    }
+    uploadPendingXml = converted.xml;
+    const summary = document.getElementById('upload-summary');
+    if (summary) {
+      summary.textContent = 'Будет создано: ' + converted.created
+        + ' · изменено: ' + converted.modified
+        + ' · удалено: ' + converted.deleted
+        + ' · всего объектов: ' + converted.total;
+    }
+    const comment = document.getElementById('upload-comment') as HTMLInputElement | null;
+    if (comment) {
+      comment.value = 'OSM Transit Editor: ' + (draft && draft.stops.length > 0
+        ? 'маршрут ' + (routeTagValue('ref') || routeFieldValue('ref') || '') + ' — правка маршрута и остановок'
+        : 'правки остановок и маршрутов').replace(/\s+/g, ' ').trim();
+    }
+    const review = document.getElementById('upload-review') as HTMLInputElement | null;
+    if (review) review.checked = false;
+    setUploadStatus('');
+    const confirm = document.getElementById('upload-confirm') as HTMLButtonElement | null;
+    if (confirm) confirm.disabled = false;
+    const close = document.getElementById('upload-close');
+    if (close) close.textContent = 'Отмена';
+    document.getElementById('upload-modal')?.classList.remove('hidden');
+  } finally {
+    exporting = false;
+  }
+}
+
+function closeUploadModal(): void {
+  if (uploading) return;
+  document.getElementById('upload-modal')?.classList.add('hidden');
+  uploadPendingXml = null;
+}
+
+async function confirmUpload(): Promise<void> {
+  const token = getOsmToken();
+  if (!token) {
+    setUploadStatus('Нужно войти через OSM (кнопка 👤 OSM).', 'error');
+    return;
+  }
+  if (!uploadPendingXml || uploading) return;
+  uploading = true;
+  const confirm = document.getElementById('upload-confirm') as HTMLButtonElement | null;
+  if (confirm) confirm.disabled = true;
+  setUploadStatus('Загрузка…');
+  try {
+    const comment = ((document.getElementById('upload-comment') as HTMLInputElement | null)?.value ?? '').trim()
+      || 'OSM Transit Editor: правки маршрутов и остановок';
+    const review = !!(document.getElementById('upload-review') as HTMLInputElement | null)?.checked;
+    const result = await uploadOsmChange(
+      token,
+      comment,
+      uploadPendingXml,
+      review ? { review_requested: 'yes' } : undefined,
+      (step) => setUploadStatus(step),
+    );
+    uploadPendingXml = null;
+    const statusEl = document.getElementById('upload-status');
+    if (statusEl) {
+      statusEl.className = 'feedback-status ok';
+      statusEl.textContent = 'Загружено! Пакет правок #' + result.changesetId + ': ';
+      const link = document.createElement('a');
+      link.href = result.url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'открыть в OSM';
+      statusEl.appendChild(link);
+      const hint = document.createElement('div');
+      hint.textContent = 'Обновите страницу (F5), чтобы подтянуть загруженное из OSM — иначе повторная загрузка создаст дубли.';
+      statusEl.appendChild(hint);
+    }
+    const close = document.getElementById('upload-close');
+    if (close) close.textContent = 'Закрыть';
+    setDriveStatus('Загружено в OSM: changeset #' + result.changesetId);
+    setStatus('Загружено в OSM: changeset #' + result.changesetId);
+  } catch (error) {
+    setUploadStatus(error instanceof Error ? error.message : String(error), 'error');
+    if (confirm) confirm.disabled = false;
+  } finally {
+    uploading = false;
   }
 }
 
@@ -11875,6 +11993,14 @@ function bindUi(): void {
   });
   (document.getElementById('export-route') as HTMLButtonElement)
     .addEventListener('click', () => void exportAll());
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.upload-osm-btn'))) {
+    btn.addEventListener('click', () => void openUploadModal());
+  }
+  document.getElementById('upload-confirm')?.addEventListener('click', () => void confirmUpload());
+  document.getElementById('upload-close')?.addEventListener('click', () => closeUploadModal());
+  document.getElementById('upload-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeUploadModal();
+  });
   document.getElementById('route-change')?.addEventListener('click', () => void openModifyModalChecked());
   (document.getElementById('route-edit') as HTMLButtonElement | null)
     ?.addEventListener('click', () => void openModifyModalChecked());
@@ -13154,6 +13280,11 @@ function bindUi(): void {
     }
     if (controlsTutorialResolve) {
       if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault(); closeControlsTutorial(); }
+      return;
+    }
+    if (event.key === 'Escape' && !document.getElementById('upload-modal')?.classList.contains('hidden')) {
+      event.preventDefault();
+      closeUploadModal();
       return;
     }
     if (event.key === 'Escape' && !document.getElementById('stop-card-modal')?.classList.contains('hidden')) {
