@@ -2249,10 +2249,10 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .modify-compare-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: #c6d2e6; }
 .modify-compare-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .modify-compare-legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; }
-.modify-minimap { position: fixed; right: 12px; bottom: 232px; z-index: 44; width: 150px; height: 150px; border: 2px solid #3c587f; border-radius: 50%; background: rgba(10, 16, 28, 0.94); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55); image-rendering: auto; pointer-events: none; }
+.modify-minimap { position: fixed; right: 312px; bottom: 12px; z-index: 44; width: 150px; height: 150px; border: 2px solid #3c587f; border-radius: 50%; background: rgba(10, 16, 28, 0.94); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55); image-rendering: auto; pointer-events: none; }
 .modify-minimap.hidden { display: none; }
 @media (max-width: 700px) {
-  .modify-minimap { width: 112px; height: 112px; right: 8px; bottom: 170px; }
+  .modify-minimap { width: 112px; height: 112px; right: 8px; bottom: calc(46vh + 14px); }
   .modify-compare-card { height: 94vh; padding: 10px 12px; }
   .modify-compare-body { flex-direction: column; }
   .modify-compare-body .route-face { flex: 0 0 auto; max-height: 26vh; width: 100%; }

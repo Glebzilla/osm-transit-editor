@@ -4096,57 +4096,206 @@ function startExtensionModification(mode: 'start' | 'end'): void {
   void startDrive();
 }
 
+interface ModifyMinimapViewState {
+  lon: number;
+  lat: number;
+  scale: number;
+  ready: boolean;
+  lastT: number;
+}
+const modifyMinimapView: ModifyMinimapViewState = { lon: 0, lat: 0, scale: 0, ready: false, lastT: 0 };
+let modifyMinimapOldCache: { relation: OsmRelation; data: OsmData; lines: LonLat[][] } | null = null;
+
+/** Поставить круглую миникарту к левому краю правых панелей (касается их), ближе к центру экрана. */
+function positionModifyMinimap(canvas: HTMLCanvasElement): void {
+  const size = canvas.offsetWidth || 150;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const visibleRect = (id: string): DOMRect | null => {
+    const el = document.getElementById(id);
+    if (!el || el.classList.contains('hidden')) return null;
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1 ? r : null;
+  };
+  if (vw <= 700) {
+    const routeRect = visibleRect('route-panel');
+    const top = routeRect ? routeRect.top : vh - 180;
+    canvas.style.left = Math.max(8, vw - 8 - size) + 'px';
+    canvas.style.top = Math.max(8, top - size + 1) + 'px';
+    canvas.style.right = 'auto';
+    canvas.style.bottom = 'auto';
+    return;
+  }
+  const leftRect = visibleRect('panel');
+  const rightRects = [visibleRect('route-panel'), visibleRect('history-panel')]
+    .filter((r): r is DOMRect => !!r);
+  const rightBoundary = rightRects.length > 0
+    ? Math.min(...rightRects.map((r) => r.left))
+    : vw - 12 - 300;
+  const histRect = visibleRect('history-panel');
+  const bottom = histRect ? Math.max(8, vh - histRect.bottom) : 12;
+  let left = rightBoundary - size + 1; // правый край кружка касается левой границы панелей
+  if (leftRect) left = Math.max(left, leftRect.right + 8);
+  left = Math.max(8, Math.min(left, vw - size - 8));
+  let top = vh - bottom - size;
+  top = Math.max(8, Math.min(top, vh - size - 8));
+  canvas.style.left = Math.round(left) + 'px';
+  canvas.style.top = Math.round(top) + 'px';
+  canvas.style.right = 'auto';
+  canvas.style.bottom = 'auto';
+}
+
 function drawModifyMinimap(): void {
   const canvas = document.getElementById('modify-minimap') as HTMLCanvasElement | null;
   if (!canvas) return;
   const mod = routeModification;
-  const active = !!mod && (driving || !!draft || !document.getElementById('modify-finish-modal')?.classList.contains('hidden'));
+  const finishOpen = !document.getElementById('modify-finish-modal')?.classList.contains('hidden');
+  const active = !!mod && (driving || !!draft || finishOpen);
   if (!active || !mod) {
     canvas.classList.add('hidden');
+    modifyMinimapView.ready = false;
+    modifyMinimapView.lastT = 0;
+    modifyMinimapOldCache = null;
     return;
   }
   canvas.classList.remove('hidden');
+  positionModifyMinimap(canvas);
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const W = canvas.width;
   const H = canvas.height;
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = 'rgba(10, 16, 28, 0.94)';
-  ctx.beginPath();
-  ctx.arc(W / 2, H / 2, W / 2 - 1, 0, Math.PI * 2);
-  ctx.fill();
+  const cx = W / 2;
+  const cy = H / 2;
+  const radius = W / 2 - 3;
+  const usable = Math.max(12, radius - 11);
+
   const relation = data.relations.get(mod.relationId) ?? mod.group.relation;
-  const oldLines = routeLines(relation, data);
+  const oldLines = modifyMinimapOldCache
+    && modifyMinimapOldCache.relation === relation
+    && modifyMinimapOldCache.data === data
+    ? modifyMinimapOldCache.lines
+    : (modifyMinimapOldCache = { relation, data, lines: routeLines(relation, data) }).lines;
   const newPath = draft?.path ?? [];
-  const all = [...oldLines.flat(), ...newPath];
-  if (all.length === 0) return;
-  let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
-  for (const [lon, lat] of all) {
-    minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
-    minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+
+  // Что должно помещаться в кружке: новый трек + куски старого маршрута рядом с ним.
+  const fitPts: LonLat[] = [];
+  if (newPath.length > 0) fitPts.push(...newPath);
+  if (newPath.length > 1) {
+    let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+    for (const [lon, lat] of newPath) {
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+    }
+    const lat0 = (minLat + maxLat) / 2;
+    const mLon = 111320 * Math.cos(lat0 * Math.PI / 180);
+    const mLat = 110540;
+    const marginDegLon = 90 / mLon;
+    const marginDegLat = 90 / mLat;
+    for (const line of oldLines) {
+      for (const p of line) {
+        if (p[0] >= minLon - marginDegLon && p[0] <= maxLon + marginDegLon
+            && p[1] >= minLat - marginDegLat && p[1] <= maxLat + marginDegLat) {
+          fitPts.push(p);
+        }
+      }
+    }
   }
-  const pad = 14;
-  const scale = Math.min((W - pad * 2) / Math.max(1e-7, maxLon - minLon), (H - pad * 2) / Math.max(1e-7, maxLat - minLat));
-  const ox = (W - (maxLon - minLon) * scale) / 2;
-  const oy = (H - (maxLat - minLat) * scale) / 2;
-  const tx = (lon: number): number => ox + (lon - minLon) * scale;
-  const ty = (lat: number): number => H - oy - (lat - minLat) * scale;
-  const drawLine = (coords: LonLat[], color: string, width: number, dash: number[] = []): void => {
+
+  // Стартовый масштаб — крупный, вокруг текущей точки; дальше плавно уменьшаем,
+  // ровно настолько, чтобы новый трек (и соседние куски старого) помещался в кружок.
+  const INITIAL_RADIUS_M = 120;
+  const initialScale = usable / (INITIAL_RADIUS_M / 111320);
+  let targetLon = mod.startPoint[0];
+  let targetLat = mod.startPoint[1];
+  let targetScale = initialScale;
+  if (fitPts.length > 0) {
+    let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+    for (const [lon, lat] of fitPts) {
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+    }
+    targetLon = (minLon + maxLon) / 2;
+    targetLat = (minLat + maxLat) / 2;
+    const cosLat = Math.cos(targetLat * Math.PI / 180);
+    const wDeg = (maxLon - minLon) * cosLat;
+    const hDeg = maxLat - minLat;
+    const corner = Math.hypot(wDeg / 2, hDeg / 2);
+    const fitScale = corner > 1e-9 ? usable / corner : initialScale;
+    targetScale = Math.min(initialScale, Math.max(120, fitScale));
+  }
+
+  const now = performance.now();
+  if (!modifyMinimapView.ready) {
+    modifyMinimapView.lon = targetLon;
+    modifyMinimapView.lat = targetLat;
+    modifyMinimapView.scale = targetScale;
+    modifyMinimapView.ready = true;
+    modifyMinimapView.lastT = now;
+  } else {
+    const rawDt = modifyMinimapView.lastT > 0 ? now - modifyMinimapView.lastT : 16;
+    const dt = Math.min(300, Math.max(8, rawDt));
+    modifyMinimapView.lastT = now;
+    const k = 1 - Math.exp(-dt / 260);
+    modifyMinimapView.lon += (targetLon - modifyMinimapView.lon) * k;
+    modifyMinimapView.lat += (targetLat - modifyMinimapView.lat) * k;
+    const curScale = modifyMinimapView.scale > 0 ? modifyMinimapView.scale : targetScale;
+    modifyMinimapView.scale = Math.exp(Math.log(curScale) + (Math.log(targetScale) - Math.log(curScale)) * k);
+  }
+  const view = modifyMinimapView;
+  const cosLat = Math.cos(view.lat * Math.PI / 180);
+  const tx = (lon: number): number => cx + (lon - view.lon) * cosLat * view.scale;
+  const ty = (lat: number): number => cy - (lat - view.lat) * view.scale;
+
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(10, 16, 28, 0.94)';
+  ctx.fillRect(0, 0, W, H);
+  const strokeLine = (coords: LonLat[], color: string, width: number): void => {
     if (coords.length < 2) return;
     ctx.save();
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
-    ctx.setLineDash(dash);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    coords.forEach((c, i) => { const x = tx(c[0]); const y = ty(c[1]); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+    coords.forEach((c, i) => {
+      const x = tx(c[0]);
+      const y = ty(c[1]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
     ctx.stroke();
     ctx.restore();
   };
-  for (const line of oldLines) drawLine(line, '#6aa2ff', 2.2);
-  if (newPath.length > 1) drawLine(newPath, '#ffb347', 2.4);
+  // Цвета как на итоговой карте маршрута: старый маршрут — синий, свежий трек — зелёный.
+  for (const line of oldLines) strokeLine(line, '#3f6fb5', 2.4);
+  if (newPath.length > 1) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(78, 224, 138, 0.55)';
+    ctx.shadowBlur = 5;
+    strokeLine(newPath, '#4ee08a', 3.1);
+    ctx.restore();
+  }
   const sp = mod.startPoint;
-  ctx.fillStyle = '#7dffb0';
-  ctx.beginPath(); ctx.arc(tx(sp[0]), ty(sp[1]), 3.5, 0, Math.PI * 2); ctx.fill();
+  const sx = tx(sp[0]);
+  const sy = ty(sp[1]);
+  if (sx >= 0 && sx <= W && sy >= 0 && sy <= H) {
+    ctx.fillStyle = '#f3f7ff';
+    ctx.strokeStyle = '#0d1522';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 function orientedRouteWaysFromIds(ids: number[], source: OsmData, startAnchor?: LonLat | null): Array<{ id: number; coords: LonLat[]; start: number; end: number }> {
   const out: Array<{ id: number; coords: LonLat[]; start: number; end: number }> = [];
@@ -11832,6 +11981,7 @@ function driveLoop(time: number): void {
   }
   const badge = document.getElementById('wrong-way');
   if (badge) badge.classList.toggle('hidden', !drive!.isWrongWay());
+  if (routeModification) drawModifyMinimap();
   frameId = requestAnimationFrame(driveLoop);
 }
 
