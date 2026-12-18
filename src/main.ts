@@ -3730,16 +3730,37 @@ function openEditRouteChoice(): void {
     setDriveStatus(reason);
     return;
   }
-  // Новый несохранённый маршрут/копия или уже изменённый маршрут: это тот же самый
-  // маршрут, который ещё не в OSM — предлагать создать с него копию не нужно.
-  if (routeIsPendingNewOrModified(group.relation.id)) {
+  // Новый несохранённый маршрут/копия (relation < 0): это тот же самый маршрут, который
+  // ещё не в OSM — копировать его нельзя, кнопки копии нет, сразу редактируем его.
+  if (group.relation.id < 0) {
     void openModifyModalChecked();
     return;
   }
+  const copyLocked = routeIsPendingNewOrModified(group.relation.id);
+  const copyBlockReason = 'Сначала сохраните изменения этого маршрута (Экспорт .osm или ⬆ В OSM) — после этого можно создать копию';
   const routeEl = document.getElementById('edit-choice-route');
   if (routeEl) {
     routeEl.textContent = group.label + ' · ' + group.name
-      + ' — изменить этот маршрут или создать на его основе новый?';
+      + (copyLocked
+        ? ' — маршрут уже изменён и не сохранён в OSM: можно изменить его дальше'
+        : ' — изменить этот маршрут или создать на его основе новый?');
+  }
+  const copyBtn = document.getElementById('edit-choice-copy') as HTMLButtonElement | null;
+  if (copyBtn) {
+    copyBtn.disabled = copyLocked;
+    copyBtn.classList.toggle('blocked', copyLocked);
+    copyBtn.title = copyLocked ? copyBlockReason : '';
+  }
+  const copySub = document.getElementById('edit-choice-copy-sub');
+  if (copySub) {
+    copySub.textContent = copyLocked
+      ? 'Недоступно: маршрут уже изменён и не сохранён в OSM — сначала сохраните изменения'
+      : 'новый маршрут с теми же линиями и остановками: задать тип, номер, фонари, затем при желании поправить';
+  }
+  const copyNote = document.getElementById('edit-choice-copy-note');
+  if (copyNote) {
+    copyNote.textContent = copyLocked ? '⚠ ' + copyBlockReason : '';
+    copyNote.classList.toggle('hidden', !copyLocked);
   }
   document.getElementById('edit-choice-modal')?.classList.remove('hidden');
   (document.getElementById('edit-choice-modify') as HTMLButtonElement | null)?.focus();
@@ -3752,8 +3773,14 @@ async function chooseCopyRoute(): Promise<void> {
   hideEditChoiceModal();
   const group = selectedGroup();
   if (!group || !isTransitGroup(group)) return;
-  if (routeIsPendingNewOrModified(group.relation.id)) {
+  if (group.relation.id < 0) {
     await openModifyModalChecked();
+    return;
+  }
+  if (group.relation.id > 0 && routeIsPendingNewOrModified(group.relation.id)) {
+    const msg = 'Сначала сохраните изменения этого маршрута (Экспорт .osm или ⬆ В OSM) — после этого можно создать копию';
+    setStatus(msg, 'error');
+    setDriveStatus(msg);
     return;
   }
   const reason = modificationBlockReason(group);
@@ -5732,9 +5759,10 @@ function routeDeleteBlockReason(group: RouteGroup | null): string {
     return 'Есть незавершённый черновик маршрута: он будет резать улицы при экспорте и может изменить другие маршруты — сначала завершите/сохраните черновик или удалите его';
   }
   const pendingEdits = pendingRouteEditNames();
-  if (pendingEdits) {
-    return 'Внесены несохранённые изменения маршрутов: ' + pendingEdits
-      + ' — сначала сохраните их (экспорт .osm / загрузка в OSM) или отмените изменение';
+  if (pendingEdits && pendingRouteEditConflictFor(group.relation.id)) {
+    return 'Внесены несохранённые изменения/копия других маршрутов: ' + pendingEdits
+      + ' — сначала сохраните их (экспорт .osm / загрузка в OSM) или отмените изменение;'
+      + ' удалить или выключить можно только тот же самый несохранённый маршрут';
   }
   return '';
 }
@@ -5983,9 +6011,12 @@ function updateRoutePanel(): void {
   if (deleteAdvice) deleteAdvice.classList.toggle('hidden', !selected || !isTransitGroup(selected));
   const disableButtonForAdvice = document.getElementById('route-disable') as HTMLButtonElement | null;
   if (disableButtonForAdvice) {
-    disableButtonForAdvice.title = selected && editBlock
-      ? 'Выключение заблокировано: ' + editBlock
-      : 'Пометить маршрут как выключенный (disused:*) — если маршрут больше не нужен, лучше удалить его';
+    const disableBlock = selected ? routeDeleteBlockReason(selected) : '';
+    disableButtonForAdvice.title = selected && disableBlock
+      ? 'Выключение заблокировано: ' + disableBlock
+      : selected && disabledRoutes.has(selected.relation.id)
+        ? 'Включить маршрут обратно (снять disused:-префикс)'
+        : 'Осторожно: чаще всего маршрут лучше просто удалить. Выключение (disused) — только для временно приостановленных: префикс disused: на type и route/route_master';
   }
   const deleteButtonForAdvice = document.getElementById('route-delete') as HTMLButtonElement | null;
   if (deleteButtonForAdvice) {
@@ -6031,7 +6062,7 @@ function updateRoutePanel(): void {
       ['Way', String(selected.relation.members.filter((member) => member.type === 'way').length)],
     ];
     if (disabledRoutes.has(selected.relation.id)) {
-      rows.push(['Статус', 'выключен — при экспорте route станет disused:route']);
+      rows.push(['Статус', 'выключен — при экспорте type → disused:type, route → disused:route (route_master → disused:route_master)']);
     }
     for (const [key, value] of rows) {
       if (!value) continue;
@@ -10449,15 +10480,18 @@ function routeIsPendingNewOrModified(relationId: number): boolean {
   return false;
 }
 
-/** Есть ли несохранённые правки ДРУГИХ маршрутов (кроме relationId). */
-function pendingRouteEditsForOther(relationId: number): boolean {
-  // Часть очереди, относящаяся к тому же маршруту (в т.ч. копии с отрицательным id), не мешает
-  // редактировать этот же маршрут дальше; мешают только правки/удаления ДРУГИХ маршрутов.
+/** Какой маршрут — владелец pending-XML части (последний <relation> в части). */
+function pendingXmlPartOwnerId(part: string): number | null {
+  const ids = [...part.matchAll(/<relation\b[^>]*\bid="(-?\d+)"/g)].map((match) => Number(match[1]));
+  return ids.length > 0 ? ids[ids.length - 1] : null;
+}
+
+/** Есть ли несохранённые правки/копии ДРУГИХ маршрутов (удаления сюда не входят). */
+function pendingRouteEditConflictFor(relationId: number): boolean {
   for (const part of pendingModifiedRouteXmlParts) {
-    const ids = [...part.matchAll(/<relation\b[^>]*\bid="(-?\d+)"/g)].map((match) => Number(match[1]));
-    if (ids.length > 0 && !ids.includes(relationId)) return true;
+    const owner = pendingXmlPartOwnerId(part);
+    if (owner !== null && owner !== relationId) return true;
   }
-  if (pendingDeletedRouteNames()) return true;
   for (const [id, tags] of editedRelations) {
     if (id === relationId) continue;
     const rel = data.relations.get(id);
@@ -10465,6 +10499,15 @@ function pendingRouteEditsForOther(relationId: number): boolean {
     const isRoute = merged.type === 'route' || merged.type === 'route_master' || !!merged.route || !!merged.route_master;
     if (isRoute) return true;
   }
+  return false;
+}
+
+/** Есть ли несохранённые правки ДРУГИХ маршрутов (кроме relationId), включая удаления. */
+function pendingRouteEditsForOther(relationId: number): boolean {
+  // Часть очереди, относящаяся к тому же маршруту (в т.ч. копии с отрицательным id), не мешает
+  // редактировать этот же маршрут дальше; мешают только правки/удаления ДРУГИХ маршрутов.
+  if (pendingRouteEditConflictFor(relationId)) return true;
+  if (pendingDeletedRouteNames()) return true;
   return false;
 }
 
@@ -13367,8 +13410,24 @@ async function collectChangesXml(): Promise<string | null> {
     if (relationXml) parts.push(relationXml);
   }
   if (createdXmas.length > 0) parts.push(buildCreatedNodesOsm(createdXmas));
+  // Выключенные маршруты ставим ДО pending-частей изменённых маршрутов: если маршрут
+  // одновременно изменён и выключен, в mergeOsm побеждает отношение с disused:-префиксом
+  // (type → disused:type, route → disused:route, route_master → disused:route_master),
+  // а way/узлы из pending-части всё равно попадут в экспорт.
+  if (disabledRoutes.size > 0) {
+    const allGroups = groupRoutes(routeRelations());
+    const relations: OsmRelation[] = [];
+    for (const id of disabledRoutes) {
+      const group = allGroups.find((item) => item.relation.id === id);
+      if (!group) continue;
+      await ensureFullRelation(group.key);
+      const relation = data.relations.get(id);
+      if (relation) relations.push(relation);
+    }
+    const disabledXml = buildDisabledRoutesOsm(relations);
+    if (disabledXml) parts.push(disabledXml);
+  }
   for (const xml of pendingModifiedRouteXmlParts) parts.push(xml);
-  // Выключенные маршруты: изменение отношения с префиксом disused: (route → disused:route)
   // Черновики мастеров: новые route_master и добавление маршрутов в существующие.
   if (pendingMasterCreates.length > 0 || pendingMasterJoins.size > 0 || pendingMasterRemovals.size > 0) {
     const creates = pendingMasterCreates
@@ -13394,19 +13453,6 @@ async function collectChangesXml(): Promise<string | null> {
     }
     const masterXml = buildMastersOsm(creates, updates);
     if (masterXml) parts.push(masterXml);
-  }
-  if (disabledRoutes.size > 0) {
-    const allGroups = groupRoutes(routeRelations());
-    const relations: OsmRelation[] = [];
-    for (const id of disabledRoutes) {
-      const group = allGroups.find((item) => item.relation.id === id);
-      if (!group) continue;
-      await ensureFullRelation(group.key);
-      const relation = data.relations.get(id);
-      if (relation) relations.push(relation);
-    }
-    const disabledXml = buildDisabledRoutesOsm(relations);
-    if (disabledXml) parts.push(disabledXml);
   }
   if (parts.length === 0) {
     setDriveStatus('Нечего экспортировать');
@@ -15222,8 +15268,10 @@ async function openRouteDeleteFlow(): Promise<void> {
   fillRouteDeleteStops(relation);
   const finalText = document.getElementById('route-delete-final-text');
   if (finalText) {
-    finalText.textContent = 'Удалить маршрут «' + group.name + '» (#' + relation.id + ') из OpenStreetMap? '
-      + 'Остановки и платформы останутся, удаляется только отношение маршрута.';
+    finalText.textContent = relation.id < 0
+      ? 'Удалить несохранённый новый маршрут «' + group.name + '»? Он ещё не загружен в OSM — будет убран только из редактора, в базу ничего не отправится.'
+      : 'Удалить маршрут «' + group.name + '» (#' + relation.id + ') из OpenStreetMap? '
+        + 'Остановки и платформы останутся, удаляется только отношение маршрута.';
   }
   setRouteDeleteStep(1);
   document.getElementById('route-delete-modal')?.classList.remove('hidden');
@@ -15233,7 +15281,9 @@ async function openRouteDeleteFlow(): Promise<void> {
 function confirmRouteDeletion(): void {
   const ctx = routeDeleteContext;
   if (!ctx) return;
-  const freshGroup = visibleGroups().find((entry) => entry.relation.id === ctx.relationId) ?? null;
+  const freshGroup = visibleGroups().find((entry) => entry.relation.id === ctx.relationId)
+    ?? groupRoutes(routeRelations()).find((entry) => entry.relation.id === ctx.relationId)
+    ?? null;
   const block = freshGroup ? routeDeleteBlockReason(freshGroup) : '';
   if (block) {
     openRouteActionBlocked('Удаление заблокировано', block);
@@ -15242,6 +15292,53 @@ function confirmRouteDeletion(): void {
   const relation = data.relations.get(ctx.relationId) ?? ctx.relation;
   stopRouteRun(false);
   releaseFleetFollow(false);
+  if (relation.id < 0) {
+    // Несохранённый новый маршрут/копия: удаляем локально, в OSM ничего не отправляем.
+    const id = relation.id;
+    const label = relation.tags.name || relation.tags.ref || ('#' + id);
+    const removedParts = pendingModifiedRouteXmlParts
+      .filter((xml) => pendingXmlPartOwnerId(xml) === id);
+    const wasLocal = locallyModifiedRelations.get(id) ?? null;
+    const wasInRouteIds = routeIds.includes(id);
+    const wasFull = fullRelations.has(id);
+    const setCopyDeleted = (deleted: boolean): void => {
+      if (deleted) {
+        for (let i = pendingModifiedRouteXmlParts.length - 1; i >= 0; i--) {
+          if (pendingXmlPartOwnerId(pendingModifiedRouteXmlParts[i]) === id) pendingModifiedRouteXmlParts.splice(i, 1);
+        }
+        data.relations.delete(id);
+        locallyModifiedRelations.delete(id);
+        routeIds = routeIds.filter((entry) => entry !== id);
+        fullRelations.delete(id);
+        if (selectedRouteKey && selectedGroup()?.relation.id === id) {
+          selectedRouteKey = null;
+          selectedRouteRelationId = null;
+          routes3d.setSelected(null, false);
+        }
+      } else {
+        data.relations.set(id, relation);
+        locallyModifiedRelations.set(id, wasLocal ?? relation);
+        if (wasInRouteIds && !routeIds.includes(id)) routeIds.push(id);
+        if (wasFull) fullRelations.add(id);
+        for (const xml of removedParts) pendingModifiedRouteXmlParts.push(xml);
+      }
+      render();
+      updateRoutePanel();
+      updateRunButtons();
+      updateExportButton();
+      renderHistory();
+      syncRelationUrl();
+      scheduleLocalDraftSave();
+    };
+    closeRouteDeleteModal();
+    selectRoute(null);
+    setCopyDeleted(true);
+    pushHistory('удаление нового маршрута «' + label + '»', () => setCopyDeleted(false), () => setCopyDeleted(true));
+    const message = 'Новый несохранённый маршрут «' + label + '» удалён из редактора (в OSM ничего не отправлено)';
+    setStatus(message);
+    setDriveStatus(message);
+    return;
+  }
   // Если маршрут входит в route_master — убираем его оттуда, иначе OSM не даст удалить отношение.
   const parentMasterIds = new Set<number>(masterParents.get(relation.id) ?? []);
   for (const master of data.relations.values()) {
@@ -15260,9 +15357,15 @@ function confirmRouteDeletion(): void {
     pendingMasterRemovals.set(masterId, set);
   }
   const label = relation.tags.name || relation.tags.ref || ('#' + relation.id);
+  const wasDisabled = disabledRoutes.has(relation.id);
   const setDeleted = (deleted: boolean): void => {
-    if (deleted) deletedRelations.add(relation.id);
-    else deletedRelations.delete(relation.id);
+    if (deleted) {
+      deletedRelations.add(relation.id);
+      disabledRoutes.delete(relation.id);
+    } else {
+      deletedRelations.delete(relation.id);
+      if (wasDisabled) disabledRoutes.add(relation.id);
+    }
     for (const change of masterChanges) {
       if (deleted) {
         const set = new Set(change.before ?? []);
@@ -15294,24 +15397,91 @@ function confirmRouteDeletion(): void {
   setDriveStatus(message);
 }
 
-function toggleDisableSelectedRoute(): void {
+function closeRouteDisableModal(): void {
+  document.getElementById('route-disable-modal')?.classList.add('hidden');
+}
+
+function setRouteDisabled(id: number, on: boolean): void {
+  if (on) disabledRoutes.add(id);
+  else disabledRoutes.delete(id);
+  updateRoutePanel();
+  render();
+  updateRunButtons();
+  updateExportButton();
+  scheduleLocalDraftSave();
+}
+
+/** Кнопка «Выключить»: для включённого маршрута — окно с предупреждением и выбором (disused / отмена / удалить). */
+function openRouteDisableFlow(): void {
   const group = selectedGroup();
-  if (!group) return;
-  const reason = modificationBlockReason(group);
-  const pendingAny = pendingRouteSaveNames();
-  if (reason || pendingAny) {
-    openRouteActionBlocked('Нельзя выключить маршрут', reason || ('Сначала сохраните изменения: ' + pendingAny
-      + ' — загрузите в OSM или экспортируйте .osm; после этого можно менять маршрут'));
+  if (!group || !isTransitGroup(group)) return;
+  const block = routeDeleteBlockReason(group);
+  if (block) {
+    openRouteActionBlocked('Нельзя выключить маршрут', block);
     return;
   }
   const id = group.relation.id;
-  if (disabledRoutes.has(id)) disabledRoutes.delete(id);
-  else disabledRoutes.add(id);
-  updateRoutePanel();
-  render();
-  setDriveStatus(disabledRoutes.has(id)
-    ? 'Маршрут помечен выключенным (disused:*) — уйдёт в экспорт изменений'
-    : 'Маршрут снова включён');
+  if (disabledRoutes.has(id)) {
+    setRouteDisabled(id, false);
+    setDriveStatus('Маршрут снова включён');
+    return;
+  }
+  const relation = data.relations.get(id) ?? group.relation;
+  const routeEl = document.getElementById('route-disable-route');
+  if (routeEl) {
+    routeEl.textContent = group.label + ' · ' + group.name
+      + (relation.tags.from || relation.tags.to ? ' · ' + (relation.tags.from ?? '') + ' → ' + (relation.tags.to ?? '') : '')
+      + ' · relation #' + id;
+  }
+  const warning = document.getElementById('route-disable-warning');
+  if (warning) {
+    warning.textContent = 'В OpenStreetMap принято: если маршрут закрыт насовсем, его отношения route и route_master удаляют (остановки и платформы при этом остаются). '
+      + 'disused: имеет смысл только для временно приостановленного маршрута, который планируют вернуть — иначе устаревшая линия в базе мешает. '
+      + 'Чаще всего лучше просто удалить маршрут.';
+  }
+  const prefix = document.getElementById('route-disable-prefix');
+  if (prefix) {
+    const isMaster = relation.tags.type === 'route_master' || !!relation.tags.route_master;
+    const routeKey = isMaster ? 'route_master' : 'route';
+    const routeVal = relation.tags[routeKey] ?? (isMaster ? 'bus' : 'bus');
+    const typeVal = relation.tags.type ?? (isMaster ? 'route_master' : 'route');
+    prefix.innerHTML = '';
+    prefix.append('Кнопка disused добавит lifecycle-префикс: ');
+    const c1 = document.createElement('code');
+    c1.textContent = 'type=' + typeVal + ' → disused:type=' + typeVal;
+    prefix.append(c1, ', ');
+    const c2 = document.createElement('code');
+    c2.textContent = routeKey + '=' + routeVal + ' → disused:' + routeKey + '=' + routeVal;
+    prefix.append(c2, '. Остальные теги и состав маршрута сохраняются.');
+  }
+  document.getElementById('route-disable-modal')?.classList.remove('hidden');
+  (document.getElementById('route-disable-apply') as HTMLButtonElement | null)?.focus();
+}
+
+/** Подтвердить disused: добавить префикс disused: к type и route/route_master. */
+function applyDisusedToSelectedRoute(): void {
+  const group = selectedGroup();
+  if (!group || !isTransitGroup(group)) return;
+  const block = routeDeleteBlockReason(group);
+  if (block) {
+    closeRouteDisableModal();
+    openRouteActionBlocked('Нельзя выключить маршрут', block);
+    return;
+  }
+  const id = group.relation.id;
+  const label = group.relation.tags.name || group.relation.tags.ref || ('#' + id);
+  closeRouteDisableModal();
+  setRouteDisabled(id, true);
+  pushHistory('выключение маршрута «' + label + '» (disused)', () => {
+    setRouteDisabled(id, false);
+    setDriveStatus('Маршрут снова включён');
+  }, () => {
+    setRouteDisabled(id, true);
+    setDriveStatus('Маршрут помечен выключенным (disused:*) — уйдёт в экспорт изменений');
+  });
+  const message = 'Маршрут помечен выключенным: при экспорте type станет disused:type, route → disused:route (route_master → disused:route_master)';
+  setStatus(message);
+  setDriveStatus(message);
 }
 
 function clearRouteSelection(): void {
@@ -16055,7 +16225,16 @@ function bindUi(): void {
   (document.getElementById('route-clear') as HTMLButtonElement).addEventListener('click', () => clearRouteSelection());
   document.getElementById('xmas-toggle')?.addEventListener('click', () => setXmasEnabled(!xmasEnabled));
   (document.getElementById('route-delete') as HTMLButtonElement).addEventListener('click', () => void openRouteDeleteFlow());
-  (document.getElementById('route-disable') as HTMLButtonElement).addEventListener('click', () => toggleDisableSelectedRoute());
+  (document.getElementById('route-disable') as HTMLButtonElement).addEventListener('click', () => openRouteDisableFlow());
+  document.getElementById('route-disable-apply')?.addEventListener('click', () => applyDisusedToSelectedRoute());
+  document.getElementById('route-disable-cancel')?.addEventListener('click', () => closeRouteDisableModal());
+  document.getElementById('route-disable-delete')?.addEventListener('click', () => {
+    closeRouteDisableModal();
+    void openRouteDeleteFlow();
+  });
+  document.getElementById('route-disable-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeRouteDisableModal();
+  });
   document.getElementById('route-delete-cancel-1')?.addEventListener('click', () => closeRouteDeleteModal());
   document.getElementById('route-delete-next-1')?.addEventListener('click', () => setRouteDeleteStep(2));
   document.getElementById('route-delete-back-2')?.addEventListener('click', () => setRouteDeleteStep(1));
@@ -17191,6 +17370,11 @@ function bindUi(): void {
     }
     if (controlsTutorialResolve) {
       if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault(); closeControlsTutorial(); }
+      return;
+    }
+    if (event.key === 'Escape' && !document.getElementById('route-disable-modal')?.classList.contains('hidden')) {
+      event.preventDefault();
+      closeRouteDisableModal();
       return;
     }
     if (event.key === 'Escape' && !document.getElementById('route-delete-modal')?.classList.contains('hidden')) {

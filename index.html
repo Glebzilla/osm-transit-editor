@@ -466,7 +466,7 @@
         <button id="route-change" type="button" class="route-change-btn hidden" title="Изменить маршрут или создать копию на его базе">✏️ Изменить маршрут</button>
         <div id="route-edit-hint" class="route-edit-hint hidden"></div>
         <div id="route-gaps" class="route-gaps hidden"></div>
-        <div id="route-delete-advice" class="route-delete-advice hidden">Если маршрут больше не нужен, лучше удалить его из OSM — «Выключить» (disused) оставляйте для временно неработающих.</div>
+        <div id="route-delete-advice" class="route-delete-advice hidden">Если маршрут больше не нужен, лучше удалить его из OSM (вместе с route_master; остановки остаются). «Выключить» (disused) — только для временно приостановленных маршрутов, которые планируют вернуть.</div>
         <div id="route-meta" class="pro-only"></div>
         <div id="route-stops" class="route-stops"></div>
         <div class="route-controls">
@@ -526,6 +526,19 @@
         <div id="tip-text"></div>
       </div>
       <button type="button" id="tip-close">Понятно</button>
+    </div>
+    <div id="route-disable-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="route-disable-title">
+      <div class="split-card start-card route-disable-card">
+        <h3 id="route-disable-title">Выключить маршрут (disused)?</h3>
+        <div id="route-disable-route" class="modify-info"></div>
+        <div id="route-disable-warning" class="route-disable-warning"></div>
+        <div id="route-disable-prefix" class="route-disable-prefix"></div>
+        <div class="actions split-actions">
+          <button type="button" id="route-disable-apply" class="primary" title="Добавить lifecycle-префикс disused: к type и route / route_master">disused</button>
+          <button type="button" id="route-disable-cancel">Отмена</button>
+          <button type="button" id="route-disable-delete" title="Перейти к тем же шагам подтверждения, что и при обычном удалении маршрута">Удалить маршрут</button>
+        </div>
+      </div>
     </div>
     <div id="route-delete-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="route-delete-title">
       <div class="split-card start-card route-delete-card">
@@ -609,7 +622,8 @@
         <h3 id="edit-choice-title">Что сделать с маршрутом?</h3>
         <p id="edit-choice-route" class="start-modal-hint"></p>
         <button type="button" id="edit-choice-modify" class="start-choice primary-choice"><b>✏️ Изменить существующий</b><span>поменять участок, остановки, продлить или обрезать · исходное отношение изменится</span></button>
-        <button type="button" id="edit-choice-copy" class="start-choice"><b>📄 Создать копию на базе этого</b><span>новый маршрут с теми же линиями и остановками: задать тип, номер, фонари, затем при желании поправить</span></button>
+        <button type="button" id="edit-choice-copy" class="start-choice"><b>📄 Создать копию на базе этого</b><span id="edit-choice-copy-sub">новый маршрут с теми же линиями и остановками: задать тип, номер, фонари, затем при желании поправить</span></button>
+        <div id="edit-choice-copy-note" class="edit-choice-note hidden"></div>
         <div class="actions split-actions">
           <button type="button" id="edit-choice-cancel">Отмена</button>
         </div>

@@ -2583,3 +2583,14 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .pending-deletion-row button { flex: none; padding: 2px 6px; font-size: 10px; }
 
 .wizard-roundtrip { margin-top: 8px; }
+
+/* Недоступная копия у несохранённого изменённого маршрута + окно disused */
+.start-choice:disabled { opacity: 0.55; cursor: not-allowed; filter: grayscale(0.25); }
+.start-choice:disabled:hover { border-color: inherit; background: inherit; }
+.edit-choice-note { margin: 4px 0 2px; padding: 7px 9px; border: 1px solid #6b4b1e; border-radius: 7px; background: #2a1f10; color: #ffd79a; font-size: 11px; line-height: 1.35; }
+.edit-choice-note.hidden { display: none; }
+.route-disable-card { width: min(620px, calc(100vw - 24px)); max-height: 90vh; overflow: auto; }
+.route-disable-warning { margin: 8px 0 6px; padding: 9px 11px; border: 1px solid #6b4b1e; border-radius: 8px; background: #2a1f10; color: #ffe0b0; font-size: 12px; line-height: 1.45; }
+.route-disable-prefix { margin: 0 0 8px; color: #c6d2e6; font-size: 11px; line-height: 1.4; }
+.route-disable-prefix code { color: #9fe7b5; font-family: Consolas, "Courier New", monospace; }
+#route-disable-modal .actions { align-items: center; }

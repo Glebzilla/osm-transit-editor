@@ -791,12 +791,19 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
   return xml;
 }
 
-/** Теги выключенного маршрута: ключ route заменяется на disused:route (префикс disused:). */
+/**
+ * Теги выключенного маршрута: lifecycle-префикс disused: на ключи, которые перестают быть
+ * актуальными — type=route → disused:type=route, route=bus → disused:route=bus
+ * (для route_master: type=route_master → disused:type, route_master=bus → disused:route_master).
+ */
 export function disabledRouteTags(tags: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(tags)) {
-    if (key === 'route') out['disused:route'] = value;
-    else out[key] = value;
+    if (key === 'route' || key === 'type' || key === 'route_master') {
+      if (!Object.prototype.hasOwnProperty.call(tags, 'disused:' + key)) out['disused:' + key] = value;
+    } else if (!key.startsWith('disused:')) {
+      out[key] = value;
+    }
   }
   return out;
 }
