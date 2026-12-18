@@ -583,6 +583,7 @@ function pushHistory(label: string, undo: () => void, redo?: () => void): void {
   history.push({ label, undo, redo });
   undone.length = 0;
   renderHistory();
+  scheduleLocalDraftSave();
 }
 
 function undoLast(): void {
@@ -1607,6 +1608,7 @@ function positionMasterDock(): void {
   }
 }
 function updateMasterDock(): void {
+  scheduleLocalDraftSave();
   const dock = document.getElementById('master-dock');
   const body = document.getElementById('master-dock-body');
   if (!dock || !body) return;
@@ -2700,7 +2702,8 @@ function updateRoadNodeUi(): void {
   const section = document.getElementById('road-node-edit');
   if (!section) return;
   const active = proUi && uiMode === 'stops' && roadNodeEdit;
-  signals3d.setCrossingHighlight(active);
+  // Старые переходы подсвечиваются оранжевым во всём режиме «Остановки» (Pro), не только при редактировании точек.
+  signals3d.setCrossingHighlight(proUi && uiMode === 'stops');
   const toggle = document.getElementById('road-edit-toggle') as HTMLButtonElement | null;
   const insertBtn = document.getElementById('road-insert-toggle') as HTMLButtonElement | null;
   if (toggle) {
@@ -4902,9 +4905,12 @@ function render(): void {
   renderDraftMembers();
   if (uiMode === 'stops') renderStopRoutes();
   setRoadVerticesVisible(map, proUi && uiMode === 'stops' && roadNodeEdit);
-  signals3d.setCrossingHighlight(proUi && uiMode === 'stops' && roadNodeEdit);
+  // В Pro-режиме «Остановки» старые переходы подсвечиваются оранжевым по всей карте,
+  // даже без включённого редактирования точек.
+  signals3d.setCrossingHighlight(proUi && uiMode === 'stops');
   updateRoadNodeUi();
   updateExportButton();
+  scheduleLocalDraftSave();
 }
 
 async function loadArea(bbox: BBox, auto = false): Promise<void> {
@@ -4919,6 +4925,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     for (const cached of fullCache.values()) mergeData(data, cached);
     applyLocalDataModifications(data);
     reapplyRoadEdits();
+    restoreLocalDraftIfNeeded();
     lastLoadedBBox = bbox;
     loadedAreas.length = 0;
     loadedAreas.push(bbox);
@@ -4933,6 +4940,10 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     refreshGraph(true);
     refreshAltLangInputs();
     render();
+    if (localDraftRestoreNotice) {
+      setStatus(localDraftRestoreNotice);
+      localDraftRestoreNotice = '';
+    }
   } catch (error) {
     if (seq !== loadSeq) return;
     console.error(error);
@@ -4959,11 +4970,16 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
     mergeData(data, loaded);
     applyLocalDataModifications(data);
     reapplyRoadEdits();
+    restoreLocalDraftIfNeeded();
     if (!routeIds.includes(id)) routeIds.push(id);
     fullRelations.add(id);
     refreshGraph(false);
     refreshAltLangInputs();
     render();
+    if (localDraftRestoreNotice) {
+      setStatus(localDraftRestoreNotice);
+      localDraftRestoreNotice = '';
+    }
     const relation = data.relations.get(id);
     if (relation) {
       // Если тип маршрута был выключен чипом — включаем, чтобы маршрут был виден/выбираем.
@@ -9732,6 +9748,7 @@ async function startDrive(): Promise<void> {
         refreshDraftStops();
         updateDriveStatus();
         updateRoutePanel();
+        scheduleLocalDraftSave();
         if (routeModification) drawModifyMinimap();
         if (!routeModification) updateAutoRouteTags();
         if (manualMemberEdit) {
@@ -10012,6 +10029,7 @@ function renderRouteTags(): void {
       if (row.key.trim() === 'route') routeTagAuto = false;
       const field = routeFieldInput(row.key.trim());
       if (field && row.value.trim() && field.value !== row.value) field.value = row.value;
+      scheduleLocalDraftSave();
     });
     value.addEventListener('input', () => {
       row.value = value.value;
@@ -10023,6 +10041,7 @@ function renderRouteTags(): void {
       const field = routeFieldInput(tagKey);
       if (field && field.value !== row.value) field.value = row.value;
       refreshRouteTagPlaceholders();
+      scheduleLocalDraftSave();
     });
 
     const remove = document.createElement('button');
@@ -10093,12 +10112,14 @@ function renderSelectedRouteTagRows(): void {
       key.title = key.value;
       value.placeholder = routeTagPlaceholder(row.key.trim());
       applySelectedRouteTagsLive();
+      scheduleLocalDraftSave();
     });
     key.addEventListener('change', () => commitSelectedRouteTagEdit(row.key.trim() || 'ключ'));
     value.addEventListener('input', () => {
       row.value = value.value;
       value.title = value.value;
       applySelectedRouteTagsLive();
+      scheduleLocalDraftSave();
     });
     value.addEventListener('change', () => commitSelectedRouteTagEdit(row.key.trim() || 'значение'));
     const remove = document.createElement('button');
@@ -12619,6 +12640,7 @@ function bindUi(): void {
       if (key === 'from') autoFromTag = false;
       if (key === 'to') autoToTag = false;
       setRouteTagValue(key, field.value);
+      scheduleLocalDraftSave();
     });
   }
   syncRouteTagsView(true);
@@ -12775,6 +12797,7 @@ function bindUi(): void {
       setStatus('Вход через OSM не настроен: зарегистрируйте OAuth-приложение и впишите OSM_CLIENT_ID (см. OSM_AUTH.md)', 'error');
       return;
     }
+    if (localDraftReady) saveLocalDraftNow();
     void beginOsmLogin().catch((error) => {
       setStatus('Не удалось начать вход OSM: ' + (error instanceof Error ? error.message : String(error)), 'error');
     });
@@ -13988,6 +14011,303 @@ map.on('moveend', () => {
   scheduleAutoLoad();
 });
 
+// ── Локальный черновик: автосохранение незагруженных правок ─────────────────
+const LOCAL_DRAFT_KEY = 'otc.localDraft.v1';
+interface LocalDraftV1 {
+  version: 1;
+  savedAt: number;
+  view?: { center: [number, number]; zoom: number; bearing: number; pitch: number };
+  createdStops: CreatedStop[];
+  createdPlatforms: CreatedPlatformNode[];
+  createdXmas: OsmNode[];
+  createdRoadNodes: OsmNode[];
+  editedWayNodes: Array<[number, number[]]>;
+  originalWayNodes: Array<[number, number[]]>;
+  deletedRoadNodes: number[];
+  deletedRelations: number[];
+  movedStops: Array<[number, { lon: number; lat: number }]>;
+  deletedStops: number[];
+  newAreas: StopAreaDraft[];
+  addedAreaStops: Array<[number, number[]]>;
+  editedNodes: Array<[number, Record<string, string>]>;
+  editedWays: Array<[number, Record<string, string>]>;
+  editedRelations: Array<[number, Record<string, string>]>;
+  createdAreaTags: Array<[number, Record<string, string>]>;
+  nodeOriginalCoords: Array<[number, { lon: number; lat: number }]>;
+  autoStopsByPlatform: Array<[string, { tempId: number; areaId?: number; existingAreaId?: number }]>;
+  counters: { nextTempId: number; nextPlatformId: number; nextXmasId: number; nextRoadNodeId: number; nextAreaId: number; nextMasterTempId: number };
+  draft: RouteDraft | null;
+  draftSnapshot: { ways: number; stops: number } | null;
+  routeModification: null | { relationId: number; startStopIndex: number; startNodeId: number; startPoint: [number, number]; startLabel: string; props?: RoutePropEdits };
+  pendingModifiedRouteXmlParts: string[];
+  locallyModifiedNodes: OsmNode[];
+  locallyModifiedWays: OsmWay[];
+  locallyModifiedRelations: OsmRelation[];
+  pendingMasterCreates: PendingMasterCreate[];
+  pendingMasterJoins: Array<[number, number[]]>;
+  pendingMasterRemovals: Array<[number, number[]]>;
+  disabledRoutes: number[];
+  routeTags: RouteTagRow[];
+  routeFields: { ref: string; from: string; to: string };
+  routeTagAuto: boolean;
+  autoFromTag: boolean;
+  autoToTag: boolean;
+  newRouteKind: NewRouteKind | null;
+  wizardKind: NewRouteKind;
+  wizardRef: string;
+}
+let savedLocalDraft: LocalDraftV1 | null = null;
+try {
+  const raw = localStorage.getItem(LOCAL_DRAFT_KEY);
+  if (raw) {
+    const parsed = JSON.parse(raw) as LocalDraftV1;
+    if (parsed && parsed.version === 1) savedLocalDraft = parsed;
+    else localStorage.removeItem(LOCAL_DRAFT_KEY);
+  }
+} catch { /* приватный режим или битый JSON */ }
+let localDraftReady = false;
+let localDraftTimer: number | undefined;
+let localDraftRestoreNotice = '';
+let localDraftQuotaWarned = false;
+
+/** Есть ли что сохранять в локальный черновик. */
+function localDraftHasContent(): boolean {
+  if (draft && (draft.ways.length > 0 || draft.stops.length > 0)) return true;
+  return stopChangeCount() + createdXmas.length + pendingModifiedRouteXmlParts.length
+    + pendingMasterCreates.length + pendingMasterJoins.size + pendingMasterRemovals.size
+    + disabledRoutes.size + locallyModifiedNodes.size + locallyModifiedWays.size + locallyModifiedRelations.size > 0
+    || routeModification !== null;
+}
+
+function buildLocalDraftSnapshot(): LocalDraftV1 | null {
+  if (!localDraftHasContent()) return null;
+  const center = map.getCenter();
+  return {
+    version: 1,
+    savedAt: Date.now(),
+    view: {
+      center: [center.lng, center.lat],
+      zoom: map.getZoom(),
+      bearing: map.getBearing(),
+      pitch: map.getPitch(),
+    },
+    createdStops: createdStops.map((item) => JSON.parse(JSON.stringify(item)) as CreatedStop),
+    createdPlatforms: createdPlatforms.map((item) => JSON.parse(JSON.stringify(item)) as CreatedPlatformNode),
+    createdXmas: createdXmas.map((item) => JSON.parse(JSON.stringify(item)) as OsmNode),
+    createdRoadNodes: createdRoadNodes.map((item) => JSON.parse(JSON.stringify(item)) as OsmNode),
+    editedWayNodes: [...editedWayNodes.entries()].map(([id, nodes]) => [id, nodes.slice()]),
+    originalWayNodes: [...originalWayNodes.entries()].map(([id, nodes]) => [id, nodes.slice()]),
+    deletedRoadNodes: [...deletedRoadNodes],
+    deletedRelations: [...deletedRelations],
+    movedStops: [...movedStops.entries()].map(([id, point]) => [id, { lon: point.lon, lat: point.lat }]),
+    deletedStops: [...deletedStops],
+    newAreas: newAreas.map((item) => JSON.parse(JSON.stringify(item)) as StopAreaDraft),
+    addedAreaStops: [...addedAreaStops.entries()].map(([id, ids]) => [id, ids.slice()]),
+    editedNodes: [...editedNodes.entries()].map(([id, tags]) => [id, { ...tags }]),
+    editedWays: [...editedWays.entries()].map(([id, tags]) => [id, { ...tags }]),
+    editedRelations: [...editedRelations.entries()].map(([id, tags]) => [id, { ...tags }]),
+    createdAreaTags: [...createdAreaTags.entries()].map(([id, tags]) => [id, { ...tags }]),
+    nodeOriginalCoords: [...nodeOriginalCoords.entries()].map(([id, point]) => [id, { lon: point.lon, lat: point.lat }]),
+    autoStopsByPlatform: [...autoStopsByPlatform.entries()].map(([key, rec]) => [key, {
+      tempId: rec.created.tempId,
+      ...(rec.areaId !== undefined ? { areaId: rec.areaId } : {}),
+      ...(rec.existingAreaId !== undefined ? { existingAreaId: rec.existingAreaId } : {}),
+    }]),
+    counters: { nextTempId, nextPlatformId, nextXmasId, nextRoadNodeId, nextAreaId, nextMasterTempId },
+    draft: draft ? JSON.parse(JSON.stringify(draft)) as RouteDraft : null,
+    draftSnapshot: draftSnapshot ? { ...draftSnapshot } : null,
+    routeModification: routeModification ? {
+      relationId: routeModification.relationId,
+      startStopIndex: routeModification.startStopIndex,
+      startNodeId: routeModification.startNodeId,
+      startPoint: [routeModification.startPoint[0], routeModification.startPoint[1]],
+      startLabel: routeModification.startLabel,
+      ...(routeModification.props ? { props: JSON.parse(JSON.stringify(routeModification.props)) as RoutePropEdits } : {}),
+    } : null,
+    pendingModifiedRouteXmlParts: pendingModifiedRouteXmlParts.slice(),
+    locallyModifiedNodes: [...locallyModifiedNodes.values()].map((item) => JSON.parse(JSON.stringify(item)) as OsmNode),
+    locallyModifiedWays: [...locallyModifiedWays.values()].map((item) => JSON.parse(JSON.stringify(item)) as OsmWay),
+    locallyModifiedRelations: [...locallyModifiedRelations.values()].map((item) => JSON.parse(JSON.stringify(item)) as OsmRelation),
+    pendingMasterCreates: pendingMasterCreates.map((item) => JSON.parse(JSON.stringify(item)) as PendingMasterCreate),
+    pendingMasterJoins: [...pendingMasterJoins.entries()].map(([id, set]) => [id, [...set]]),
+    pendingMasterRemovals: [...pendingMasterRemovals.entries()].map(([id, set]) => [id, [...set]]),
+    disabledRoutes: [...disabledRoutes],
+    routeTags: routeTags.map((row) => ({ key: row.key, value: row.value })),
+    routeFields: { ref: routeFieldValue('ref'), from: routeFieldValue('from'), to: routeFieldValue('to') },
+    routeTagAuto,
+    autoFromTag,
+    autoToTag,
+    newRouteKind,
+    wizardKind,
+    wizardRef,
+  };
+}
+
+function saveLocalDraftNow(): void {
+  if (!localDraftReady) return;
+  if (localDraftTimer !== undefined) {
+    window.clearTimeout(localDraftTimer);
+    localDraftTimer = undefined;
+  }
+  try {
+    const snapshot = buildLocalDraftSnapshot();
+    if (!snapshot) {
+      localStorage.removeItem(LOCAL_DRAFT_KEY);
+      return;
+    }
+    localStorage.setItem(LOCAL_DRAFT_KEY, JSON.stringify(snapshot));
+    localDraftQuotaWarned = false;
+  } catch (error) {
+    console.warn('local draft save failed', error);
+    if (!localDraftQuotaWarned) {
+      localDraftQuotaWarned = true;
+      setStatus('Не удалось сохранить локальный черновик (переполнено хранилище браузера)', 'error');
+    }
+  }
+}
+
+function scheduleLocalDraftSave(): void {
+  if (!localDraftReady) return;
+  if (localDraftTimer !== undefined) return;
+  localDraftTimer = window.setTimeout(() => {
+    localDraftTimer = undefined;
+    saveLocalDraftNow();
+  }, 350);
+}
+
+function restoreLocalDraftIfNeeded(): void {
+  if (localDraftReady) return;
+  localDraftReady = true;
+  const snap = savedLocalDraft;
+  if (!snap) return;
+  try {
+    createdStops.splice(0, createdStops.length, ...(snap.createdStops ?? []));
+    createdPlatforms.splice(0, createdPlatforms.length, ...(snap.createdPlatforms ?? []));
+    createdXmas.splice(0, createdXmas.length, ...(snap.createdXmas ?? []));
+    createdRoadNodes.splice(0, createdRoadNodes.length, ...(snap.createdRoadNodes ?? []));
+    editedWayNodes.clear();
+    for (const [id, nodes] of snap.editedWayNodes ?? []) editedWayNodes.set(id, nodes.slice());
+    originalWayNodes.clear();
+    for (const [id, nodes] of snap.originalWayNodes ?? []) originalWayNodes.set(id, nodes.slice());
+    deletedRoadNodes.clear();
+    for (const id of snap.deletedRoadNodes ?? []) deletedRoadNodes.add(id);
+    deletedRelations.clear();
+    for (const id of snap.deletedRelations ?? []) deletedRelations.add(id);
+    movedStops.clear();
+    for (const [id, point] of snap.movedStops ?? []) movedStops.set(id, { lon: point.lon, lat: point.lat });
+    deletedStops.clear();
+    for (const id of snap.deletedStops ?? []) deletedStops.add(id);
+    newAreas.splice(0, newAreas.length, ...(snap.newAreas ?? []));
+    addedAreaStops.clear();
+    for (const [id, ids] of snap.addedAreaStops ?? []) addedAreaStops.set(id, ids.slice());
+    editedNodes.clear();
+    for (const [id, tags] of snap.editedNodes ?? []) editedNodes.set(id, { ...tags });
+    editedWays.clear();
+    for (const [id, tags] of snap.editedWays ?? []) editedWays.set(id, { ...tags });
+    editedRelations.clear();
+    for (const [id, tags] of snap.editedRelations ?? []) editedRelations.set(id, { ...tags });
+    createdAreaTags.clear();
+    for (const [id, tags] of snap.createdAreaTags ?? []) createdAreaTags.set(id, { ...tags });
+    nodeOriginalCoords.clear();
+    for (const [id, point] of snap.nodeOriginalCoords ?? []) nodeOriginalCoords.set(id, { lon: point.lon, lat: point.lat });
+    if (snap.counters) {
+      nextTempId = snap.counters.nextTempId;
+      nextPlatformId = snap.counters.nextPlatformId;
+      nextXmasId = snap.counters.nextXmasId;
+      nextRoadNodeId = snap.counters.nextRoadNodeId;
+      nextAreaId = snap.counters.nextAreaId;
+      nextMasterTempId = snap.counters.nextMasterTempId;
+    }
+    locallyModifiedNodes.clear();
+    for (const node of snap.locallyModifiedNodes ?? []) locallyModifiedNodes.set(node.id, node);
+    locallyModifiedWays.clear();
+    for (const way of snap.locallyModifiedWays ?? []) locallyModifiedWays.set(way.id, way);
+    locallyModifiedRelations.clear();
+    for (const relation of snap.locallyModifiedRelations ?? []) locallyModifiedRelations.set(relation.id, relation);
+    pendingModifiedRouteXmlParts.splice(0, pendingModifiedRouteXmlParts.length, ...(snap.pendingModifiedRouteXmlParts ?? []));
+    pendingMasterCreates.splice(0, pendingMasterCreates.length, ...(snap.pendingMasterCreates ?? []));
+    pendingMasterJoins.clear();
+    for (const [id, ids] of snap.pendingMasterJoins ?? []) pendingMasterJoins.set(id, new Set(ids));
+    pendingMasterRemovals.clear();
+    for (const [id, ids] of snap.pendingMasterRemovals ?? []) pendingMasterRemovals.set(id, new Set(ids));
+    disabledRoutes.clear();
+    for (const id of snap.disabledRoutes ?? []) disabledRoutes.add(id);
+    autoStopsByPlatform.clear();
+    for (const [key, rec] of snap.autoStopsByPlatform ?? []) {
+      const created = createdStops.find((item) => item.tempId === rec.tempId);
+      if (!created) continue;
+      autoStopsByPlatform.set(key, {
+        created,
+        ...(rec.areaId !== undefined ? { areaId: rec.areaId } : {}),
+        ...(rec.existingAreaId !== undefined ? { existingAreaId: rec.existingAreaId } : {}),
+      });
+    }
+    if (snap.routeFields) {
+      for (const key of Object.keys(ROUTE_FIELD_IDS) as Array<'ref' | 'from' | 'to'>) {
+        const input = routeFieldInput(key);
+        if (input) input.value = snap.routeFields[key] ?? '';
+      }
+    }
+    if (snap.routeTags && snap.routeTags.length > 0) {
+      routeTags.splice(0, routeTags.length, ...snap.routeTags.map((row) => ({ key: row.key ?? '', value: row.value ?? '' })));
+    }
+    routeTagAuto = snap.routeTagAuto ?? true;
+    autoFromTag = snap.autoFromTag ?? true;
+    autoToTag = snap.autoToTag ?? true;
+    newRouteKind = snap.newRouteKind ?? null;
+    if (snap.wizardKind) wizardKind = snap.wizardKind;
+    if (snap.wizardRef !== undefined) wizardRef = snap.wizardRef;
+    draft = snap.draft ? JSON.parse(JSON.stringify(snap.draft)) as RouteDraft : null;
+    if (draft) {
+      for (const member of draft.stops) {
+        if (member.created) {
+          const same = createdStops.find((item) => item.tempId === member.created!.tempId);
+          if (same) member.created = same;
+        }
+      }
+    }
+    draftSnapshot = snap.draftSnapshot ? { ...snap.draftSnapshot } : null;
+    routeModification = null;
+    if (snap.routeModification) {
+      const mod = snap.routeModification;
+      const group = groupRoutes(routeRelations()).find((entry) => entry.relation.id === mod.relationId) ?? null;
+      if (group) {
+        routeModification = {
+          group,
+          relationId: mod.relationId,
+          startStopIndex: mod.startStopIndex,
+          startNodeId: mod.startNodeId,
+          startPoint: [mod.startPoint[0], mod.startPoint[1]],
+          startLabel: mod.startLabel,
+          ...(mod.props ? { props: JSON.parse(JSON.stringify(mod.props)) as RoutePropEdits } : {}),
+        };
+      }
+    }
+    // Применяем сохранённые правки поверх свежих данных области.
+    applyLocalDataModifications(data);
+    reapplyRoadEdits();
+    routeTagsViewState = '';
+    updateDraft(map, draft?.path ?? []);
+    refreshStopCandidates();
+    renderCreatedStops();
+    renderCreatedXmasList();
+    renderStopEdit();
+    renderHistory();
+    const count = totalPendingChangeCount() + (routeModification ? 1 : 0);
+    localDraftRestoreNotice = 'Восстановлен локальный черновик' + (count > 0 ? ' · изменений: ' + count : '');
+    setDriveStatus(localDraftRestoreNotice);
+    savedLocalDraft = null;
+  } catch (error) {
+    console.warn('local draft restore failed', error);
+    setStatus('Не удалось восстановить локальный черновик: ' + (error instanceof Error ? error.message : String(error)), 'error');
+  }
+}
+
+window.addEventListener('pagehide', () => { if (localDraftReady) saveLocalDraftNow(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && localDraftReady) saveLocalDraftNow();
+});
+
 map.on('load', () => {
   initLayers(map);
   // Светофоры, знаки, зебры и стоп-линии — обычные слои MapLibre. Добавляем их
@@ -14032,6 +14352,18 @@ map.on('load', () => {
     // вид задан ссылкой — грузим то, что видно, а не Казань по умолчанию
     writeBBoxFromMap();
     scheduleAutoLoad();
+  } else if (savedLocalDraft?.view) {
+    // возвращаемся туда, где был локальный черновик (например, после входа через OSM)
+    const view = savedLocalDraft.view;
+    map.jumpTo({ center: view.center, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch });
+    writeBBoxFromMap();
+    const draftBBox = bboxFromInputs();
+    if ([draftBBox.west, draftBBox.south, draftBBox.east, draftBBox.north].every(Number.isFinite)) {
+      void loadArea(draftBBox);
+    } else {
+      writeBBox(KAZAN);
+      void loadArea(KAZAN);
+    }
   } else {
     writeBBox(KAZAN);
     void loadArea(KAZAN);

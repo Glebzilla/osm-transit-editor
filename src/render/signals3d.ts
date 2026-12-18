@@ -1165,8 +1165,8 @@ export class Signals3DLayer {
 
   private applyCrossingColors(): void {
     if (!this.map?.getLayer(this.stopLineLayerId)) return;
-    // В редакторе точек подсвечиваются только старые переходы (crossing=* без новых
-    // ключей) — оранжевым; переведённые на новую схему и обычные остаются белыми.
+    // В Pro-режиме «Остановки» старые переходы (crossing=* без новых ключей)
+    // подсвечиваются оранжевым по всей карте; переведённые и обычные остаются белыми.
     const color = this.crossingHighlight
       ? ['case',
         ['all', ['==', ['get', 'zebra'], 1], ['==', ['get', 'legacy'], 1]],
