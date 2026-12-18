@@ -5290,7 +5290,7 @@ const PRO_TIPS = [
   '💡 Pro: в «Остановках» выберите вершину дороги — пешеходный переход можно перевести на новую схему (crossing:signals + crossing:markings, приподнятый переход).',
   '🎄 Pro: в «Остановках» есть раздел xmas:feature — ставьте новогодние объекты (ёлки, ярмарки, катки) кликом по карте, 3D-фигурка появляется сразу.',
   '✏️ В окне «Изменение маршрута» можно поправить тип, номер, фонари и кольцевой маршрут.',
-  '🚏 Новые платформы создаются в «Остановках», а stop_position сам появится на текущей дороге при выборе платформы на маршруте.',
+  '🚏 Новые платформы создаются в «Остановках». При выборе платформы на маршруте приложение спросит, создавать ли stop_position на текущей дороге.',
 ];
 let proTipIndex = 0;
 function updateProTip(): void {
@@ -9644,9 +9644,93 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
   setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
 }
 
-function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'): void {
+type AutoStopChoice = 'create' | 'without' | 'cancel';
+let autoStopResolve: ((choice: AutoStopChoice) => void) | null = null;
+let autoStopCanCancel = true;
+
+function askAutoStopCreation(text: string, opts: { secondaryLabel?: string; cancelLabel?: string | null } = {}): Promise<AutoStopChoice> {
+  const modal = document.getElementById('auto-stop-modal');
+  if (!modal) return Promise.resolve('create');
+  const textEl = document.getElementById('auto-stop-text');
+  if (textEl) textEl.textContent = text;
+  const withoutBtn = document.getElementById('auto-stop-without') as HTMLButtonElement | null;
+  if (withoutBtn) withoutBtn.textContent = opts.secondaryLabel ?? 'Без stop_position';
+  const cancelBtn = document.getElementById('auto-stop-cancel') as HTMLButtonElement | null;
+  autoStopCanCancel = opts.cancelLabel !== null;
+  if (cancelBtn) {
+    cancelBtn.classList.toggle('hidden', !autoStopCanCancel);
+    cancelBtn.textContent = opts.cancelLabel ?? 'Не включать';
+  }
+  modal.classList.remove('hidden');
+  (document.getElementById('auto-stop-create') as HTMLButtonElement | null)?.focus();
+  return new Promise((resolve) => { autoStopResolve = resolve; });
+}
+function closeAutoStopModal(choice: AutoStopChoice): void {
+  document.getElementById('auto-stop-modal')?.classList.add('hidden');
+  const resolve = autoStopResolve;
+  autoStopResolve = null;
+  resolve?.(choice);
+}
+
+interface AutoStopPlan {
+  point: LonLat;
+  existingStop: StopCandidate | null;
+  areaRelation: OsmRelation | null;
+}
+/** Что произойдёт при автосоздании stop_position для платформы (без самого создания). */
+function planAutoStopForPlatform(ref: PlatformRef, anchor: LonLat): AutoStopPlan | null {
+  if (!drive) return null;
+  const proj = drive.projectOnCurrentEdge(anchor);
+  if (!proj || proj.dist > 35) return null;
+  if (platformHasStopNear(ref, proj.point, drive)) return null;
+  const areaStopIds = stopIdsInAreaWithPlatform(ref);
+  let existingStop: StopCandidate | null = null;
+  let bestDist = Infinity;
+  for (const stop of stopCandidates) {
+    const linked = (stop.platform && stop.platform.type === ref.type && stop.platform.id === ref.id)
+      || areaStopIds.has(stop.node.id)
+      || distanceMeters([stop.lon, stop.lat], proj.point) <= 12;
+    if (!linked) continue;
+    const dist = distanceMeters([stop.lon, stop.lat], proj.point);
+    if (dist < bestDist) { bestDist = dist; existingStop = stop; }
+  }
+  return { point: proj.point, existingStop, areaRelation: stopAreaRelationWithPlatform(ref) };
+}
+function autoStopPromptText(platformName: string, plan: AutoStopPlan): string {
+  const reason = plan.existingStop
+    ? 'У платформы «' + platformName + '» уже есть stop_position #' + plan.existingStop.node.id
+      + (plan.existingStop.label ? ' «' + plan.existingStop.label + '»' : '') + ', но она не на текущей дороге маршрута (другая полоса или проезжая часть).'
+    : 'У платформы «' + platformName + '» нет stop_position на текущей дороге маршрута.';
+  const area = plan.areaRelation
+    ? ' и будет добавлена в stop_area #' + plan.areaRelation.id
+    : '; stop_area будет создан';
+  return reason + '\n\nСоздать новую stop_position на текущей дороге (её место отмечено на карте)?\nОна скопирует name и name:* с платформы' + area + '.';
+}
+
+async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'): Promise<void> {
   if (!drive) return;
   if (decision === 'include') {
+    if (item.kind === 'platform' && item.ref) {
+      const anchor: LonLat = [item.lon, item.lat];
+      const plan = planAutoStopForPlatform(item.ref, anchor);
+      if (plan) {
+        // Заранее показываем на карте, где появится новая stop_position.
+        updateActiveStop(map, plan.point, livePlatformPoint(item.ref, anchor));
+        const choice = await askAutoStopCreation(autoStopPromptText(item.label, plan), {
+          secondaryLabel: 'Без stop_position',
+          cancelLabel: 'Не включать',
+        });
+        if (!drive) return;
+        if (choice === 'cancel') {
+          if (activeNear) showStop(activeNear);
+          return;
+        }
+        drive.includeNear(item);
+        if (choice === 'create') ensureAutoStopForPlatformVisit(item);
+        if (activeNear) showStop(activeNear);
+        return;
+      }
+    }
     drive.includeNear(item);
     if (item.kind === 'platform') ensureAutoStopForPlatformVisit(item);
   } else if (decision === 'skip') {
@@ -9660,7 +9744,7 @@ function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'): voi
 function toggleNearForVisit(item: NearStop): void {
   if (!drive) return;
   const decided = drive.isNearIncluded(item) || drive.isNearSkipped(item);
-  decideNear(item, decided ? 'reset' : 'include');
+  void decideNear(item, decided ? 'reset' : 'include');
 }
 
 function showStop(near: NearStop | null): void {
@@ -9696,8 +9780,8 @@ function showStop(near: NearStop | null): void {
     }
     if (!linkedPlatform || !linkedPlatform.ref) return 'не та дорога';
     return autoStopsByPlatform.has(platformRefKey(linkedPlatform.ref))
-      ? 'не та дорога · новый stop_position создан автоматически'
-      : 'не та дорога · новый stop_position создастся автоматически при выборе платформы';
+      ? 'не та дорога · новая stop_position создана автоматически'
+      : 'не та дорога · при выборе платформы спросим, создавать ли новую stop_position';
   };
   actions.textContent = '';
   for (const item of list) {
@@ -9720,7 +9804,7 @@ function showStop(near: NearStop | null): void {
       yes.setAttribute('aria-label', 'Включить в маршрут: ' + item.label);
       yes.addEventListener('click', (event) => {
         event.stopPropagation();
-        decideNear(item, 'include');
+        void decideNear(item, 'include');
         showStop(near);
       });
       const no = document.createElement('button');
@@ -9731,7 +9815,7 @@ function showStop(near: NearStop | null): void {
       no.setAttribute('aria-label', 'Пропустить: ' + item.label);
       no.addEventListener('click', (event) => {
         event.stopPropagation();
-        decideNear(item, 'skip');
+        void decideNear(item, 'skip');
         showStop(near);
       });
       buttons.append(yes, no);
@@ -9744,7 +9828,7 @@ function showStop(near: NearStop | null): void {
       reset.setAttribute('aria-label', 'Сбросить решение: ' + item.label);
       reset.addEventListener('click', (event) => {
         event.stopPropagation();
-        decideNear(item, 'reset');
+        void decideNear(item, 'reset');
         showStop(near);
       });
       buttons.appendChild(reset);
@@ -10157,17 +10241,25 @@ async function startDrive(): Promise<void> {
     } else if (!continueDraft && !isModification && startPlatformCandidate) {
       const startPlatform = startPlatformCandidate;
       const startAnchor: LonLat = startPoint ? nearestPointOnPlatformCandidate(startPlatform, startPoint) : [startPlatform.lon, startPlatform.lat];
-      const proj = drive.projectOnCurrentEdge(startAnchor);
-      if (proj && proj.dist <= 35 && !platformHasStopNear(startPlatform.ref, proj.point, drive)) {
-        const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, proj.point, drive.currentEdgeAttachInfo());
-        if (record) {
-          const created = record.created;
-          drive.addInitialStop({
-            node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: created.tags ?? {} } as OsmNode,
-            label: created.name,
-            lon: created.lon,
-            lat: created.lat,
-          }, created);
+      const plan = planAutoStopForPlatform(startPlatform.ref, startAnchor);
+      if (plan) {
+        updateActiveStop(map, plan.point, livePlatformPoint(startPlatform.ref, startAnchor));
+        const choice = await askAutoStopCreation(autoStopPromptText(startPlatform.label, plan), {
+          secondaryLabel: 'Без stop_position',
+          cancelLabel: null,
+        });
+        updateActiveStop(map, null, null);
+        if (choice === 'create') {
+          const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, plan.point, drive.currentEdgeAttachInfo());
+          if (record) {
+            const created = record.created;
+            drive.addInitialStop({
+              node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: created.tags ?? {} } as OsmNode,
+              label: created.name,
+              lon: created.lon,
+              lat: created.lat,
+            }, created);
+          }
         }
       }
       drive.addInitialPlatform(startPlatformCandidate);
@@ -13176,6 +13268,12 @@ function bindUi(): void {
   });
   refreshOsmAuthUi();
   void initOsmAuth();
+  document.getElementById('auto-stop-create')?.addEventListener('click', () => closeAutoStopModal('create'));
+  document.getElementById('auto-stop-without')?.addEventListener('click', () => closeAutoStopModal('without'));
+  document.getElementById('auto-stop-cancel')?.addEventListener('click', () => closeAutoStopModal('cancel'));
+  document.getElementById('auto-stop-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeAutoStopModal(autoStopCanCancel ? 'cancel' : 'without');
+  });
   document.getElementById('stops-check-ok')?.addEventListener('click', () => closeStopsChecklist(true));
   document.getElementById('stops-check-cancel')?.addEventListener('click', () => closeStopsChecklist(false));
   document.getElementById('stops-check-modal')?.addEventListener('click', (event) => {
@@ -14200,6 +14298,11 @@ function bindUi(): void {
   map.on('mouseout', hideTooltip);
 
   window.addEventListener('keydown', (event) => {
+    if (autoStopResolve) {
+      if (event.key === 'Escape') { event.preventDefault(); closeAutoStopModal(autoStopCanCancel ? 'cancel' : 'without'); }
+      else if (event.key === 'Enter') { event.preventDefault(); closeAutoStopModal('create'); }
+      return;
+    }
     if (stopsCheckResolve) {
       if (event.key === 'Escape') { event.preventDefault(); closeStopsChecklist(false); }
       return;

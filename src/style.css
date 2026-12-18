@@ -2471,3 +2471,8 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .stop-tags-raw { margin-top: 4px; }
 .stop-tags-raw > summary { cursor: pointer; color: var(--muted); font-size: 10px; margin-bottom: 5px; user-select: none; }
 .stop-tags-raw[open] > summary { margin-bottom: 6px; }
+
+/* Подтверждение автосоздания stop_position */
+.auto-stop-card { width: min(540px, calc(100vw - 24px)); }
+.auto-stop-card #auto-stop-text { white-space: pre-line; line-height: 1.5; }
+.auto-stop-actions { flex-wrap: wrap; }
