@@ -1116,6 +1116,61 @@ function driveModeForSelection(): GraphMode {
 
 const relationLoads = new Map<number, Promise<void>>();
 const fullCache = new Map<number, OsmData>();
+/** Сохранённые отношения маршрутов (только relation, без геометрии): не даём маршрутам
+ *  пропасть из списка/поиска после смены области или загрузки в OSM. */
+const KNOWN_ROUTES_KEY = 'otc.knownRoutes.v1';
+const knownRoutes = new Map<number, OsmRelation>();
+try {
+  const raw = JSON.parse(localStorage.getItem(KNOWN_ROUTES_KEY) ?? 'null');
+  if (Array.isArray(raw)) {
+    for (const rel of raw) {
+      if (rel && rel.type === 'relation' && typeof rel.id === 'number' && rel.tags && Array.isArray(rel.members)) {
+        knownRoutes.set(rel.id, rel as OsmRelation);
+      }
+    }
+  }
+} catch { /* приватный режим или битый JSON */ }
+let knownRoutesSaveTimer: number | undefined;
+function saveKnownRoutesSoon(): void {
+  if (knownRoutesSaveTimer !== undefined) return;
+  knownRoutesSaveTimer = window.setTimeout(() => {
+    knownRoutesSaveTimer = undefined;
+    // Не даём «блокнотику» разрастаться бесконечно (старые маршруты давно не открывались).
+    const MAX_KNOWN_ROUTES = 800;
+    if (knownRoutes.size > MAX_KNOWN_ROUTES) {
+      for (const key of [...knownRoutes.keys()].slice(0, knownRoutes.size - MAX_KNOWN_ROUTES)) {
+        knownRoutes.delete(key);
+      }
+    }
+    try {
+      localStorage.setItem(KNOWN_ROUTES_KEY, JSON.stringify([...knownRoutes.values()]));
+    } catch { /* переполнение хранилища — не критично */ }
+  }, 300);
+}
+function rememberKnownRoutes(source: OsmData = data): void {
+  let changed = false;
+  for (const rel of source.relations.values()) {
+    if (rel.tags.type !== 'route' && rel.tags.type !== 'route_master') continue;
+    const prev = knownRoutes.get(rel.id);
+    if (!prev || (rel.version || 0) >= (prev.version || 0)) {
+      if (!prev || JSON.stringify(prev) !== JSON.stringify(rel)) {
+        knownRoutes.set(rel.id, rel);
+        changed = true;
+      }
+    }
+  }
+  if (changed) saveKnownRoutesSoon();
+}
+function mergeKnownRoutesInto(target: OsmData): void {
+  for (const [id, rel] of knownRoutes) {
+    const current = target.relations.get(id);
+    if (!current) target.relations.set(id, rel);
+    else if ((rel.version || 0) > (current.version || 0)) target.relations.set(id, rel);
+  }
+  rememberKnownRoutes(target);
+}
+
+
 
 async function ensureFullRelation(key: string): Promise<void> {
   const group = visibleGroups().find((entry) => entry.key === key);
@@ -5217,6 +5272,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     data = loaded;
     // загруженные целиком отношения не должны теряться при смене области
     for (const cached of fullCache.values()) mergeData(data, cached);
+    mergeKnownRoutesInto(data);
     applyLocalDataModifications(data);
     reapplyRoadEdits();
     restoreLocalDraftIfNeeded();
@@ -5262,6 +5318,7 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
     const loaded = await fetchRelationFull(id);
     fullCache.set(id, loaded);
     mergeData(data, loaded);
+    rememberKnownRoutes({ nodes: loaded.nodes, ways: loaded.ways, relations: data.relations });
     applyLocalDataModifications(data);
     reapplyRoadEdits();
     restoreLocalDraftIfNeeded();
@@ -11573,10 +11630,23 @@ async function exportAll(): Promise<void> {
 }
 
 /** Применить загруженный в OSM osmChange к локальным данным (с учётом new_id/new_version из diffResult). */
-function applyUploadedOsmChange(osmChangeXml: string, diffResultXml: string): void {
+interface UploadEffects {
+  nodes: Set<number>;
+  ways: Set<number>;
+  relations: Set<number>;
+  createdRelations: Set<number>;
+  deletedNodes: Set<number>;
+  deletedWays: Set<number>;
+  deletedRelations: Set<number>;
+}
+function applyUploadedOsmChange(osmChangeXml: string, diffResultXml: string): UploadEffects {
   const diff = parseOsmDiffResult(diffResultXml);
   const doc = new DOMParser().parseFromString(osmChangeXml, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length > 0) throw new Error('OSM вернул некорректный osmChange');
+  const effects: UploadEffects = {
+    nodes: new Set(), ways: new Set(), relations: new Set(),
+    createdRelations: new Set(), deletedNodes: new Set(), deletedWays: new Set(), deletedRelations: new Set(),
+  };
   const createdIds: Record<'node' | 'way' | 'relation', Map<number, number>> = {
     node: new Map(), way: new Map(), relation: new Map(),
   };
@@ -11612,6 +11682,12 @@ function applyUploadedOsmChange(osmChangeXml: string, diffResultXml: string): vo
     const oldId = Number(el.getAttribute('id'));
     if (!Number.isFinite(oldId)) return;
     const id = isCreate ? resolveId(type, oldId) : oldId;
+    if (type === 'node') effects.nodes.add(id);
+    else if (type === 'way') effects.ways.add(id);
+    else {
+      effects.relations.add(id);
+      if (isCreate) effects.createdRelations.add(id);
+    }
     if (type === 'node') {
       const node: OsmNode = {
         type: 'node',
@@ -11663,17 +11739,110 @@ function applyUploadedOsmChange(osmChangeXml: string, diffResultXml: string): vo
     const type = el.tagName;
     const id = Number(el.getAttribute('id'));
     if (!Number.isFinite(id)) continue;
-    if (type === 'node') data.nodes.delete(id);
-    else if (type === 'way') data.ways.delete(id);
-    else if (type === 'relation') data.relations.delete(id);
+    if (type === 'node') { data.nodes.delete(id); effects.deletedNodes.add(id); effects.nodes.add(id); }
+    else if (type === 'way') { data.ways.delete(id); effects.deletedWays.add(id); effects.ways.add(id); }
+    else if (type === 'relation') { data.relations.delete(id); effects.deletedRelations.add(id); effects.relations.add(id); }
   }
   routeIds = [...data.relations.values()]
     .filter((relation) => relation.tags.type === 'route' && routeMode(relation) !== null)
     .map((relation) => relation.id);
+  return effects;
+}
+
+/** Обновить/пересобрать только затронутые загрузкой записи fullCache, не теряя остальные маршруты. */
+function refreshFullCacheAfterUpload(effects: UploadEffects): void {
+  const updateCached = (cached: OsmData): void => {
+    for (const id of effects.nodes) {
+      if (!cached.nodes.has(id)) continue;
+      const node = data.nodes.get(id);
+      if (node) cached.nodes.set(id, node); else cached.nodes.delete(id);
+    }
+    for (const id of effects.ways) {
+      if (!cached.ways.has(id)) continue;
+      const way = data.ways.get(id);
+      if (way) cached.ways.set(id, way); else cached.ways.delete(id);
+    }
+    for (const id of effects.relations) {
+      if (!cached.relations.has(id)) continue;
+      const rel = data.relations.get(id);
+      if (rel) cached.relations.set(id, rel); else cached.relations.delete(id);
+    }
+    // Добавляем в кэш свежие недостающие узлы/way/отношения (например, вставленный
+    // stop_position или разрезанный way, общие с другими маршрутами).
+    const addNode = (id: number): void => {
+      if (cached.nodes.has(id)) return;
+      const node = data.nodes.get(id);
+      if (node) cached.nodes.set(id, node);
+    };
+    const addWay = (id: number): void => {
+      const way = data.ways.get(id);
+      if (!way) return;
+      cached.ways.set(way.id, way);
+      for (const nid of way.nodes) addNode(nid);
+    };
+    const seenRel = new Set<number>();
+    const addRel = (id: number): void => {
+      if (seenRel.has(id)) return;
+      seenRel.add(id);
+      const rel = data.relations.get(id);
+      if (!rel) return;
+      cached.relations.set(rel.id, rel);
+      for (const mem of rel.members) {
+        if (mem.type === 'node') addNode(mem.ref);
+        else if (mem.type === 'way') addWay(mem.ref);
+        else addRel(mem.ref);
+      }
+    };
+    for (const rel of [...cached.relations.values()]) addRel(rel.id);
+    for (const way of [...cached.ways.values()]) for (const nid of way.nodes) addNode(nid);
+  };
+  for (const cached of fullCache.values()) updateCached(cached);
+  const rebuild = new Set<number>();
+  for (const id of effects.relations) {
+    if (fullCache.has(id) || effects.createdRelations.has(id)) rebuild.add(id);
+  }
+  for (const id of rebuild) {
+    const rel = data.relations.get(id);
+    if (!rel) { fullCache.delete(id); fullRelations.delete(id); continue; }
+    const isRouteLike = rel.tags.type === 'route' || rel.tags.type === 'route_master';
+    if (!fullCache.has(id) && !isRouteLike) continue;
+    const cached: OsmData = { nodes: new Map(), ways: new Map(), relations: new Map() };
+    const seenRel = new Set<number>();
+    const addRel = (r: OsmRelation): void => {
+      if (seenRel.has(r.id)) return;
+      seenRel.add(r.id);
+      cached.relations.set(r.id, r);
+      for (const mem of r.members) {
+        if (mem.type === 'node') {
+          const node = data.nodes.get(mem.ref);
+          if (node) cached.nodes.set(node.id, node);
+        } else if (mem.type === 'way') {
+          const way = data.ways.get(mem.ref);
+          if (way) {
+            cached.ways.set(way.id, way);
+            for (const nid of way.nodes) {
+              const node = data.nodes.get(nid);
+              if (node) cached.nodes.set(node.id, node);
+            }
+          }
+        } else {
+          const child = data.relations.get(mem.ref);
+          if (child) addRel(child);
+        }
+      }
+    };
+    addRel(rel);
+    fullCache.set(id, cached);
+    fullRelations.add(id);
+  }
+  for (const id of effects.deletedRelations) {
+    fullCache.delete(id);
+    fullRelations.delete(id);
+  }
 }
 
 /** После успешной загрузки в OSM сбрасываем черновики и кэши, чтобы не загрузить те же правки повторно и не ждать F5. */
-function resetPendingStateAfterUpload(): void {
+function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   if (driving || drive) stopDrive('Загружено в OSM');
   stopRouteRun(false);
   releaseFleetFollow(false);
@@ -11749,8 +11918,17 @@ function resetPendingStateAfterUpload(): void {
   locallyModifiedRelations.clear();
   locallyModifiedNodes.clear();
   locallyModifiedWays.clear();
-  fullCache.clear();
-  fullRelations.clear();
+  if (effects) {
+    refreshFullCacheAfterUpload(effects);
+    // Удалённые при загрузке отношения убираем и из «блокнотика», иначе они
+    // воскреснут из localStorage после следующей загрузки области.
+    let knownChanged = false;
+    for (const id of effects.deletedRelations) {
+      if (knownRoutes.delete(id)) knownChanged = true;
+    }
+    if (knownChanged) saveKnownRoutesSoon();
+  }
+  rememberKnownRoutes(data);
   relationLoads.clear();
   // Выделение и история: старые ссылки на временные id больше не актуальны.
   selectedStop = null;
@@ -11979,8 +12157,8 @@ async function confirmUpload(): Promise<void> {
     let syncOk = true;
     let syncError = '';
     try {
-      applyUploadedOsmChange(sentXml, result.diffResult);
-      resetPendingStateAfterUpload();
+      const uploadEffects = applyUploadedOsmChange(sentXml, result.diffResult);
+      resetPendingStateAfterUpload(uploadEffects);
     } catch (error) {
       syncOk = false;
       syncError = error instanceof Error ? error.message : String(error);
