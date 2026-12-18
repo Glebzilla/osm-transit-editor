@@ -1039,9 +1039,10 @@ export class DriveController {
     for (const stop of this.stops) {
       if (this.passed.has(stopKey(stop.node.id))) continue;
       const stopPoint: LonLat = [stop.lon, stop.lat];
-      if (!onCurrentEdge(stopPoint)) continue;
       const dist = distanceMeters(position, stopPoint);
-      if (dist <= STOP_RADIUS) {
+      // stop_position может быть отдельной нодой не в составе way (просто лежит на дороге)
+      // или на следующем way той же проезжей части — проверяем по геометрии дороги, а не по way.nodes.
+      if (dist <= STOP_RADIUS && this.isStopOnCurrentRoad(stopPoint)) {
         nearStopByKey.set(stopKey(stop.node.id), stop);
         addNear({
           kind: 'stop',
