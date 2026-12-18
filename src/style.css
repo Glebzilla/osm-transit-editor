@@ -2155,15 +2155,34 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
   z-index: 11;
   right: 12px;
   bottom: 12px;
-  width: min(300px, calc(100vw - 24px));
-  max-height: min(200px, 34vh);
-  overflow: auto;
+  width: min(320px, calc(100vw - 24px));
+  max-height: min(440px, 58vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: 9px 11px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--panel);
   backdrop-filter: blur(10px);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+}
+/* Прокручивается только содержимое истории; кнопки «Отменить/Повторить/Экспорт/В OSM» всегда видны. */
+.history-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  margin-right: -3px;
+  padding-right: 3px;
+}
+.history-scroll .pending-deletions,
+.history-scroll .pending-route-edits {
+  max-height: none;
+  overflow: visible;
+}
+#history-panel > .history-actions {
+  flex: none;
+  margin-top: 6px;
 }
 #history-panel header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
 #history-panel h2 { margin: 0; color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; }
@@ -2175,8 +2194,8 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
     right: 12px;
     bottom: auto;
     top: calc(46vh + 22px);
-    width: min(240px, calc(100vw - 48px));
-    max-height: 28vh;
+    width: min(250px, calc(100vw - 48px));
+    max-height: 36vh;
     padding: 7px 9px;
   }
   #history-panel header { align-items: center; }
