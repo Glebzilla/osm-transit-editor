@@ -13841,12 +13841,16 @@ function bindUi(): void {
       const targetTags = target.type === 'node'
         ? (liveTagsFor('node', target.id) ?? data.nodes.get(target.id)?.tags ?? {})
         : (liveTagsFor('way', target.id) ?? data.ways.get(target.id)?.tags ?? {});
+      // Ручная остановка от платформы тоже привязывается к дороге: при экспорте её узел
+      // вставляется в way (а не остаётся отдельной точкой рядом с линией).
+      const attachWay = snap ? wayAttachInfo(snap.wayId, [snap.lon, snap.lat]) : undefined;
       const created: CreatedStop = {
         tempId: nextTempId--,
         lon: snap ? snap.lon : event.lngLat.lng,
         lat: snap ? snap.lat : event.lngLat.lat,
         name: target.name,
         mode: snap?.mode ?? ((stopModeForRpt(targetTags) as CreatedStop['mode']) || 'bus'),
+        ...(attachWay ? { attachWay } : {}),
       };
       createdStops.push(created);
       const existingArea = stopAreaRelationsForPlatform(target)[0] ?? null;
