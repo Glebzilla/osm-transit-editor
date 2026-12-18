@@ -8653,17 +8653,8 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
   drive.addCompanionStop(item, stopMember);
   // Старый stop_position той же остановки, оставшийся на старой/соседней дороге,
   // в этом заезде не предлагаем — вместо него новый стоп на текущей дороге.
-  const areaStopIds = stopIdsInAreaWithPlatform(item.ref);
-  for (const near of [...drive.nearbyStops()]) {
-    if (near.kind !== 'stop' || !near.node) continue;
-    const linked = (near.platform && near.platform.type === item.ref.type && near.platform.id === item.ref.id)
-      || areaStopIds.has(near.node.id);
-    if (!linked) continue;
-    if (drive.isStopOnCurrentRoad([near.lon, near.lat])) continue;
-    // Старый stop_position на другой дороге не включаем и не помечаем как выбранный — просто убираем из выбора.
-    drive.discardNear(near);
-  }
-  // Подсвечиваем созданный стоп и платформу; старый стоп на другой дороге больше не «активен».
+  // Старый stop_position на другой дороге оставляем в выборе (✔/✖) — пользователь сам решит,
+  // включать ли его; автоматически он не выбирается. Подсвечиваем созданный стоп и платформу.
   const platformPt = livePlatformPoint(item.ref);
   updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
   setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');

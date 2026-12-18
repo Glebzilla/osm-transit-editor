@@ -559,19 +559,6 @@ export class DriveController {
     if (this.removeIncludedNear(near)) this.callbacks.onDraft(this.snapshot());
   }
 
-  /**
-   * Полностью убрать объект из текущего выбора остановки (например, старый stop_position
-   * на другой проезжей части): он не попадает в маршрут и не показывается как «выбранный».
-   */
-  discardNear(near: NearStop): void {
-    if (this.state !== 'stop') return;
-    if (this.removeIncludedNear(near)) this.callbacks.onDraft(this.snapshot());
-    this.visitSkipped.delete(near);
-    const index = this.visitNear.indexOf(near);
-    if (index >= 0) this.visitNear.splice(index, 1);
-    this.passed.set(nearKey(near), [near.lon, near.lat]);
-    if (this.near === near) this.near = this.visitNear[0] ?? near;
-  }
 
   /** Включить/вернуть объект у текущей остановки: добавляет член в маршрут или убирает его. */
   toggleNear(near: NearStop): void {
