@@ -14427,31 +14427,50 @@ function fillRouteDeleteStops(relation: OsmRelation): void {
   const count = document.getElementById('route-delete-stops-count');
   if (!list) return;
   list.textContent = '';
-  const stopMembers = relation.members.filter((member) =>
-    member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role)));
+  const groups = extractStopGroupsForModify(relation);
+  const memberLabel = (member: OsmMember): string => {
+    if (member.type === 'node') {
+      const created = createdStops.find((item) => item.tempId === member.ref);
+      const tags = created?.tags ?? liveTagsFor('node', member.ref) ?? data.nodes.get(member.ref)?.tags;
+      return created?.name || tags?.name?.trim() || tags?.ref?.trim() || ('node #' + member.ref);
+    }
+    if (member.type === 'way') {
+      const tags = editedWays.get(member.ref) ?? data.ways.get(member.ref)?.tags;
+      return tags?.name?.trim() || tags?.ref?.trim() || ('way #' + member.ref);
+    }
+    return '#' + member.ref;
+  };
   if (count) {
-    count.textContent = 'В маршруте остановок/платформ: ' + stopMembers.length
-      + '. Они останутся в OSM и в других маршрутах.';
+    count.textContent = 'Остановок в маршруте: ' + groups.length
+      + ' (парные stop_position + платформа показаны одной строкой). Они останутся в OSM и в других маршрутах.';
   }
-  if (stopMembers.length === 0) {
+  if (groups.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'split-row muted';
     empty.textContent = 'В отношении маршрута нет остановок';
     list.appendChild(empty);
     return;
   }
-  stopMembers.forEach((member, index) => {
-    if (member.type !== 'node') return;
-    const id = member.ref;
-    const created = createdStops.find((item) => item.tempId === id);
-    const tags = created?.tags ?? liveTagsFor('node', id) ?? data.nodes.get(id)?.tags;
-    const name = created?.name || tags?.name?.trim() || tags?.ref?.trim() || ('node #' + id);
-    const roleLabel = isPlatformMemberRole(member.role) ? 'платформа' : 'остановка';
+  groups.forEach((group, index) => {
+    const stopName = group.stop ? memberLabel(group.stop) : '';
+    const platformNames = group.platforms.map(memberLabel);
+    let text: string;
+    if (stopName && platformNames.length > 0) {
+      const platforms = platformNames.filter((name) => name !== stopName);
+      text = stopName + ' — остановка + платформа'
+        + (platforms.length > 0 ? ' (' + platforms.join(', ') + ')' : '');
+    } else if (stopName) {
+      text = stopName + ' — остановка';
+    } else if (platformNames.length > 0) {
+      text = platformNames.join(', ') + ' — платформа';
+    } else {
+      text = 'объект без названия';
+    }
     const row = document.createElement('div');
     row.className = 'split-row';
     const num = document.createElement('b');
     num.textContent = (index + 1) + '. ';
-    row.append(num, document.createTextNode(name + ' · ' + roleLabel + ' (' + member.role + ')'));
+    row.append(num, document.createTextNode(text));
     list.appendChild(row);
   });
 }
@@ -14486,8 +14505,7 @@ async function openRouteDeleteFlow(): Promise<void> {
   }
   const relation = data.relations.get(group.relation.id) ?? group.relation;
   routeDeleteContext = { group, relation, relationId: relation.id };
-  const stopsCount = relation.members.filter((member) =>
-    member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role))).length;
+  const stopsCount = extractStopGroupsForModify(relation).length;
   const info = document.getElementById('route-delete-info');
   if (info) {
     const from = relation.tags.from ?? group.relation.tags.from ?? '';
