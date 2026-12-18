@@ -187,26 +187,6 @@
           <button id="road-edit-toggle" type="button" title="Редактирование вершин дорог: перемещение, вставка, удаление, типы (только Pro и режим «Остановки»)">Редактировать точки</button>
           <button id="road-insert-toggle" type="button" disabled title="Кликните по дороге, чтобы вставить новую точку в way">+ Точка</button>
         </div>
-        <section class="xmas-create pro-only">
-          <label>Новогодние объекты (3D)</label>
-          <select id="xmas-kind" title="Тип новогоднего объекта">
-            <option value="tree">🎄 Ёлка</option>
-            <option value="cone">🎄 Ёлка-конус</option>
-            <option value="market">🎪 Новогодняя ярмарка</option>
-            <option value="lighting">✨ Праздничная подсветка</option>
-            <option value="ice_rink">⛸️ Каток</option>
-            <option value="crib">🌟 Вертеп</option>
-            <option value="pyramid">🎄 Рождественская пирамида</option>
-            <option value="santas-grotto">🎅 Грот Санты</option>
-            <option value="santas-letterbox">✉️ Почта Деда Мороза</option>
-            <option value="shop">🛍️ Новогодний магазин</option>
-            <option value="event">🎪 Новогоднее событие</option>
-            <option value="schwibbogen">🕯️ Швиббоген</option>
-          </select>
-          <input id="xmas-name" type="text" placeholder="Название (необязательно)" autocomplete="off" />
-          <button id="xmas-add" type="button" title="Кликните по карте — 3D-фигурка объекта появится сразу; Esc — закончить">🎄 Поставить на карте</button>
-          <div id="xmas-created-list" class="xmas-created-list"></div>
-        </section>
         <div id="road-node-panel" class="road-node-panel hidden">
           <div id="road-node-title" class="stop-edit-title"></div>
           <div id="road-node-meta" class="stop-edit-meta"></div>
@@ -275,6 +255,27 @@
           <div class="road-legacy-legend"><i></i> оранжевая вершина — переход со старой схемой тегов</div>
           <div id="road-node-status" class="road-node-status"></div>
         </div>
+      </section>
+
+      <section class="xmas-create pro-only" data-modes="stops">
+        <label title="Новогодние объекты OpenStreetMap с тегом xmas:feature — 3D-фигурка появляется сразу после клика по карте">xmas:feature</label>
+        <select id="xmas-kind" title="Тип новогоднего объекта">
+          <option value="tree">🎄 Ёлка</option>
+          <option value="cone">🎄 Ёлка-конус</option>
+          <option value="market">🎪 Новогодняя ярмарка</option>
+          <option value="lighting">✨ Праздничная подсветка</option>
+          <option value="ice_rink">⛸️ Каток</option>
+          <option value="crib">🌟 Вертеп</option>
+          <option value="pyramid">🎄 Рождественская пирамида</option>
+          <option value="santas-grotto">🎅 Грот Санты</option>
+          <option value="santas-letterbox">✉️ Почта Деда Мороза</option>
+          <option value="shop">🛍️ Новогодний магазин</option>
+          <option value="event">🎪 Новогоднее событие</option>
+          <option value="schwibbogen">🕯️ Швиббоген</option>
+        </select>
+        <input id="xmas-name" type="text" placeholder="Название (необязательно)" autocomplete="off" />
+        <button id="xmas-add" type="button" title="Кликните по карте — 3D-фигурка объекта появится сразу; Esc — закончить">🎄 Поставить на карте</button>
+        <div id="xmas-created-list" class="xmas-created-list"></div>
       </section>
 
       <section class="drive" data-modes="route">
