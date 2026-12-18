@@ -11539,6 +11539,20 @@ async function startDrive(): Promise<void> {
     setDriveStatus('Нет дорог для вождения — загрузите область');
     return;
   }
+  // «Поехали» без активного черновика/изменения/мастера — это создание нового маршрута:
+  // открываем мастер, даже если в списке просто выбран существующий маршрут (его правка — через «Изменить маршрут»).
+  const hasDraftContent = !!draft && (draft.ways.length > 0 || draft.stops.length > 0 || draft.path.length > 0);
+  if (!routeModification && !resumeDraftDirectly && !newRouteKind) {
+    if (hasDraftContent) {
+      if (!(draft!.ways.length > 0 && draft!.path.length > 0)) {
+        setDriveStatus('В черновике нет записанной линии — удалите его кнопкой «🗑 Удалить» или нажмите «✚ Новый маршрут»');
+        return;
+      }
+    } else {
+      await beginNewRouteWithCheck();
+      return;
+    }
+  }
   if (!startPoint) {
     if (pickingStart) {
       // Уже выбираем старт — не открываем вопрос заново, только напоминаем, что кликнуть.
@@ -11565,6 +11579,18 @@ async function startDrive(): Promise<void> {
     } else {
       const choice = await askDraftChoice(draft!.ways.length, draft!.stops.length);
       if (choice === 'cancel') return;
+      if (choice === 'new') {
+        // «Начать новый маршрут» из вопроса о черновике — через мастер нового маршрута.
+        draft = null;
+        draftSnapshot = null;
+        updateDraft(map, []);
+        refreshDraftStops();
+        renderDraftMembers();
+        updateRoutePanel();
+        scheduleLocalDraftSave();
+        await beginNewRouteWithCheck();
+        return;
+      }
       continueDraft = choice === 'continue';
     }
   }
