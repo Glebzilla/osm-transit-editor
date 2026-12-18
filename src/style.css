@@ -2647,3 +2647,14 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
   .finish-actions-grid { grid-template-columns: 1fr; }
   .finish-schematic { height: 220px; }
 }
+
+/* Несохранённые изменения маршрутов в истории правок (можно убрать из очереди) */
+.pending-route-edits { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; max-height: 26vh; overflow: auto; }
+.pending-route-edits.hidden { display: none; }
+.pending-route-edits-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.pending-route-edits-title { color: #f0c27a; font-size: 10px; line-height: 1.3; }
+.pending-route-edits-head button { flex: none; padding: 2px 6px; font-size: 10px; }
+.pending-route-edit-row { display: flex; align-items: center; gap: 6px; padding: 4px 5px; border: 1px solid #4a3a22; border-radius: 6px; background: #1c1810; font-size: 10px; }
+.pending-route-edit-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pending-route-edit-row button { flex: none; padding: 2px 6px; font-size: 10px; }
+#upload-extra-warning.hidden { display: none; }

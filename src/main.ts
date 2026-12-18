@@ -1057,6 +1057,7 @@ function renderHistory(): void {
   const redoButton = document.getElementById('history-redo') as HTMLButtonElement;
   if (redoButton) redoButton.disabled = !undone.some((entry) => !!entry.redo);
   renderPendingRouteDeletions();
+  renderPendingRouteEdits();
   layoutPanels();
 }
 
@@ -1089,6 +1090,123 @@ function renderPendingRouteDeletions(): void {
     row.append(label, restore);
     box.appendChild(row);
   }
+}
+
+/** Название и владелец pending-XML части (для списка несохранённых изменений маршрутов). */
+function pendingRouteEditInfo(part: string): { ownerId: number | null; label: string; isNew: boolean } {
+  const ownerId = pendingXmlPartOwnerId(part);
+  const relBlocks = [...part.matchAll(/<relation\b[^>]*\bid="(-?\d+)"[^>]*>([\s\S]*?)<\/relation>/g)];
+  const owner = relBlocks.find((match) => Number(match[1]) === ownerId) ?? relBlocks[relBlocks.length - 1];
+  const body = owner?.[2] ?? '';
+  const name = decodeXmlText(/<tag k="name" v="([^"]*)"/.exec(body)?.[1] ?? '');
+  const ref = decodeXmlText(/<tag k="ref" v="([^"]*)"/.exec(body)?.[1] ?? '');
+  return {
+    ownerId,
+    label: name || (ref ? '№ ' + ref : '') || ('#' + String(ownerId ?? '?')),
+    isNew: ownerId !== null && ownerId < 0,
+  };
+}
+
+/** Показать несохранённые изменения маршрутов из очереди с возможностью убрать их из экспорта/загрузки. */
+function renderPendingRouteEdits(): void {
+  const box = document.getElementById('pending-route-edits');
+  if (!box) return;
+  box.textContent = '';
+  const count = pendingModifiedRouteXmlParts.length;
+  box.classList.toggle('hidden', count === 0);
+  if (count === 0) return;
+  const head = document.createElement('div');
+  head.className = 'pending-route-edits-head';
+  const title = document.createElement('div');
+  title.className = 'pending-route-edits-title';
+  title.textContent = 'Несохранённые изменения маршрутов (ещё не в OSM): ' + count;
+  head.appendChild(title);
+  if (count > 1) {
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.textContent = 'Убрать все';
+    clear.title = 'Убрать все несохранённые изменения маршрутов из очереди. Текущий черновик нового маршрута и правки остановок не затрагиваются';
+    let armed = false;
+    let timer: number | undefined;
+    clear.addEventListener('click', () => {
+      if (!armed) {
+        armed = true;
+        clear.textContent = 'Точно убрать все?';
+        timer = window.setTimeout(() => {
+          armed = false;
+          if (clear.isConnected) clear.textContent = 'Убрать все';
+        }, 4000);
+        return;
+      }
+      if (timer !== undefined) window.clearTimeout(timer);
+      const parts = pendingModifiedRouteXmlParts.slice();
+      const names = [...new Set(parts.map((part) => pendingRouteEditInfo(part).label))];
+      discardPendingRouteEdits(parts, 'несохранённые изменения маршрутов (' + parts.length + ')'
+        + (names.length ? ': ' + names.slice(0, 5).join(', ') + (names.length > 5 ? ' …' : '') : ''));
+    });
+    head.appendChild(clear);
+  }
+  box.appendChild(head);
+  for (const part of pendingModifiedRouteXmlParts) {
+    const info = pendingRouteEditInfo(part);
+    const row = document.createElement('div');
+    row.className = 'pending-route-edit-row';
+    const label = document.createElement('span');
+    const idText = info.ownerId !== null && info.ownerId > 0 ? ' · #' + info.ownerId : '';
+    label.textContent = (info.isNew ? 'новый маршрут' : 'изменён маршрут') + ' «' + info.label + '»' + idText;
+    label.title = 'Эти несохранённые правки войдут в экспорт и загрузку, пока не убраны из очереди';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.title = 'Убрать несохранённые правки этого маршрута из очереди (не отправлять в OSM)';
+    remove.addEventListener('click', () => discardPendingRouteEdits([part], info.label));
+    row.append(label, remove);
+    box.appendChild(row);
+  }
+}
+
+/** Убрать pending-XML части маршрутов из очереди и локальных правок (в OSM ничего не отправляется). */
+function discardPendingRouteEdits(parts: string[], label: string): void {
+  if (parts.length === 0) return;
+  const removeSet = new Set(parts);
+  for (let i = pendingModifiedRouteXmlParts.length - 1; i >= 0; i--) {
+    if (removeSet.has(pendingModifiedRouteXmlParts[i])) pendingModifiedRouteXmlParts.splice(i, 1);
+  }
+  const ownerIds = new Set<number>();
+  for (const part of parts) {
+    const id = pendingXmlPartOwnerId(part);
+    if (id !== null) ownerIds.add(id);
+  }
+  let removedLoaded = 0;
+  for (const id of ownerIds) {
+    const wasLocal = locallyModifiedRelations.has(id);
+    locallyModifiedRelations.delete(id);
+    editedRelations.delete(id);
+    disabledRoutes.delete(id);
+    if (wasLocal && data.relations.has(id)) {
+      data.relations.delete(id);
+      fullRelations.delete(id);
+      routeIds = routeIds.filter((entry) => entry !== id);
+      removedLoaded++;
+      if (selectedGroup()?.relation.id === id) {
+        selectedRouteKey = null;
+        selectedRouteRelationId = null;
+        routes3d.setSelected(null, false);
+      }
+    }
+  }
+  refreshGraph(false);
+  render();
+  updateRoutePanel();
+  updateRunButtons();
+  updateExportButton();
+  renderHistory();
+  syncRelationUrl();
+  scheduleLocalDraftSave();
+  const message = 'Убрано из очереди несохранённых изменений: ' + label
+    + (removedLoaded > 0 ? ' · исходные данные этих маршрутов подгрузятся из OSM заново' : '');
+  setStatus(message);
+  setDriveStatus(message);
 }
 
 function restoreDeletedRoute(id: number): void {
@@ -14661,6 +14779,31 @@ async function openUploadModal(): Promise<void> {
         + ' · изменено: ' + converted.modified
         + ' · удалено: ' + converted.deleted
         + ' · всего объектов: ' + converted.total;
+    }
+    const extraWarning = document.getElementById('upload-extra-warning');
+    if (extraWarning) {
+      const extraNames: string[] = [];
+      for (const part of pendingModifiedRouteXmlParts) {
+        const info = pendingRouteEditInfo(part);
+        const text = (info.isNew ? 'новый' : 'изменён') + ' «' + info.label + '»'
+          + (info.ownerId !== null && info.ownerId > 0 ? ' #' + info.ownerId : '');
+        if (!extraNames.includes(text)) extraNames.push(text);
+      }
+      for (const id of disabledRoutes) {
+        const rel = data.relations.get(id);
+        const label = rel ? (rel.tags.name || rel.tags.ref || ('#' + id)) : ('#' + id);
+        const text = 'выключен «' + label + '» #' + id;
+        if (!extraNames.includes(text)) extraNames.push(text);
+      }
+      if (extraNames.length > 0) {
+        extraWarning.textContent = '⚠ Кроме текущего черновика/остановок, в пакет войдут несохранённые изменения маршрутов: '
+          + extraNames.join(', ')
+          + '. Если они не нужны, закройте окно и уберите их в «Истории правок» (кнопка «×» или «Убрать все»).';
+        extraWarning.classList.remove('hidden');
+      } else {
+        extraWarning.textContent = '';
+        extraWarning.classList.add('hidden');
+      }
     }
     const comment = document.getElementById('upload-comment') as HTMLInputElement | null;
     if (comment) {

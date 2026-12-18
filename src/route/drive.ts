@@ -321,6 +321,13 @@ export class DriveController {
     for (const item of this.visitNear) byKey.set(nearKey(item), item);
     const merged = found.map((item) => byKey.get(nearKey(item)) ?? item);
     this.visitNear = merged;
+    // Автосозданный stop_position (companion платформы) уже включён в маршрут:
+    // не показываем его как отдельный невыбранный объект, иначе его включат второй раз.
+    for (const item of merged) {
+      if (item.kind !== 'stop' || this.visitIncluded.has(item)) continue;
+      const companion = this.companionStopMemberForStopNear(item);
+      if (companion) this.visitIncluded.set(item, companion);
+    }
     if (!this.near || !merged.includes(this.near)) this.near = merged[0] ?? this.near;
   }
 
@@ -543,7 +550,16 @@ export class DriveController {
   }
 
   isNearIncluded(near: NearStop): boolean {
-    return this.visitIncluded.has(near);
+    return this.visitIncluded.has(near) || !!this.companionStopMemberForStopNear(near);
+  }
+
+  /** stop_position, автоматически добавленный на этой стоянке к платформе. */
+  private companionStopMemberForStopNear(near: NearStop): RouteStop | null {
+    if (near.kind !== 'stop' || !near.node) return null;
+    for (const member of this.visitCompanionStops.values()) {
+      if (member.stopId === near.node.id) return member;
+    }
+    return null;
   }
 
   /** В начале изменения маршрута: объекты у стартовой остановки уже учтены в маршруте. */
@@ -559,24 +575,46 @@ export class DriveController {
 
   private removeIncludedNear(near: NearStop): boolean {
     const existing = this.visitIncluded.get(near);
-    if (!existing) return false;
-    const index = this.draft.stops.indexOf(existing);
-    if (index >= 0) this.draft.stops.splice(index, 1);
+    const companionOfPlatform = this.visitCompanionStops.get(near);
+    const companionForStop = this.companionStopMemberForStopNear(near);
+    const targets = new Set<RouteStop>();
+    if (existing) targets.add(existing);
+    if (companionOfPlatform) targets.add(companionOfPlatform);
+    if (companionForStop) targets.add(companionForStop);
+    if (targets.size === 0) return false;
+    for (const member of targets) {
+      const index = this.draft.stops.indexOf(member);
+      if (index >= 0) this.draft.stops.splice(index, 1);
+    }
+    for (const [key, member] of [...this.visitIncluded]) {
+      if (targets.has(member)) this.visitIncluded.delete(key);
+    }
     this.visitIncluded.delete(near);
-    const companion = this.visitCompanionStops.get(near);
-    if (companion) {
-      const ci = this.draft.stops.indexOf(companion);
-      if (ci >= 0) this.draft.stops.splice(ci, 1);
-      this.visitCompanionStops.delete(near);
+    for (const [key, member] of [...this.visitCompanionStops]) {
+      if (targets.has(member)) this.visitCompanionStops.delete(key);
     }
     return true;
   }
 
   /** ✔: включить объект в маршрут на этом цикле. */
   includeNear(near: NearStop): void {
-    if (this.state !== 'stop' || this.visitIncluded.has(near)) return;
+    if (this.state !== 'stop' || this.isNearIncluded(near)) return;
     this.visitSkipped.delete(near);
+    // Тот же stop_position уже добавлен на этой стоянке как companion платформы —
+    // не дублируем его в маршруте.
+    const companion = this.companionStopMemberForStopNear(near);
+    if (companion) {
+      this.visitIncluded.set(near, companion);
+      return;
+    }
     const member = this.memberFor(near);
+    const key = memberKey(member);
+    for (const existing of [...this.visitIncluded.values(), ...this.visitCompanionStops.values()]) {
+      if (memberKey(existing) === key) {
+        this.visitIncluded.set(near, existing);
+        return;
+      }
+    }
     this.draft.stops.push(member);
     this.visitIncluded.set(near, member);
     this.callbacks.onDraft(this.snapshot());
@@ -600,7 +638,7 @@ export class DriveController {
   /** Включить/вернуть объект у текущей остановки: добавляет член в маршрут или убирает его. */
   toggleNear(near: NearStop): void {
     if (this.state !== 'stop') return;
-    if (this.visitIncluded.has(near) || this.visitSkipped.has(near)) this.resetNear(near);
+    if (this.isNearIncluded(near) || this.visitSkipped.has(near)) this.resetNear(near);
     else this.includeNear(near);
   }
 
@@ -615,9 +653,15 @@ export class DriveController {
     if (!platformMember || this.visitCompanionStops.has(platformNear)) return;
     const index = this.draft.stops.indexOf(platformMember);
     if (index < 0) return;
-    if (this.draft.stops.some((item) => (item.role ?? 'stop') !== 'platform' && item.stopId === stopMember.stopId)) return;
+    const key = memberKey(stopMember);
+    // На этой стоянке такой stop_position уже выбран (например, вручную) — не дублируем.
+    for (const existing of [...this.visitIncluded.values(), ...this.visitCompanionStops.values()]) {
+      if (memberKey(existing) === key) return;
+    }
     this.draft.stops.splice(index, 0, stopMember);
     this.visitCompanionStops.set(platformNear, stopMember);
+    const stopNear = this.visitNear.find((item) => item.kind === 'stop' && item.node?.id === stopMember.stopId);
+    if (stopNear) this.visitIncluded.set(stopNear, stopMember);
     this.callbacks.onDraft(this.snapshot());
   }
 

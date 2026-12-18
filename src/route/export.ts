@@ -225,6 +225,43 @@ export function orderRouteStops(stops: RouteStop[]): RouteStop[] {
   return ordered;
 }
 
+/**
+ * Убрать двойные члены одной стоянки, случайно попавшие в черновик:
+ * stop → [platform] → тот же stop или повтор той же платформы подряд.
+ * Настоящее повторное посещение остановки на кольцевом маршруте (между ними есть
+ * другие остановки) сохраняется.
+ */
+function dedupeConsecutiveStops(stops: RouteStop[]): RouteStop[] {
+  const keyOf = (member: RouteStop): string => {
+    if ((member.role ?? 'stop') === 'platform') {
+      const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
+      return 'p:' + ref.type + ':' + ref.id;
+    }
+    return 's:' + (member.created ? 'c:' + member.created.tempId : 'n:' + member.stopId);
+  };
+  const out: RouteStop[] = [];
+  for (const member of stops) {
+    const key = keyOf(member);
+    const isPlatform = (member.role ?? 'stop') === 'platform';
+    if (out.length > 0 && keyOf(out[out.length - 1]) === key) continue;
+    if (isPlatform) {
+      let j = out.length - 1;
+      let duplicate = false;
+      while (j >= 0 && (out[j].role ?? 'stop') === 'platform') {
+        if (keyOf(out[j]) === key) { duplicate = true; break; }
+        j--;
+      }
+      if (duplicate) continue;
+    } else {
+      let j = out.length - 1;
+      while (j >= 0 && (out[j].role ?? 'stop') === 'platform') j--;
+      if (j >= 0 && keyOf(out[j]) === key) continue;
+    }
+    out.push(member);
+  }
+  return out;
+}
+
 interface RouteMemberOut {
   type: 'node' | 'way';
   ref: number;
@@ -236,7 +273,7 @@ interface RouteMemberOut {
  * (платформа, если она есть, иначе сама остановка); без дублирования stop_position+platform.
  */
 function refinedRouteMembers(stops: RouteStop[]): RouteMemberOut[] {
-  const { pairs, leftovers } = groupRouteStops(stops);
+  const { pairs, leftovers } = groupRouteStops(dedupeConsecutiveStops(stops));
   const out: RouteMemberOut[] = [];
   for (const { stop, platform } of pairs) {
     if (platform) {
@@ -476,24 +513,30 @@ export function buildRouteOsm(
   }
 
   xml += '  <relation id="-1" version="0">\n';
+  const stopsForRelation = dedupeConsecutiveStops(draft.stops);
   if (refined) {
-    for (const member of refinedRouteMembers(draft.stops)) {
+    for (const member of refinedRouteMembers(stopsForRelation)) {
       xml += '    <member type="' + member.type + '" ref="' + member.ref + '" role="'
         + member.role + '"/>\n';
     }
   } else {
-    for (const member of orderRouteStops(draft.stops)) {
+    let lastMemberKey = '';
+    const emitMember = (type: string, ref: number, role: string): void => {
+      const key = type + ':' + ref + ':' + role;
+      if (key === lastMemberKey) return;
+      lastMemberKey = key;
+      xml += '    <member type="' + type + '" ref="' + ref + '" role="' + role + '"/>\n';
+    };
+    for (const member of orderRouteStops(stopsForRelation)) {
       if ((member.role ?? 'stop') === 'platform') {
         const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
-        xml += '    <member type="' + ref.type + '" ref="' + ref.id + '" role="'
-          + relationRole(member, 'platform') + '"/>\n';
+        emitMember(ref.type, ref.id, relationRole(member, 'platform'));
         continue;
       }
       const stopRef = member.created ? member.created.tempId : member.stopId;
-      xml += '    <member type="node" ref="' + stopRef + '" role="' + relationRole(member, 'stop') + '"/>\n';
+      emitMember('node', stopRef, relationRole(member, 'stop'));
       if (member.platform) {
-        xml += '    <member type="' + member.platform.type + '" ref="' + member.platform.id
-          + '" role="' + relationRole(member, 'platform') + '"/>\n';
+        emitMember(member.platform.type, member.platform.id, relationRole(member, 'platform'));
       }
     }
   }

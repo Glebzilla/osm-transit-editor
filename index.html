@@ -492,6 +492,7 @@
       </header>
       <div id="history-list" class="history-list"></div>
       <div id="pending-deletions" class="pending-deletions hidden"></div>
+      <div id="pending-route-edits" class="pending-route-edits hidden"></div>
       <div class="history-actions">
         <button id="history-undo" disabled>Отменить</button>
         <button id="history-redo" disabled>Повторить</button>
@@ -1079,6 +1080,7 @@
       <div class="split-card start-card upload-card">
         <h3 id="upload-title">Загрузка в OpenStreetMap</h3>
         <div id="upload-summary" class="modify-info"></div>
+        <div id="upload-extra-warning" class="modify-warning hidden"></div>
         <div class="modify-warning">⚠ Проверьте изменения перед загрузкой: они сразу попадут в OSM. Конфликты с чужими правками OSM API отклонит с ошибкой.</div>
         <label class="feedback-label" for="upload-comment">Комментарий к пакету правок</label>
         <input id="upload-comment" type="text" maxlength="240" placeholder="OSM Transit Editor: правки маршрутов и остановок" />
