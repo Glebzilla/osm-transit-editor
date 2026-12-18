@@ -3738,12 +3738,13 @@ async function chooseCopyRoute(): Promise<void> {
     return;
   }
   if (!(await askStopsChecklist())) return;
-  if (!fullRelations.has(group.relation.id)) {
+  const needsFullLoad = group.relation.id > 0 && !fullRelations.has(group.relation.id);
+  if (needsFullLoad) {
     setStatus('Загружаем полный маршрут…');
     await ensureFullRelation(group.key);
   }
   const freshGroup = visibleGroups().find((entry) => entry.relation.id === group.relation.id) ?? null;
-  if (!freshGroup || !fullRelations.has(freshGroup.relation.id)) {
+  if (!freshGroup || (needsFullLoad && !fullRelations.has(freshGroup.relation.id))) {
     setStatus('Не удалось загрузить полный маршрут', 'error');
     return;
   }
@@ -3816,7 +3817,7 @@ async function openModifyModal(options?: { copyProps?: RoutePropEdits; copyEbusT
     setDriveStatus(initialReason);
     return;
   }
-  if (!fullRelations.has(initialGroup.relation.id)) {
+  if (initialGroup.relation.id > 0 && !fullRelations.has(initialGroup.relation.id)) {
     setStatus('Загружаем полный маршрут…');
     await ensureFullRelation(initialGroup.key);
     if (!fullRelations.has(initialGroup.relation.id)) {
@@ -4630,7 +4631,8 @@ async function applyRouteCopyDirect(): Promise<void> {
     members: relation.members.map((member) => ({ ...member })),
     tags: buildCopyTags(relation, ctx.props),
   };
-  pendingModifiedRouteXmlParts.push(buildRouteModificationOsm(newRelation, workData, oldData, []));
+  queuePendingRouteXml(buildRouteModificationOsm(newRelation, workData, oldData, []), newRelation.id);
+  fullRelations.add(newRelation.id);
   data.relations.set(newRelation.id, newRelation);
   locallyModifiedRelations.set(newRelation.id, newRelation);
   rememberLocalDataChanges(oldData, workData);
@@ -5064,7 +5066,8 @@ async function applyRouteModification(): Promise<void> {
       .map((mem) => createdStops.find((item) => item.tempId === mem.ref))
       .filter((item): item is CreatedStop => !!item);
     if (createdInRoute.length > 0) attachCreatedStopsToWays(workData, createdInRoute);
-    pendingModifiedRouteXmlParts.push(buildRouteModificationOsm(newRelation, workData, oldData, otherRelationsFinal));
+    queuePendingRouteXml(buildRouteModificationOsm(newRelation, workData, oldData, otherRelationsFinal), newRelation.id);
+    if (newRelation.id < 0) fullRelations.add(newRelation.id);
     // Сохраняем в локальных данных и переписанные при резке чужие отношения,
     // чтобы повторное изменение без перезагрузки работало с актуальной картиной.
     for (const other of otherRelationsFinal) {
@@ -5301,7 +5304,8 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
         if (changed) otherRelations.push(rel);
       }
     }
-    pendingModifiedRouteXmlParts.push(buildRouteModificationOsm(newRelation, workData, oldData, otherRelations));
+    queuePendingRouteXml(buildRouteModificationOsm(newRelation, workData, oldData, otherRelations), newRelation.id);
+    if (newRelation.id < 0) fullRelations.add(newRelation.id);
     for (const other of otherRelations) {
       workData.relations.set(other.id, other);
       locallyModifiedRelations.set(other.id, other);
@@ -5412,7 +5416,7 @@ function modificationBlockReason(group: RouteGroup | null): string {
     return 'Сейчас создаётся копия маршрута ' + routeCopy.group.label + ' — сохраните или отмените создание копии';
   }
   const pendingRoutes = pendingRouteSaveNames();
-  if (pendingRoutes) {
+  if (pendingRoutes && pendingRouteEditsForOther(group.relation.id)) {
     return 'Сначала сохраните или отмените изменения: ' + pendingRoutes
       + ' — загрузите в OSM или экспортируйте .osm; после этого можно менять другой маршрут';
   }
@@ -10102,10 +10106,11 @@ function focusExistingMember(member: { type: string; ref: number }): void {
 }
 /** Есть ли несохранённые правки ДРУГИХ маршрутов (кроме relationId). */
 function pendingRouteEditsForOther(relationId: number): boolean {
+  // Часть очереди, относящаяся к тому же маршруту (в т.ч. копии с отрицательным id), не мешает
+  // редактировать этот же маршрут дальше; мешают только правки/удаления ДРУГИХ маршрутов.
   for (const part of pendingModifiedRouteXmlParts) {
-    for (const match of part.matchAll(/<relation\b[^>]*\bid="(-?\d+)"/g)) {
-      if (Number(match[1]) !== relationId) return true;
-    }
+    const ids = [...part.matchAll(/<relation\b[^>]*\bid="(-?\d+)"/g)].map((match) => Number(match[1]));
+    if (ids.length > 0 && !ids.includes(relationId)) return true;
   }
   if (pendingDeletedRouteNames()) return true;
   for (const [id, tags] of editedRelations) {
@@ -10129,6 +10134,59 @@ function existingMembersBlockReason(relation: OsmRelation): string {
     return 'Сначала сохраните или отмените изменения другого маршрута';
   }
   return '';
+}
+
+/** Слить новую XML-часть в уже существующую часть очереди для того же маршрута. */
+function mergePendingRouteXmlPart(existingPart: string, newPart: string, relationId: number): string {
+  const elemRe = /<(node|way|relation)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1>)/g;
+  const keyOf = (block: string): string | null => {
+    const openEnd = block.indexOf('>');
+    const openTag = openEnd >= 0 ? block.slice(0, openEnd + 1) : block;
+    const tag = /^<(node|way|relation)\b/.exec(block)?.[1];
+    const id = /\bid="(-?\d+)"/.exec(openTag)?.[1];
+    return tag && id !== undefined ? tag + ':' + id : null;
+  };
+  const hasAction = (block: string): boolean => /\baction="[^"]+"/.test(block.slice(0, block.indexOf('>') + 1));
+  const map = new Map<string, string>();
+  const order: string[] = [];
+  const add = (block: string): void => {
+    const key = keyOf(block);
+    if (!key) return;
+    if (!map.has(key)) order.push(key);
+    map.set(key, block);
+  };
+  for (const match of existingPart.matchAll(elemRe)) add(match[0]);
+  for (const match of newPart.matchAll(elemRe)) {
+    const block = match[0];
+    const key = keyOf(block);
+    if (!key) continue;
+    const existing = map.get(key);
+    if (!existing) {
+      order.push(key);
+      map.set(key, block);
+      continue;
+    }
+    const [tag, idStr] = key.split(':');
+    const id = Number(idStr);
+    if (tag === 'relation' && id === relationId) {
+      map.set(key, block);
+      continue;
+    }
+    // Старый изменённый способ/узел не затираем контекстным (без action) блоком.
+    if (hasAction(block) || id < 0) map.set(key, block);
+  }
+  const body = order.map((key) => map.get(key)!).join('\n');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<osm version="0.6" generator="osm-transit-editor">\n' + body + '\n</osm>\n';
+}
+
+function queuePendingRouteXml(newXml: string, relationId: number): void {
+  const relRe = new RegExp('<relation\\b[^>]*\\bid="' + relationId + '"[^>]*>');
+  for (let i = 0; i < pendingModifiedRouteXmlParts.length; i++) {
+    if (!relRe.test(pendingModifiedRouteXmlParts[i])) continue;
+    pendingModifiedRouteXmlParts[i] = mergePendingRouteXmlPart(pendingModifiedRouteXmlParts[i], newXml, relationId);
+    return;
+  }
+  pendingModifiedRouteXmlParts.push(newXml);
 }
 
 /** Обновить XML-часть очереди для отношения после правки его состава. */
@@ -14791,8 +14849,10 @@ function toggleDisableSelectedRoute(): void {
   const group = selectedGroup();
   if (!group) return;
   const reason = modificationBlockReason(group);
-  if (reason) {
-    openRouteActionBlocked('Нельзя выключить маршрут', reason);
+  const pendingAny = pendingRouteSaveNames();
+  if (reason || pendingAny) {
+    openRouteActionBlocked('Нельзя выключить маршрут', reason || ('Сначала сохраните изменения: ' + pendingAny
+      + ' — загрузите в OSM или экспортируйте .osm; после этого можно менять маршрут'));
     return;
   }
   const id = group.relation.id;
