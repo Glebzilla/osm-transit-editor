@@ -12025,6 +12025,9 @@ function bindUi(): void {
   void initOsmAuth();
   document.getElementById('feedback-toggle')?.addEventListener('click', () => openFeedbackModal());
   document.getElementById('feedback-cancel')?.addEventListener('click', () => closeFeedbackModal());
+  document.getElementById('feedback-open')?.addEventListener('click', () => {
+    window.open('https://forms.yandex.ru/u/6b24ec57de8ec346c56d23d6', '_blank', 'noopener');
+  });
   document.getElementById('feedback-send')?.addEventListener('click', () => void sendFeedback());
   document.getElementById('feedback-download')?.addEventListener('click', () => void downloadFeedbackReportClick());
   document.getElementById('feedback-modal')?.addEventListener('click', (event) => {

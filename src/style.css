@@ -2386,3 +2386,10 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .modify-prop-check input { width: auto; margin: 0; }
 .modify-prop-check small { color: var(--muted); font-size: 10px; }
 .modify-bulb-palette, .modify-bulb-pair { margin: 0; }
+
+/* Форма обратной связи Яндекс Форм (iframe) */
+.feedback-card-form { width: min(720px, calc(100vw - 24px)); max-height: 92vh; overflow: auto; }
+.feedback-card-form #feedback-iframe { display: block; width: 100%; min-height: 540px; border: 0; border-radius: 10px; background: #ffffff; }
+@media (max-width: 700px) {
+  .feedback-card-form #feedback-iframe { min-height: 460px; }
+}

@@ -551,31 +551,12 @@
   </div>
   <canvas id="modify-minimap" class="modify-minimap hidden" width="150" height="150" aria-label="Схема старого и нового маршрута"></canvas>
   <div id="feedback-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
-    <div class="split-card start-card feedback-card">
+    <div class="split-card start-card feedback-card feedback-card-form">
       <h3 id="feedback-title">Обратная связь</h3>
-      <p class="start-modal-hint">Расскажите, что делали и что пошло не так. Технические данные (режим, браузер, ссылка) приложатся автоматически. Если нужно — прикрепите .osm.</p>
-      <label class="feedback-label" for="feedback-topic">Раздел</label>
-      <select id="feedback-topic">
-        <option value="view">Смотрел маршруты</option>
-        <option value="route">Создавал / записывал маршрут (старт, финиш)</option>
-        <option value="stops">Редактировал остановки / платформы / stop_area</option>
-        <option value="master">Работал с мастером маршрута</option>
-        <option value="road-points">Редактировал точки дорог</option>
-        <option value="other">Другое</option>
-      </select>
-      <label class="feedback-label" for="feedback-what">Что вы делали?</label>
-      <textarea id="feedback-what" rows="2" placeholder="Коротко: открыл маршрут, нажал «Поехали», выбрал остановку…"></textarea>
-      <label class="feedback-label" for="feedback-happened">Что произошло?</label>
-      <textarea id="feedback-happened" rows="4" placeholder="Опишите проблему или пожелание как можно конкретнее"></textarea>
-      <label class="feedback-label" for="feedback-contact">Контакт для связи <span>(необязательно)</span></label>
-      <input id="feedback-contact" type="text" placeholder="Telegram, почта или имя" autocomplete="off" />
-      <label class="feedback-label" for="feedback-file">Файл <span>(необязательно, например .osm, до 2 МБ)</span></label>
-      <input id="feedback-file" type="file" accept=".osm,.xml,.txt,.png,.jpg,.jpeg,.zip" />
-      <input id="feedback-website" class="feedback-honeypot" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" />
-      <div id="feedback-status" class="feedback-status" role="status" aria-live="polite"></div>
+      <p class="start-modal-hint">Форма Яндекса: расскажите, что делали и что пошло не так. Можно приложить .osm или скриншот. Если форма не помещается — откройте её в новой вкладке.</p>
+      <iframe id="feedback-iframe" src="https://forms.yandex.ru/u/6b24ec57de8ec346c56d23d6?iframe=1" frameborder="0" name="ya-form-6b24ec57de8ec346c56d23d6" title="Форма обратной связи OSM Transit Editor"></iframe>
       <div class="actions split-actions feedback-actions">
-        <button type="button" id="feedback-send" class="primary">Отправить</button>
-        <button type="button" id="feedback-download">Скачать отчёт</button>
+        <button type="button" id="feedback-open" class="primary">Открыть в новой вкладке</button>
         <button type="button" id="feedback-cancel">Закрыть</button>
       </div>
     </div>
@@ -776,6 +757,7 @@
       </div>
     </div>
     <div id="stop-platform-list" class="platform-list hidden" role="listbox" aria-label="Существующая платформа рядом"></div>
+    <script src="https://forms.yandex.ru/_static/embed.js"></script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
