@@ -2569,7 +2569,8 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .about-experiment .rpt-toggle { align-self: flex-start; height: auto; padding: 6px 10px; font-size: 11px; }
 
 /* Кнопка сворачивания левой панели — в правом верхнем углу первой строки */
-#panel > header { position: relative; padding-right: 38px; }
+#panel > header { position: relative; padding-right: 40px; align-items: flex-start; }
+#panel > header > .head-toggles { max-width: 100%; min-width: 0; margin-left: 0; justify-content: flex-start; }
 #panel > header > .panel-toggle { position: absolute; top: 0; right: 0; z-index: 2; }
 #panel.minimized > header { padding-right: 0; min-height: 32px; }
 #panel.minimized > header > .panel-toggle { top: 0; right: 0; }

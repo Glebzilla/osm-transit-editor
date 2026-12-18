@@ -16837,6 +16837,31 @@ function bindUi(): void {
   document.getElementById('draft-cut-last')?.addEventListener('click', () => cutLastDraftTurn());
   document.getElementById('draft-cut-point')?.addEventListener('click', () => beginDraftCutPick());
   document.getElementById('draft-delete')?.addEventListener('click', () => deleteDraftFromRepair());
+  {
+    const clearLocal = document.getElementById('clear-local-edits') as HTMLButtonElement | null;
+    if (clearLocal) {
+      let armed = false;
+      let timer: number | undefined;
+      clearLocal.addEventListener('click', () => {
+        if (!armed) {
+          armed = true;
+          clearLocal.textContent = 'Точно очистить?';
+          timer = window.setTimeout(() => {
+            armed = false;
+            if (clearLocal.isConnected) clearLocal.textContent = 'Очистить всё';
+          }, 4000);
+          return;
+        }
+        if (timer !== undefined) window.clearTimeout(timer);
+        armed = false;
+        clearLocal.textContent = 'Очистить всё';
+        resetPendingStateAfterUpload();
+        const msg = 'Локальные несохранённые правки очищены (в OSM ничего не отправлялось)';
+        setStatus(msg);
+        setDriveStatus(msg);
+      });
+    }
+  }
   document.getElementById('finish-close')?.addEventListener('click', () => closeFinishModal());
   document.getElementById('finish-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeFinishModal();
