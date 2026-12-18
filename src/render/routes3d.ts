@@ -29,6 +29,8 @@ const WORM_ALTITUDE = 0.12;
 const WORM_OUTLINE_WIDTH = 12.5;
 const WORM_BODY_WIDTH = 9;
 const WORM_CHUNK_METERS = 7;
+/** Максимум сегментов червя: длинный черновик рисуется более длинными полосами, но не сотнями draw-call'ов. */
+const WORM_MAX_CHUNKS = 160;
 
 /** Режет линию на куски с чередующимися цветами (соседние куски делят точку стыка). */
 function splitColoredLine(coords: LonLat[], colors: string[], chunkMeters = COLOR_CHUNK_METERS): { coords: LonLat[]; color: string }[] {
@@ -112,6 +114,7 @@ export class Routes3DLayer implements CustomLayerInterface {
   private gpxLines: RouteLine[] = [];
   private draftPath: LonLat[] = [];
   private wormLines: RouteLine[] = [];
+  private wormMaterials = new Map<string, LineMaterial>();
   private maxRouteAltitude = BASE_ALTITUDE;
   /** Фактические высоты линий по ключу группы из последнего setData. */
   private groupAltitudes = new Map<string, number>();
@@ -197,11 +200,29 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  private wormMaterial(color: string, width: number): LineMaterial {
+    const key = color + ':' + width;
+    let material = this.wormMaterials.get(key);
+    if (!material) {
+      material = new LineMaterial({
+        color,
+        linewidth: width,
+        worldUnits: false,
+        depthTest: true,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.98,
+      });
+      material.resolution.copy(this.resolution);
+      this.wormMaterials.set(key, material);
+    }
+    return material;
+  }
+
   private clearWormLines(): void {
     for (const entry of this.wormLines) {
       this.scene.remove(entry.line);
       entry.line.geometry.dispose();
-      entry.material.dispose();
     }
     this.wormLines = [];
   }
@@ -221,15 +242,7 @@ export class Routes3DLayer implements CustomLayerInterface {
       }
       const geometry = new LineGeometry();
       geometry.setPositions(positions);
-      const material = new LineMaterial({
-        color,
-        linewidth: width,
-        worldUnits: false,
-        depthTest: true,
-        depthWrite: false,
-        transparent: true,
-        opacity: 0.98,
-      });
+      const material = this.wormMaterial(color, width);
       material.resolution.copy(this.resolution);
       const line = new Line2(geometry, material);
       line.renderOrder = renderOrder;
@@ -237,9 +250,16 @@ export class Routes3DLayer implements CustomLayerInterface {
       this.scene.add(line);
       this.wormLines.push({ key: '__draft_worm__', line, material, baseWidth: width, baseOpacity: 0.98 });
     };
+    // Длинный черновик — полосы длиннее (не больше WORM_MAX_CHUNKS сегментов), чтобы не плодить
+    // тысячи Line2/draw-call'ов и не пересобирать их тяжёлым циклом на каждом way.
+    let totalMeters = 0;
+    for (let i = 1; i < this.draftPath.length; i++) {
+      totalMeters += distanceMeters(this.draftPath[i - 1], this.draftPath[i]);
+    }
+    const chunkMeters = Math.max(WORM_CHUNK_METERS, totalMeters / WORM_MAX_CHUNKS);
     // Тёмный контур-основа, затем чередующиеся белые и чёрные сегменты поверх.
     addLine(this.draftPath, '#0b0b0b', WORM_OUTLINE_WIDTH, WORM_ALTITUDE - 0.01, 98);
-    const chunks = splitColoredLine(this.draftPath, ['#f8f8f8', '#141414'], WORM_CHUNK_METERS);
+    const chunks = splitColoredLine(this.draftPath, ['#f8f8f8', '#141414'], chunkMeters);
     for (const chunk of chunks) addLine(chunk.coords, chunk.color, WORM_BODY_WIDTH, WORM_ALTITUDE, 99);
     this.map?.triggerRepaint();
   }
@@ -404,7 +424,7 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.resolution.set(canvas.clientWidth || canvas.width, canvas.clientHeight || canvas.height);
     for (const entry of this.lines) entry.material.resolution.copy(this.resolution);
     for (const entry of this.gpxLines) entry.material.resolution.copy(this.resolution);
-    for (const entry of this.wormLines) entry.material.resolution.copy(this.resolution);
+    for (const material of this.wormMaterials.values()) material.resolution.copy(this.resolution);
     this.map?.triggerRepaint();
   };
 
@@ -421,6 +441,8 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.clearRoutes();
     this.clearGpxLines();
     this.clearWormLines();
+    for (const material of this.wormMaterials.values()) material.dispose();
+    this.wormMaterials.clear();
   }
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
