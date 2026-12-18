@@ -21,7 +21,7 @@ import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
-import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -4020,6 +4020,12 @@ async function applyRouteModification(): Promise<void> {
     const newStopIds = members.filter((mem) => mem.type === 'node' && isStopRole(mem.role)).map((mem) => mem.ref);
     const newStops = newStopIds.map((id) => liveNodePoint(id)).filter((p): p is LonLat => !!p);
 
+    // Автосозданные остановки вставляем узлами в их дорожные way, чтобы в JOSM они были привязаны к дороге.
+    const createdInRoute = members
+      .filter((mem) => mem.type === 'node')
+      .map((mem) => createdStops.find((item) => item.tempId === mem.ref))
+      .filter((item): item is CreatedStop => !!item);
+    if (createdInRoute.length > 0) attachCreatedStopsToWays(workData, createdInRoute);
     pendingModifiedRouteXmlParts.push(buildRouteModificationOsm(newRelation, workData, oldData, otherRelationsFinal));
     // Сохраняем в локальных данных и переписанные при резке чужие отношения,
     // чтобы повторное изменение без перезагрузки работало с актуальной картиной.
@@ -4911,6 +4917,31 @@ function altNameLangCode(id: string): string {
 function altNameInputValue(id: string): string {
   const input = document.getElementById(id) as HTMLInputElement | null;
   return input?.value.trim() ?? '';
+}
+
+/** Привязка новой остановки к way: соседние узлы way, между которыми лежит точка проекции. */
+function wayAttachInfo(wayId: number, point: LonLat): CreatedStop['attachWay'] | undefined {
+  const way = data.ways.get(wayId);
+  if (!way || way.nodes.length < 2) return undefined;
+  const kx = 111320 * Math.cos((point[1] * Math.PI) / 180);
+  const ky = 110540;
+  let best: { nodeA: number; nodeB: number; dist: number } | null = null;
+  for (let i = 1; i < way.nodes.length; i++) {
+    const a = data.nodes.get(way.nodes[i - 1]);
+    const b = data.nodes.get(way.nodes[i]);
+    if (!a || !b) continue;
+    const ax = (a.lon - point[0]) * kx;
+    const ay = (a.lat - point[1]) * ky;
+    const bx = (b.lon - point[0]) * kx;
+    const by = (b.lat - point[1]) * ky;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+    const dist = Math.hypot(ax + t * dx, ay + t * dy);
+    if (!best || dist < best.dist) best = { nodeA: way.nodes[i - 1], nodeB: way.nodes[i], dist };
+  }
+  return best ? { wayId, nodeA: best.nodeA, nodeB: best.nodeB } : undefined;
 }
 
 function platformPointForValue(value: string): [number, number] | null {
@@ -6711,12 +6742,14 @@ function saveStop(): void {
   if (!pendingStop) return;
   const input = document.getElementById('stop-name') as HTMLInputElement;
   const name = input.value.trim() || ('Новая остановка ' + (createdStops.length + 1));
+  const attachWay = pendingStop.wayId ? wayAttachInfo(pendingStop.wayId, [pendingStop.lon, pendingStop.lat]) : undefined;
   const created: CreatedStop = {
     tempId: nextTempId--,
     lon: pendingStop.lon,
     lat: pendingStop.lat,
     name,
     mode: pendingStop.mode,
+    ...(attachWay ? { attachWay } : {}),
   };
   const altName = altNameInputValue('stop-name-alt');
   const altKey = 'name:' + altNameLangCode('stop-name-alt-lang');
@@ -6914,12 +6947,14 @@ function createNewStartStop(): void {
   if (!snap) return;
   const input = document.getElementById('start-new-name') as HTMLInputElement | null;
   const name = (input?.value.trim()) || ('Новая остановка ' + (createdStops.length + 1));
+  const attachWay = wayAttachInfo(snap.wayId, [snap.lon, snap.lat]);
   const created: CreatedStop = {
     tempId: nextTempId--,
     lon: snap.lon,
     lat: snap.lat,
     name,
     mode: snap.mode,
+    ...(attachWay ? { attachWay } : {}),
   };
   const altName = altNameInputValue('start-new-alt');
   const altKey = 'name:' + altNameLangCode('start-new-alt-lang');
@@ -8769,7 +8804,7 @@ function platformHasStopNear(ref: PlatformRef, projectedPoint: LonLat, drive: Dr
 }
 
 /** Авто-создание stop_position под платформой без стопа (простой режим). */
-function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLat): AutoStopRecord | null {
+function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLat, attachWay?: CreatedStop['attachWay']): AutoStopRecord | null {
   if (autoStopsByPlatform.has(platformRefKey(ref))) return autoStopsByPlatform.get(platformRefKey(ref))!;
   const srcTags = ref.type === 'node'
     ? (editedNodes.get(ref.id) ?? data.nodes.get(ref.id)?.tags ?? {})
@@ -8782,6 +8817,7 @@ function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLa
     lat: point[1],
     name: srcTags.name || label,
     mode,
+    ...(attachWay ? { attachWay: { ...attachWay } } : {}),
   };
   const tags: Record<string, string> = { ...defaultStopTags(created) };
   for (const key of ['name', 'ref', 'operator', 'network']) {
@@ -8856,7 +8892,7 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
     return;
   }
   if (platformHasStopNear(item.ref, proj.point, drive)) return;
-  const record = createAutoStopForPlatform(item.ref, item.label, proj.point);
+  const record = createAutoStopForPlatform(item.ref, item.label, proj.point, drive.currentEdgeAttachInfo());
   if (!record) return;
   const stopMember: RouteStop = {
     stopId: record.created.tempId,
@@ -9385,7 +9421,7 @@ async function startDrive(): Promise<void> {
       const startAnchor: LonLat = startPoint ? nearestPointOnPlatformCandidate(startPlatform, startPoint) : [startPlatform.lon, startPlatform.lat];
       const proj = drive.projectOnCurrentEdge(startAnchor);
       if (proj && proj.dist <= 35 && !platformHasStopNear(startPlatform.ref, proj.point, drive)) {
-        const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, proj.point);
+        const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, proj.point, drive.currentEdgeAttachInfo());
         if (record) {
           const created = record.created;
           drive.addInitialStop({

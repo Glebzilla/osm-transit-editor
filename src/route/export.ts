@@ -1,4 +1,4 @@
-import type { OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from '../osm/types';
+import type { LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from '../osm/types';
 import type { CreatedStop, RouteDraft, RouteStop } from './drive';
 
 export interface RouteMeta {
@@ -184,6 +184,107 @@ function refinedRouteMembers(stops: RouteStop[]): RouteMemberOut[] {
   return out;
 }
 
+
+/** Доля проекции точки на отрезке узлов a→b (0..1) — для порядка вставки остановок в way. */
+function waySegmentFraction(nodes: Map<number, OsmNode>, aId: number, bId: number, point: LonLat): number {
+  const a = nodes.get(aId);
+  const b = nodes.get(bId);
+  if (!a || !b) return 0.5;
+  const kx = 111320 * Math.cos((((a.lat + b.lat) / 2) * Math.PI) / 180);
+  const ky = 110540;
+  const px = (point[0] - a.lon) * kx;
+  const py = (point[1] - a.lat) * ky;
+  const bx = (b.lon - a.lon) * kx;
+  const by = (b.lat - a.lat) * ky;
+  const len2 = bx * bx + by * by;
+  if (len2 < 1e-9) return 0.5;
+  return Math.max(0, Math.min(1, (px * bx + py * by) / len2));
+}
+
+/** Вставить узлы остановок в список узлов way (между соседними nodeA и nodeB). */
+function insertStopsIntoWayNodes(
+  baseNodes: number[],
+  nodes: Map<number, OsmNode>,
+  items: Array<{ stop: CreatedStop; nodeA: number; nodeB: number }>,
+): number[] | null {
+  const bySegment = new Map<number, Array<{ t: number; stop: CreatedStop }>>();
+  for (const item of items) {
+    let segIndex = -1;
+    for (let i = 0; i < baseNodes.length - 1; i++) {
+      const n1 = baseNodes[i];
+      const n2 = baseNodes[i + 1];
+      if ((n1 === item.nodeA && n2 === item.nodeB) || (n1 === item.nodeB && n2 === item.nodeA)) {
+        segIndex = i;
+        break;
+      }
+    }
+    if (segIndex < 0) continue;
+    const t = waySegmentFraction(nodes, baseNodes[segIndex], baseNodes[segIndex + 1], [item.stop.lon, item.stop.lat]);
+    let list = bySegment.get(segIndex);
+    if (!list) { list = []; bySegment.set(segIndex, list); }
+    list.push({ t, stop: item.stop });
+  }
+  if (bySegment.size === 0) return null;
+  const out: number[] = [];
+  for (let i = 0; i < baseNodes.length; i++) {
+    out.push(baseNodes[i]);
+    if (i >= baseNodes.length - 1) continue;
+    const list = bySegment.get(i);
+    if (!list) continue;
+    list.sort((a, b) => a.t - b.t);
+    for (const item of list) out.push(item.stop.tempId);
+  }
+  return out;
+}
+
+/**
+ * Привязать автосозданные остановки к дороге: вставить их узлы в way между
+ * соседними узлами ребра (включая кусок разрезанного way, если он найден).
+ * Мутирует переданные maps (вызывающий передаёт копию, если нельзя менять оригинал).
+ */
+export function attachCreatedStopsToWays(target: OsmData, stops: CreatedStop[]): Set<number> {
+  const changed = new Set<number>();
+  const adjacent = (way: OsmWay, a: number, b: number): boolean => {
+    for (let i = 0; i < way.nodes.length - 1; i++) {
+      if ((way.nodes[i] === a && way.nodes[i + 1] === b) || (way.nodes[i] === b && way.nodes[i + 1] === a)) return true;
+    }
+    return false;
+  };
+  const snapshot = [...target.ways.values()];
+  const byWay = new Map<number, Array<{ stop: CreatedStop; nodeA: number; nodeB: number }>>();
+  for (const stop of stops) {
+    const att = stop.attachWay;
+    if (!att) continue;
+    let targetWay = target.ways.get(att.wayId);
+    if (!targetWay || !adjacent(targetWay, att.nodeA, att.nodeB)) {
+      targetWay = snapshot.find((way) => adjacent(way, att.nodeA, att.nodeB));
+    }
+    if (!targetWay) continue;
+    if (!target.nodes.has(stop.tempId)) {
+      target.nodes.set(stop.tempId, {
+        type: 'node',
+        id: stop.tempId,
+        version: 0,
+        lon: stop.lon,
+        lat: stop.lat,
+        tags: stop.tags ?? defaultStopTags(stop),
+      } as OsmNode);
+    }
+    let list = byWay.get(targetWay.id);
+    if (!list) { list = []; byWay.set(targetWay.id, list); }
+    list.push({ stop, nodeA: att.nodeA, nodeB: att.nodeB });
+  }
+  for (const [wayId, list] of byWay) {
+    const way = target.ways.get(wayId);
+    if (!way) continue;
+    const newNodes = insertStopsIntoWayNodes(way.nodes, target.nodes, list);
+    if (!newNodes) continue;
+    target.ways.set(wayId, { ...way, nodes: newNodes });
+    changed.add(wayId);
+  }
+  return changed;
+}
+
 export function buildRouteOsm(
   draft: RouteDraft,
   data: OsmData,
@@ -192,6 +293,20 @@ export function buildRouteOsm(
   options?: { refined?: boolean },
 ): string {
   const refined = !!options?.refined;
+  // Если автосозданные остановки привязаны к дороге — вставляем их узлы в копию данных,
+  // чтобы way выгрузился с узлом остановки внутри.
+  const attachedCreated = draft.stops
+    .map((member) => member.created)
+    .filter((item): item is CreatedStop => !!item && !!item.attachWay);
+  if (attachedCreated.length > 0) {
+    const copy: OsmData = {
+      nodes: new Map(data.nodes),
+      ways: new Map(data.ways),
+      relations: new Map(data.relations),
+    };
+    attachCreatedStopsToWays(copy, attachedCreated);
+    data = copy;
+  }
   const nodeIds = new Set<number>();
   const wayIds = new Set<number>();
 
@@ -242,7 +357,9 @@ export function buildRouteOsm(
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
 
+  const createdStopIds = new Set(createdStops.map((stop) => stop.tempId));
   for (const id of nodeIds) {
+    if (createdStopIds.has(id)) continue;
     const node = data.nodes.get(id);
     if (!node) continue;
     xml += '  <node id="' + id + '" version="' + node.version + '" lat="'
@@ -492,6 +609,28 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
       platform.tags ?? defaultPlatformTags(platform.name, platform.mode));
   }
 
+  // Автосозданные остановки привязываем к их way: вставляем узел остановки в линию.
+  const attachedWayNodes = new Map<number, number[]>();
+  const attachedStops = changes.created.filter((stop) => !!stop.attachWay);
+  if (attachedStops.length > 0) {
+    const tempData: OsmData = {
+      nodes: new Map(data.nodes),
+      ways: new Map(data.ways),
+      relations: new Map(data.relations),
+    };
+    const changedWays = attachCreatedStopsToWays(tempData, attachedStops);
+    for (const wayId of changedWays) {
+      const way = tempData.ways.get(wayId);
+      if (!way) continue;
+      attachedWayNodes.set(wayId, way.nodes);
+      for (const nodeId of way.nodes) {
+        if (nodeId < 0 || nodes.has(nodeId)) continue;
+        const node = data.nodes.get(nodeId);
+        if (node) nodes.set(nodeId, { lat: node.lat, lon: node.lon, tags: editedNodes.get(nodeId) ?? node.tags });
+      }
+    }
+  }
+
   for (const [id, out] of nodes) {
     const node = data.nodes.get(id);
     if (!node) continue;
@@ -500,11 +639,13 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
 
   // существующие way: правленые теги и/или геометрия (nd), один раз на id
   const editedWayNodes = changes.editedWayNodes ?? new Map<number, number[]>();
-  const wayIds = new Set<number>([...editedWays.keys(), ...editedWayNodes.keys()]);
+  const wayNodesMap = new Map<number, number[]>(editedWayNodes);
+  for (const [wayId, wayNodes] of attachedWayNodes) wayNodesMap.set(wayId, wayNodes);
+  const wayIds = new Set<number>([...editedWays.keys(), ...wayNodesMap.keys()]);
   for (const id of wayIds) {
     const way = data.ways.get(id);
     if (!way) continue;
-    const nodes = editedWayNodes.get(id) ?? way.nodes;
+    const nodes = wayNodesMap.get(id) ?? way.nodes;
     const tags = editedWays.get(id) ?? way.tags;
     xml += '  <way id="' + id + '" version="' + way.version + '">\n';
     for (const nodeId of nodes) xml += '    <nd ref="' + nodeId + '"/>\n';

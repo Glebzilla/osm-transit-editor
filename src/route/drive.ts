@@ -22,6 +22,8 @@ export interface CreatedStop {
   areaId?: number;
   /** Правленые теги в редакторе: полный набор вместо значений по умолчанию. */
   tags?: Record<string, string>;
+  /** Автосозданный stop_position на дороге: вставить узел в этот way между nodeA и nodeB. */
+  attachWay?: { wayId: number; nodeA: number; nodeB: number };
 }
 
 export type StopRole = 'stop' | 'platform';
@@ -582,6 +584,12 @@ export class DriveController {
     this.draft.stops.splice(index, 0, stopMember);
     this.visitCompanionStops.set(platformNear, stopMember);
     this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** way и два соседних узла текущего ребра — куда вставить автосозданную остановку. */
+  currentEdgeAttachInfo(): { wayId: number; nodeA: number; nodeB: number } {
+    const parse = (id: string): number => Number(id.replace(/^n/, ''));
+    return { wayId: this.edge.wayId, nodeA: parse(this.edge.from.id), nodeB: parse(this.edge.to.id) };
   }
 
   /** Нормальная проекция точки на текущее ребро дороги, по которому едем. */
