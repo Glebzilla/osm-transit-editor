@@ -5290,7 +5290,7 @@ const PRO_TIPS = [
   '💡 Pro: в «Остановках» выберите вершину дороги — пешеходный переход можно перевести на новую схему (crossing:signals + crossing:markings, приподнятый переход).',
   '🎄 Pro: в «Остановках» есть раздел xmas:feature — ставьте новогодние объекты (ёлки, ярмарки, катки) кликом по карте, 3D-фигурка появляется сразу.',
   '✏️ В окне «Изменение маршрута» можно поправить тип, номер, фонари и кольцевой маршрут.',
-  '🚏 Новые платформы создаются в «Остановках». При выборе платформы на маршруте приложение спросит, создавать ли stop_position на текущей дороге.',
+  '🚏 Новые платформы создаются в «Остановках». В Pro-режиме при выборе платформы на маршруте приложение спросит, создавать ли stop_position; в простом — создаст её автоматически.',
 ];
 let proTipIndex = 0;
 function updateProTip(): void {
@@ -9720,6 +9720,19 @@ async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'
       const anchor: LonLat = [item.lon, item.lat];
       const plan = planAutoStopForPlatform(item.ref, anchor);
       if (plan) {
+        // В Pro спрашиваем явно; в простом режиме механика та же, но без вопросов.
+        if (!proUi) {
+          drive.includeNear(item);
+          const record = createAutoStopForPlatform(item.ref, item.label, plan.point, plan.attachWay);
+          if (record) {
+            drive.addCompanionStop(item, { stopId: record.created.tempId, role: 'stop', label: record.created.name, created: record.created });
+            const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
+            updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
+            setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
+          }
+          if (activeNear) showStop(activeNear);
+          return;
+        }
         // Заранее показываем на карте, где появится новая stop_position.
         updateActiveStop(map, plan.point, livePlatformPoint(item.ref, anchor));
         const choice = await askAutoStopCreation(autoStopPromptText(item.label, plan), {
@@ -9785,9 +9798,12 @@ function showStop(near: NearStop | null): void {
       if (linked) { linkedPlatform = other; break; }
     }
     if (!linkedPlatform || !linkedPlatform.ref) return 'не та дорога';
-    return autoStopsByPlatform.has(platformRefKey(linkedPlatform.ref))
-      ? 'не та дорога · новая stop_position создана автоматически'
-      : 'не та дорога · при выборе платформы спросим, создавать ли новую stop_position';
+    if (autoStopsByPlatform.has(platformRefKey(linkedPlatform.ref))) {
+    return 'не та дорога · новая stop_position создана автоматически';
+  }
+  return proUi
+    ? 'не та дорога · при выборе платформы спросим, создавать ли новую stop_position'
+    : 'не та дорога · при выборе платформы новая stop_position создастся автоматически';
   };
   actions.textContent = '';
   for (const item of list) {
@@ -10249,13 +10265,17 @@ async function startDrive(): Promise<void> {
       const startAnchor: LonLat = startPoint ? nearestPointOnPlatformCandidate(startPlatform, startPoint) : [startPlatform.lon, startPlatform.lat];
       const plan = planAutoStopForPlatform(startPlatform.ref, startAnchor);
       if (plan) {
-        updateActiveStop(map, plan.point, livePlatformPoint(startPlatform.ref, startAnchor));
-        const choice = await askAutoStopCreation(autoStopPromptText(startPlatform.label, plan), {
-          secondaryLabel: 'Без stop_position',
-          cancelLabel: null,
-        });
-        updateActiveStop(map, null, null);
-        if (choice === 'create') {
+        let createStop = true;
+        if (proUi) {
+          updateActiveStop(map, plan.point, livePlatformPoint(startPlatform.ref, startAnchor));
+          const choice = await askAutoStopCreation(autoStopPromptText(startPlatform.label, plan), {
+            secondaryLabel: 'Без stop_position',
+            cancelLabel: null,
+          });
+          updateActiveStop(map, null, null);
+          createStop = choice === 'create';
+        }
+        if (createStop) {
           const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, plan.point, plan.attachWay);
           if (record) {
             const created = record.created;
