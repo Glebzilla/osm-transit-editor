@@ -4179,9 +4179,11 @@ function drawModifyMinimap(): void {
   const mod = routeModification;
   const finishOpen = !document.getElementById('modify-finish-modal')?.classList.contains('hidden');
   const draftPath = draft?.path ?? [];
-  const draftMode = !mod && !!draft && (driving || draftPath.length > 1 || draft.ways.length > 0 || draft.stops.length > 0)
-    && (driving || uiMode === 'route' || finishOpen);
-  const modActive = !!mod && (driving || !!draft || finishOpen);
+  // Круг показываем только на вкладке «Редактирование» (во время вождения режим тоже route).
+  const inRouteTab = uiMode === 'route' || driving;
+  const draftMode = !mod && inRouteTab && !!draft
+    && (driving || draftPath.length > 1 || draft.ways.length > 0 || draft.stops.length > 0);
+  const modActive = !!mod && inRouteTab && (driving || !!draft || finishOpen);
   const active = modActive || draftMode;
   if (!active || (!mod && !draftMode)) {
     canvas.classList.add('hidden');
