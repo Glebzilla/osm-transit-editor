@@ -8477,6 +8477,65 @@ function finishRouteWizard(): void {
   after?.();
 }
 
+let geoBusy = false;
+function setGeolocationStatus(text: string, error = false): void {
+  for (const id of ['welcome-geo-status', 'welcome-jump-status']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.textContent = text;
+    el.classList.toggle('error', error);
+  }
+}
+function setGeoButtonsDisabled(disabled: boolean): void {
+  for (const id of ['welcome-geo', 'welcome-jump-geo']) {
+    const btn = document.getElementById(id) as HTMLButtonElement | null;
+    if (btn) btn.disabled = disabled;
+  }
+}
+function findMyLocation(): void {
+  if (geoBusy) return;
+  if (!('geolocation' in navigator)) {
+    setGeolocationStatus('Браузер не поддерживает геолокацию', true);
+    return;
+  }
+  geoBusy = true;
+  setGeoButtonsDisabled(true);
+  setGeolocationStatus('Определяем ваше местоположение…');
+  try {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        geoBusy = false;
+        setGeoButtonsDisabled(false);
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        suppressFollowUntil = Date.now() + 1500;
+        map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 16), duration: 900, essential: true });
+        setGeolocationStatus('Вы здесь: ' + lat.toFixed(5) + ', ' + lon.toFixed(5));
+        setStatus('Вы здесь: ' + lat.toFixed(5) + ', ' + lon.toFixed(5));
+        setDriveStatus('Телепорт к вашему местоположению');
+        void resolveCountryForPoint(lat, lon);
+        hideWelcome();
+      },
+      (error) => {
+        geoBusy = false;
+        setGeoButtonsDisabled(false);
+        const message = error.code === 1
+          ? 'Доступ к геолокации запрещён — разрешите его в браузере'
+          : error.code === 2
+            ? 'Не удалось определить местоположение'
+            : 'Время ожидания геолокации истекло';
+        setGeolocationStatus(message, true);
+        setStatus(message, 'error');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+    );
+  } catch {
+    geoBusy = false;
+    setGeoButtonsDisabled(false);
+    setGeolocationStatus('Не удалось запросить геолокацию', true);
+  }
+}
+
 function setWelcomeView(view: 'location' | 'jump' | 'actions'): void {
   document.getElementById('welcome-location-view')?.classList.toggle('hidden', view !== 'location');
   document.getElementById('welcome-jump-view')?.classList.toggle('hidden', view !== 'jump');
@@ -13017,6 +13076,8 @@ function bindUi(): void {
   document.getElementById('wire-add')?.addEventListener('click', () => closeWireModal(true));
   document.getElementById('wire-skip')?.addEventListener('click', () => closeWireModal(false));
   document.getElementById('welcome-stay')?.addEventListener('click', () => showWelcomeActions());
+  document.getElementById('welcome-geo')?.addEventListener('click', () => findMyLocation());
+  document.getElementById('welcome-jump-geo')?.addEventListener('click', () => findMyLocation());
   document.getElementById('welcome-other')?.addEventListener('click', () => {
     setWelcomeView('jump');
     (document.getElementById('welcome-jump-input') as HTMLInputElement | null)?.focus();

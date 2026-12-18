@@ -611,6 +611,8 @@
           <p id="welcome-location-text" class="start-modal-hint">Определяем город…</p>
           <button type="button" id="welcome-stay" class="start-choice primary-choice"><b>📍 Остаться здесь</b><span>работать с этой локацией</span></button>
           <button type="button" id="welcome-other" class="start-choice"><b>🧭 Перейти в другую локацию</b><span>ввести город, адрес или координаты</span></button>
+          <button type="button" id="welcome-geo" class="start-choice"><b>📡 Найти моё местоположение</b><span>спросим разрешение браузера и перейдём к вам</span></button>
+          <div id="welcome-geo-status" class="quick-jump-status"></div>
           <div class="actions split-actions">
             <button type="button" id="welcome-close">Закрыть</button>
           </div>
@@ -619,6 +621,7 @@
           <h3>Другая локация</h3>
           <p class="start-modal-hint">Введите город, адрес или координаты (например, Зеленодольск или 55.84, 48.76).</p>
           <input id="welcome-jump-input" type="text" placeholder="Город, адрес или координаты" autocomplete="off" />
+          <button type="button" id="welcome-jump-geo" class="start-choice"><b>📡 Найти моё местоположение</b><span>спросим разрешение браузера и перейдём к вам</span></button>
           <div class="actions split-actions">
             <button type="button" id="welcome-jump-back">Назад</button>
             <button type="button" id="welcome-jump-go" class="primary">Перейти</button>
