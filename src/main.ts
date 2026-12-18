@@ -474,6 +474,8 @@ let startStopCandidate: StopCandidate | null = null;
 /** Старт выбран на платформе (существующей или свежесозданной), а не на остановке. */
 let startPlatformCandidate: PlatformCandidate | null = null;
 let pickingStart = false;
+/** Режим «Обрезать черновик по карте»: клик по линии черновика убирает всё после точки. */
+let pickingDraftCut = false;
 type StartPickKind = 'existing' | 'road' | 'new';
 let startPickKind: StartPickKind = 'road';
 let pendingNewStartStop: SnapResult | null = null;
@@ -1011,6 +1013,7 @@ function setMode(mode: UiMode): void {
   }
   if (mode !== 'route') {
     if (addMemberMode) setAddMemberMode(false);
+    if (pickingDraftCut) discardDraftCutPick();
     if (driving) stopDrive();
   }
   if (mode !== 'stops') resetRoadNodeEditor();
@@ -5397,6 +5400,7 @@ function render(): void {
   routes3d.setData(data, drawGroups);
   routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null);
   fleet3d.setData(data, drawGroups);
+  updateDraftRepairUi();
   applyViewLayers();
   const roads = [...data.ways.values()].filter((w) => !!w.tags.highway).length;
   const rails = [...data.ways.values()].filter((w) =>
@@ -9485,6 +9489,7 @@ function renderExistingRouteMembers(box: HTMLElement, group: RouteGroup): void {
 }
 
 function renderDraftMembers(): void {
+  updateDraftRepairUi();
   const box = document.getElementById('draft-members');
   if (!box) return;
   box.textContent = '';
@@ -10019,6 +10024,276 @@ function updateDriveStatus(): void {
   setDriveStatus(proUi
     ? 'Маршрут: way ' + draft.ways.length + ' · членов ' + draft.stops.length + (driving ? ' · в пути' : '')
     : (driving ? 'Запись идёт' : 'Запись остановлена') + ' · остановок в маршруте: ' + draft.stops.length);
+}
+
+
+/** Снимок черновика для отмены обрезки/удаления. */
+function cloneDraftState(value: RouteDraft): RouteDraft {
+  return JSON.parse(JSON.stringify(value)) as RouteDraft;
+}
+
+function refreshAfterDraftTrim(): void {
+  draftSnapshot = draft ? { ways: draft.ways.length, stops: draft.stops.length } : null;
+  updateDraft(map, draft?.path ?? []);
+  refreshDraftStops();
+  updateSplitWarning();
+  updateDriveStatus();
+  updateRoutePanel();
+  updateAutoRouteTags();
+  updateDraftRepairUi();
+  scheduleLocalDraftSave();
+}
+
+function discardDraftCutPick(): void {
+  if (!pickingDraftCut) return;
+  pickingDraftCut = false;
+  updateActiveStop(map, null, null);
+  map.getCanvas().style.cursor = '';
+  updateDraftRepairUi();
+}
+
+/** Применить снимок черновика (для отмены/повтора обрезки или удаления). */
+function restoreDraftSnapshot(snapshot: RouteDraft | null): void {
+  discardDraftCutPick();
+  draft = snapshot ? cloneDraftState(snapshot) : null;
+  if (draft) {
+    for (const member of draft.stops) {
+      if (!member.created) continue;
+      const same = createdStops.find((item) => item.tempId === member.created!.tempId);
+      if (same) member.created = same;
+    }
+  }
+  refreshAfterDraftTrim();
+}
+
+/** Есть ли у way сегмент, на котором лежат обе точки a-b (для сопоставления пути с way). */
+function draftWayHasSegment(wayId: number, a: LonLat, b: LonLat, source: OsmData): boolean {
+  const way = source.ways.get(wayId);
+  if (!way) return false;
+  const coords = wayCoords(way, source);
+  for (let i = 1; i < coords.length; i++) {
+    const c0 = coords[i - 1];
+    const c1 = coords[i];
+    const pa = projectOnSegmentLonLat(a[0], a[1], c0, c1);
+    if (distanceMeters(a, pa) > 1.8) continue;
+    const pb = projectOnSegmentLonLat(b[0], b[1], c0, c1);
+    if (distanceMeters(b, pb) > 1.8) continue;
+    return true;
+  }
+  return false;
+}
+
+/** Расстояние вдоль пути, где начинается последний way черновика. */
+function lastDraftWayStartDistance(next: RouteDraft, source: OsmData): number | null {
+  if (next.ways.length < 2 || next.path.length < 2) return null;
+  let cursor = 0;
+  let currentOccurrence = -1;
+  let lastStart: number | null = null;
+  let s = 0;
+  for (let i = 1; i < next.path.length; i++) {
+    const a = next.path[i - 1];
+    const b = next.path[i];
+    const segLen = distanceMeters(a, b);
+    let matched = -1;
+    for (let j = cursor; j < next.ways.length; j++) {
+      if (draftWayHasSegment(next.ways[j], a, b, source)) { matched = j; break; }
+    }
+    if (matched < 0) {
+      for (let j = 0; j < next.ways.length; j++) {
+        if (draftWayHasSegment(next.ways[j], a, b, source)) { matched = j; break; }
+      }
+    }
+    if (matched >= 0) {
+      cursor = matched;
+      if (matched !== currentOccurrence) {
+        currentOccurrence = matched;
+        if (matched === next.ways.length - 1) lastStart = s;
+      }
+    }
+    s += segLen;
+  }
+  return lastStart;
+}
+
+/**
+ * Обрезать черновик: оставить только путь до расстояния maxS от начала.
+ * Сопоставляет сегменты пути с way черновика, сохраняет порядок (включая повторные
+ * заезды на ту же улицу) и убирает остановки, оставшиеся за точкой обрезки.
+ */
+function trimDraftPathAtDistance(maxS: number): boolean {
+  if (!draft || draft.ways.length === 0 || draft.path.length < 2) return false;
+  const before = cloneDraftState(draft);
+  const fullPath = draft.path;
+  let total = 0;
+  for (let i = 1; i < fullPath.length; i++) total += distanceMeters(fullPath[i - 1], fullPath[i]);
+  const cutS = Math.max(0, Math.min(total, maxS));
+  if (cutS < 0.5 || total - cutS < 0.5) return false;
+  const prefix: LonLat[] = [[fullPath[0][0], fullPath[0][1]]];
+  let acc = 0;
+  for (let i = 1; i < fullPath.length; i++) {
+    const a = fullPath[i - 1];
+    const b = fullPath[i];
+    const segLen = distanceMeters(a, b);
+    if (acc + segLen >= cutS - 1e-6) {
+      const t = segLen > 0 ? Math.max(0, Math.min(1, (cutS - acc) / segLen)) : 0;
+      const p = lerpLonLat(a, b, t);
+      if (distanceMeters(prefix[prefix.length - 1], p) > 0.05) prefix.push(p);
+      break;
+    }
+    if (distanceMeters(prefix[prefix.length - 1], b) > 0.05) prefix.push(b);
+    acc += segLen;
+  }
+  if (prefix.length < 2) return false;
+  const usedWays: number[] = [];
+  let cursor = 0;
+  let segStart = 0;
+  for (let i = 1; i < fullPath.length; i++) {
+    const a = fullPath[i - 1];
+    const b = fullPath[i];
+    const segLen = distanceMeters(a, b);
+    if (segStart >= cutS - 0.01) break;
+    let end = b;
+    if (segStart + segLen > cutS) {
+      const t = segLen > 0 ? Math.max(0, Math.min(1, (cutS - segStart) / segLen)) : 0;
+      end = lerpLonLat(a, b, t);
+    }
+    let matched = -1;
+    for (let j = cursor; j < draft.ways.length; j++) {
+      if (draftWayHasSegment(draft.ways[j], a, end, data)) { matched = j; break; }
+    }
+    if (matched < 0) {
+      for (let j = 0; j < draft.ways.length; j++) {
+        if (draftWayHasSegment(draft.ways[j], a, end, data)) { matched = j; break; }
+      }
+    }
+    if (matched >= 0) {
+      cursor = matched;
+      const wayId = draft.ways[matched];
+      if (usedWays.length === 0 || usedWays[usedWays.length - 1] !== wayId) usedWays.push(wayId);
+    }
+    segStart += segLen;
+  }
+  if (usedWays.length === 0) return false;
+  const keptStops = draft.stops.filter((member) => {
+    const point = draftStopMemberPoint(member);
+    if (!point) return true;
+    const proj = projectPointOnPathDetailed(fullPath, point);
+    if (!proj) return true;
+    return proj.s <= cutS + 1.5;
+  });
+  draft = { mode: draft.mode, ways: usedWays, stops: keptStops, path: prefix };
+  refreshAfterDraftTrim();
+  const after = cloneDraftState(draft);
+  pushHistory('черновик обрезан', () => restoreDraftSnapshot(before), () => restoreDraftSnapshot(after));
+  return true;
+}
+
+/** Проекция клика на линию черновика для режима обрезки. */
+function draftCutPreviewAt(point: LonLat): { s: number; distance: number; point: LonLat } | null {
+  if (!draft || draft.path.length < 2) return null;
+  const proj = projectPointOnPathDetailed(draft.path, point);
+  if (!proj || proj.distance > 50) return null;
+  return proj;
+}
+
+function beginDraftCutPick(): void {
+  if (!draft || draft.path.length < 2 || driving) return;
+  if (pickingDraftCut) {
+    discardDraftCutPick();
+    setDriveStatus('Обрезка черновика отменена');
+    return;
+  }
+  pickingDraftCut = true;
+  stopPickingStart();
+  updateActiveStop(map, null, null);
+  map.getCanvas().style.cursor = 'crosshair';
+  updateDraftRepairUi();
+  setDriveStatus('Кликните по линии черновика там, где закончить маршрут — всё после этой точки будет убрано · Esc — отмена');
+}
+
+function cutLastDraftTurn(): void {
+  if (!draft || driving) return;
+  if (draft.ways.length < 2) {
+    setDriveStatus('В черновике один участок дороги — используйте «Обрезать по карте» или «Удалить»');
+    return;
+  }
+  const cutS = lastDraftWayStartDistance(draft, data);
+  if (cutS === null || cutS < 0.5) {
+    setDriveStatus('Не удалось определить последний поворот — используйте «Обрезать по карте»');
+    return;
+  }
+  discardDraftCutPick();
+  if (trimDraftPathAtDistance(cutS)) {
+    setDriveStatus('Последний поворот убран · можно продолжить запись');
+  } else {
+    setDriveStatus('Убрать последний поворот не удалось — используйте «Обрезать по карте»');
+  }
+}
+
+function deleteDraftFromRepair(): void {
+  if (!draft || driving) return;
+  const before = cloneDraftState(draft);
+  discardDraftCutPick();
+  draft = null;
+  draftSnapshot = null;
+  updateDraft(map, []);
+  refreshDraftStops();
+  updateSplitWarning();
+  updateRoutePanel();
+  updateAutoRouteTags();
+  updateDriveStatus();
+  updateDraftRepairUi();
+  scheduleLocalDraftSave();
+  pushHistory('черновик удалён', () => restoreDraftSnapshot(before));
+  setDriveStatus('Черновик удалён');
+}
+
+function resumeDraftEditing(): void {
+  if (!draft || draft.path.length === 0 || driving) return;
+  discardDraftCutPick();
+  stopPickingStart();
+  pendingStart = false;
+  hideStartModal();
+  const end = draft.path[draft.path.length - 1];
+  startPoint = [end[0], end[1]];
+  startLabel = 'конец черновика';
+  startStopCandidate = null;
+  startPlatformCandidate = null;
+  resumeDraftDirectly = true;
+  void startDrive();
+}
+
+function updateDraftRepairUi(): void {
+  const box = document.getElementById('draft-repair');
+  if (!box) return;
+  const active = !!draft && draft.ways.length > 0 && draft.path.length >= 2 && !driving;
+  box.classList.toggle('hidden', !active);
+  if (!active) {
+    if (pickingDraftCut) {
+      pickingDraftCut = false;
+      updateActiveStop(map, null, null);
+      map.getCanvas().style.cursor = '';
+    }
+    return;
+  }
+  const info = document.getElementById('draft-repair-info');
+  if (info) {
+    info.textContent = (routeModification ? 'Записан новый участок' : 'Черновик маршрута')
+      + ': way ' + draft!.ways.length + ' · остановок ' + draft!.stops.length
+      + ' — можно исправить и продолжить запись';
+  }
+  const cutLast = document.getElementById('draft-cut-last') as HTMLButtonElement | null;
+  if (cutLast) {
+    cutLast.disabled = draft!.ways.length < 2;
+    cutLast.title = draft!.ways.length < 2
+      ? 'Последний way убрать нельзя — используйте «Обрезать по карте» или «Удалить»'
+      : 'Убрать последний поворот (последний участок дороги) — если случайно повернули не туда';
+  }
+  const cutPoint = document.getElementById('draft-cut-point') as HTMLButtonElement | null;
+  if (cutPoint) {
+    cutPoint.classList.toggle('active', pickingDraftCut);
+    cutPoint.textContent = pickingDraftCut ? '✂ Кликните по линии…' : '✂ Обрезать по карте';
+  }
 }
 
 function showJunction(options: TurnOption[] | null): void {
@@ -10680,6 +10955,7 @@ function showStartChoice(): void {
 
 async function startDrive(): Promise<void> {
   if (driving || draftModalResolve) return;
+  if (pickingDraftCut) discardDraftCutPick();
   if (!graph) refreshGraph();
   if (!graph || graph.edges.length === 0) {
     setDriveStatus('Нет дорог для вождения — загрузите область');
@@ -13798,6 +14074,10 @@ function bindUi(): void {
     .addEventListener('click', () => void startDrive());
   (document.getElementById('drive-stop') as HTMLButtonElement)
     .addEventListener('click', () => stopDrive('Маршрут остановлен', true));
+  document.getElementById('draft-resume')?.addEventListener('click', () => resumeDraftEditing());
+  document.getElementById('draft-cut-last')?.addEventListener('click', () => cutLastDraftTurn());
+  document.getElementById('draft-cut-point')?.addEventListener('click', () => beginDraftCutPick());
+  document.getElementById('draft-delete')?.addEventListener('click', () => deleteDraftFromRepair());
   document.getElementById('finish-close')?.addEventListener('click', () => closeFinishModal());
   document.getElementById('finish-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeFinishModal();
@@ -13812,6 +14092,13 @@ function bindUi(): void {
     void exportAll();
   });
   document.getElementById('finish-upload')?.addEventListener('click', () => void openUploadModal());
+  document.getElementById('finish-repair')?.addEventListener('click', () => {
+    closeFinishModal();
+    updateDraftRepairUi();
+    const box = document.getElementById('draft-repair');
+    box?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    setDriveStatus('Исправьте черновик: «Убрать поворот», «Обрезать по карте» или «Продолжить»');
+  });
   document.getElementById('modify-compare-upload')?.addEventListener('click', () => void openUploadModal());
   (document.getElementById('export-route') as HTMLButtonElement)
     .addEventListener('click', () => void exportAll());
@@ -14483,6 +14770,19 @@ function bindUi(): void {
       addDraftMember(member);
       return;
     }
+    if (pickingDraftCut && !driving) {
+      const cut = draftCutPreviewAt([event.lngLat.lng, event.lngLat.lat]);
+      if (!cut) {
+        setDriveStatus('Кликните ближе к линии черновика');
+        return;
+      }
+      const ok = trimDraftPathAtDistance(cut.s);
+      discardDraftCutPick();
+      setDriveStatus(ok
+        ? 'Черновик обрезан — можно продолжить запись с этой точки'
+        : 'Не удалось обрезать черновик в этой точке — выберите место подальше от начала и конца');
+      return;
+    }
     if (driving && drive?.hasJunction()) {
       const pick = nearestJunctionCandidate([event.lngLat.lng, event.lngLat.lat]);
       if (pick && pick.distance < 60) {
@@ -15136,6 +15436,12 @@ function bindUi(): void {
       map.getCanvas().style.cursor = 'crosshair';
       return;
     }
+    if (pickingDraftCut) {
+      const cut = draftCutPreviewAt([event.lngLat.lng, event.lngLat.lat]);
+      updateActiveStop(map, cut ? cut.point : null, null);
+      map.getCanvas().style.cursor = cut ? 'pointer' : 'crosshair';
+      return;
+    }
     // Режим «Транспорт»: при наведении на модельку показываем её маршрут.
     if (fleetActive() && !driving && !routeRun) {
       const vehicle = fleetPickAtEvent(event);
@@ -15265,6 +15571,12 @@ function bindUi(): void {
     if (event.key === 'Escape' && startModal && !startModal.classList.contains('hidden')) {
       if (!document.getElementById('start-new-view')?.classList.contains('hidden')) backToStartChoice();
       else cancelStartModal();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && pickingDraftCut) {
+      discardDraftCutPick();
+      setDriveStatus('Обрезка черновика отменена');
       event.preventDefault();
       return;
     }

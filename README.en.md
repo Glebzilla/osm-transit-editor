@@ -50,6 +50,11 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - export and OSM upload; way splitting at start/finish/turns and collapsing redundant splits;
 - `route_master` relations and disabling routes (`disused:*`).
 
+- **fixing the draft after stopping / leaving the mode**: while recording is stopped the Driving
+  panel shows “▶ Продолжить” (resume from the last point), “↩ Убрать поворот” (remove the last way),
+  “✂ Обрезать по карте” (click the draft line to cut everything after that point) and “🗑 Удалить”;
+  also available via “↩ Исправить черновик” in the “Маршрут записан” dialog.
+
 ### Editing existing routes
 
 - replace a section between two existing stops (choose start and return stop, drive the new section);

@@ -305,6 +305,15 @@
         </div>
         <div id="gpx-info" class="gpx-info hidden"></div>
         <div id="drive-status">Маршрут не начат</div>
+        <div id="draft-repair" class="draft-repair hidden">
+          <div id="draft-repair-info" class="draft-repair-info"></div>
+          <div class="actions draft-repair-actions">
+            <button type="button" id="draft-resume" class="primary" title="Продолжить запись с последней точки черновика — даже если вы уже выходили из режима создания">▶ Продолжить</button>
+            <button type="button" id="draft-cut-last" title="Убрать последний поворот (последний участок дороги) — если случайно повернули не туда">↩ Убрать поворот</button>
+            <button type="button" id="draft-cut-point" title="Кликните по линии черновика в месте, где должен закончиться маршрут; всё после этой точки будет убрано">✂ Обрезать по карте</button>
+            <button type="button" id="draft-delete" title="Удалить черновик маршрута">🗑 Удалить</button>
+          </div>
+        </div>
         <div id="wrong-way" class="wrong-way hidden">⚠ едем против одностороннего</div>
         <div id="split-warning" class="wrong-way hidden">⚠ старт или финиш в середине way — при экспорте будет разрезано</div>
         <div class="drive-controls">
@@ -769,6 +778,7 @@
         <button type="button" id="finish-export" class="start-choice primary-choice"><b>💾 Экспортировать .osm</b><span>файл для JOSM (way разрежутся при необходимости)</span></button>
         <button type="button" id="finish-upload" class="start-choice"><b>⬆ Загрузить в OSM</b><span>отправить накопленные правки в OpenStreetMap (нужен вход через OSM)</span></button>
         <button type="button" id="finish-continue" class="start-choice"><b>▶ Продолжить поездку</b><span>вернуться к записи с последней точки</span></button>
+        <button type="button" id="finish-repair" class="start-choice"><b>↩ Исправить черновик</b><span>убрать последний поворот или обрезать маршрут по точке на карте</span></button>
         <div class="actions split-actions">
           <button type="button" id="finish-close">Закрыть</button>
         </div>
