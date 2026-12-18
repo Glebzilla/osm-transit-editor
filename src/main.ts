@@ -658,7 +658,7 @@ function relationLinkFromUrl(): { id: number; mode: UiMode } | null {
   } else if (viewAlias && /^\d+$/.test(viewAlias)) {
     raw = viewAlias;
     mode = 'view';
-  } else if (relParam && /^\d+$/.test(relParam)) {
+  } else if (relParam && /^-?\d+$/.test(relParam)) {
     raw = relParam;
     const explicit = (params.get('mode') ?? '').toLowerCase();
     mode = explicit === 'edit' || explicit === 'route' ? 'route' : explicit === 'stops' ? 'stops' : 'view';
@@ -666,6 +666,8 @@ function relationLinkFromUrl(): { id: number; mode: UiMode } | null {
   return raw === null ? null : { id: Number(raw), mode };
 }
 const initialRelationLink = relationLinkFromUrl();
+/** Несохранённый маршрут из ссылки (?rel=-1): выбрать после восстановления черновика. */
+let pendingSelectRelationId: number | null = null;
 let syncUrlReady = false;
 
 /** Держать в адресной строке ?rel=<id>&mode=view|edit|stops для выбранного маршрута. */
@@ -1441,13 +1443,16 @@ function routeAt(point: { x: number; y: number }): RouteGroup | null {
   if (driving || routeModification) return null;
   let best: RouteGroup | null = null;
   let bestDistance = 14;
+  let bestAltitude = -Infinity;
+  let bestSelected = false;
   // Когда в просмотре выбраны маршруты, остальные невидимые не должны ловить клик.
   const hitGroups = uiMode === 'view' && viewPinnedRoutes.size > 0
     ? visibleGroups().filter((group) => viewPinnedRoutes.has(group.key))
     : visibleGroups();
   for (const group of hitGroups) {
     if (disabledRoutes.has(group.relation.id)) continue;
-    const altitude = routeLineAltitude(group.slot);
+    const altitude = routes3d.getGroupAltitude(group.key, group.slot);
+    const selected = group.key === selectedRouteKey;
     for (const line of routeLines(group.relation, data)) {
       let previous: { x: number; y: number } | null = null;
       for (const coord of line) {
@@ -1456,8 +1461,19 @@ function routeAt(point: { x: number; y: number }): RouteGroup | null {
         if (previous) {
           const d = segmentDistance(point, previous, current);
           if (d < bestDistance) {
-            bestDistance = d;
+            const nearTie = !!best && d >= bestDistance - 1.25;
+            if (nearTie) {
+              // На почти совпадающих линиях (например, копия поверх исходного маршрута)
+              // выбираем выбранную/верхнюю линию, а не первую по порядку списка.
+              const take = (selected && !bestSelected)
+                || (selected === bestSelected && altitude > bestAltitude + 0.01)
+                || (selected === bestSelected && altitude === bestAltitude && d < bestDistance);
+              if (!take) continue;
+            }
             best = group;
+            bestDistance = d;
+            bestAltitude = altitude;
+            bestSelected = selected;
           }
         }
         previous = current;
@@ -5974,7 +5990,14 @@ function render(): void {
   });
   updateNewStops(map, createdStops);
   renderOutlines();
-  updateRouteLabels(map, data, drawGroups);
+  // Если маршрут выбран, подписи остальных не засоряют карту (линии остаются приглушёнными).
+  const labelKeys = new Set<string>();
+  if (selectedGroup) labelKeys.add(selectedGroup.key);
+  if (uiMode === 'view') for (const key of viewPinnedRoutes) labelKeys.add(key);
+  const labelGroups = labelKeys.size > 0
+    ? drawGroups.filter((group) => labelKeys.has(group.key))
+    : drawGroups;
+  updateRouteLabels(map, data, labelGroups);
   updateRouteHit(map, data, drawGroups);
   xmas3d.setData(xmasPreviewData());
   signals3d.setData(data);
@@ -6020,9 +6043,15 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     // загруженные целиком отношения не должны теряться при смене области
     for (const cached of fullCache.values()) mergeData(data, cached);
     mergeKnownRoutesInto(data);
-    applyLocalDataModifications(data);
-    reapplyRoadEdits();
     restoreLocalDraftIfNeeded();
+    applyLocalDataModifications(data);
+    // Геометрия несохранённых маршрутов (копий) лежит в pending-XML: после каждой загрузки
+    // области data заменяется, поэтому заново восстанавливаем её way/узлы и отношения.
+    hydratePendingRouteGeometry();
+    for (const rel of locallyModifiedRelations.values()) {
+      if (rel.id < 0 && (rel.tags.type === 'route' || rel.tags.type === 'route_master')) fullRelations.add(rel.id);
+    }
+    reapplyRoadEdits();
     lastLoadedBBox = bbox;
     loadedAreas.length = 0;
     loadedAreas.push(bbox);
@@ -6037,6 +6066,13 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     refreshGraph(true);
     refreshAltLangInputs();
     render();
+    if (pendingSelectRelationId !== null) {
+      const pendingId = pendingSelectRelationId;
+      pendingSelectRelationId = null;
+      const pendingGroup = visibleGroups().find((entry) => entry.relation.id === pendingId);
+      if (pendingGroup) selectRoute(pendingGroup.key, false);
+    }
+    void ensurePendingRouteGeometryLoaded();
     if (localDraftRestoreNotice) {
       setStatus(localDraftRestoreNotice);
       localDraftRestoreNotice = '';
@@ -6066,14 +6102,20 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
     fullCache.set(id, loaded);
     mergeData(data, loaded);
     rememberKnownRoutes({ nodes: loaded.nodes, ways: loaded.ways, relations: data.relations });
-    applyLocalDataModifications(data);
-    reapplyRoadEdits();
     restoreLocalDraftIfNeeded();
+    applyLocalDataModifications(data);
+    hydratePendingRouteGeometry();
+    for (const rel of locallyModifiedRelations.values()) {
+      if (rel.id < 0 && (rel.tags.type === 'route' || rel.tags.type === 'route_master')) fullRelations.add(rel.id);
+      if (rel.tags.type === 'route' && routeMode(rel) !== null && !routeIds.includes(rel.id)) routeIds.push(rel.id);
+    }
+    reapplyRoadEdits();
     if (!routeIds.includes(id)) routeIds.push(id);
     fullRelations.add(id);
     refreshGraph(false);
     refreshAltLangInputs();
     render();
+    void ensurePendingRouteGeometryLoaded();
     if (localDraftRestoreNotice) {
       setStatus(localDraftRestoreNotice);
       localDraftRestoreNotice = '';
@@ -17243,32 +17285,37 @@ async function ensurePendingRouteGeometryLoaded(): Promise<void> {
   if (pendingRouteGeometryLoading) return;
   const missingWays = new Set<number>();
   const missingNodes = new Set<number>();
-  for (const rel of locallyModifiedRelations.values()) {
-    const isRouteLike = rel.id < 0 || rel.tags.type === 'route' || rel.tags.type === 'route_master' || !!rel.tags.route || !!rel.tags.route_master;
-    if (!isRouteLike) continue;
-    for (const member of rel.members) {
-      if (member.type === 'way' && member.ref > 0 && !data.ways.has(member.ref)) missingWays.add(member.ref);
-      if (member.type === 'node' && member.ref > 0 && !data.nodes.has(member.ref)) missingNodes.add(member.ref);
-    }
+  const relIds = new Set<number>();
+  for (const part of pendingModifiedRouteXmlParts) {
+    for (const match of part.matchAll(/<relation\b[^>]*\bid="(-?\d+)"/g)) relIds.add(Number(match[1]));
   }
-  for (const relId of [...deletedRelations]) {
-    const rel = data.relations.get(relId);
-    if (!rel || rel.id < 0) continue;
-    for (const member of rel.members) {
-      if (member.type === 'way' && member.ref > 0 && !data.ways.has(member.ref)) missingWays.add(member.ref);
-      if (member.type === 'node' && member.ref > 0 && !data.nodes.has(member.ref)) missingNodes.add(member.ref);
-    }
-  }
-  // Недостающие узлы у уже загруженных way (например, way пересекает границу области).
-  for (const rel of locallyModifiedRelations.values()) {
+  for (const rel of locallyModifiedRelations.values()) relIds.add(rel.id);
+  for (const rel of data.relations.values()) if (rel.id < 0) relIds.add(rel.id);
+  for (const id of deletedRelations) relIds.add(id);
+  const seenRel = new Set<number>();
+  const visitRelation = (rel: OsmRelation): void => {
+    if (seenRel.has(rel.id)) return;
+    seenRel.add(rel.id);
     const isRouteLike = rel.id < 0 || rel.tags.type === 'route' || rel.tags.type === 'route_master' || !!rel.tags.route || !!rel.tags.route_master;
-    if (!isRouteLike) continue;
+    if (!isRouteLike) return;
     for (const member of rel.members) {
-      if (member.type !== 'way' || member.ref <= 0) continue;
-      const way = data.ways.get(member.ref);
-      if (!way) continue;
-      for (const nodeId of way.nodes) if (nodeId > 0 && !data.nodes.has(nodeId)) missingNodes.add(nodeId);
+      if (member.type === 'way' && member.ref > 0) {
+        if (!data.ways.has(member.ref)) missingWays.add(member.ref);
+        else {
+          const way = data.ways.get(member.ref);
+          if (way) for (const nodeId of way.nodes) if (nodeId > 0 && !data.nodes.has(nodeId)) missingNodes.add(nodeId);
+        }
+      } else if (member.type === 'node' && member.ref > 0 && !data.nodes.has(member.ref)) {
+        missingNodes.add(member.ref);
+      } else if (member.type === 'relation') {
+        const child = data.relations.get(member.ref) ?? locallyModifiedRelations.get(member.ref);
+        if (child) visitRelation(child);
+      }
     }
+  };
+  for (const id of relIds) {
+    const rel = data.relations.get(id) ?? locallyModifiedRelations.get(id);
+    if (rel) visitRelation(rel);
   }
   if (missingWays.size === 0 && missingNodes.size === 0) return;
   pendingRouteGeometryLoading = true;
@@ -17296,45 +17343,70 @@ async function ensurePendingRouteGeometryLoaded(): Promise<void> {
   };
   try {
     let changed = false;
-    for (const batch of batches([...missingWays], 500)) {
-      const res = await fetch('https://api.openstreetmap.org/api/0.6/ways?ways=' + batch.join(','));
-      if (!res.ok) continue;
-      const doc = parseDoc(await res.text());
-      if (!doc) continue;
-      for (const el of Array.from(doc.getElementsByTagName('way'))) {
-        const id = Number(el.getAttribute('id'));
-        if (!Number.isFinite(id) || data.ways.has(id)) continue;
-        const nodes: number[] = [];
-        for (const child of Array.from(el.children)) {
-          if (child.tagName !== 'nd') continue;
-          const ref = Number(child.getAttribute('ref'));
-          if (Number.isFinite(ref)) {
-            nodes.push(ref);
-            if (ref > 0 && !data.nodes.has(ref)) missingNodes.add(ref);
-          }
-        }
-        const version = Number(el.getAttribute('version') ?? '0');
-        data.ways.set(id, { type: 'way', id, version: Number.isFinite(version) ? version : 0, nodes, tags: tagsOf(el) });
-        changed = true;
+    // OSM API отвечает 404 на весь пакет, если хотя бы один id отсутствует/удалён.
+    // Тогда делим пакет пополам и доходим до отдельных id — остальные узлы всё равно загрузятся.
+    const loadBatched = async (
+      kind: 'ways' | 'nodes',
+      ids: number[],
+      consume: (doc: Document) => void,
+    ): Promise<void> => {
+      if (ids.length === 0) return;
+      let res: Response;
+      try {
+        res = await fetch('https://api.openstreetmap.org/api/0.6/' + kind + '?' + kind + '=' + ids.join(','));
+      } catch {
+        return;
       }
+      if (res.ok) {
+        const doc = parseDoc(await res.text());
+        if (doc) consume(doc);
+        return;
+      }
+      if (ids.length === 1 || (res.status !== 400 && res.status !== 404 && res.status !== 410)) return;
+      const mid = Math.ceil(ids.length / 2);
+      await loadBatched(kind, ids.slice(0, mid), consume);
+      await loadBatched(kind, ids.slice(mid), consume);
+    };
+    for (const batch of batches([...missingWays], 500)) {
+      await loadBatched('ways', batch, (doc) => {
+        for (const el of Array.from(doc.getElementsByTagName('way'))) {
+          const id = Number(el.getAttribute('id'));
+          if (!Number.isFinite(id) || data.ways.has(id)) continue;
+          const nodes: number[] = [];
+          for (const child of Array.from(el.children)) {
+            if (child.tagName !== 'nd') continue;
+            const ref = Number(child.getAttribute('ref'));
+            if (Number.isFinite(ref)) {
+              nodes.push(ref);
+              if (ref > 0 && !data.nodes.has(ref)) missingNodes.add(ref);
+            }
+          }
+          const version = Number(el.getAttribute('version') ?? '0');
+          data.ways.set(id, { type: 'way', id, version: Number.isFinite(version) ? version : 0, nodes, tags: tagsOf(el) });
+          changed = true;
+        }
+      });
     }
-    const nodeBatches = batches([...missingNodes].filter((id) => !data.nodes.has(id)), 500);
+    const nodeBatches = batches([...missingNodes].filter((id) => {
+      const existing = data.nodes.get(id);
+      return !existing || Object.keys(existing.tags).length === 0;
+    }), 500);
     for (const batch of nodeBatches) {
       if (batch.length === 0) continue;
-      const res = await fetch('https://api.openstreetmap.org/api/0.6/nodes?nodes=' + batch.join(','));
-      if (!res.ok) continue;
-      const doc = parseDoc(await res.text());
-      if (!doc) continue;
-      for (const el of Array.from(doc.getElementsByTagName('node'))) {
-        const id = Number(el.getAttribute('id'));
-        if (!Number.isFinite(id) || data.nodes.has(id)) continue;
-        const lon = Number(el.getAttribute('lon'));
-        const lat = Number(el.getAttribute('lat'));
-        if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
-        const version = Number(el.getAttribute('version') ?? '0');
-        data.nodes.set(id, { type: 'node', id, version: Number.isFinite(version) ? version : 0, lon, lat, tags: tagsOf(el) });
-        changed = true;
-      }
+      await loadBatched('nodes', batch, (doc) => {
+        for (const el of Array.from(doc.getElementsByTagName('node'))) {
+          const id = Number(el.getAttribute('id'));
+          if (!Number.isFinite(id)) continue;
+          const existing = data.nodes.get(id);
+          if (existing && Object.keys(existing.tags).length > 0) continue;
+          const lon = Number(el.getAttribute('lon'));
+          const lat = Number(el.getAttribute('lat'));
+          if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+          const version = Number(el.getAttribute('version') ?? '0');
+          data.nodes.set(id, { type: 'node', id, version: Number.isFinite(version) ? version : 0, lon, lat, tags: tagsOf(el) });
+          changed = true;
+        }
+      });
     }
     if (changed) {
       refreshGraph(false);
@@ -17479,7 +17551,6 @@ function restoreLocalDraftIfNeeded(): void {
     localDraftRestoreNotice = 'Восстановлен локальный черновик' + (count > 0 ? ' · изменений: ' + count : '');
     setDriveStatus(localDraftRestoreNotice);
     savedLocalDraft = null;
-    void ensurePendingRouteGeometryLoaded();
   } catch (error) {
     console.warn('local draft restore failed', error);
     setStatus('Не удалось восстановить локальный черновик: ' + (error instanceof Error ? error.message : String(error)), 'error');
@@ -17528,11 +17599,29 @@ map.on('load', () => {
   if (initialRelationLink) {
     // Ссылка на отношение: ?rel=ID&mode=edit / ?edit=ID / ?view=ID
     setMode(initialRelationLink.mode);
-    if (hadHash) {
+    if (initialRelationLink.id < 0) {
+      // Несохранённый маршрут/копия: не запрашиваем его из OSM API, а восстанавливаем
+      // локальный черновик и выбираем это отношение после загрузки области.
+      pendingSelectRelationId = initialRelationLink.id;
+      const view = savedLocalDraft?.view;
+      if (view) {
+        map.jumpTo({ center: view.center, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch });
+      }
       writeBBoxFromMap();
-      scheduleAutoLoad();
+      const pendingBBox = bboxFromInputs();
+      if ([pendingBBox.west, pendingBBox.south, pendingBBox.east, pendingBBox.north].every(Number.isFinite)) {
+        void loadArea(pendingBBox);
+      } else {
+        writeBBox(KAZAN);
+        void loadArea(KAZAN);
+      }
+    } else {
+      if (hadHash) {
+        writeBBoxFromMap();
+        scheduleAutoLoad();
+      }
+      void loadRoute(initialRelationLink.id, !hadHash);
     }
-    void loadRoute(initialRelationLink.id, !hadHash);
   } else if (hadHash) {
     // вид задан ссылкой — грузим то, что видно, а не Казань по умолчанию
     writeBBoxFromMap();

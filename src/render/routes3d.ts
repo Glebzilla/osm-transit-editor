@@ -9,10 +9,10 @@ import { routeLines, type RouteGroup } from '../osm/geo';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 const BASE_ALTITUDE = 0.5;
-const STEP_ALTITUDE = 0.12;
-/** Максимум уровней «стопки»: новые/поздние маршруты не улетают на высоту дома. */
-const MAX_ROUTE_STACK_SLOTS = 12;
-/** Высота 3D-линии маршрута по его slot (с зацикливанием стопки, чтобы не было 30-го этажа). */
+const STEP_ALTITUDE = 0.25;
+/** Уровней «стопки» достаточно, чтобы линии не сливались, но высота — в пределах пары этажей. */
+const MAX_ROUTE_STACK_SLOTS = 32;
+/** Резервная высота 3D-линии маршрута по его slot (если группа ещё не отрисована). */
 export function routeLineAltitude(slot: number): number {
   const index = Number.isFinite(slot) ? Math.max(0, Math.floor(slot)) : 0;
   return BASE_ALTITUDE + (index % MAX_ROUTE_STACK_SLOTS) * STEP_ALTITUDE;
@@ -104,6 +104,8 @@ export class Routes3DLayer implements CustomLayerInterface {
   private gpxSegments: LonLat[][] = [];
   private gpxLines: RouteLine[] = [];
   private maxRouteAltitude = BASE_ALTITUDE;
+  /** Фактические высоты линий по ключу группы из последнего setData. */
+  private groupAltitudes = new Map<string, number>();
   private gpxBuiltAltitude = Number.NaN;
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
@@ -128,6 +130,11 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.visible = visible;
     this.scene.visible = visible;
     this.map?.triggerRepaint();
+  }
+
+  /** Высота линии конкретного маршрута (для точного hit-test клика). */
+  getGroupAltitude(key: string, fallbackSlot = 0): number {
+    return this.groupAltitudes.get(key) ?? routeLineAltitude(fallbackSlot);
   }
 
   /** Экранная точка для координаты на заданной высоте — для hit-test. */
@@ -230,8 +237,10 @@ export class Routes3DLayer implements CustomLayerInterface {
   setData(data: OsmData, groups: RouteGroup[]): void {
     this.clearRoutes();
     this.maxRouteAltitude = BASE_ALTITUDE;
-    groups.forEach((group) => {
-      const altitude = routeLineAltitude(group.slot);
+    this.groupAltitudes.clear();
+    groups.forEach((group, groupIndex) => {
+      const altitude = BASE_ALTITUDE + (groupIndex % MAX_ROUTE_STACK_SLOTS) * STEP_ALTITUDE;
+      this.groupAltitudes.set(group.key, altitude);
       if (altitude > this.maxRouteAltitude) this.maxRouteAltitude = altitude;
       const palette = group.colors && group.colors.length > 0 ? group.colors : [group.color];
       for (const coords of routeLines(group.relation, data)) {
@@ -286,9 +295,11 @@ export class Routes3DLayer implements CustomLayerInterface {
         entry.material.opacity = selected ? 0.75 : 0.34;
       } else {
         entry.material.linewidth = selected ? (base >= 4 ? base * 1.625 : base * 1.6) : base;
-        entry.material.opacity = selected ? 1 : dimmed ? 0.18 : entry.baseOpacity;
+        entry.material.opacity = selected ? 1 : dimmed ? 0.1 : entry.baseOpacity;
       }
       entry.material.transparent = true;
+      // Выбранная линия всегда рисуется поверх остальных (даже если она ниже по высоте).
+      entry.line.renderOrder = selected ? 102 : 100;
     }
   }
 
