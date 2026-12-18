@@ -172,7 +172,20 @@ export function bboxOf(coords: LonLat[]): BBox | null {
 export function routeBounds(relations: OsmRelation[], data: OsmData): BBox | null {
   const all: LonLat[] = [];
   for (const relation of relations) {
-    for (const line of routeLines(relation, data)) all.push(...line);
+    const lines = routeLines(relation, data);
+    for (const line of lines) all.push(...line);
+    // Если у маршрута нет way (например, повреждённое отношение) или остановки
+    // выходят за линию — границы всё равно считаем по остановкам/платформам,
+    // чтобы приближение к маршруту работало.
+    for (const member of relation.members) {
+      if (member.type === 'node') {
+        const node = data.nodes.get(member.ref);
+        if (node) all.push([node.lon, node.lat]);
+      } else if (member.type === 'way' && member.role === 'platform') {
+        const way = data.ways.get(member.ref);
+        if (way) all.push(...wayCoords(way, data));
+      }
+    }
   }
   return bboxOf(all);
 }
