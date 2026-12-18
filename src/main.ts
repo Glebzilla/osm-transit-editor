@@ -311,7 +311,8 @@ let autoTimer: number | undefined;
 let pendingAutoLoad = false;
 let suppressFollowUntil = 0;
 let lastLoadedBBox: BBox | null = null;
-const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'bicycle', 'foot', 'horse', 'ski']);
+const OUTDOOR_MODES: RouteMode[] = ['bicycle', 'foot', 'horse', 'ski'];
+const activeModes = new Set<RouteMode>(['bus', 'tram', 'trolleybus', ...OUTDOOR_MODES]);
 let selectedRouteKey: string | null = null;
 /** id выбранного отношения: ключ группы может измениться после правки тегов ref/name. */
 let selectedRouteRelationId: number | null = null;
@@ -6941,12 +6942,9 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
       // Если тип маршрута был выключен чипом — включаем, чтобы маршрут был виден/выбираем.
       const mode = routeMode(relation);
       if (mode && !activeModes.has(mode)) {
-        activeModes.add(mode);
-        const chip = document.querySelector<HTMLButtonElement>('.mode-chip[data-mode="' + mode + '"]');
-        if (chip) {
-          chip.classList.add('active');
-          chip.setAttribute('aria-pressed', 'true');
-        }
+        // Вело/пешие/конные/лыжи объединены одной кнопкой — включаем группу целиком.
+        for (const item of OUTDOOR_MODES.includes(mode) ? OUTDOOR_MODES : [mode]) activeModes.add(item);
+        syncModeChips();
         saveModeChips();
       }
       const group = visibleGroups().find((entry) => entry.relation.id === id);
@@ -16439,6 +16437,23 @@ function saveModeChips(): void {
   try { localStorage.setItem(MODE_CHIPS_KEY, JSON.stringify([...activeModes])); } catch { /* ignore */ }
 }
 
+function modeChipModes(chip: HTMLButtonElement): RouteMode[] {
+  const group = (chip.dataset.modes ?? '').split(/\s+/).filter(Boolean);
+  const modes = group.length > 0 ? group : (chip.dataset.mode ? [chip.dataset.mode] : []);
+  return modes.filter((mode): mode is RouteMode => CHIP_ROUTE_MODES.has(mode));
+}
+
+/** Синхронизировать активный вид кнопок фильтра с activeModes. */
+function syncModeChips(): void {
+  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-chip'))) {
+    const modes = modeChipModes(chip);
+    if (modes.length === 0) continue;
+    const on = modes.some((mode) => activeModes.has(mode));
+    chip.classList.toggle('active', on);
+    chip.setAttribute('aria-pressed', String(on));
+  }
+}
+
 function restoreModeChips(): void {
   let saved: string[] | null = null;
   try {
@@ -16448,13 +16463,13 @@ function restoreModeChips(): void {
   if (!saved) return;
   activeModes.clear();
   for (const mode of saved) if (CHIP_ROUTE_MODES.has(mode)) activeModes.add(mode as RouteMode);
-  for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-chip'))) {
-    const mode = chip.dataset.mode as RouteMode | undefined;
-    if (!mode) continue;
-    const on = activeModes.has(mode);
-    chip.classList.toggle('active', on);
-    chip.setAttribute('aria-pressed', String(on));
+  // Группа «Вело/пешие/конные/лыжи» — единая кнопка: старое частичное состояние
+  // приводим к «вся группа включена / вся выключена».
+  const anyOutdoor = OUTDOOR_MODES.some((mode) => activeModes.has(mode));
+  for (const mode of OUTDOOR_MODES) {
+    if (anyOutdoor) activeModes.add(mode); else activeModes.delete(mode);
   }
+  syncModeChips();
 }
 
 function bindUi(): void {
@@ -16590,12 +16605,13 @@ function bindUi(): void {
 
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-chip'))) {
     chip.addEventListener('click', () => {
-      const mode = chip.dataset.mode as RouteMode | undefined;
-      if (!mode) return;
-      const on = !chip.classList.contains('active');
-      chip.classList.toggle('active', on);
-      chip.setAttribute('aria-pressed', String(on));
-      if (on) activeModes.add(mode); else activeModes.delete(mode);
+      const modes = modeChipModes(chip);
+      if (modes.length === 0) return;
+      const on = !modes.some((mode) => activeModes.has(mode));
+      for (const mode of modes) {
+        if (on) activeModes.add(mode); else activeModes.delete(mode);
+      }
+      syncModeChips();
       saveModeChips();
       render();
     });
