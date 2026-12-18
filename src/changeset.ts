@@ -22,7 +22,7 @@ export function defaultChangesetTags(summary: string, extra?: Record<string, str
   return tags;
 }
 
-/** XML для POST /api/0.6/changeset/create (теги changeset). */
+/** XML для PUT /api/0.6/changeset/create (теги changeset). */
 export function buildCreateChangesetXml(summary: string, extra?: Record<string, string>): string {
   const tags = defaultChangesetTags(summary, extra);
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<osm version="0.6" generator="' + EDITOR_CHANGESET_NAME + '">\n  <changeset>\n';
@@ -85,6 +85,13 @@ export function osmChangeFromOsm(osmXml: string): { xml: string; created: number
 
 const OSM_API = 'https://api.openstreetmap.org/api/0.6';
 
+/** Текст ошибки OSM API: убираем HTML-страницу, оставляем короткую суть. */
+function shortOsmError(status: number, text: string): string {
+  const clean = text.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const head = clean.slice(0, 240);
+  return 'OSM ' + status + (head ? ': ' + head : '');
+}
+
 export interface OsmUploadResult {
   changesetId: number;
   url: string;
@@ -100,13 +107,14 @@ export async function uploadOsmChange(
 ): Promise<OsmUploadResult> {
   const headers = { Authorization: 'Bearer ' + token };
   onProgress?.('Создаём пакет правок…');
+  // OSM API создаёт changeset только методом PUT (POST отдаёт 404).
   const createRes = await fetch(OSM_API + '/changeset/create', {
-    method: 'POST',
+    method: 'PUT',
     headers: { ...headers, 'Content-Type': 'text/xml; charset=utf-8' },
     body: buildCreateChangesetXml(summary, extraTags),
   });
   const createText = await createRes.text().catch(() => '');
-  if (!createRes.ok) throw new Error('OSM changeset/create ' + createRes.status + (createText ? ': ' + createText.slice(0, 300) : ''));
+  if (!createRes.ok) throw new Error('Не удалось создать пакет правок (changeset/create): ' + shortOsmError(createRes.status, createText));
   const changesetId = Number(createText.trim());
   if (!Number.isInteger(changesetId) || changesetId <= 0) throw new Error('OSM не вернул id пакета правок: ' + createText.slice(0, 120));
   let uploadError: Error | null = null;
@@ -119,7 +127,7 @@ export async function uploadOsmChange(
     });
     const uploadText = await uploadRes.text().catch(() => '');
     if (!uploadRes.ok) {
-      throw new Error('OSM upload ' + uploadRes.status + (uploadText ? ': ' + uploadText.replace(/\s+/g, ' ').slice(0, 500) : ''));
+      throw new Error('Не удалось загрузить изменения: ' + shortOsmError(uploadRes.status, uploadText));
     }
   } catch (error) {
     uploadError = error instanceof Error ? error : new Error(String(error));
