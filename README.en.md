@@ -30,7 +30,8 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - 3D street-name signposts at intersections while recording/editing a route;
 - 3D platform amenities (shelter, bench, bin, board, lamp) in Stops mode, facing the paired
   `stop_position` (falling back to the nearest road if there is no unambiguous pair); 1–3 bright
-  stick-figure people stand just in front of them (static, count and colours derived from the platform key);
+  stick-figure people stand just in front of them (static, count and colours derived from the platform key;
+  one of them is a girl with two pigtails instead of a cap and a disk skirt);
 - winter 3D layer (`xmas:feature`, ice rinks, ski trails); in Pro you can place new winter objects
   by clicking the map in Stops mode;
 - service roads (`highway=service`: yards, parking, driveways) disappear when zoomed out

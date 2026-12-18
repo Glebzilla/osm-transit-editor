@@ -282,6 +282,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     yaw: number,
     scale: number,
     palette: { torso: number; limbs: number; cap: number },
+    girl = false,
   ): void {
     const person = new THREE.Group();
     person.position.set(x, 0, z);
@@ -306,8 +307,20 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       this.sphere(person, 0.045, hand[0], hand[1], hand[2], skin);
     }
     this.sphere(person, 0.12, 0, 1.68, 0, skin);
-    this.sphere(person, 0.128, 0, 1.765, -0.015, cap);
-    this.box(person, 0.21, 0.04, 0.13, 0, 1.735, 0.13, cap);
+    if (girl) {
+      // У девочки вместо кепки — два ярких хвостика в стороны и юбка-диск.
+      this.sphere(person, 0.122, 0, 1.735, -0.03, cap);
+      for (const side of [-1, 1]) {
+        const base: [number, number, number] = [side * 0.11, 1.75, -0.02];
+        const tip: [number, number, number] = [side * 0.32, 1.80, -0.03];
+        this.rod(person, base, tip, 0.028, cap);
+        this.sphere(person, 0.072, tip[0], tip[1], tip[2], cap);
+      }
+      this.cyl(person, 0.27, 0.055, 0, 0.88, 0, cap);
+    } else {
+      this.sphere(person, 0.128, 0, 1.765, -0.015, cap);
+      this.box(person, 0.21, 0.04, 0.13, 0, 1.735, 0.13, cap);
+    }
     local.add(person);
   }
 
@@ -430,13 +443,15 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       : peopleCount === 2
         ? [[-0.65, 0], [0.6, 0.12]]
         : [[-1.15, 0.1], [0.05, 0], [1.15, 0.14]];
+    // Ровно один человечек из группы — девочка (с хвостиками и юбкой-диском).
+    const girlIndex = (seed >>> 20) % peopleCount;
     for (let i = 0; i < peopleCount; i++) {
       const jitter = (((seed >>> (8 + i * 3)) % 21) - 10) / 100;
       const [sx, sz] = slots[i];
       const palette = PEOPLE_PALETTES[(seed >>> (4 + i * 5)) % PEOPLE_PALETTES.length];
       const yaw = (((seed >>> (12 + i * 4)) % 41) - 20) / 100;
       const scale = 0.94 + ((seed >>> (16 + i * 3)) % 12) / 100;
-      this.addStickPerson(local, sx + jitter, baseZ + sz + Math.abs(jitter) * 0.6, yaw, scale, palette);
+      this.addStickPerson(local, sx + jitter, baseZ + sz + Math.abs(jitter) * 0.6, yaw, scale, palette, i === girlIndex);
     }
 
     this.root.add(outer);
