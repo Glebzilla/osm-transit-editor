@@ -12678,7 +12678,7 @@ async function startDrive(): Promise<void> {
   if (!routeModification && !resumeDraftDirectly && !newRouteKind) {
     if (hasDraftContent) {
       if (!(draft!.ways.length > 0 && draft!.path.length > 0)) {
-        setDriveStatus('В черновике нет записанной линии — удалите его кнопкой «🗑 Удалить» или нажмите «✚ Новый маршрут»');
+        setDriveStatus('В черновике нет записанной линии — удалите его кнопкой «🗑 Удалить» или начните новый маршрут через «▶ Поехали»');
         return;
       }
     } else {
@@ -16303,17 +16303,6 @@ function bindUi(): void {
     .addEventListener('click', () => void startDrive());
   (document.getElementById('drive-stop') as HTMLButtonElement)
     .addEventListener('click', () => stopDrive('Маршрут остановлен', true));
-  document.getElementById('new-route')?.addEventListener('click', () => {
-    if (driving) {
-      setDriveStatus('Сначала закончите текущую запись');
-      return;
-    }
-    if (routeModification) {
-      setDriveStatus('Сначала завершите или отмените изменение маршрута');
-      return;
-    }
-    void beginNewRouteWithCheck();
-  });
   document.getElementById('draft-resume')?.addEventListener('click', () => resumeDraftEditing());
   document.getElementById('draft-cut-last')?.addEventListener('click', () => cutLastDraftTurn());
   document.getElementById('draft-cut-point')?.addEventListener('click', () => beginDraftCutPick());
