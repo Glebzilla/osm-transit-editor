@@ -5778,43 +5778,31 @@ function updateRouteEditHint(reason: string): void {
   const text = document.createElement('span');
   text.textContent = '⚠ ' + reason;
   hint.appendChild(text);
+  const actions = document.createElement('div');
+  actions.className = 'route-edit-hint-actions';
+  const addBtn = (label: string, title: string, action: () => void): void => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    btn.title = title;
+    btn.addEventListener('click', action);
+    actions.appendChild(btn);
+  };
   if (routeModification && !driving) {
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.textContent = 'Отменить изменение маршрута';
-    cancel.addEventListener('click', () => cancelModification());
-    hint.appendChild(cancel);
+    addBtn('Отменить изменение маршрута', 'Отменить текущее изменение маршрута', () => cancelModification());
   } else if (routeCopy) {
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.textContent = 'Отменить создание копии';
-    cancel.addEventListener('click', () => cancelModifyModal());
-    hint.appendChild(cancel);
+    addBtn('Отменить создание копии', 'Отменить создание копии маршрута', () => cancelModifyModal());
   } else if (!routeModification && !routeCopy) {
     if (pendingRouteSaveNames()) {
-      const exportBtn = document.createElement('button');
-      exportBtn.type = 'button';
-      exportBtn.textContent = 'Экспорт .osm';
-      exportBtn.title = 'Скачать накопленные изменения одним файлом .osm для JOSM';
-      exportBtn.addEventListener('click', () => void exportAll());
-      const uploadBtn = document.createElement('button');
-      uploadBtn.type = 'button';
-      uploadBtn.textContent = '⬆ В OSM';
-      uploadBtn.title = 'Загрузить изменения в OpenStreetMap (нужен вход через OSM)';
-      uploadBtn.addEventListener('click', () => void openUploadModal());
-      hint.append(exportBtn, uploadBtn);
+      addBtn('Экспорт .osm', 'Скачать накопленные изменения одним файлом .osm для JOSM', () => void exportAll());
+      addBtn('⬆ В OSM', 'Загрузить изменения в OpenStreetMap (нужен вход через OSM)', () => void openUploadModal());
     }
     if (draft && (draft.ways.length > 0 || draft.stops.length > 0 || draft.path.length > 0)) {
-      const removeDraftBtn = document.createElement('button');
-      removeDraftBtn.type = 'button';
-      removeDraftBtn.textContent = 'Удалить черновик';
-      removeDraftBtn.title = 'Убрать черновик маршрута, чтобы он не резал улицы';
-      removeDraftBtn.addEventListener('click', () => deleteDraftFromRepair());
-      hint.appendChild(removeDraftBtn);
+      addBtn('Удалить черновик', 'Убрать черновик маршрута, чтобы он не резал улицы', () => deleteDraftFromRepair());
     }
   }
+  if (actions.childElementCount > 0) hint.appendChild(actions);
 }
-
 function updateRoutePanel(): void {
   syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
