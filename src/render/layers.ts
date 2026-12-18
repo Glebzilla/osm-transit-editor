@@ -1437,9 +1437,10 @@ export function updateData(
   map: MapLibreMap,
   data: OsmData,
   edits?: DataEdits,
-  options?: { skipBuildings?: boolean },
+  options?: { skipBuildings?: boolean; skipRoadVertices?: boolean },
 ): void {
   const skipBuildings = !!options?.skipBuildings;
+  const skipRoadVertices = !!options?.skipRoadVertices;
   const selectedId = edits?.selected ?? null;
   const selectedPlatform = edits?.selectedPlatform ?? null;
   const isSelectedPlatform = (type: 'node' | 'way', id: number): boolean =>
@@ -1459,7 +1460,7 @@ export function updateData(
   for (const way of data.ways.values()) {
     const highway = way.tags.highway;
     const railway = way.tags.railway;
-    if (highway || railway) {
+    if (!skipRoadVertices && (highway || railway)) {
       for (const id of way.nodes) roadVertexIds.add(id);
     }
     if (highway && ROAD_CLASSES.includes(highway)) {
@@ -1638,20 +1639,22 @@ export function updateData(
   setData(map, 'pedestrian', pedestrian);
   setData(map, 'basemap-land', basemapLand);
   if (!skipBuildings) setData(map, 'buildings', buildings);
-  for (const id of roadVertexIds) {
-    const node = data.nodes.get(id);
-    if (!node) continue;
-    const oldCrossing = (node.tags.crossing ?? '').trim().toLowerCase();
-    const legacyCrossing = node.tags.highway === 'crossing'
-      && !!oldCrossing && oldCrossing !== 'no' && oldCrossing !== 'informal';
-    roadVertices.features.push({
-      type: 'Feature',
-      geometry: { type: 'Point', coordinates: [node.lon, node.lat] },
-      properties: { id, legacy: legacyCrossing ? 1 : 0 },
-    });
+  if (!skipRoadVertices) {
+    for (const id of roadVertexIds) {
+      const node = data.nodes.get(id);
+      if (!node) continue;
+      const oldCrossing = (node.tags.crossing ?? '').trim().toLowerCase();
+      const legacyCrossing = node.tags.highway === 'crossing'
+        && !!oldCrossing && oldCrossing !== 'no' && oldCrossing !== 'informal';
+      roadVertices.features.push({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [node.lon, node.lat] },
+        properties: { id, legacy: legacyCrossing ? 1 : 0 },
+      });
+    }
   }
   setData(map, 'rail', rail);
-  setData(map, 'road-vertices', roadVertices);
+  if (!skipRoadVertices) setData(map, 'road-vertices', roadVertices);
   setData(map, 'addresses', addresses);
   setData(map, 'stops', stops);
   setData(map, 'platforms', platforms);

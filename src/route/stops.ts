@@ -36,28 +36,47 @@ function privatePoint(data: OsmData, id: number, resolve?: NodePointResolver): L
   return node ? [node.lon, node.lat] : null;
 }
 
-function platformFor(node: OsmNode, data: OsmData, resolve?: NodePointResolver): PlatformRef | undefined {
+interface PlatformLookupIndex {
+  nodes: Array<{ id: number; lon: number; lat: number }>;
+  ways: Array<{ id: number; coords: LonLat[]; closed: boolean }>;
+}
+
+/** Один раз собрать платформы области, чтобы не перебирать все nodes/ways для каждой остановки. */
+function buildPlatformLookupIndex(data: OsmData, resolve?: NodePointResolver): PlatformLookupIndex {
+  const nodes: PlatformLookupIndex['nodes'] = [];
+  for (const node of data.nodes.values()) {
+    if (node.tags['public_transport'] !== 'platform' && node.tags.railway !== 'platform') continue;
+    const point = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
+    nodes.push({ id: node.id, lon: point[0], lat: point[1] });
+  }
+  const ways: PlatformLookupIndex['ways'] = [];
+  for (const way of data.ways.values()) {
+    if (way.tags['public_transport'] !== 'platform' && way.tags.railway !== 'platform') continue;
+    const coords = wayCoords(way, data);
+    if (coords.length === 0) continue;
+    ways.push({ id: way.id, coords, closed: isClosedCoords(coords) });
+  }
+  return { nodes, ways };
+}
+
+function platformForIndexed(
+  node: OsmNode,
+  nodePoint: LonLat,
+  index: PlatformLookupIndex,
+): PlatformRef | undefined {
   let best: PlatformRef | undefined;
   let bestDistance = 80;
-  const nodePoint = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
-
-  for (const other of data.nodes.values()) {
+  for (const other of index.nodes) {
     if (other.id === node.id) continue;
-    if (other.tags['public_transport'] !== 'platform' && other.tags.railway !== 'platform') continue;
-    const otherPoint = privatePoint(data, other.id, resolve) ?? [other.lon, other.lat];
-    const d = distanceMeters(nodePoint, otherPoint);
+    const d = distanceMeters(nodePoint, [other.lon, other.lat]);
     if (d < bestDistance) {
       bestDistance = d;
       best = { type: 'node', id: other.id };
     }
   }
-
-  for (const way of data.ways.values()) {
-    if (way.tags['public_transport'] !== 'platform' && way.tags.railway !== 'platform') continue;
-    const coords = wayCoords(way, data);
-    if (coords.length === 0) continue;
+  for (const way of index.ways) {
     // Для линии/полигона ищем ближайшую к остановке точку на геометрии, а не среднее вершин.
-    const nearest = nearestPointOnPlatformGeom(coords, nodePoint, isClosedCoords(coords));
+    const nearest = nearestPointOnPlatformGeom(way.coords, nodePoint, way.closed);
     const d = distanceMeters(nodePoint, nearest);
     if (d < bestDistance) {
       bestDistance = d;
@@ -148,6 +167,7 @@ function isOldSchemeBusStop(tags: Record<string, string>): boolean {
 
 export function collectStops(data: OsmData, resolve?: NodePointResolver, refined = false): StopCandidate[] {
   const out: StopCandidate[] = [];
+  const platformIndex = buildPlatformLookupIndex(data, resolve);
   for (const node of data.nodes.values()) {
     const pt = node.tags['public_transport'];
     const isPlatform = pt === 'platform' || node.tags.railway === 'platform'
@@ -160,7 +180,7 @@ export function collectStops(data: OsmData, resolve?: NodePointResolver, refined
     const point = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
     out.push({
       node,
-      platform: platformFor(node, data, resolve),
+      platform: platformForIndexed(node, point, platformIndex),
       label: node.tags.name || node.tags.ref || ('Остановка ' + node.id),
       lon: point[0],
       lat: point[1],

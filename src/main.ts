@@ -6783,7 +6783,7 @@ function render(): void {
     selected: selectedStop?.node.id ?? null,
     selectedPlatform: activePlatform,
     routeStops,
-  });
+  }, { skipRoadVertices: !roadNodeEdit });
   updateNewStops(map, createdStops);
   renderOutlines();
   // Если маршрут выбран, подписи остальных не засоряют карту (линии остаются приглушёнными).
@@ -11494,7 +11494,12 @@ function renderExistingRouteMembers(box: HTMLElement, group: RouteGroup): void {
   });
 }
 
-function renderDraftMembers(): void {
+let draftMembersRenderAt = 0;
+/** Список членов маршрута: во время движения не пересобираем DOM на каждый way. */
+function renderDraftMembers(force = false): void {
+  const drawNow = performance.now();
+  if (driving && !force && drawNow - draftMembersRenderAt < 350) return;
+  draftMembersRenderAt = drawNow;
   updateDraftRepairUi();
   const box = document.getElementById('draft-members');
   if (!box) return;
@@ -12017,8 +12022,8 @@ function setAddMemberMode(on: boolean): void {
   if (on) setDriveStatus('Кликните по остановке или платформе на карте · Esc — отмена');
 }
 
-function updateDriveStatus(): void {
-  renderDraftMembers();
+function updateDriveStatus(forceMembers = false): void {
+  renderDraftMembers(forceMembers);
   if (drive?.awaitingStart()) {
     setDriveStatus('Куда едем: кликните по дороге в нужную сторону');
     return;
@@ -13018,7 +13023,7 @@ function renderBaseLayers(skipBuildings = false, skipDraftStops = false, skipOut
     selected: selectedStop?.node.id ?? null,
     selectedPlatform: activePlatform,
     routeStops,
-  }, { skipBuildings });
+  }, { skipBuildings, skipRoadVertices: !roadNodeEdit });
   updateNewStops(map, createdStops);
   if (!skipOutlines) renderOutlines();
 }
@@ -13034,6 +13039,10 @@ function flushPrefetchBase(): void {
 function flushPrefetchMedium(): void {
   prefetchMediumTimer = undefined;
   if (driving) {
+    // Указатели улиц на перекрёстках и светофоры нужны в движении — обновляем их
+    // без полного render() (он пересобирает ещё маршруты/ёлку/парк и подвешивал кадр).
+    streetSigns3d.setData(data);
+    signals3d.setData(data);
     prefetchHeavyPending = true;
     return;
   }
@@ -13298,8 +13307,10 @@ async function startDrive(): Promise<void> {
         draft = next;
         updateDraftLine(next.path);
         if (stopsChanged) refreshDraftStops();
-        updateDriveStatus();
-        updateRoutePanel();
+        updateDriveStatus(stopsChanged);
+        // Список маршрутов и правая панель от черновика не зависят: не перестраиваем
+        // их DOM на каждый добавленный way (на высокой скорости это было каждый кадр).
+        if (!driving) updateRoutePanel();
         scheduleLocalDraftSave();
         drawModifyMinimap();
         if (!routeModification && stopsChanged) updateAutoRouteTags();

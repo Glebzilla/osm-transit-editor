@@ -924,7 +924,10 @@ export class DriveController {
       const clamped = Math.max(0, Math.min(1, to));
       // Остановку ищем на всём отрезке кадра: на большой скорости автобус
       // проскакивал её между кадрами и «улетал» дальше по дороге.
-      const steps = Math.max(1, Math.ceil(Math.abs(clamped - from) / 0.02));
+      // Шаг считаем по метрам, а не по 2% длины way: иначе на коротких way
+      // при ×25/×100 получались десятки лишних проверок collectNear за кадр.
+      const travelMeters = Math.abs(clamped - from) * Math.max(1, this.edge.length);
+      const steps = Math.min(32, Math.max(1, Math.ceil(travelMeters / 4)));
       for (let k = 1; k <= steps; k++) {
         this.progress = from + (clamped - from) * (k / steps);
         this.checkStops(this.position());
@@ -1108,6 +1111,14 @@ export class DriveController {
       return t >= -0.06 && t <= 1.06;
     };
     const seen = new Set<string>();
+    // Дешёвый плоский префильтр: отсекает далёкие остановки без sin/cos в distanceMeters.
+    const px = 111320 * Math.cos(position[1] * Math.PI / 180);
+    const py = 110540;
+    const quickDist = (point: LonLat): number => {
+      const dx = (point[0] - position[0]) * px;
+      const dy = (point[1] - position[1]) * py;
+      return Math.hypot(dx, dy);
+    };
     const addNear = (near: NearStop, dist: number): void => {
       const key = nearKey(near);
       if (seen.has(key)) return;
@@ -1118,6 +1129,7 @@ export class DriveController {
     for (const stop of this.stops) {
       if (this.passed.has(stopKey(stop.node.id))) continue;
       const stopPoint: LonLat = [stop.lon, stop.lat];
+      if (quickDist(stopPoint) > STOP_RADIUS + 4) continue;
       const dist = distanceMeters(position, stopPoint);
       // stop_position может быть отдельной нодой не в составе way (просто лежит на дороге)
       // или на следующем way той же проезжей части — проверяем по геометрии дороги, а не по way.nodes.

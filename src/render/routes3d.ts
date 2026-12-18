@@ -114,6 +114,8 @@ export class Routes3DLayer implements CustomLayerInterface {
   private gpxLines: RouteLine[] = [];
   private draftPath: LonLat[] = [];
   private wormLines: RouteLine[] = [];
+  private wormRebuildTimer: number | undefined;
+  private lastWormRebuild = 0;
   private wormMaterials = new Map<string, LineMaterial>();
   private maxRouteAltitude = BASE_ALTITUDE;
   /** Фактические высоты линий по ключу группы из последнего setData. */
@@ -190,7 +192,26 @@ export class Routes3DLayer implements CustomLayerInterface {
       && next.every((p, i) => p[0] === this.draftPath[i][0] && p[1] === this.draftPath[i][1]);
     if (same) return;
     this.draftPath = next;
-    this.rebuildWormLines();
+    // При быстрой записи way добавляются почти каждый кадр: не пересобираем геометрию
+    // червя чаще ~25 раз в секунду, всегда используя самую свежую точку пути.
+    if (next.length < 2 || this.wormRebuildTimer === undefined) {
+      const now = performance.now();
+      const wait = next.length < 2 ? 0 : Math.max(0, 40 - (now - this.lastWormRebuild));
+      if (wait <= 0) {
+        if (this.wormRebuildTimer !== undefined) {
+          window.clearTimeout(this.wormRebuildTimer);
+          this.wormRebuildTimer = undefined;
+        }
+        this.lastWormRebuild = now;
+        this.rebuildWormLines();
+      } else {
+        this.wormRebuildTimer = window.setTimeout(() => {
+          this.wormRebuildTimer = undefined;
+          this.lastWormRebuild = performance.now();
+          this.rebuildWormLines();
+        }, wait);
+      }
+    }
   }
 
   /** Во время записи приглушить чужие маршруты (они остаются видны для ориентира). */
@@ -255,11 +276,15 @@ export class Routes3DLayer implements CustomLayerInterface {
     const chunkMeters = Math.max(WORM_CHUNK_METERS, totalMeters / WORM_MAX_CHUNKS);
     const mid = this.draftPath[Math.floor(this.draftPath.length / 2)];
     const unit = MercatorCoordinate.fromLngLat(mid as [number, number], 0).meterInMercatorCoordinateUnits();
+    let distancesReady = false;
     const addLine = (material: LineMaterial, width: number, renderOrder: number): void => {
       material.resolution.copy(this.resolution);
       const line = new Line2(geometry, material);
       line.renderOrder = renderOrder;
-      line.computeLineDistances();
+      if (!distancesReady) {
+        line.computeLineDistances();
+        distancesReady = true;
+      }
       this.scene.add(line);
       this.wormLines.push({ key: '__draft_worm__', line, material, baseWidth: width, baseOpacity: 0.98 });
     };
@@ -450,6 +475,10 @@ export class Routes3DLayer implements CustomLayerInterface {
   }
 
   private clear(): void {
+    if (this.wormRebuildTimer !== undefined) {
+      window.clearTimeout(this.wormRebuildTimer);
+      this.wormRebuildTimer = undefined;
+    }
     this.clearRoutes();
     this.clearGpxLines();
     this.clearWormLines();
