@@ -555,6 +555,8 @@ export interface StopAreaDraft {
   stopId: number;
   platformType: 'node' | 'way';
   platformId: number;
+  /** Дополнительные stop_position (tempId) в этом же новом stop_area. */
+  extraStopIds?: number[];
   /** Правленые теги нового отношения: полный набор вместо defaultAreaTags. */
   tags?: Record<string, string>;
 }
@@ -742,10 +744,12 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
   for (const area of changes.areas) {
     if (emittedRelations.has(area.id)) continue;
     emittedRelations.add(area.id);
-    xml += relationXml(area.id, data.relations.get(area.id)?.version ?? 0, [
-      { type: 'node', ref: area.stopId, role: 'stop' },
-      { type: area.platformType, ref: area.platformId, role: 'platform' },
-    ], area.tags ?? defaultAreaTags(area.name));
+    const members: OsmMember[] = [{ type: 'node', ref: area.stopId, role: 'stop' }];
+    for (const extraId of area.extraStopIds ?? []) {
+      if (extraId !== area.stopId) members.push({ type: 'node', ref: extraId, role: 'stop' });
+    }
+    members.push({ type: area.platformType, ref: area.platformId, role: 'platform' });
+    xml += relationXml(area.id, data.relations.get(area.id)?.version ?? 0, members, area.tags ?? defaultAreaTags(area.name));
   }
   const areaAddedStops = changes.areaAddedStops ?? new Map<number, number[]>();
   const existingRelationIds = new Set<number>([...editedRelations.keys(), ...areaAddedStops.keys()]);

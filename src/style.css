@@ -2450,3 +2450,6 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 /* Экспорт и загрузка в OSM — внутри панели истории правок */
 .history-transfer-actions { margin-top: 6px; }
 .history-transfer-actions button { min-width: 0; }
+
+#stop-area-remove { color: #ffb0a0; border-color: #6b3a3a; }
+#stop-area-remove:hover { background: #3a2020; border-color: #a25252; }

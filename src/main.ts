@@ -5584,6 +5584,34 @@ function stopAreaRelationFor(stopId: number): OsmRelation | null {
   }
   return null;
 }
+/** Все существующие stop_area, содержащие платформу (кроме помеченных к удалению). */
+function stopAreaRelationsForPlatform(platform: { type: 'node' | 'way'; id: number }): OsmRelation[] {
+  const out: OsmRelation[] = [];
+  for (const relation of data.relations.values()) {
+    if (relation.tags['public_transport'] !== 'stop_area' || deletedRelations.has(relation.id)) continue;
+    if (relation.members.some((member) => member.type === platform.type && member.ref === platform.id)) out.push(relation);
+  }
+  return out;
+}
+function stopAreaDraftsForPlatform(platform: { type: 'node' | 'way'; id: number }): StopAreaDraft[] {
+  return newAreas.filter((area) => area.platformType === platform.type && area.platformId === platform.id);
+}
+/** Все существующие stop_area, содержащие stop_position (или куда он добавлен черновиком). */
+function stopAreaRelationIdsForStop(stopId: number): number[] {
+  const ids = new Set<number>();
+  for (const relation of data.relations.values()) {
+    if (relation.tags['public_transport'] !== 'stop_area' || deletedRelations.has(relation.id)) continue;
+    if (relation.members.some((member) => member.type === 'node' && member.ref === stopId)) ids.add(relation.id);
+  }
+  for (const [areaId, stopIds] of addedAreaStops) {
+    if (stopIds.includes(stopId) && data.relations.has(areaId) && !deletedRelations.has(areaId)) ids.add(areaId);
+  }
+  return [...ids];
+}
+function stopAreaDraftsForStop(stopId: number): StopAreaDraft[] {
+  return newAreas.filter((area) => area.stopId === stopId || area.extraStopIds?.includes(stopId));
+}
+
 function stopAreaStatusText(stopId: number): string {
   const relation = stopAreaRelationFor(stopId);
   if (relation) return 'есть · #' + relation.id + (relation.tags.name ? ' «' + relation.tags.name + '»' : '');
@@ -6393,6 +6421,15 @@ function renderStopEditFields(): void {
   const areaButton = document.getElementById('stop-area') as HTMLButtonElement;
   const makeExistingBtn = document.getElementById('make-platform-existing') as HTMLButtonElement | null;
   if (makeExistingBtn) { makeExistingBtn.classList.add('hidden'); makeExistingBtn.disabled = true; }
+  const removeAreaBtn = document.getElementById('stop-area-remove') as HTMLButtonElement | null;
+  const setRemoveArea = (visible: boolean, label = 'разрушить', title = 'Удалить отношение остановки (stop_area)'): void => {
+    if (!removeAreaBtn) return;
+    removeAreaBtn.classList.toggle('hidden', !visible);
+    removeAreaBtn.disabled = !visible;
+    removeAreaBtn.textContent = label;
+    removeAreaBtn.title = title;
+  };
+  setRemoveArea(false);
   section.classList.toggle('area-mode', !!selectedArea);
 
   if (selectedArea) {
@@ -6445,9 +6482,18 @@ function renderStopEditFields(): void {
     }
     const makeStopButton = document.getElementById('make-stop') as HTMLButtonElement;
     makeStopButton.title = linkedStop
-      ? 'Платформа уже связана с остановкой «' + linkedStop.label + '»'
-      : 'Поставить остановку для этой платформы';
+      ? 'Добавить ещё одну stop_position для платформы «' + platform.name + '»'
+      : 'Поставить stop_position для этой платформы';
     const canEdit = platform.type === 'node';
+    const platformAreas = stopAreaRelationsForPlatform(platform);
+    const platformDrafts = stopAreaDraftsForPlatform(platform);
+    setRemoveArea(
+      platformAreas.length > 0 || platformDrafts.length > 0,
+      platformAreas.length === 0 && platformDrafts.length > 0 ? 'удалить черновик' : 'разрушить',
+      platformAreas.length > 0
+        ? 'Удалить отношение остановки #' + platformAreas.map((rel) => rel.id).join(', #') + ' — уйдёт при экспорте/загрузке'
+        : 'Удалить черновик отношения остановки',
+    );
     const platformMoving = !!moveTargetExistingPlatform && moveTargetExistingPlatform.id === platform.id;
     moveButton.textContent = 'Переместить';
     moveButton.disabled = !canEdit;
@@ -6460,7 +6506,7 @@ function renderStopEditFields(): void {
     areaButton.disabled = true;
     areaButton.textContent = 'отношение';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = true;
-    (document.getElementById('make-stop') as HTMLButtonElement).disabled = !!linkedStop;
+    makeStopButton.disabled = false;
     if (makeExistingBtn) { makeExistingBtn.classList.add('hidden'); makeExistingBtn.disabled = true; }
     updateExportButton();
     return;
@@ -6540,6 +6586,13 @@ function renderStopEditFields(): void {
     areaButton.disabled = true;
     areaButton.textContent = 'отношение';
     areaButton.title = 'У новых остановок отношение остановки создаётся вместе с платформой';
+    const createdRelations = stopAreaRelationIdsForStop(created.tempId);
+    const createdDrafts = stopAreaDraftsForStop(created.tempId);
+    setRemoveArea(
+      createdRelations.length > 0 || createdDrafts.length > 0,
+      createdRelations.length === 0 && createdDrafts.length > 0 ? 'удалить черновик' : 'разрушить',
+      createdRelations.length > 0 ? 'Удалить отношение остановки #' + createdRelations.join(', #') : 'Удалить черновик отношения остановки',
+    );
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = !!created.platform
       || !!draftAreaForStop(created.tempId) || !!addedAreaForStop(created.tempId);
     (document.getElementById('make-stop') as HTMLButtonElement).disabled = true;
@@ -6642,6 +6695,13 @@ function renderStopEditFields(): void {
   const makeStopButton = document.getElementById('make-stop') as HTMLButtonElement;
   makeStopButton.disabled = true;
   makeStopButton.title = 'Остановку создают для платформы: выберите платформу на карте';
+  const stopRelations = stopAreaRelationIdsForStop(id);
+  const stopDrafts = stopAreaDraftsForStop(id);
+  setRemoveArea(
+    !isDeleted && (stopRelations.length > 0 || stopDrafts.length > 0),
+    stopRelations.length === 0 && stopDrafts.length > 0 ? 'удалить черновик' : 'разрушить',
+    stopRelations.length > 0 ? 'Удалить отношение остановки #' + stopRelations.join(', #') : 'Удалить черновик отношения остановки',
+  );
   areaButton.title = stop.platform || draftArea ? '' : 'Сначала нужна платформа или выберите существующую';
   if (makeExistingBtn) {
     const canPick = !stop.platform && !draftPlatform && !draftArea && !isDeleted;
@@ -7044,6 +7104,74 @@ function createArea(): void {
   renderOutlines();
   setDriveStatus('отношение остановки для «' + selectedStop.label + '» добавлено в черновик');
 }
+/** Разрушить stop_area (удалить существующие отношения и/или черновики) для выбранной платформы/остановки. */
+function destroySelectedStopArea(): void {
+  const relationIds = new Set<number>();
+  const drafts: StopAreaDraft[] = [];
+  if (selectedExistingPlatform) {
+    for (const rel of stopAreaRelationsForPlatform(selectedExistingPlatform)) relationIds.add(rel.id);
+    drafts.push(...stopAreaDraftsForPlatform(selectedExistingPlatform));
+  }
+  const areaSel = selectedArea;
+  if (areaSel && Number.isFinite(Number(areaSel.id))) {
+    if (areaSel.kind === 'existing') relationIds.add(Number(areaSel.id));
+    else {
+      const areaId = Number(areaSel.id);
+      const draft = newAreas.find((area) => area.id === areaId);
+      if (draft) drafts.push(draft);
+    }
+  }
+  const stopIds: number[] = [];
+  if (selectedStop) stopIds.push(selectedStop.node.id);
+  if (selectedCreated) stopIds.push(selectedCreated.tempId);
+  for (const stopId of stopIds) {
+    for (const id of stopAreaRelationIdsForStop(stopId)) relationIds.add(id);
+    drafts.push(...stopAreaDraftsForStop(stopId));
+  }
+  const freshRelations = [...relationIds].filter((id) => id > 0 && data.relations.has(id) && !deletedRelations.has(id));
+  const uniqueDrafts = [...new Set(drafts)].filter((area) => newAreas.includes(area));
+  if (freshRelations.length === 0 && uniqueDrafts.length === 0) return;
+  // Снимок добавлений в существующие stop_area, которые тоже затрагиваем.
+  const addedBefore = new Map<number, number[]>();
+  for (const [areaId, ids] of addedAreaStops) {
+    if (freshRelations.includes(areaId) || ids.some((id) => stopIds.includes(id))) addedBefore.set(areaId, ids.slice());
+  }
+  const applyDelete = (): void => {
+    for (const id of freshRelations) {
+      deletedRelations.add(id);
+      addedAreaStops.delete(id);
+    }
+    for (const [areaId, ids] of [...addedAreaStops]) {
+      const rest = ids.filter((id) => !stopIds.includes(id));
+      if (rest.length === ids.length) continue;
+      if (rest.length > 0) addedAreaStops.set(areaId, rest);
+      else addedAreaStops.delete(areaId);
+    }
+    for (const area of uniqueDrafts) {
+      const index = newAreas.indexOf(area);
+      if (index >= 0) newAreas.splice(index, 1);
+    }
+  };
+  const restore = (): void => {
+    for (const id of freshRelations) deletedRelations.delete(id);
+    for (const area of uniqueDrafts) if (!newAreas.includes(area)) newAreas.push(area);
+    for (const [areaId, ids] of addedBefore) addedAreaStops.set(areaId, ids.slice());
+  };
+  applyDelete();
+  const label = freshRelations.length > 0
+    ? 'удаление отношения остановки' + (freshRelations.length === 1 ? ' #' + freshRelations[0] : ' #' + freshRelations.join(', #'))
+    : 'удаление черновика отношения остановки';
+  pushHistory(label, restore, applyDelete);
+  selectedArea = null;
+  render();
+  renderStopEdit();
+  renderOutlines();
+  updateExportButton();
+  setDriveStatus(freshRelations.length > 0
+    ? 'Отношение остановки #' + freshRelations.join(', #') + ' будет удалено при экспорте'
+    : 'Черновик отношения остановки удалён');
+}
+
 function deleteSelectedArea(): void {
   if (!selectedArea) return;
   const id = selectedArea.id;
@@ -12712,6 +12840,7 @@ function bindUi(): void {
     .addEventListener('click', () => toggleDelete());
   (document.getElementById('stop-area') as HTMLButtonElement)
     .addEventListener('click', () => createArea());
+  document.getElementById('stop-area-remove')?.addEventListener('click', () => destroySelectedStopArea());
   (document.getElementById('make-platform') as HTMLButtonElement)
     .addEventListener('click', () => {
       if (selectedCreated) {
@@ -13270,28 +13399,58 @@ function bindUi(): void {
     if (pendingStopForPlatform) {
       const target = pendingStopForPlatform;
       const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
+      const targetTags = target.type === 'node'
+        ? (liveTagsFor('node', target.id) ?? data.nodes.get(target.id)?.tags ?? {})
+        : (liveTagsFor('way', target.id) ?? data.ways.get(target.id)?.tags ?? {});
       const created: CreatedStop = {
         tempId: nextTempId--,
         lon: snap ? snap.lon : event.lngLat.lng,
         lat: snap ? snap.lat : event.lngLat.lat,
         name: target.name,
-        mode: 'bus',
+        mode: snap?.mode ?? ((stopModeForRpt(targetTags) as CreatedStop['mode']) || 'bus'),
       };
       createdStops.push(created);
-      const area: StopAreaDraft = {
+      const existingArea = stopAreaRelationsForPlatform(target)[0] ?? null;
+      const draftArea = existingArea ? undefined : stopAreaDraftsForPlatform(target)[0];
+      const area: StopAreaDraft | null = existingArea || draftArea ? null : {
         id: nextAreaId--,
         name: target.name,
         stopId: created.tempId,
         platformType: target.type,
         platformId: target.id,
       };
-      newAreas.push(area);
-      pushHistory('остановка для платформы «' + target.name + '»', () => {
-        const i = createdStops.indexOf(created);
-        if (i >= 0) createdStops.splice(i, 1);
-        const j = newAreas.indexOf(area);
-        if (j >= 0) newAreas.splice(j, 1);
-      });
+      if (existingArea) {
+        const list = addedAreaStops.get(existingArea.id) ?? [];
+        list.push(created.tempId);
+        addedAreaStops.set(existingArea.id, list);
+        pushHistory('остановка для платформы «' + target.name + '»', () => {
+          const i = createdStops.indexOf(created);
+          if (i >= 0) createdStops.splice(i, 1);
+          const ids = addedAreaStops.get(existingArea.id);
+          if (ids) {
+            const k = ids.indexOf(created.tempId);
+            if (k >= 0) ids.splice(k, 1);
+            if (ids.length === 0) addedAreaStops.delete(existingArea.id);
+          }
+        });
+      } else if (draftArea) {
+        if (!draftArea.extraStopIds) draftArea.extraStopIds = [];
+        draftArea.extraStopIds.push(created.tempId);
+        pushHistory('остановка для платформы «' + target.name + '»', () => {
+          const i = createdStops.indexOf(created);
+          if (i >= 0) createdStops.splice(i, 1);
+          const k = draftArea.extraStopIds?.indexOf(created.tempId) ?? -1;
+          if (k >= 0) draftArea.extraStopIds!.splice(k, 1);
+        });
+      } else if (area) {
+        newAreas.push(area);
+        pushHistory('остановка для платформы «' + target.name + '»', () => {
+          const i = createdStops.indexOf(created);
+          if (i >= 0) createdStops.splice(i, 1);
+          const j = newAreas.indexOf(area);
+          if (j >= 0) newAreas.splice(j, 1);
+        });
+      }
       pendingStopForPlatform = null;
       updateActiveStop(map, null, null);
       map.getCanvas().style.cursor = '';
@@ -13299,7 +13458,9 @@ function bindUi(): void {
       render();
       renderStopEdit();
       renderOutlines();
-      setDriveStatus('Остановка и отношение остановки для платформы «' + target.name + '» добавлены');
+      setDriveStatus(existingArea || draftArea
+        ? 'Stop_position «' + target.name + '» добавлена в отношение остановки платформы'
+        : 'Остановка и отношение остановки для платформы «' + target.name + '» добавлены');
       return;
     }
     if (moveTargetNewPlatform && moveTargetNewPlatform.platform) {
