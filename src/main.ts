@@ -8695,15 +8695,36 @@ function showStop(near: NearStop | null): void {
   const current = list.includes(near) ? near : list[0];
   activeNear = current;
   activeStopPoint = [current.lon, current.lat];
+  // Пометка для старого stop_position на другой проезжей части: выбор остаётся (✔/✖),
+  // но видно, что это не та дорога и stop_position для платформы создаётся автоматически.
+  const otherRoadNote = (item: NearStop): string => {
+    if (item.kind !== 'stop' || !item.node || !drive) return '';
+    if (drive.isStopOnCurrentRoad([item.lon, item.lat])) return '';
+    let linkedPlatform: NearStop | null = null;
+    for (const other of list) {
+      if (other.kind !== 'platform' || !other.ref) continue;
+      const ref = other.ref;
+      const linked = (item.platform && item.platform.type === ref.type && item.platform.id === ref.id)
+        || stopIdsInAreaWithPlatform(ref).has(item.node.id);
+      if (linked) { linkedPlatform = other; break; }
+    }
+    if (!linkedPlatform || !linkedPlatform.ref) return 'не та дорога';
+    return autoStopsByPlatform.has(platformRefKey(linkedPlatform.ref))
+      ? 'не та дорога · новый stop_position создан автоматически'
+      : 'не та дорога · новый stop_position создастся автоматически при выборе платформы';
+  };
   actions.textContent = '';
   for (const item of list) {
     const included = drive.isNearIncluded(item);
     const skipped = drive.isNearSkipped(item);
+    const note = otherRoadNote(item);
     const box = document.createElement('div');
-    box.className = 'stop-point-controls' + (included ? ' included' : skipped ? ' skipped' : '');
+    box.className = 'stop-point-controls' + (included ? ' included' : skipped ? ' skipped' : '') + (note ? ' has-note' : '');
     box.dataset.lng = String(item.lon);
     box.dataset.lat = String(item.lat);
-    box.title = (item.kind === 'platform' ? 'Платформа «' : 'Остановка «') + item.label + '»';
+    box.title = (item.kind === 'platform' ? 'Платформа «' : 'Остановка «') + item.label + '»' + (note ? ' · ' + note : '');
+    const buttons = document.createElement('div');
+    buttons.className = 'stop-point-buttons';
     if (!included && !skipped) {
       const yes = document.createElement('button');
       yes.type = 'button';
@@ -8727,7 +8748,7 @@ function showStop(near: NearStop | null): void {
         decideNear(item, 'skip');
         showStop(near);
       });
-      box.append(yes, no);
+      buttons.append(yes, no);
     } else {
       const reset = document.createElement('button');
       reset.type = 'button';
@@ -8740,7 +8761,14 @@ function showStop(near: NearStop | null): void {
         decideNear(item, 'reset');
         showStop(near);
       });
-      box.appendChild(reset);
+      buttons.appendChild(reset);
+    }
+    box.appendChild(buttons);
+    if (note) {
+      const noteEl = document.createElement('div');
+      noteEl.className = 'stop-road-note';
+      noteEl.textContent = note;
+      box.appendChild(noteEl);
     }
     actions.appendChild(box);
   }

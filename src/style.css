@@ -2355,3 +2355,17 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 }
 .platform-option:hover, .platform-option:focus-visible { background: #1d3152; outline: none; }
 .platform-option.selected { background: #234273; color: #ffffff; }
+
+/* Пометка старого stop_position на другой проезжей части в выборе остановки */
+.stop-point-controls { flex-direction: column; align-items: center; gap: 3px; }
+.stop-point-buttons { display: flex; gap: 4px; }
+.stop-point-controls.has-note { border-color: #8d6428; }
+.stop-road-note {
+  max-width: 200px;
+  padding: 0 2px;
+  color: #f0c987;
+  font-size: 9px;
+  line-height: 1.25;
+  text-align: center;
+  text-shadow: 0 1px 0 #000000;
+}
