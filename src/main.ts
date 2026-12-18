@@ -20,7 +20,7 @@ import { StreetSigns3DLayer } from './render/streetsigns3d';
 import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
-import { collectPlatforms, collectStops, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
+import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
 import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, downloadOsm, mergeOsm, refinedPlatformTags, refinedStopTags, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
@@ -4915,7 +4915,7 @@ function platformPointForValue(value: string): [number, number] | null {
   if (!value) return null;
   const chosen = platformCandidates.find((platform) =>
     platform.ref.type + ':' + platform.ref.id === value);
-  return chosen ? livePlatformPoint(chosen.ref) : null;
+  return chosen ? livePlatformPoint(chosen.ref, pendingStop ? [pendingStop.lon, pendingStop.lat] : undefined) : null;
 }
 
 /** Подсветить на карте платформу из списка (при наведении или выборе). */
@@ -4998,9 +4998,13 @@ function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId
   const list = document.getElementById('stop-platform-list');
   if (list) {
     list.textContent = '';
+    // Для линейных/площадных платформ расстояние считаем до ближайшей точки на геометрии.
     const near = platformCandidates
       .filter((platform) => platform.ref.type === 'node' ? platform.ref.id > 0 : platform.ref.id > 0)
-      .map((platform) => ({ platform, dist: distanceMeters([lon, lat], [platform.lon, platform.lat]) }))
+      .map((platform) => {
+        const point = nearestPointOnPlatformCandidate(platform, [lon, lat]);
+        return { platform, point, dist: distanceMeters([lon, lat], point) };
+      })
       .filter((item) => item.dist <= 100)
       .sort((a, b) => a.dist - b.dist)
       .slice(0, 12);
@@ -5212,8 +5216,12 @@ function liveNodePoint(id: number): LonLat | null {
   const node = data.nodes.get(id);
   return node ? [node.lon, node.lat] : null;
 }
-function livePlatformPoint(ref: PlatformRef): LonLat | null {
+function livePlatformPoint(ref: PlatformRef, target?: LonLat): LonLat | null {
   if (ref.type === 'node') return liveNodePoint(ref.id);
+  if (target) {
+    const nearest = nearestPointOnPlatform(data, ref, target);
+    if (nearest) return nearest;
+  }
   return platformPoint(data, ref);
 }
 function stopCoords(stop: StopCandidate): [number, number] {
@@ -6209,8 +6217,9 @@ function selectStop(stop: StopCandidate | null): void {
   selectedDraftPlatform = null;
   if (!stop) moveTarget = null;
   if (stop) {
-    const platformPt = stop.platform ? livePlatformPoint(stop.platform) : null;
-    updateActiveStop(map, stopCoords(stop), platformPt);
+    const stopPoint = stopCoords(stop);
+    const platformPt = stop.platform ? livePlatformPoint(stop.platform, stopPoint) : null;
+    updateActiveStop(map, stopPoint, platformPt);
   } else {
     updateActiveStop(map, null, null);
   }
@@ -6290,7 +6299,8 @@ function selectExistingPlatform(platform: ExistingPlatformSel): void {
   selectedNewPlatform = null;
   selectedDraftPlatform = null;
   moveTarget = null;
-  updateActiveStop(map, null, livePlatformPoint({ type: platform.type, id: platform.id }));
+  const linked = platformLinkedStop(platform);
+  updateActiveStop(map, null, livePlatformPoint({ type: platform.type, id: platform.id }, linked ? stopCoords(linked) : undefined));
   render();
   renderStopEdit();
 }
@@ -6780,10 +6790,11 @@ function startPickAt(lon: number, lat: number): StartPick | null {
     }
   };
   const considerPlatform = (platform: PlatformCandidate): void => {
-    const d = distanceMeters(point, [platform.lon, platform.lat]);
+    const anchor = nearestPointOnPlatformCandidate(platform, point);
+    const d = distanceMeters(point, anchor);
     if (d < bestDistance) {
       bestDistance = d;
-      best = { kind: 'platform', label: platform.label, lon: platform.lon, lat: platform.lat, platform };
+      best = { kind: 'platform', label: platform.label, lon: anchor[0], lat: anchor[1], platform };
     }
   };
   const kind = recordingKind();
@@ -8853,7 +8864,7 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
   drive.addCompanionStop(item, stopMember);
   // Старый stop_position на другой дороге оставляем в выборе (✔/✖) — пользователь сам решит,
   // включать ли его; автоматически он не выбирается. Подсвечиваем созданный стоп и платформу.
-  const platformPt = livePlatformPoint(item.ref);
+  const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
   updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
   setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
 }
@@ -9318,7 +9329,7 @@ async function startDrive(): Promise<void> {
         showStop(near);
         const isPlatform = near?.kind === 'platform';
         const platformRef = near?.ref ?? near?.platform ?? null;
-        const platformPt = platformRef ? livePlatformPoint(platformRef) : null;
+        const platformPt = platformRef ? livePlatformPoint(platformRef, near ? [near.lon, near.lat] : undefined) : null;
         updateActiveStop(map, near && !isPlatform ? [near.lon, near.lat] : null, platformPt);
       },
       onEdge: (edge) => {
@@ -9356,7 +9367,7 @@ async function startDrive(): Promise<void> {
     if (isModification) {
       drive.markStartNearPassed();
       const startCand = stopCandidates.find((stop) => stop.node.id === routeModification!.startNodeId);
-      const startPlatformPt = startCand?.platform ? livePlatformPoint(startCand.platform) : null;
+      const startPlatformPt = startCand?.platform ? livePlatformPoint(startCand.platform, routeModification!.startPoint) : null;
       updateActiveStop(map, routeModification!.startPoint, startPlatformPt);
     }
     if (!continueDraft && !isModification && startStopCandidate) {
@@ -9368,7 +9379,8 @@ async function startDrive(): Promise<void> {
       }
     } else if (!continueDraft && !isModification && startPlatformCandidate) {
       const startPlatform = startPlatformCandidate;
-      const proj = drive.projectOnCurrentEdge([startPlatform.lon, startPlatform.lat]);
+      const startAnchor: LonLat = startPoint ? nearestPointOnPlatformCandidate(startPlatform, startPoint) : [startPlatform.lon, startPlatform.lat];
+      const proj = drive.projectOnCurrentEdge(startAnchor);
       if (proj && proj.dist <= 35 && !platformHasStopNear(startPlatform.ref, proj.point, drive)) {
         const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, proj.point);
         if (record) {

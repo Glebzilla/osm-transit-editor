@@ -2,7 +2,7 @@ import type { LonLat, OsmNode } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import { angleDelta } from './graph';
 import type { GraphEdge, GraphMode, GraphNode, RoadGraph, TurnOption } from './graph';
-import type { PlatformCandidate, PlatformRef, StopCandidate, StopSnapMode } from './stops';
+import { nearestPointOnPlatformCandidate, type PlatformCandidate, type PlatformRef, type StopCandidate, type StopSnapMode } from './stops';
 
 export interface CreatedPlatform {
   tempId: number;
@@ -999,15 +999,16 @@ export class DriveController {
     }
     for (const platform of this.platforms) {
       if (this.passed.has(platformKey(platform.ref))) continue;
-      const platformPoint: LonLat = [platform.lon, platform.lat];
+      // Для линейной/площадной платформы берём ближайшую к автобусу точку на её геометрии.
+      const platformPoint = nearestPointOnPlatformCandidate(platform, position);
       if (!onCurrentEdge(platformPoint)) continue;
       const dist = distanceMeters(position, platformPoint);
       if (dist <= PLATFORM_RADIUS) {
         addNear({
           kind: 'platform',
           label: platform.label,
-          lon: platform.lon,
-          lat: platform.lat,
+          lon: platformPoint[0],
+          lat: platformPoint[1],
           ref: platform.ref,
         }, dist);
       }
@@ -1021,13 +1022,14 @@ export class DriveController {
       const platform = this.platforms.find((item) =>
         item.ref.type === ref.type && item.ref.id === ref.id);
       if (!platform) continue;
-      const dist = distanceMeters(position, [platform.lon, platform.lat]);
+      const platformPoint = nearestPointOnPlatformCandidate(platform, position);
+      const dist = distanceMeters(position, platformPoint);
       if (dist <= 80) {
         addNear({
           kind: 'platform',
           label: platform.label,
-          lon: platform.lon,
-          lat: platform.lat,
+          lon: platformPoint[0],
+          lat: platformPoint[1],
           ref: platform.ref,
         }, dist);
       }

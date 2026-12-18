@@ -17,8 +17,13 @@ export interface StopCandidate {
 export interface PlatformCandidate {
   ref: PlatformRef;
   label: string;
+  /** Условная точка платформы (для way — среднее вершин; для точных задач есть nearestPointOnPlatformCandidate). */
   lon: number;
   lat: number;
+  /** Геометрия way-платформы (линия или замкнутый полигон). */
+  geom?: LonLat[];
+  /** way-платформа замкнута (площадь). */
+  closed?: boolean;
 }
 
 /** Резолвер актуальной позиции узла: учитывает перенесённые и новые точки. */
@@ -51,16 +56,82 @@ function platformFor(node: OsmNode, data: OsmData, resolve?: NodePointResolver):
     if (way.tags['public_transport'] !== 'platform' && way.tags.railway !== 'platform') continue;
     const coords = wayCoords(way, data);
     if (coords.length === 0) continue;
-    let lon = 0; let lat = 0;
-    for (const c of coords) { lon += c[0]; lat += c[1]; }
-    const center: LonLat = [lon / coords.length, lat / coords.length];
-    const d = distanceMeters(nodePoint, center);
+    // Для линии/полигона ищем ближайшую к остановке точку на геометрии, а не среднее вершин.
+    const nearest = nearestPointOnPlatformGeom(coords, nodePoint, isClosedCoords(coords));
+    const d = distanceMeters(nodePoint, nearest);
     if (d < bestDistance) {
       bestDistance = d;
       best = { type: 'way', id: way.id };
     }
   }
   return best;
+}
+
+function isClosedCoords(coords: LonLat[]): boolean {
+  return coords.length >= 4 && distanceMeters(coords[0], coords[coords.length - 1]) <= 1;
+}
+
+/** Точка внутри замкнутого кольца (lon/lat) — ray casting. */
+export function pointInLonLatRing(lon: number, lat: number, ring: LonLat[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    const crosses = (yi > lat) !== (yj > lat);
+    if (crosses && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Ближайшая точка на геометрии way-платформы (линии или полигона) к target. */
+export function nearestPointOnPlatformGeom(coords: LonLat[], target: LonLat, closed = false): LonLat {
+  const n = coords.length;
+  if (n === 0) return [target[0], target[1]];
+  if (n === 1) return [coords[0][0], coords[0][1]];
+  const sameEnds = distanceMeters(coords[0], coords[n - 1]) <= 1;
+  const isClosed = closed || sameEnds;
+  if (isClosed && pointInLonLatRing(target[0], target[1], coords)) return [target[0], target[1]];
+  let best: LonLat = [coords[0][0], coords[0][1]];
+  let bestDist = Infinity;
+  const segCount = isClosed ? (sameEnds ? n - 1 : n) : n - 1;
+  for (let i = 0; i < segCount; i++) {
+    const a = coords[i];
+    const b = coords[(i + 1) % n];
+    const point = projectOnSegment(target, a, b);
+    const d = distanceMeters(target, point);
+    if (d < bestDist) {
+      bestDist = d;
+      best = point;
+    }
+  }
+  return best;
+}
+
+/** Ближайшая к target точка платформы-кандидата (узла или геометрии way). */
+export function nearestPointOnPlatformCandidate(platform: PlatformCandidate, target: LonLat): LonLat {
+  if (platform.geom && platform.geom.length > 0) {
+    return nearestPointOnPlatformGeom(platform.geom, target, !!platform.closed);
+  }
+  return [platform.lon, platform.lat];
+}
+
+/** Ближайшая к target точка платформы по ссылке (с учётом перенесённых/новых узлов). */
+export function nearestPointOnPlatform(
+  data: OsmData,
+  ref: PlatformRef,
+  target: LonLat,
+  resolve?: NodePointResolver,
+): LonLat | null {
+  if (ref.type === 'node') {
+    return privatePoint(data, ref.id, resolve);
+  }
+  const way = data.ways.get(ref.id);
+  if (!way) return null;
+  const coords = wayCoords(way, data);
+  if (coords.length === 0) return null;
+  return nearestPointOnPlatformGeom(coords, target, isClosedCoords(coords));
 }
 
 export function collectStops(data: OsmData, resolve?: NodePointResolver): StopCandidate[] {
@@ -108,6 +179,8 @@ export function collectPlatforms(data: OsmData, resolve?: NodePointResolver): Pl
       label: way.tags.name || way.tags.ref || ('Платформа ' + way.id),
       lon: lon / coords.length,
       lat: lat / coords.length,
+      geom: coords.map((c) => [c[0], c[1]] as LonLat),
+      closed: isClosedCoords(coords),
     });
   }
   return out;
