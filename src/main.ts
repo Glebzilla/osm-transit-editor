@@ -16438,7 +16438,7 @@ function saveModeChips(): void {
 }
 
 function modeChipModes(chip: HTMLButtonElement): RouteMode[] {
-  const group = (chip.dataset.modes ?? '').split(/\s+/).filter(Boolean);
+  const group = (chip.dataset.routeModes ?? '').split(/\s+/).filter(Boolean);
   const modes = group.length > 0 ? group : (chip.dataset.mode ? [chip.dataset.mode] : []);
   return modes.filter((mode): mode is RouteMode => CHIP_ROUTE_MODES.has(mode));
 }
