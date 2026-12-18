@@ -7,7 +7,8 @@ import { wayCoords } from '../osm/types';
  * 3D-объекты обустройства остановок (платформ): навес, скамейка, мусорка,
  * табло и фонарь. Строятся по тегам платформы (shelter, bench, bin, lit,
  * departures_board/departure_board). Объекты яркие, увеличенные и развёрнуты
- * лицом к ближайшей дороге.
+ * лицом к ближайшей дороге. Перед ними стоят 1–3 человечка-палочки (как
+ * водитель в 3D-автобусе), но в ярких цветах; они статичны.
  */
 
 const ORIGIN: [number, number] = [49.105, 55.774];
@@ -25,6 +26,26 @@ export interface AmenityPlatform {
 }
 
 const AMENITY_KEYS = ['shelter', 'bench', 'bin', 'lit', 'departures_board', 'departure_board'];
+
+/** Яркие палитры человечков-палочек перед платформой. */
+const PEOPLE_PALETTES = [
+  { torso: 0xff3d81, limbs: 0xff8c1a, cap: 0xffe14d },
+  { torso: 0x00d9ff, limbs: 0x2979ff, cap: 0xff4fd8 },
+  { torso: 0x7cff3a, limbs: 0x00c2a8, cap: 0xffb300 },
+  { torso: 0xffd21f, limbs: 0xff6d00, cap: 0x8a4dff },
+  { torso: 0xc44dff, limbs: 0x4d7cff, cap: 0x00e5a0 },
+  { torso: 0xff5a36, limbs: 0xffe14d, cap: 0x00c8ff },
+  { torso: 0x00e676, limbs: 0xff3d81, cap: 0xffd21f },
+];
+
+function hashString(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
 
 function hasAmenity(tags: Record<string, string>): boolean {
   if (tags.shelter === 'yes' || tags.shelter === 'shelter' || tags.amenity === 'shelter') return true;
@@ -234,6 +255,62 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     parent.add(mesh);
   }
 
+  /** Палочка-цилиндр между двумя точками (руки, ноги, туловище человечка). */
+  private rod(
+    parent: THREE.Object3D,
+    a: [number, number, number],
+    b: [number, number, number],
+    radius: number,
+    mat: THREE.Material,
+  ): void {
+    const va = new THREE.Vector3(a[0], a[1], a[2]);
+    const vb = new THREE.Vector3(b[0], b[1], b[2]);
+    const dir = new THREE.Vector3().subVectors(vb, va);
+    const len = Math.max(0.01, dir.length());
+    const mesh = new THREE.Mesh(this.unitCyl, mat);
+    mesh.position.copy(va).addScaledVector(dir, 0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    mesh.scale.set(radius, len, radius);
+    parent.add(mesh);
+  }
+
+  /** Статичный человечек-палочка, похожий на водителя из 3D-автобуса, но яркий. */
+  private addStickPerson(
+    local: THREE.Group,
+    x: number,
+    z: number,
+    yaw: number,
+    scale: number,
+    palette: { torso: number; limbs: number; cap: number },
+  ): void {
+    const person = new THREE.Group();
+    person.position.set(x, 0, z);
+    person.rotation.y = yaw;
+    person.scale.setScalar(scale);
+    const torso = this.lambert(palette.torso);
+    const limbs = this.lambert(palette.limbs);
+    const cap = this.lambert(palette.cap);
+    const skin = this.lambert(0xffd2b0);
+    const hipY = 0.92;
+    for (const side of [-1, 1]) {
+      const hx = side * 0.075;
+      this.rod(person, [hx, hipY, 0], [hx, 0.02, 0], 0.037, limbs);
+      this.rod(person, [hx, 0.02, -0.01], [hx, 0.02, 0.15], 0.032, limbs);
+    }
+    this.rod(person, [0, hipY, 0], [0, 1.46, 0], 0.052, torso);
+    this.rod(person, [0, 1.46, 0], [0, 1.56, 0], 0.03, limbs);
+    for (const side of [-1, 1]) {
+      const shoulder: [number, number, number] = [side * 0.09, 1.38, 0];
+      const hand: [number, number, number] = [side * 0.17, 0.88, 0.04];
+      this.rod(person, shoulder, hand, 0.035, torso);
+      this.sphere(person, 0.045, hand[0], hand[1], hand[2], skin);
+    }
+    this.sphere(person, 0.12, 0, 1.68, 0, skin);
+    this.sphere(person, 0.128, 0, 1.765, -0.015, cap);
+    this.box(person, 0.21, 0.04, 0.13, 0, 1.735, 0.13, cap);
+    local.add(person);
+  }
+
   private buildPlatform(platform: AmenityPlatform, segments: Array<{ a: LonLat; b: LonLat }>): void {
     const merc = MercatorCoordinate.fromLngLat([platform.lon, platform.lat], 0);
     const unit = merc.meterInMercatorCoordinateUnits();
@@ -259,6 +336,8 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     local.rotation.y = Math.atan2(vec.dx, vec.dz);
     model.add(local);
     const tags = platform.tags;
+    /** Передняя кромка объектов по локальному +Z: человечки встанут чуть впереди неё. */
+    let frontZ = 0.45;
 
     // Навес — ярко-синий, открытой стороной к дороге (+Z), задняя стенка от дороги.
     if (tags.shelter === 'yes' || tags.shelter === 'shelter' || tags.amenity === 'shelter') {
@@ -283,6 +362,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       // верхняя обвязка
       this.box(g, 4.7, 0.14, 0.14, 0, 2.85, -1.12, blue);
       this.box(g, 4.7, 0.14, 0.14, 0, 2.85, 1.05, blue);
+      frontZ = Math.max(frontZ, -0.42);
     }
 
     // Скамейка — ярко-жёлтая, сиденьем и спинкой к дороге.
@@ -295,6 +375,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       this.box(g, 3.1, 0.72, 0.15, 0, 1.28, -0.37, yellow);
       this.box(g, 0.18, 0.62, 0.62, -1.15, 0.31, -0.02, yellow);
       this.box(g, 0.18, 0.62, 0.62, 1.15, 0.31, -0.02, yellow);
+      frontZ = Math.max(frontZ, -0.34);
     }
 
     // Мусорка — ярко-зелёная.
@@ -306,6 +387,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       this.cyl(g, 0.42, 1.35, 0, 0.675, 0, green);
       this.cyl(g, 0.48, 0.16, 0, 1.42, 0, this.lambert(0x16b556));
       this.box(g, 0.24, 0.16, 0.16, 0, 1.53, 0, this.lambert(0x0f8f43));
+      frontZ = Math.max(frontZ, 0.58);
     }
 
     // Табло — фиолетовая стойка с ярким экраном лицом к дороге.
@@ -322,6 +404,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       this.box(g, 1.48, 0.1, 0.07, 0, 2.55, 0.14, this.glow(0x7df9ff));
       this.box(g, 0.85, 0.08, 0.07, -0.15, 3.28, 0.14, this.glow(0x1a6dff));
       this.box(g, 1.0, 0.08, 0.07, 0.05, 3.08, 0.14, this.glow(0x1a6dff));
+      frontZ = Math.max(frontZ, 0.46);
     }
 
     // Фонарь — ярко-оранжевый столб со светящимся фонарём.
@@ -334,6 +417,26 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       this.box(g, 0.9, 0.14, 0.16, 0.35, 4.08, 0, orange);
       this.sphere(g, 0.28, 0.78, 3.92, 0, this.glow(0xfff2a8));
       this.sphere(g, 0.55, 0.78, 3.92, 0, this.glow(0xffc94d, 0.22));
+      frontZ = Math.max(frontZ, 0.86);
+    }
+
+    // 1–3 человечка-палочки чуть впереди обустройства (локальный +Z — к дороге/парной остановке).
+    // Число и цвета детерминированы ключом платформы, чтобы при перерисовке не «прыгали».
+    const seed = hashString(platform.key + '|' + platform.lon.toFixed(6) + ',' + platform.lat.toFixed(6));
+    const peopleCount = 1 + (seed % 3);
+    const baseZ = Math.max(0.55, frontZ + 0.55);
+    const slots: Array<[number, number]> = peopleCount === 1
+      ? [[0.1, 0]]
+      : peopleCount === 2
+        ? [[-0.65, 0], [0.6, 0.12]]
+        : [[-1.15, 0.1], [0.05, 0], [1.15, 0.14]];
+    for (let i = 0; i < peopleCount; i++) {
+      const jitter = (((seed >>> (8 + i * 3)) % 21) - 10) / 100;
+      const [sx, sz] = slots[i];
+      const palette = PEOPLE_PALETTES[(seed >>> (4 + i * 5)) % PEOPLE_PALETTES.length];
+      const yaw = (((seed >>> (12 + i * 4)) % 41) - 20) / 100;
+      const scale = 0.94 + ((seed >>> (16 + i * 3)) % 12) / 100;
+      this.addStickPerson(local, sx + jitter, baseZ + sz + Math.abs(jitter) * 0.6, yaw, scale, palette);
     }
 
     this.root.add(outer);
