@@ -4102,8 +4102,9 @@ interface ModifyMinimapViewState {
   scale: number;
   ready: boolean;
   lastT: number;
+  sourceKey: string;
 }
-const modifyMinimapView: ModifyMinimapViewState = { lon: 0, lat: 0, scale: 0, ready: false, lastT: 0 };
+const modifyMinimapView: ModifyMinimapViewState = { lon: 0, lat: 0, scale: 0, ready: false, lastT: 0, sourceKey: '' };
 let modifyMinimapOldCache: { relation: OsmRelation; data: OsmData; lines: LonLat[][] } | null = null;
 
 /** Поставить круглую миникарту к левому краю правых панелей (касается их), ближе к центру экрана. */
@@ -4150,15 +4151,29 @@ function drawModifyMinimap(): void {
   if (!canvas) return;
   const mod = routeModification;
   const finishOpen = !document.getElementById('modify-finish-modal')?.classList.contains('hidden');
-  const active = !!mod && (driving || !!draft || finishOpen);
-  if (!active || !mod) {
+  const draftPath = draft?.path ?? [];
+  const draftMode = !mod && !!draft && (driving || draftPath.length > 1 || draft.ways.length > 0 || draft.stops.length > 0)
+    && (driving || uiMode === 'route' || finishOpen);
+  const modActive = !!mod && (driving || !!draft || finishOpen);
+  const active = modActive || draftMode;
+  if (!active || (!mod && !draftMode)) {
     canvas.classList.add('hidden');
     modifyMinimapView.ready = false;
     modifyMinimapView.lastT = 0;
+    modifyMinimapView.sourceKey = '';
     modifyMinimapOldCache = null;
     return;
   }
+  const sourceKey = mod
+    ? 'mod:' + mod.relationId + ':' + mod.startPoint[0] + ',' + mod.startPoint[1]
+    : 'draft';
+  if (modifyMinimapView.sourceKey !== sourceKey) {
+    modifyMinimapView.ready = false;
+    modifyMinimapView.lastT = 0;
+    modifyMinimapView.sourceKey = sourceKey;
+  }
   canvas.classList.remove('hidden');
+  canvas.setAttribute('aria-label', mod ? 'Схема старого и нового маршрута' : 'Схема черновика маршрута');
   positionModifyMinimap(canvas);
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -4169,18 +4184,19 @@ function drawModifyMinimap(): void {
   const radius = W / 2 - 3;
   const usable = Math.max(12, radius - 11);
 
-  const relation = data.relations.get(mod.relationId) ?? mod.group.relation;
-  const oldLines = modifyMinimapOldCache
-    && modifyMinimapOldCache.relation === relation
-    && modifyMinimapOldCache.data === data
-    ? modifyMinimapOldCache.lines
-    : (modifyMinimapOldCache = { relation, data, lines: routeLines(relation, data) }).lines;
-  const newPath = draft?.path ?? [];
+  const relation = mod ? (data.relations.get(mod.relationId) ?? mod.group.relation) : null;
+  const oldLines = !relation ? []
+    : modifyMinimapOldCache
+      && modifyMinimapOldCache.relation === relation
+      && modifyMinimapOldCache.data === data
+      ? modifyMinimapOldCache.lines
+      : (modifyMinimapOldCache = { relation, data, lines: routeLines(relation, data) }).lines;
+  const newPath = draftPath;
 
   // Что должно помещаться в кружке: новый трек + куски старого маршрута рядом с ним.
   const fitPts: LonLat[] = [];
   if (newPath.length > 0) fitPts.push(...newPath);
-  if (newPath.length > 1) {
+  if (newPath.length > 1 && oldLines.length > 0) {
     let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
     for (const [lon, lat] of newPath) {
       if (lon < minLon) minLon = lon;
@@ -4207,8 +4223,11 @@ function drawModifyMinimap(): void {
   // ровно настолько, чтобы новый трек (и соседние куски старого) помещался в кружок.
   const INITIAL_RADIUS_M = 120;
   const initialScale = usable / (INITIAL_RADIUS_M / 111320);
-  let targetLon = mod.startPoint[0];
-  let targetLat = mod.startPoint[1];
+  const anchorPoint: LonLat | null = mod
+    ? mod.startPoint
+    : (newPath[0] ?? startPoint);
+  let targetLon = anchorPoint ? anchorPoint[0] : 49.105;
+  let targetLat = anchorPoint ? anchorPoint[1] : 55.774;
   let targetScale = initialScale;
   if (fitPts.length > 0) {
     let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
@@ -4283,7 +4302,11 @@ function drawModifyMinimap(): void {
     strokeLine(newPath, '#4ee08a', 3.1);
     ctx.restore();
   }
-  const sp = mod.startPoint;
+  const sp = anchorPoint;
+  if (!sp) {
+    ctx.restore();
+    return;
+  }
   const sx = tx(sp[0]);
   const sy = ty(sp[1]);
   if (sx >= 0 && sx <= W && sy >= 0 && sy <= H) {
@@ -6256,6 +6279,7 @@ function render(): void {
     : drawGroups;
   updateRouteLabels(map, data, labelGroups);
   updateModifyDirectionArrows();
+  drawModifyMinimap();
   updateRouteHit(map, data, drawGroups);
   xmas3d.setData(xmasPreviewData());
   signals3d.setData(data);
@@ -11981,7 +12005,7 @@ function driveLoop(time: number): void {
   }
   const badge = document.getElementById('wrong-way');
   if (badge) badge.classList.toggle('hidden', !drive!.isWrongWay());
-  if (routeModification) drawModifyMinimap();
+  if (driving) drawModifyMinimap();
   frameId = requestAnimationFrame(driveLoop);
 }
 
@@ -12333,7 +12357,7 @@ async function startDrive(): Promise<void> {
         updateDriveStatus();
         updateRoutePanel();
         scheduleLocalDraftSave();
-        if (routeModification) drawModifyMinimap();
+        drawModifyMinimap();
         if (!routeModification) updateAutoRouteTags();
         if (manualMemberEdit) {
           draftSnapshot = { ways: next.ways.length, stops: next.stops.length };
@@ -12407,8 +12431,8 @@ async function startDrive(): Promise<void> {
     updateDriveControls();
     if (routeModification) {
       document.getElementById('modify-return-btn')?.classList.remove('hidden');
-      drawModifyMinimap();
     }
+    drawModifyMinimap();
     map.jumpTo({ pitch: 65, zoom: 18.8 });
     // Кружки выбора направления — после создания контроллера: до него
     // startEnds() ещё пуст и кнопки не появлялись.
@@ -12463,6 +12487,7 @@ function stopDrive(message = 'Маршрут остановлен', offerFinish 
   } else if (offerFinish) {
     openFinishModal();
   }
+  drawModifyMinimap();
 }
 
 interface RouteTagRow {
