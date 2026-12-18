@@ -11795,8 +11795,21 @@ function autoStopPromptText(platformName: string, plan: AutoStopPlan): string {
   return reason + '\n\nСоздать новую stop_position на текущей дороге (её место отмечено на карте)?\nОна скопирует name и name:* с платформы' + area + '.';
 }
 
+let stopDecisionHistory: NearStop[] = [];
+
+function recordStopDecision(item: NearStop): void {
+  stopDecisionHistory = stopDecisionHistory.filter((entry) => entry !== item);
+  stopDecisionHistory.push(item);
+}
+
+function forgetStopDecision(item: NearStop): void {
+  stopDecisionHistory = stopDecisionHistory.filter((entry) => entry !== item);
+}
+
 async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'): Promise<void> {
   if (!drive) return;
+  const wasIncluded = drive.isNearIncluded(item);
+  const wasSkipped = drive.isNearSkipped(item);
   if (decision === 'include') {
     if (item.kind === 'platform' && item.ref) {
       const anchor: LonLat = [item.lon, item.lat];
@@ -11805,6 +11818,7 @@ async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'
         // В Pro спрашиваем явно; в простом режиме механика та же, но без вопросов.
         if (!proUi) {
           drive.includeNear(item);
+          if (!wasIncluded) recordStopDecision(item);
           const record = createAutoStopForPlatform(item.ref, item.label, plan.point, plan.attachWay);
           if (record) {
             drive.addCompanionStop(item, { stopId: record.created.tempId, role: 'stop', label: record.created.name, created: record.created });
@@ -11827,17 +11841,21 @@ async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'
           return;
         }
         drive.includeNear(item);
+        if (!wasIncluded) recordStopDecision(item);
         if (choice === 'create') ensureAutoStopForPlatformVisit(item);
         if (activeNear) showStop(activeNear);
         return;
       }
     }
     drive.includeNear(item);
+    if (!wasIncluded) recordStopDecision(item);
     if (item.kind === 'platform') ensureAutoStopForPlatformVisit(item);
   } else if (decision === 'skip') {
     drive.skipNear(item);
+    if (!wasSkipped) recordStopDecision(item);
   } else {
     drive.resetNear(item);
+    forgetStopDecision(item);
     if (item.kind === 'platform' && item.ref) cleanupAutoStopForPlatform(item.ref);
   }
 }
@@ -11848,68 +11866,80 @@ function toggleNearForVisit(item: NearStop): void {
   void decideNear(item, included ? 'reset' : 'include');
 }
 
-/** Переключить активный объект у остановки (Tab / Shift+Tab): stop_position ↔ платформа. */
-function cycleActiveNear(reverse = false): void {
+/** Space: включить выделенный объект и сразу выделить следующий невыбранный. */
+async function chooseActiveNearByKeyboard(): Promise<void> {
+  if (!drive || !drive.stoppedAtStop() || !activeNear) return;
+  const item = activeNear;
+  const included = drive.isNearIncluded(item);
+  await decideNear(item, included ? 'reset' : 'include');
   if (!drive || !drive.stoppedAtStop()) return;
-  const list = drive.nearbyStops();
-  if (list.length === 0) return;
-  if (list.length === 1) {
-    showStop(list[0]);
+  showStop(item);
+}
+
+/** W: пропустить выделенный объект (не включать); если больше нечего выбирать — ехать дальше. */
+async function skipActiveNearByKeyboard(): Promise<void> {
+  if (!drive || !drive.stoppedAtStop()) return;
+  const item = activeNear;
+  if (!item) {
+    leaveStopVisit();
     return;
   }
-  const idx = Math.max(0, list.indexOf(activeNear ?? list[0]));
-  const next = list[(idx + (reverse ? list.length - 1 : 1)) % list.length];
-  showStop(next);
-}
-
-/** Клавиатура: Enter — включить все объекты у остановки (и остановку, и платформу). */
-async function includeAllNearForVisit(): Promise<void> {
+  await decideNear(item, 'skip');
   if (!drive || !drive.stoppedAtStop()) return;
-  const list = drive.nearbyStops().slice();
-  if (list.length === 0) return;
-  for (const item of list) {
-    if (!drive) return;
-    if (!drive.isNearIncluded(item)) await decideNear(item, 'include');
-  }
-  if (!drive) return;
-  showStop(activeNear ?? list[0]);
-  setDriveStatus('Включены все объекты у остановки · W — ехать дальше');
+  const hasPending = drive.nearbyStops().some((entry) =>
+    !drive!.isNearIncluded(entry) && !drive!.isNearSkipped(entry));
+  if (hasPending) showStop(item);
+  else leaveStopVisit();
 }
 
-/** Клавиатура: Shift+Enter — пропустить все объекты у остановки. */
-async function skipAllNearForVisit(): Promise<void> {
+/** S: сбросить последний выбор; когда сбрасывать нечего — задний ход, как и раньше. */
+async function undoLastStopDecision(): Promise<void> {
   if (!drive || !drive.stoppedAtStop()) return;
-  const list = drive.nearbyStops().slice();
-  if (list.length === 0) return;
-  for (const item of list) {
-    if (!drive) return;
-    if (!drive.isNearSkipped(item)) await decideNear(item, 'skip');
+  const item = stopDecisionHistory[stopDecisionHistory.length - 1];
+  if (!item) {
+    rollbackDrive();
+    return;
   }
-  if (!drive) return;
-  showStop(activeNear ?? list[0]);
-  setDriveStatus('Пропущены все объекты у остановки · W — ехать дальше');
+  await decideNear(item, 'reset');
+  if (!drive || !drive.stoppedAtStop()) return;
+  showStop(item, item);
 }
 
-function showStop(near: NearStop | null): void {
+function showStop(near: NearStop | null, preferredActive?: NearStop | null): void {
   const actions = document.getElementById('stop-actions');
   stopPromptEl.classList.add('hidden');
   stopPromptEl.textContent = '';
   if (!near || !actions || !drive) {
-    activeNear = near;
+    activeNear = null;
+    stopDecisionHistory = [];
     actions?.classList.add('hidden');
     if (actions) actions.textContent = '';
     activeStopPoint = null;
+    if (!driving) updateActiveStop(map, null, null);
     return;
   }
   const list = drive.nearbyStops();
   if (list.length === 0) list.push(near);
-  // Если активный объект убрали из выбора (например, старый стоп на другой дороге) —
-  // переключаемся на первый оставшийся.
-  const current = list.includes(near) ? near : list[0];
+  const isPending = (item: NearStop | null): boolean => !!item && !!drive
+    && !drive.isNearIncluded(item) && !drive.isNearSkipped(item);
+  // Активен выделенный объект; после выбора он переходит к следующему невыбранному.
+  let current: NearStop | null;
+  if (preferredActive !== undefined) {
+    current = preferredActive && list.includes(preferredActive) ? preferredActive : null;
+  } else if (near && list.includes(near) && isPending(near)) {
+    current = near;
+  } else {
+    current = list.find((item) => isPending(item)) ?? null;
+  }
   activeNear = current;
-  activeStopPoint = [current.lon, current.lat];
-  if (current.kind === 'platform') updateActiveStop(map, null, [current.lon, current.lat]);
-  else updateActiveStop(map, [current.lon, current.lat], null);
+  if (current) {
+    activeStopPoint = [current.lon, current.lat];
+    if (current.kind === 'platform') updateActiveStop(map, null, [current.lon, current.lat]);
+    else updateActiveStop(map, [current.lon, current.lat], null);
+  } else {
+    activeStopPoint = null;
+    updateActiveStop(map, null, null);
+  }
   // Пометка для старого stop_position на другой проезжей части: выбор остаётся (✔/✖),
   // но видно, что это не та дорога и stop_position для платформы создаётся автоматически.
   const otherRoadNote = (item: NearStop): string => {
@@ -11996,10 +12026,15 @@ function showStop(near: NearStop | null): void {
   const includedCount = list.filter((item) => drive!.isNearIncluded(item)).length;
   const skippedCount = list.filter((item) => drive!.isNearSkipped(item)).length;
   const pendingCount = list.length - includedCount - skippedCount;
-  setDriveStatus('Объект: ' + (current.kind === 'platform' ? 'платформа' : 'остановка') + ' «' + current.label + '»'
-    + ' · ✔ ' + includedCount + ' · ✖ ' + skippedCount + ' · не выбрано ' + pendingCount
-    + ' · Tab — сменить объект · Space — ✔/сброс · X — ✖ пропустить · Enter — ✔ все · Shift+Enter — ✖ все · W — ехать дальше');
-  showTip('stop', 'Остановка на пути', 'У каждой остановки и платформы — ✔ включить или ✖ пропустить, ↩ сбрасывает. Клавиатура: Space — ✔/сброс активного объекта, Tab — переключить остановку/платформу, Enter — включить все, Shift+Enter — пропустить все. W — ехать дальше.');
+  if (current) {
+    setDriveStatus((current.kind === 'platform' ? 'Платформа' : 'Остановка') + ' «' + current.label + '»'
+      + ' · ✔ ' + includedCount + ' · ✖ ' + skippedCount + ' · не выбрано ' + pendingCount
+      + ' · Space — выбрать · W — пропустить · S — сбросить');
+  } else {
+    setDriveStatus('Объекты у остановки выбраны: ✔ ' + includedCount + ' · ✖ ' + skippedCount
+      + ' · W — ехать дальше · S — сбросить последний выбор');
+  }
+  showTip('stop', 'Остановка на пути', 'Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.');
 }
 
 /** Закончить выбор у остановки и поехать дальше. */
@@ -12385,6 +12420,7 @@ async function startDrive(): Promise<void> {
       },
       onJunction: (options) => showJunction(options),
       onStop: (near) => {
+        if (near) stopDecisionHistory = [];
         showStop(near);
         const isPlatform = near?.kind === 'platform';
         const platformRef = near?.ref ?? near?.platform ?? null;
@@ -17375,8 +17411,8 @@ function bindUi(): void {
     // event.code не зависит от раскладки: WASD работает и в русской.
     const code = event.code;
     const key = event.key.toLowerCase();
-    if (!['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyX', 'Space', 'Enter', 'Escape', 'Tab', 'Backspace'].includes(code)
-        && !['w', 'a', 's', 'd', 'x', ' ', 'enter', 'escape', 'tab', 'backspace'].includes(key)) return;
+    if (!['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Enter', 'Escape'].includes(code)
+        && !['w', 'a', 's', 'd', ' ', 'enter', 'escape'].includes(key)) return;
     event.preventDefault();
     if (code === 'Escape' || key === 'escape') {
       stopDrive();
@@ -17407,22 +17443,17 @@ function bindUi(): void {
       return;
     }
     if (drive.stoppedAtStop()) {
-      const tab = code === 'Tab' || key === 'tab';
-      if (tab) {
-        cycleActiveNear(event.shiftKey);
-      } else if (space) {
-        if (activeNear) void toggleNearForVisit(activeNear);
-        if (activeNear) showStop(activeNear);
-      } else if (code === 'KeyX' || key === 'x' || code === 'Backspace' || key === 'backspace') {
-        if (activeNear) void decideNear(activeNear, 'skip');
-        if (activeNear) showStop(activeNear);
-      } else if (enter) {
-        if (event.shiftKey) void skipAllNearForVisit();
-        else void includeAllNearForVisit();
+      if (space || enter) {
+        // Space — включить выделенный объект и перейти к следующему.
+        void chooseActiveNearByKeyboard();
       } else if (forward) {
-        // W — закончить выбор у остановки и ехать дальше
-        leaveStopVisit();
-      } else if (back) rollbackDrive();
+        // W — пропустить выделенный лишний объект; если выбора больше нет — ехать дальше.
+        if (activeNear) void skipActiveNearByKeyboard();
+        else leaveStopVisit();
+      } else if (back) {
+        // S — сбросить последний выбор; когда сбрасывать нечего — задний ход.
+        void undoLastStopDecision();
+      }
       return;
     }
     if (drive.expectingGo()) {
