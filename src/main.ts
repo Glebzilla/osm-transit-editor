@@ -13060,6 +13060,15 @@ function bindUi(): void {
     showTip('stops', 'Остановки', 'Кликните по остановке или платформе на карте, чтобы изменить её или создать отношение.');
   });
   document.getElementById('welcome-new')?.addEventListener('click', () => void beginNewRouteWithCheck());
+  document.getElementById('welcome-edit-route')?.addEventListener('click', () => {
+    hideWelcome();
+    setMode('route');
+    selectRoute(null);
+    const searchInput = document.getElementById('route-id') as HTMLInputElement | null;
+    searchInput?.focus();
+    showTip('edit-route', 'Изменение маршрута', 'Выберите маршрут в списке справа (или найдите по номеру) — под списком появится кнопка «✏️ Изменить маршрут».');
+    setDriveStatus('Выберите маршрут в списке справа — появится кнопка «✏️ Изменить маршрут»');
+  });
   document.getElementById('welcome-close')?.addEventListener('click', () => hideWelcome());
   document.getElementById('welcome-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) hideWelcome();
