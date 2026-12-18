@@ -17,7 +17,7 @@ import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
 import { StreetSigns3DLayer } from './render/streetsigns3d';
-import { StopAmenities3DLayer, type AmenityPlatform } from './render/amenities3d';
+import { StopAmenities3DLayer, type AmenityOrientation, type AmenityPlatform } from './render/amenities3d';
 import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
@@ -78,6 +78,24 @@ function syncStopAmenitiesVisibility(): void {
   stopAmenities3d.setVisible(uiMode === 'stops' && layerOn);
 }
 
+/** Ориентация 3D-объектов платформ: к ближайшей дороге (по умолчанию) или к парной stop_position. */
+const AMENITY_ORIENT_KEY = 'otc.amenityOrientation';
+let amenityOrientation: AmenityOrientation = 'road';
+try { if (localStorage.getItem(AMENITY_ORIENT_KEY) === 'pairedStop') amenityOrientation = 'pairedStop'; } catch { /* приватный режим */ }
+function applyAmenityOrientation(): void {
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.amenity-orient-btn'))) {
+    const active = btn.dataset.orient === amenityOrientation;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+  stopAmenities3d.setOrientationMode(amenityOrientation);
+  stopAmenities3d.setData(data, collectAmenityPlatforms());
+}
+function setAmenityOrientation(mode: AmenityOrientation): void {
+  amenityOrientation = mode;
+  try { localStorage.setItem(AMENITY_ORIENT_KEY, mode); } catch { /* не критично */ }
+  applyAmenityOrientation();
+}
 /** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость слоёв signals-3d). */
 function setSignalsVisible(on: boolean): void {
   signals3d.setVisible(on);
@@ -4786,6 +4804,60 @@ function xmasPreviewData(): OsmData {
   return { nodes, ways: data.ways, relations: data.relations };
 }
 
+/** Ближайшая к платформе парная stop_position (из stop_area, черновика или авто-стопа). */
+function pairedStopPointForPlatform(refKey: string, platformLon: number, platformLat: number): { lon: number; lat: number } | null {
+  const candidates: LonLat[] = [];
+  const addPoint = (point: LonLat | null): void => {
+    if (point && Number.isFinite(point[0]) && Number.isFinite(point[1])) candidates.push(point);
+  };
+  const stopIdPoint = (id: number): LonLat | null => {
+    if (id < 0) {
+      const created = createdStops.find((item) => item.tempId === id);
+      return created ? [created.lon, created.lat] : null;
+    }
+    const moved = movedStops.get(id);
+    if (moved) return [moved.lon, moved.lat];
+    const node = data.nodes.get(id);
+    return node ? [node.lon, node.lat] : null;
+  };
+  const isStopNode = (id: number): boolean => {
+    const tags = liveTagsFor('node', id);
+    if (!tags) return false;
+    if (tags.public_transport === 'platform' || tags.railway === 'platform') return false;
+    return tags.public_transport === 'stop_position' || tags.highway === 'bus_stop' || tags.railway === 'tram_stop';
+  };
+  for (const rel of data.relations.values()) {
+    if (rel.tags['public_transport'] !== 'stop_area' || deletedRelations.has(rel.id)) continue;
+    if (!rel.members.some((member) => (member.type === 'node' || member.type === 'way') && member.type + ':' + member.ref === refKey)) continue;
+    for (const member of rel.members) {
+      if (member.type === 'node' && isStopNode(member.ref)) addPoint(stopIdPoint(member.ref));
+    }
+    for (const sid of addedAreaStops.get(rel.id) ?? []) addPoint(stopIdPoint(sid));
+  }
+  for (const area of newAreas) {
+    if (area.platformType + ':' + area.platformId !== refKey) continue;
+    addPoint(stopIdPoint(area.stopId));
+    for (const extra of area.extraStopIds ?? []) addPoint(stopIdPoint(extra));
+  }
+  const auto = autoStopsByPlatform.get(refKey);
+  if (auto) addPoint([auto.created.lon, auto.created.lat]);
+  const createdId = refKey.startsWith('node:') ? Number(refKey.slice(5)) : NaN;
+  if (Number.isFinite(createdId)) {
+    const cp = createdPlatforms.find((item) => item.tempId === createdId);
+    if (cp && cp.stopId) addPoint(stopIdPoint(cp.stopId));
+    for (const stop of createdStops) {
+      if (stop.platform && stop.platform.tempId === createdId) addPoint([stop.lon, stop.lat]);
+    }
+  }
+  let best: LonLat | null = null;
+  let bestDist = Infinity;
+  for (const point of candidates) {
+    const dist = distanceMeters(point, [platformLon, platformLat]);
+    if (dist < bestDist) { bestDist = dist; best = point; }
+  }
+  return best ? { lon: best[0], lat: best[1] } : null;
+}
+
 /** Платформы (существующие, правленые и новые) с тегами для 3D-слоя обустройства. */
 function collectAmenityPlatforms(): AmenityPlatform[] {
   const out: AmenityPlatform[] = [];
@@ -4796,11 +4868,15 @@ function collectAmenityPlatforms(): AmenityPlatform[] {
     if (deletedStops.has(node.id) || deletedRoadNodes.has(node.id)) continue;
     const tags = editedNodes.get(node.id) ?? node.tags;
     const moved = movedStops.get(node.id);
+    const lon = moved ? moved.lon : node.lon;
+    const lat = moved ? moved.lat : node.lat;
+    const pairedStop = pairedStopPointForPlatform('node:' + node.id, lon, lat) ?? undefined;
     out.push({
       key: 'node:' + node.id,
-      lon: moved ? moved.lon : node.lon,
-      lat: moved ? moved.lat : node.lat,
+      lon,
+      lat,
       tags,
+      ...(pairedStop ? { pairedStop } : {}),
     });
   }
   for (const way of data.ways.values()) {
@@ -4808,14 +4884,17 @@ function collectAmenityPlatforms(): AmenityPlatform[] {
     const tags = editedWays.get(way.id) ?? way.tags;
     const center = platformPoint(data, { type: 'way', id: way.id });
     if (!center) continue;
-    out.push({ key: 'way:' + way.id, lon: center[0], lat: center[1], tags });
+    const pairedStop = pairedStopPointForPlatform('way:' + way.id, center[0], center[1]) ?? undefined;
+    out.push({ key: 'way:' + way.id, lon: center[0], lat: center[1], tags, ...(pairedStop ? { pairedStop } : {}) });
   }
   for (const platform of createdPlatforms) {
+    const pairedStop = pairedStopPointForPlatform('node:' + platform.tempId, platform.lon, platform.lat) ?? undefined;
     out.push({
       key: 'new-platform:' + platform.tempId,
       lon: platform.lon,
       lat: platform.lat,
       tags: platform.tags ?? defaultPlatformTags(platform.name, platform.mode),
+      ...(pairedStop ? { pairedStop } : {}),
     });
   }
   for (const stop of createdStops) {
@@ -4825,6 +4904,7 @@ function collectAmenityPlatforms(): AmenityPlatform[] {
       lon: stop.platform.lon,
       lat: stop.platform.lat,
       tags: stop.platform.tags ?? defaultPlatformTags(stop.name, stop.mode),
+      pairedStop: { lon: stop.lon, lat: stop.lat },
     });
   }
   return out;
@@ -12649,6 +12729,13 @@ function bindUi(): void {
   } catch { /* ignore */ }
   setupCollapse();
   refreshAltLangInputs();
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.amenity-orient-btn'))) {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.orient === 'pairedStop' ? 'pairedStop' : 'road';
+      setAmenityOrientation(mode);
+    });
+  }
+  applyAmenityOrientation();
   for (const id of ['stop-name-alt-lang', 'start-new-alt-lang']) {
     const langInput = document.getElementById(id) as HTMLInputElement | null;
     langInput?.addEventListener('input', () => handleAltLangEdited(id));

@@ -15,11 +15,15 @@ const MIN_ZOOM = 16.0;
 /** Увеличение моделей, чтобы их было видно на карте. */
 const SCALE = 2.4;
 
+export type AmenityOrientation = 'road' | 'pairedStop';
+
 export interface AmenityPlatform {
   key: string;
   lon: number;
   lat: number;
   tags: Record<string, string>;
+  /** Парная stop_position из stop_area (для поворота 3D-объектов к ней). */
+  pairedStop?: { lon: number; lat: number };
 }
 
 const AMENITY_KEYS = ['shelter', 'bench', 'bin', 'lit', 'departures_board', 'departure_board'];
@@ -109,6 +113,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
   private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
   private signature: string | null = null;
   private visible = true;
+  private orientation: AmenityOrientation = 'road';
 
   private unitBox = new THREE.BoxGeometry(1, 1, 1);
   private unitCyl = new THREE.CylinderGeometry(1, 1, 1, 14);
@@ -150,12 +155,20 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  /** Вариант ориентации: к ближайшей дороге или к парной stop_position. */
+  setOrientationMode(mode: AmenityOrientation): void {
+    if (this.orientation === mode) return;
+    this.orientation = mode;
+    this.signature = null;
+  }
+
   /** Пересобрать 3D-объекты, если изменились платформы или их теги. */
   setData(data: OsmData, platforms: AmenityPlatform[]): void {
     const active = platforms.filter((p) => hasAmenity(p.tags));
-    const sig = active.map((p) =>
+    const sig = this.orientation + '|' + active.map((p) =>
       p.key + '@' + p.lon.toFixed(6) + ',' + p.lat.toFixed(6) + ':'
       + AMENITY_KEYS.map((k) => k + '=' + (p.tags[k] ?? '')).join(',')
+      + (p.pairedStop ? '~' + p.pairedStop.lon.toFixed(6) + ',' + p.pairedStop.lat.toFixed(6) : '~')
     ).join(';') + '|' + data.ways.size + ':' + data.nodes.size;
     if (sig === this.signature) return;
     this.signature = sig;
@@ -241,8 +254,16 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     model.scale.setScalar(unit * SCALE);
     outer.add(model);
     const local = new THREE.Group();
-    const vec = towardRoad(platform, segments);
-    // Локальный +Z смотрит на дорогу: поворачиваем модель лицом к проезжей части.
+    let vec = towardRoad(platform, segments);
+    if (this.orientation === 'pairedStop' && platform.pairedStop) {
+      const kx = 111320 * Math.cos((platform.lat * Math.PI) / 180);
+      const ky = 110540;
+      const dx = (platform.pairedStop.lon - platform.lon) * kx;
+      const dz = (platform.pairedStop.lat - platform.lat) * ky;
+      const len = Math.hypot(dx, dz);
+      if (len > 0.05) vec = { dx: dx / len, dz: dz / len };
+    }
+    // Локальный +Z смотрит на дорогу или на парную stop_position.
     local.rotation.y = Math.atan2(vec.dx, vec.dz);
     model.add(local);
     const tags = platform.tags;
