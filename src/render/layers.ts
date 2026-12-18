@@ -386,6 +386,43 @@ export function initLayers(map: MapLibreMap): void {
       'fill-opacity': 0.95,
     },
   });
+  // Глобальный контекст для векторной подложки на отдалённых масштабах (океаны, страны):
+  // без него вне загруженного куска OSM оставался только тёмный фон.
+  map.addLayer({
+    id: 'global-water',
+    type: 'fill',
+    source: 'place-labels',
+    'source-layer': 'water',
+    maxzoom: 11,
+    layout: { visibility: 'none' },
+    paint: {
+      'fill-color': '#163a55',
+      'fill-opacity': 0.92,
+    },
+  });
+  map.addLayer({
+    id: 'global-boundary',
+    type: 'line',
+    source: 'place-labels',
+    'source-layer': 'boundary',
+    maxzoom: 10,
+    layout: { visibility: 'none' },
+    filter: ['all',
+      ['has', 'admin_level'],
+      ['<=', ['to-number', ['coalesce', ['get', 'admin_level'], 0]], 4],
+      ['!=', ['to-number', ['coalesce', ['get', 'maritime'], 0]], 1],
+    ] as unknown as any,
+    paint: {
+      'line-color': ['match', ['to-number', ['coalesce', ['get', 'admin_level'], 0]],
+        2, '#8aa2c8',
+        '#4b5f82'] as unknown as any,
+      'line-width': ['interpolate', ['linear'], ['zoom'],
+        0, 0.5,
+        3, 1,
+        6, 1.6] as unknown as any,
+      'line-opacity': 0.8,
+    },
+  });
   map.addLayer({
     id: 'buildings-fill',
     type: 'fill',
@@ -802,22 +839,127 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
 
+  // Названия на всех масштабах, вплоть до планетарного: страны, регионы,
+  // столицы и города из глобальных OSM-тайлов OpenFreeMap. Раньше слой
+  // начинался только с zoom 3 и не показывал страны/столицы на масштабе планеты.
+  const placeAnchor = map.getLayer('addresses') ? 'addresses' : undefined;
+  const placeName = ['coalesce', ['get', 'name:ru'], ['get', 'name']] as unknown as any;
   map.addLayer({
-    id: 'place-labels',
+    id: 'place-country-labels',
+    type: 'symbol',
+    source: 'place-labels',
+    'source-layer': 'place',
+    maxzoom: 9,
+    filter: ['match', ['get', 'class'], ['country', 'continent'], true, false] as unknown as any,
+    layout: {
+      'text-field': placeName,
+      'text-font': ['Noto Sans Bold'],
+      'text-size': ['interpolate', ['linear'], ['zoom'],
+        0, 11,
+        1, 12,
+        2, 13,
+        3, 15,
+        5, 17,
+        8, 21] as unknown as any,
+      'text-max-width': 6.5,
+      'text-padding': 6,
+      'text-allow-overlap': false,
+      'text-optional': true,
+      'symbol-sort-key': ['coalesce', ['get', 'rank'], 10] as unknown as any,
+    },
+    paint: {
+      'text-color': '#ffe9b8',
+      'text-halo-color': '#0b1320',
+      'text-halo-width': 2,
+      'text-halo-blur': 0.6,
+      'text-opacity': 0.96,
+    },
+  }, placeAnchor);
+  map.addLayer({
+    id: 'place-state-labels',
     type: 'symbol',
     source: 'place-labels',
     'source-layer': 'place',
     minzoom: 3,
-    maxzoom: 12,
-    filter: ['match', ['get', 'class'],
-      ['city', 'town', 'village', 'hamlet'], true, false] as unknown as any,
+    maxzoom: 9,
+    filter: ['==', ['get', 'class'], 'state'] as unknown as any,
     layout: {
-      'text-field': ['get', 'name'] as unknown as any,
+      'text-field': placeName,
+      'text-font': ['Noto Sans Italic'],
+      'text-size': ['interpolate', ['linear'], ['zoom'],
+        3, 9,
+        5, 11,
+        8, 14] as unknown as any,
+      'text-transform': 'uppercase',
+      'text-letter-spacing': 0.15,
+      'text-max-width': 9,
+      'text-padding': 5,
+      'text-allow-overlap': false,
+      'text-optional': true,
+      'symbol-sort-key': ['coalesce', ['get', 'rank'], 10] as unknown as any,
+    },
+    paint: {
+      'text-color': '#dbe7ff',
+      'text-halo-color': '#0b1320',
+      'text-halo-width': 1.8,
+      'text-halo-blur': 0.5,
+      'text-opacity': 0.94,
+    },
+  }, placeAnchor);
+  map.addLayer({
+    id: 'place-city-capital-labels',
+    type: 'symbol',
+    source: 'place-labels',
+    'source-layer': 'place',
+    minzoom: 1,
+    maxzoom: 11,
+    filter: ['all',
+      ['==', ['get', 'class'], 'city'],
+      ['==', ['to-number', ['coalesce', ['get', 'capital'], 0]], 2],
+    ] as unknown as any,
+    layout: {
+      'text-field': placeName,
+      'text-font': ['Noto Sans Bold'],
+      'text-size': ['interpolate', ['linear'], ['zoom'],
+        1, 10,
+        2, 11,
+        3, 12,
+        5, 14,
+        8, 17,
+        10, 19] as unknown as any,
+      'text-max-width': 8,
+      'text-padding': 4,
+      'text-allow-overlap': false,
+      'text-optional': true,
+      'symbol-sort-key': ['coalesce', ['get', 'rank'], 10] as unknown as any,
+    },
+    paint: {
+      'text-color': '#f4f8ff',
+      'text-halo-color': '#0d1624',
+      'text-halo-width': 1.9,
+      'text-halo-blur': 0.5,
+      'text-opacity': 0.96,
+    },
+  }, placeAnchor);
+  map.addLayer({
+    id: 'place-city-labels',
+    type: 'symbol',
+    source: 'place-labels',
+    'source-layer': 'place',
+    minzoom: 2,
+    maxzoom: 12,
+    filter: ['all',
+      ['==', ['get', 'class'], 'city'],
+      ['!=', ['to-number', ['coalesce', ['get', 'capital'], 0]], 2],
+    ] as unknown as any,
+    layout: {
+      'text-field': placeName,
       'text-font': ['Noto Sans Regular'],
       'text-size': ['interpolate', ['linear'], ['zoom'],
-        4, ['match', ['get', 'class'], 'city', 12, 'town', 9, 'village', 8, 'hamlet', 7, 9],
-        8, ['match', ['get', 'class'], 'city', 14, 'town', 11, 'village', 10, 'hamlet', 9, 10],
-        12, ['match', ['get', 'class'], 'city', 16, 'town', 13, 'village', 12, 'hamlet', 11, 12]] as unknown as any,
+        2, 9,
+        4, 11,
+        8, 14,
+        11, 18] as unknown as any,
       'text-max-width': 8,
       'text-padding': 4,
       'text-allow-overlap': false,
@@ -831,7 +973,36 @@ export function initLayers(map: MapLibreMap): void {
       'text-halo-blur': 0.5,
       'text-opacity': 0.96,
     },
-  }, map.getLayer('addresses') ? 'addresses' : undefined);
+  }, placeAnchor);
+  map.addLayer({
+    id: 'place-town-village-labels',
+    type: 'symbol',
+    source: 'place-labels',
+    'source-layer': 'place',
+    minzoom: 5,
+    maxzoom: 12,
+    filter: ['match', ['get', 'class'], ['town', 'village', 'hamlet'], true, false] as unknown as any,
+    layout: {
+      'text-field': placeName,
+      'text-font': ['Noto Sans Regular'],
+      'text-size': ['interpolate', ['linear'], ['zoom'],
+        5, ['match', ['get', 'class'], 'town', 10, 'village', 8, 'hamlet', 7, 8],
+        8, ['match', ['get', 'class'], 'town', 12, 'village', 10, 'hamlet', 9, 10],
+        12, ['match', ['get', 'class'], 'town', 16, 'village', 13, 'hamlet', 11, 12]] as unknown as any,
+      'text-max-width': 8,
+      'text-padding': 4,
+      'text-allow-overlap': false,
+      'text-optional': true,
+      'symbol-sort-key': ['coalesce', ['get', 'rank'], 10] as unknown as any,
+    },
+    paint: {
+      'text-color': '#f4f8ff',
+      'text-halo-color': '#0d1624',
+      'text-halo-width': 1.8,
+      'text-halo-blur': 0.5,
+      'text-opacity': 0.96,
+    },
+  }, placeAnchor);
   map.addLayer({
     id: 'road-vertices',
     type: 'circle',
@@ -1148,6 +1319,8 @@ export function setBasemapVector(map: MapLibreMap, vector: boolean): void {
   setVis('satellite', !vector);
   setVis('vector-bg', vector);
   setVis('vector-land', vector);
+  setVis('global-water', vector);
+  setVis('global-boundary', vector);
   if (map.getLayer('buildings-fill')) {
     map.setPaintProperty('buildings-fill', 'fill-color', vector ? '#2a3548' : '#d7d2c4');
     map.setPaintProperty('buildings-fill', 'fill-opacity', vector ? 0.92 : 0.12);
