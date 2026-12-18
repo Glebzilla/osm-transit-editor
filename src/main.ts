@@ -5624,7 +5624,10 @@ function updateRoutePanel(): void {
       if (uiMode === 'view') {
         toggleViewPinnedRoute(group.key, true);
       } else {
-        selectRoute(group.key, true);
+        // Первый клик — выбрать и загрузить маршрут без приближения; повторный клик по уже
+        // выбранному маршруту — приблизить к нему карту.
+        const alreadySelected = selectedRouteKey === group.key;
+        selectRoute(group.key, alreadySelected);
         void ensureFullRelation(group.key);
       }
     });
@@ -16553,7 +16556,8 @@ function bindUi(): void {
     if (canSelectRoute) {
       const route = routeAt({ x: event.point.x, y: event.point.y });
       if (route) {
-        selectRoute(route.key);
+        const alreadySelected = selectedRouteKey === route.key;
+        selectRoute(route.key, alreadySelected);
         void ensureFullRelation(route.key);
         return;
       }
