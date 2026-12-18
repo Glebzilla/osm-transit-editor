@@ -9209,11 +9209,36 @@ async function updateWelcomeLocation(): Promise<void> {
       + '. Остаться здесь или перейти в другую локацию?';
   }
 }
+// Приветствие «Что будем делать?» показываем не на каждом входе, а не чаще раза в сутки.
+// Вопрос «Где вы находитесь?» при входе убран — локацию можно сменить кнопкой 🧭 в шапке.
+const WELCOME_LAST_KEY = 'otc.welcomeLastShown.v1';
+const WELCOME_INTERVAL_MS = 24 * 60 * 60 * 1000;
+function shouldShowWelcomeActions(): boolean {
+  try {
+    const last = Number(localStorage.getItem(WELCOME_LAST_KEY) ?? '0');
+    if (!Number.isFinite(last) || last <= 0) return true;
+    return Date.now() - last >= WELCOME_INTERVAL_MS;
+  } catch {
+    return true;
+  }
+}
+function markWelcomeActionsShown(): void {
+  try { localStorage.setItem(WELCOME_LAST_KEY, String(Date.now())); } catch { /* не критично */ }
+}
 function showWelcome(): void {
   welcomeJumpStandalone = false;
-  setWelcomeView('location');
+  // Страну/город для автоназвания маршрута по-прежнему определяем тихо, без вопроса пользователю.
+  if (!detectedCountryCode || !detectedCity) {
+    const center = map.getCenter();
+    void resolveCountryForPoint(center.lat, center.lng);
+  }
+  if (!shouldShowWelcomeActions()) {
+    document.getElementById('welcome-modal')?.classList.add('hidden');
+    return;
+  }
+  markWelcomeActionsShown();
+  setWelcomeView('actions');
   document.getElementById('welcome-modal')?.classList.remove('hidden');
-  void updateWelcomeLocation();
 }
 function hideWelcome(): void {
   welcomeJumpStandalone = false;
