@@ -4619,6 +4619,29 @@ function cancelModification(): void {
   setDriveStatus('Изменение маршрута отменено');
 }
 
+function decodeXmlText(value: string): string {
+  return value.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+/** Названия маршрутов с несохранёнными (не загруженными в OSM) изменениями. */
+function pendingRouteSaveNames(): string {
+  const names: string[] = [];
+  for (const part of pendingModifiedRouteXmlParts) {
+    const name = /<tag k="name" v="([^"]*)"/.exec(part)?.[1];
+    const ref = /<tag k="ref" v="([^"]*)"/.exec(part)?.[1];
+    if (name) names.push(decodeXmlText(name));
+    else if (ref) names.push('№ ' + decodeXmlText(ref));
+    else names.push('изменённый маршрут');
+  }
+  for (const [id, tags] of editedRelations) {
+    const rel = data.relations.get(id);
+    const merged = { ...(rel?.tags ?? {}), ...tags };
+    const isRoute = merged.type === 'route' || merged.type === 'route_master' || !!merged.route || !!merged.route_master;
+    if (!isRoute) continue;
+    names.push((merged.name || merged.ref || ('#' + id)).trim());
+  }
+  return [...new Set(names)].join(', ');
+}
+
 /** Причина, по которой сейчас нельзя менять выбранный маршрут (пустая строка — можно). */
 function modificationBlockReason(group: RouteGroup | null): string {
   if (!group || !isTransitGroup(group)) return 'Выберите маршрут общественного транспорта';
@@ -4629,8 +4652,13 @@ function modificationBlockReason(group: RouteGroup | null): string {
     }
     return 'Изменение этого маршрута уже идёт — завершите участок кнопкой «Закончить участок» или отмените изменение';
   }
+  const pendingRoutes = pendingRouteSaveNames();
+  if (pendingRoutes) {
+    return 'Сначала сохраните изменения: ' + pendingRoutes
+      + ' — загрузите в OSM или экспортируйте .osm; после этого можно менять другой маршрут';
+  }
   if (draft && (draft.ways.length > 0 || draft.stops.length > 0)) {
-    return 'Сначала завершите или экспортируйте черновик маршрута';
+    return 'Сначала завершите или сохраните черновик маршрута (экспорт .osm или «В OSM») — потом можно менять другой маршрут';
   }
   return '';
 }
@@ -4650,6 +4678,18 @@ function updateRouteEditHint(reason: string): void {
     cancel.textContent = 'Отменить изменение маршрута';
     cancel.addEventListener('click', () => cancelModification());
     hint.appendChild(cancel);
+  } else if (!routeModification && pendingRouteSaveNames()) {
+    const exportBtn = document.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.textContent = 'Экспорт .osm';
+    exportBtn.title = 'Скачать накопленные изменения одним файлом .osm для JOSM';
+    exportBtn.addEventListener('click', () => void exportAll());
+    const uploadBtn = document.createElement('button');
+    uploadBtn.type = 'button';
+    uploadBtn.textContent = '⬆ В OSM';
+    uploadBtn.title = 'Загрузить изменения в OpenStreetMap (нужен вход через OSM)';
+    uploadBtn.addEventListener('click', () => void openUploadModal());
+    hint.append(exportBtn, uploadBtn);
   }
 }
 
@@ -4867,12 +4907,12 @@ function updateRoutePanel(): void {
   if (changeBtn) {
     const showChange = !!selected && isTransitGroup(selected) && !proUi && !driving && !routeModification;
     changeBtn.classList.toggle('hidden', !showChange);
-    changeBtn.disabled = false;
+    changeBtn.disabled = !!editBlock;
     changeBtn.title = editBlock || 'Изменить маршрут: проехать новый участок от выбранной остановки';
   }
   const editBtn = document.getElementById('route-edit') as HTMLButtonElement | null;
   if (editBtn) {
-    editBtn.disabled = !selected || !isTransitGroup(selected);
+    editBtn.disabled = !selected || !isTransitGroup(selected) || !!editBlock;
     editBtn.classList.toggle('blocked', !!editBlock);
     editBtn.title = editBlock || 'Изменить маршрут: проехать новый участок от выбранной остановки';
   }
