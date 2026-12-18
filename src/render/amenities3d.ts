@@ -136,6 +136,8 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
   private unitBox = new THREE.BoxGeometry(1, 1, 1);
   private unitCyl = new THREE.CylinderGeometry(1, 1, 1, 14);
   private unitSphere = new THREE.SphereGeometry(1, 14, 10);
+  /** Верхняя полусфера для волос/кепки — без почти совпадающей с головой сферы (иначе z-fighting). */
+  private unitHemi = new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
   private mats = new Map<string, THREE.Material>();
 
   constructor() {
@@ -161,6 +163,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     this.unitBox.dispose();
     this.unitCyl.dispose();
     this.unitSphere.dispose();
+    this.unitHemi.dispose();
     for (const mat of this.mats.values()) mat.dispose();
     this.mats.clear();
     this.signature = null;
@@ -255,6 +258,14 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     parent.add(mesh);
   }
 
+  /** Верхняя полусфера (волосы/кепка) — сидит поверх головы, не создавая z-fighting. */
+  private hemi(parent: THREE.Object3D, radius: number, x: number, y: number, z: number, mat: THREE.Material, stretchZ = 1): void {
+    const mesh = new THREE.Mesh(this.unitHemi, mat);
+    mesh.scale.set(radius, radius, radius * stretchZ);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+  }
+
   /** Палочка-цилиндр между двумя точками (руки, ноги, туловище человечка). */
   private rod(
     parent: THREE.Object3D,
@@ -307,19 +318,24 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       this.sphere(person, 0.045, hand[0], hand[1], hand[2], skin);
     }
     this.sphere(person, 0.12, 0, 1.68, 0, skin);
+    // Маленькие глаза, чтобы голова читалась как лицо, а не как «сломанный» шар.
+    for (const side of [-1, 1]) {
+      this.sphere(person, 0.017, side * 0.04, 1.705, 0.105, this.lambert(0x222833));
+    }
     if (girl) {
-      // У девочки вместо кепки — два ярких хвостика в стороны и юбка-диск.
-      this.sphere(person, 0.122, 0, 1.735, -0.03, cap);
+      // У девочки — аккуратная шапочка-полусфера, два хвостика в стороны и юбка-диск.
+      this.hemi(person, 0.128, 0, 1.69, -0.012, cap, 1.06);
       for (const side of [-1, 1]) {
-        const base: [number, number, number] = [side * 0.11, 1.75, -0.02];
-        const tip: [number, number, number] = [side * 0.32, 1.80, -0.03];
-        this.rod(person, base, tip, 0.028, cap);
-        this.sphere(person, 0.072, tip[0], tip[1], tip[2], cap);
+        const base: [number, number, number] = [side * 0.115, 1.74, -0.02];
+        const tip: [number, number, number] = [side * 0.30, 1.78, -0.025];
+        this.rod(person, base, tip, 0.026, cap);
+        this.sphere(person, 0.064, tip[0], tip[1], tip[2], cap);
       }
-      this.cyl(person, 0.27, 0.055, 0, 0.88, 0, cap);
+      this.cyl(person, 0.26, 0.055, 0, 0.88, 0, cap);
     } else {
-      this.sphere(person, 0.128, 0, 1.765, -0.015, cap);
-      this.box(person, 0.21, 0.04, 0.13, 0, 1.735, 0.13, cap);
+      // Кепка: полусфера-купол и козырёк вперёд, без пересечения с лицом.
+      this.hemi(person, 0.13, 0, 1.69, -0.01, cap, 1.03);
+      this.box(person, 0.22, 0.035, 0.14, 0, 1.72, 0.15, cap);
     }
     local.add(person);
   }
