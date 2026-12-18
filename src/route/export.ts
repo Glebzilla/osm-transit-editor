@@ -394,6 +394,8 @@ export interface StopChanges {
   editedWayNodes?: Map<number, number[]>;
   /** Удалённые отношения (например, stop_area). */
   deletedRelations?: number[];
+  /** Новые stop_position (tempId), добавленные в существующие stop_area: id отношения → tempId. */
+  areaAddedStops?: Map<number, number[]>;
 }
 
 function nodeXml(
@@ -515,12 +517,24 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
       { type: area.platformType, ref: area.platformId, role: 'platform' },
     ], area.tags ?? defaultAreaTags(area.name));
   }
-  for (const [id, tags] of editedRelations) {
+  const areaAddedStops = changes.areaAddedStops ?? new Map<number, number[]>();
+  const existingRelationIds = new Set<number>([...editedRelations.keys(), ...areaAddedStops.keys()]);
+  for (const id of existingRelationIds) {
     if (emittedRelations.has(id) || deletedRelations.has(id)) continue;
     const relation = data.relations.get(id);
     if (!relation) continue;
+    const extraMembers: OsmMember[] = [];
+    const present = new Set(relation.members.map((member) => member.type + ':' + member.ref));
+    for (const stopId of areaAddedStops.get(id) ?? []) {
+      const key = 'node:' + stopId;
+      if (present.has(key)) continue;
+      present.add(key);
+      extraMembers.push({ type: 'node', ref: stopId, role: 'stop' });
+    }
+    const tags = editedRelations.get(id) ?? relation.tags;
+    if (extraMembers.length === 0 && !editedRelations.has(id)) continue;
     emittedRelations.add(id);
-    xml += relationXml(id, relation.version, relation.members, tags);
+    xml += relationXml(id, relation.version, [...relation.members, ...extraMembers], tags);
   }
   for (const id of deletedRelations) {
     const relation = data.relations.get(id);

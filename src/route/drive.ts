@@ -594,6 +594,25 @@ export class DriveController {
     return best;
   }
 
+  /**
+   * Стоит ли существующий stop_position на текущей дороге, а не на старой/соседней
+   * половине. В пределах 2 м от ребра — да. Если дальше (криво нарисованная остановка
+   * в стороне от дороги), считаем своей только когда текущее ребро — ближайшая к точке
+   * дорога того же типа; иначе стоп остался на старой проезжей части.
+   */
+  isStopOnCurrentRoad(point: LonLat): boolean {
+    const own = this.projectOnCurrentEdge(point);
+    if (!own) return false;
+    if (own.dist <= 2) return true;
+    let nearest = Infinity;
+    for (const edge of this.graph.edges) {
+      if (edge.mode !== this.edge.mode) continue;
+      const d = distanceToSegment(point, edge.coords[0], edge.coords[1]);
+      if (d < nearest) nearest = d;
+    }
+    return own.dist <= nearest + 0.5;
+  }
+
   /** Закончить выбор у остановки («Ехать далее»): все объекты считаются пройденными, едем. */
   leaveStop(): boolean {
     if (this.state !== 'stop' || !this.near) return false;

@@ -471,6 +471,8 @@ let platformTarget: CreatedStop | null = null;
 const movedStops = new Map<number, { lon: number; lat: number }>();
 const deletedStops = new Set<number>();
 const newAreas: StopAreaDraft[] = [];
+/** Новые stop_position, добавленные в существующее stop_area: id отношения → tempId стопов. */
+const addedAreaStops = new Map<number, number[]>();
 /**
  * Правленые теги существующих объектов: полный набор, только при отличии
  * от исходного. Попадают в экспорт (StopChanges.edited*).
@@ -5151,12 +5153,34 @@ function stopAreaRelationFor(stopId: number): OsmRelation | null {
 function stopAreaStatusText(stopId: number): string {
   const relation = stopAreaRelationFor(stopId);
   if (relation) return 'есть · #' + relation.id + (relation.tags.name ? ' «' + relation.tags.name + '»' : '');
+  for (const [areaId, stopIds] of addedAreaStops) {
+    if (!stopIds.includes(stopId)) continue;
+    const area = data.relations.get(areaId);
+    if (area) return 'есть · #' + area.id + (area.tags.name ? ' «' + area.tags.name + '»' : '');
+  }
   const draft = newAreas.find((area) => area.stopId === stopId);
   if (draft) return 'есть · новый черновик';
   return 'нет';
 }
 function draftAreaForStop(stopId: number): StopAreaDraft | undefined {
   return newAreas.find((area) => area.stopId === stopId);
+}
+/** Существующее stop_area, в которое автосозданный стоп был добавлен через addedAreaStops. */
+function addedAreaForStop(stopId: number): { relation: OsmRelation; platform?: PlatformRef } | null {
+  for (const [areaId, stopIds] of addedAreaStops) {
+    if (!stopIds.includes(stopId)) continue;
+    const relation = data.relations.get(areaId);
+    if (!relation) continue;
+    const platformMember = relation.members.find((member) =>
+      (member.type === 'node' || member.type === 'way') && member.role.startsWith('platform'));
+    return {
+      relation,
+      platform: platformMember
+        ? { type: platformMember.type as 'node' | 'way', id: platformMember.ref }
+        : undefined,
+    };
+  }
+  return null;
 }
 function platformRefText(ref: { type: 'node' | 'way'; id: number }): string {
   const tags = ref.type === 'node' ? data.nodes.get(ref.id)?.tags : data.ways.get(ref.id)?.tags;
@@ -5173,6 +5197,9 @@ function coveredStops(): Set<number> {
     }
   }
   for (const area of newAreas) covered.add(area.stopId);
+  for (const stopIds of addedAreaStops.values()) {
+    for (const stopId of stopIds) covered.add(stopId);
+  }
   return covered;
 }
 
@@ -6029,14 +6056,20 @@ function renderStopEditFields(): void {
     (document.getElementById('stop-edit-title') as HTMLElement).textContent =
       'Новая остановка «' + created.name + '»';
     const createdArea = draftAreaForStop(created.tempId);
+    const addedArea = addedAreaForStop(created.tempId);
+    const linkedPlatform = createdArea
+      ? { type: createdArea.platformType, id: createdArea.platformId }
+      : addedArea?.platform;
     const metaCreated = document.getElementById('stop-edit-meta') as HTMLElement;
     metaCreated.textContent =
       'платформа: ' + (created.platform
         ? 'новая (черновик)'
-        : createdArea ? platformRefText({ type: createdArea.platformType, id: createdArea.platformId }) : 'нет')
+        : linkedPlatform ? platformRefText(linkedPlatform) : 'нет')
       + ' · отношение остановки: ' + (created.platform
         ? 'создастся вместе с платформой'
-        : createdArea ? 'есть · новый черновик' : 'нет')
+        : createdArea ? 'есть · новый черновик'
+          : addedArea ? 'есть · #' + addedArea.relation.id
+            + (addedArea.relation.tags.name ? ' «' + addedArea.relation.tags.name + '»' : '') : 'нет')
       + (moveTargetCreated === created ? ' · режим перемещения: кликайте по карте, Esc — выключить' : '');
     if (created.platform) {
       const link = document.createElement('button');
@@ -6068,10 +6101,11 @@ function renderStopEditFields(): void {
     areaButton.disabled = true;
     areaButton.textContent = 'отношение';
     areaButton.title = 'У новых остановок отношение остановки создаётся вместе с платформой';
-    (document.getElementById('make-platform') as HTMLButtonElement).disabled = !!created.platform || !!draftAreaForStop(created.tempId);
+    (document.getElementById('make-platform') as HTMLButtonElement).disabled = !!created.platform
+      || !!draftAreaForStop(created.tempId) || !!addedAreaForStop(created.tempId);
     (document.getElementById('make-stop') as HTMLButtonElement).disabled = true;
     if (makeExistingBtn) {
-      const canPick = !created.platform && !draftAreaForStop(created.tempId);
+      const canPick = !created.platform && !draftAreaForStop(created.tempId) && !addedAreaForStop(created.tempId);
       makeExistingBtn.classList.toggle('hidden', !canPick);
       makeExistingBtn.disabled = !canPick;
     }
@@ -6611,7 +6645,8 @@ function beginPlatform(stop: CreatedStop): void {
 function stopChangeCount(): number {
   return createdStops.length + createdPlatforms.length + movedStops.size + deletedStops.size
     + newAreas.length + editedNodes.size + editedWays.size + editedRelations.size
-    + createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size + deletedRelations.size;
+    + addedAreaStops.size + createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size
+    + deletedRelations.size;
 }
 
 function updateExportButton(): void {
@@ -6657,6 +6692,7 @@ function exportStops(): void {
     editedNodes,
     editedWays,
     editedRelations,
+    areaAddedStops: addedAreaStops,
     createdRoadNodes: createdRoadNodes.filter((node) => data.nodes.has(node.id)),
     deletedRoadNodes: [...deletedRoadNodes],
     editedWayNodes,
@@ -8469,6 +8505,8 @@ function showJunction(options: TurnOption[] | null): void {
 interface AutoStopRecord {
   created: CreatedStop;
   areaId?: number;
+  /** Существующее stop_area, в которое добавлен новый стоп. */
+  existingAreaId?: number;
 }
 const autoStopsByPlatform = new Map<string, AutoStopRecord>();
 
@@ -8476,10 +8514,42 @@ function platformRefKey(ref: PlatformRef): string {
   return ref.type + ':' + ref.id;
 }
 
-function platformHasStopNear(ref: PlatformRef, projectedPoint: LonLat): boolean {
+/** Все stop_position (id узлов), входящие в одно stop_area с платформой. */
+function stopIdsInAreaWithPlatform(ref: PlatformRef): Set<number> {
+  const ids = new Set<number>();
+  for (const relation of data.relations.values()) {
+    if (relation.tags['public_transport'] !== 'stop_area' || deletedRelations.has(relation.id)) continue;
+    if (!relation.members.some((member) => member.type === ref.type && member.ref === ref.id)) continue;
+    for (const member of relation.members) {
+      if (member.type === 'node') ids.add(member.ref);
+    }
+  }
+  return ids;
+}
+
+/** Существующее отношение stop_area, в котором уже состоит платформа. */
+function stopAreaRelationWithPlatform(ref: PlatformRef): OsmRelation | null {
+  for (const relation of data.relations.values()) {
+    if (relation.tags['public_transport'] !== 'stop_area' || deletedRelations.has(relation.id)) continue;
+    if (relation.members.some((member) => member.type === ref.type && member.ref === ref.id)) return relation;
+  }
+  return null;
+}
+
+/**
+ * Есть ли у платформы подходящий stop_position на текущей дороге.
+ * Учитываем и связь через stop_area (даже если платформа и стоп нарисованы далеко
+ * друг от друга), и геометрическую близость. Стоп на старой/соседней половине
+ * (не на текущей дороге) подходящим не считается — вместо него создаётся новый.
+ */
+function platformHasStopNear(ref: PlatformRef, projectedPoint: LonLat, drive: DriveController): boolean {
+  const areaStopIds = stopIdsInAreaWithPlatform(ref);
   for (const stop of stopCandidates) {
-    if (stop.platform && stop.platform.type === ref.type && stop.platform.id === ref.id) return true;
-    if (distanceMeters([stop.lon, stop.lat], projectedPoint) <= 12) return true;
+    const linked = (stop.platform && stop.platform.type === ref.type && stop.platform.id === ref.id)
+      || areaStopIds.has(stop.node.id)
+      || distanceMeters([stop.lon, stop.lat], projectedPoint) <= 12;
+    if (!linked) continue;
+    if (drive.isStopOnCurrentRoad([stop.lon, stop.lat])) return true;
   }
   return false;
 }
@@ -8507,11 +8577,15 @@ function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLa
   created.tags = tags;
   createdStops.push(created);
   const record: AutoStopRecord = { created };
-  const inStopArea = [...data.relations.values()].some((relation) =>
-    relation.tags.public_transport === 'stop_area'
-    && !deletedRelations.has(relation.id)
-    && relation.members.some((member) => member.type === ref.type && member.ref === ref.id));
-  if (!inStopArea) {
+  const existingArea = stopAreaRelationWithPlatform(ref);
+  if (existingArea) {
+    // Платформа уже в stop_area (например, старый стоп остался на старой дороге):
+    // не плодим второе отношение, а добавляем новый стоп в существующее.
+    const list = addedAreaStops.get(existingArea.id) ?? [];
+    if (!list.includes(created.tempId)) list.push(created.tempId);
+    addedAreaStops.set(existingArea.id, list);
+    record.existingAreaId = existingArea.id;
+  } else {
     const areaTags = areaTagsFromSources(created.name, tags);
     const area: StopAreaDraft = {
       id: nextAreaId--,
@@ -8543,6 +8617,14 @@ function cleanupAutoStopForPlatform(ref: PlatformRef): void {
     const ai = newAreas.findIndex((area) => area.id === record.areaId);
     if (ai >= 0) newAreas.splice(ai, 1);
   }
+  if (record.existingAreaId !== undefined) {
+    const list = addedAreaStops.get(record.existingAreaId);
+    if (list) {
+      const idx = list.indexOf(record.created.tempId);
+      if (idx >= 0) list.splice(idx, 1);
+      if (list.length === 0) addedAreaStops.delete(record.existingAreaId);
+    }
+  }
   refreshStopCandidates();
   updateNewStops(map, createdStops);
   refreshDraftStops();
@@ -8559,7 +8641,7 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
     setDriveStatus('Платформа «' + item.label + '» далеко от дороги — stop_position не создан');
     return;
   }
-  if (platformHasStopNear(item.ref, proj.point)) return;
+  if (platformHasStopNear(item.ref, proj.point, drive)) return;
   const record = createAutoStopForPlatform(item.ref, item.label, proj.point);
   if (!record) return;
   const stopMember: RouteStop = {
@@ -8569,6 +8651,17 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
     created: record.created,
   };
   drive.addCompanionStop(item, stopMember);
+  // Старый stop_position той же остановки, оставшийся на старой/соседней дороге,
+  // в этом заезде не предлагаем — вместо него новый стоп на текущей дороге.
+  const areaStopIds = stopIdsInAreaWithPlatform(item.ref);
+  for (const near of drive.nearbyStops()) {
+    if (near.kind !== 'stop' || !near.node) continue;
+    const linked = (near.platform && near.platform.type === item.ref.type && near.platform.id === item.ref.id)
+      || areaStopIds.has(near.node.id);
+    if (!linked) continue;
+    if (drive.isStopOnCurrentRoad([near.lon, near.lat])) continue;
+    drive.skipNear(near);
+  }
   setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
 }
 
@@ -9051,7 +9144,7 @@ async function startDrive(): Promise<void> {
     } else if (!continueDraft && !isModification && startPlatformCandidate) {
       const startPlatform = startPlatformCandidate;
       const proj = drive.projectOnCurrentEdge([startPlatform.lon, startPlatform.lat]);
-      if (proj && proj.dist <= 35 && !platformHasStopNear(startPlatform.ref, proj.point)) {
+      if (proj && proj.dist <= 35 && !platformHasStopNear(startPlatform.ref, proj.point, drive)) {
         const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, proj.point);
         if (record) {
           const created = record.created;
@@ -9833,7 +9926,7 @@ async function exportAll(): Promise<void> {
     const parts: string[] = [];
     const hasStopChanges = createdStops.length + createdPlatforms.length
       + movedStops.size + deletedStops.size + newAreas.length
-      + editedNodes.size + editedWays.size + editedRelations.size
+      + editedNodes.size + editedWays.size + editedRelations.size + addedAreaStops.size
       + createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size + deletedRelations.size > 0;
     if (hasStopChanges) {
       const areas: StopAreaDraft[] = newAreas.map(stopAreaWithTags);
@@ -9865,6 +9958,7 @@ async function exportAll(): Promise<void> {
         editedNodes,
         editedWays,
         editedRelations,
+        areaAddedStops: addedAreaStops,
         createdRoadNodes: createdRoadNodes.filter((node) => data.nodes.has(node.id)),
         deletedRoadNodes: [...deletedRoadNodes],
         editedWayNodes,
