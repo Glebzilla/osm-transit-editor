@@ -3962,7 +3962,12 @@ async function applyRouteModification(): Promise<void> {
     if (!startChain || !returnChain || returnChain.distance <= startChain.distance + 0.5) {
       throw new Error('Не удалось построить участок замены');
     }
-    const prefixWays = chainEntries.filter((entry) => entry.end <= startChain.distance + 1).map((entry) => entry.id);
+    // Если меняем маршрут с самой первой остановки, перед ней нет старых way маршрута:
+    // даже если в сломанном отношении перед стартом стояли лишние/закольцованные way
+    // (например, 970910828/85479315 у маршрута 33), они должны уйти из маршрута.
+    const prefixWays = mod.startStopIndex === 0
+      ? []
+      : chainEntries.filter((entry) => entry.end <= startChain.distance + 1).map((entry) => entry.id);
     const rejoinChain = rejoinPoint ? projectPointOnChainDetailed(chainEntries, rejoinPoint) : null;
     const suffixStartDist = overshoot && rejoinChain && rejoinChain.distance > returnChain.distance + 0.5
       ? rejoinChain.distance
