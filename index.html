@@ -535,7 +535,7 @@
             <canvas id="route-delete-canvas" class="modify-compare-canvas" width="900" height="600" aria-label="Контур маршрута"></canvas>
           </div>
           <div id="route-delete-info" class="modify-info"></div>
-          <p class="start-modal-hint">Шаг 1 из 3. Будет удалено отношение маршрута из OpenStreetMap (при экспорте/загрузке изменений). Остановки и платформы останутся на месте.</p>
+          <p class="start-modal-hint">Будет удалено отношение маршрута из OpenStreetMap (при экспорте/загрузке изменений). Остановки и платформы останутся на месте.</p>
           <div class="actions split-actions">
             <button type="button" id="route-delete-cancel-1">Отмена</button>
             <button type="button" id="route-delete-next-1" class="primary">Удалить</button>
@@ -545,7 +545,7 @@
           <h3>Остановки маршрута</h3>
           <p id="route-delete-stops-count" class="start-modal-hint"></p>
           <div id="route-delete-stops-list" class="split-list"></div>
-          <p class="start-modal-hint">Шаг 2 из 3. Проверьте список: остановки не удаляются, удаляется только отношение маршрута. Удалить маршрут?</p>
+          <p class="start-modal-hint">Проверьте список: остановки не удаляются, удаляется только отношение маршрута. Удалить маршрут?</p>
           <div class="actions split-actions">
             <button type="button" id="route-delete-back-2">Назад</button>
             <button type="button" id="route-delete-cancel-2">Отмена</button>
@@ -584,9 +584,11 @@
           <rect x="17" y="20" width="2" height="1" fill="#7a4a1e"/>
           <rect x="8" y="17" width="2" height="2" fill="#ff9fb2"/>
           <rect x="22" y="17" width="2" height="2" fill="#ff9fb2"/>
-        </svg></div>
+        </svg>
+          <div class="route-delete-cat-phrase">Котик очень просит подумать ещё раз.</div>
+        </div>
           <p id="route-delete-final-text" class="start-modal-hint"></p>
-          <p class="start-modal-hint">Шаг 3 из 3. Котик очень просит подумать ещё раз. Удаление уйдёт в OSM только после экспорта/загрузки изменений.</p>
+          <p class="start-modal-hint">Удаление уйдёт в OSM только после экспорта/загрузки изменений.</p>
           <div class="actions split-actions">
             <button type="button" id="route-delete-back-3">Назад</button>
             <button type="button" id="route-delete-cancel-3">Отмена</button>

@@ -14442,7 +14442,7 @@ function fillRouteDeleteStops(relation: OsmRelation): void {
   };
   if (count) {
     count.textContent = 'Остановок в маршруте: ' + groups.length
-      + ' (парные stop_position + платформа показаны одной строкой). Они останутся в OSM и в других маршрутах.';
+      + '. Они останутся в OSM и в других маршрутах.';
   }
   if (groups.length === 0) {
     const empty = document.createElement('div');

@@ -2559,10 +2559,12 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .route-delete-step { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; }
 .route-delete-step.hidden { display: none; }
 .route-delete-step > h3, .route-delete-step > p, .route-delete-step > .modify-info, .route-delete-step > .actions { flex: 0 0 auto; }
+.route-delete-step > .actions { margin-top: auto; }
 .route-delete-preview { flex: 1 1 auto; min-height: 0; height: auto; max-height: none; }
 #route-delete-stops-list { flex: 1 1 auto; min-height: 0; overflow: auto; max-height: none; }
-.route-delete-cat-wrap { display: flex; justify-content: center; margin: 4px 0 6px; }
-.route-delete-cat { width: min(230px, 42vw); height: auto; image-rendering: pixelated; filter: drop-shadow(0 0 10px rgba(120, 180, 255, 0.25)); }
+.route-delete-cat-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 2px 0 2px; flex: 0 0 auto; }
+.route-delete-cat { width: min(300px, 50vw); height: auto; image-rendering: pixelated; filter: drop-shadow(0 0 10px rgba(120, 180, 255, 0.25)); }
+.route-delete-cat-phrase { font-size: 17px; font-weight: 700; color: #ffd45c; text-align: center; line-height: 1.25; text-shadow: 0 0 8px rgba(255, 205, 90, 0.35); }
 @media (max-width: 700px) {
   .route-delete-card { height: auto; max-height: 92vh; overflow: auto; }
   .route-delete-step { flex: 0 0 auto; }
