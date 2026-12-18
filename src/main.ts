@@ -3193,6 +3193,8 @@ interface RouteModificationState {
   startLabel: string;
   /** Изменённые свойства маршрута из окна «Изменение маршрута». */
   props?: RoutePropEdits;
+  /** Продление маршрута: start — новый участок до первой остановки, end — после последней. */
+  extension?: 'start' | 'end';
 }
 let routeModification: RouteModificationState | null = null;
 const pendingModifiedRouteXmlParts: string[] = [];
@@ -3407,6 +3409,90 @@ function startModificationFromModal(): void {
   render();
   void startDrive();
 }
+/** Запуск продления маршрута: в начало (со стартом вне маршрута) или в конец (с последней остановки). */
+function startExtensionModification(mode: 'start' | 'end'): void {
+  const group = selectedGroup();
+  if (!group || !isTransitGroup(group)) return;
+  const error = document.getElementById('modify-error');
+  const groups = extractStopGroupsForModify(group.relation);
+  if (mode === 'start') {
+    const firstIdx = groups.findIndex((item) => item.stopId !== null);
+    if (firstIdx < 0) {
+      if (error) error.textContent = 'В маршруте нет остановок';
+      return;
+    }
+    const stopId = groups[firstIdx].stopId!;
+    const point = liveNodePoint(stopId);
+    if (!point) {
+      if (error) error.textContent = 'Не найдена точка первой остановки';
+      return;
+    }
+    routeModification = {
+      group,
+      relationId: group.relation.id,
+      startStopIndex: firstIdx,
+      startNodeId: stopId,
+      startPoint: [point[0], point[1]],
+      startLabel: stopLabelForModify(stopId),
+      props: readModifyProps(),
+      extension: 'start',
+    };
+    closeModifyModal();
+    draft = null;
+    updateDraft(map, []);
+    startStopCandidate = null;
+    startPlatformCandidate = null;
+    startPoint = null;
+    startLabel = 'старт';
+    newRouteKind = null;
+    resumeDraftDirectly = false;
+    selectedRouteKey = group.key;
+    if (uiMode !== 'route') setMode('route');
+    render();
+    openStartChoice(true);
+    setDriveStatus('Продление в начало: выберите остановку вне маршрута или новую точку и поезжайте до «'
+      + routeModification.startLabel + '»');
+    return;
+  }
+  let lastIdx = -1;
+  for (let i = groups.length - 1; i >= 0; i--) {
+    if (groups[i].stopId !== null) { lastIdx = i; break; }
+  }
+  if (lastIdx < 0) {
+    if (error) error.textContent = 'В маршруте нет остановок';
+    return;
+  }
+  const lastStopId = groups[lastIdx].stopId!;
+  const lastPoint = liveNodePoint(lastStopId);
+  if (!lastPoint) {
+    if (error) error.textContent = 'Не найдена точка последней остановки';
+    return;
+  }
+  routeModification = {
+    group,
+    relationId: group.relation.id,
+    startStopIndex: lastIdx,
+    startNodeId: lastStopId,
+    startPoint: [lastPoint[0], lastPoint[1]],
+    startLabel: stopLabelForModify(lastStopId),
+    props: readModifyProps(),
+    extension: 'end',
+  };
+  closeModifyModal();
+  draft = null;
+  updateDraft(map, []);
+  startStopCandidate = null;
+  startPlatformCandidate = null;
+  startPoint = [lastPoint[0], lastPoint[1]];
+  startLabel = routeModification.startLabel;
+  newRouteKind = null;
+  resumeDraftDirectly = false;
+  selectedRouteKey = group.key;
+  if (uiMode !== 'route') setMode('route');
+  render();
+  void startDrive();
+}
+
 function drawModifyMinimap(): void {
   const canvas = document.getElementById('modify-minimap') as HTMLCanvasElement | null;
   if (!canvas) return;
@@ -3720,39 +3806,59 @@ function openModifyFinishModal(): void {
   }
   const relation = data.relations.get(mod.relationId) ?? mod.group.relation;
   const groups = extractStopGroupsForModify(relation);
+  const extension = mod.extension ?? null;
+  const titleEl = document.getElementById('modify-finish-title');
+  if (titleEl) {
+    titleEl.textContent = extension === 'start' ? 'Продление в начало записано'
+      : extension === 'end' ? 'Продление в конец записано' : 'Изменение записано';
+  }
+  const returnLabel = document.getElementById('modify-return-label');
   const select = document.getElementById('modify-return-stop') as HTMLSelectElement | null;
-  if (!select) return;
-  select.textContent = '';
-  for (let i = mod.startStopIndex + 1; i < groups.length; i++) {
-    const id = groups[i].stopId;
-    if (id === null) continue;
-    const option = document.createElement('option');
-    option.value = String(i);
-    option.textContent = (i + 1) + '. ' + stopLabelForModify(id);
-    select.appendChild(option);
+  if (extension) {
+    returnLabel?.classList.add('hidden');
+    select?.classList.add('hidden');
+  } else {
+    returnLabel?.classList.remove('hidden');
+    select?.classList.remove('hidden');
+    if (!select) return;
+    select.textContent = '';
+    for (let i = mod.startStopIndex + 1; i < groups.length; i++) {
+      const id = groups[i].stopId;
+      if (id === null) continue;
+      const option = document.createElement('option');
+      option.value = String(i);
+      option.textContent = (i + 1) + '. ' + stopLabelForModify(id);
+      select.appendChild(option);
+    }
+    if (select.options.length === 0) {
+      setDriveStatus('После стартовой остановки нет остановок для возврата');
+      return;
+    }
+    // По умолчанию — ближайшая к концу записанного пути остановка возврата.
+    const endPoint = draft.path[draft.path.length - 1];
+    let bestIdx = Number(select.options[0].value);
+    let bestD = Infinity;
+    for (const option of Array.from(select.options)) {
+      const gi = Number(option.value);
+      const stopId = groups[gi]?.stopId;
+      const p = stopId !== null ? liveNodePoint(stopId) : null;
+      if (!p) continue;
+      const d = distanceMeters(endPoint, p);
+      if (d < bestD) { bestD = d; bestIdx = gi; }
+    }
+    select.value = String(bestIdx);
   }
-  if (select.options.length === 0) {
-    setDriveStatus('После стартовой остановки нет остановок для возврата');
-    return;
-  }
-  // По умолчанию — ближайшая к концу записанного пути остановка возврата.
-  const endPoint = draft.path[draft.path.length - 1];
-  let bestIdx = Number(select.options[0].value);
-  let bestD = Infinity;
-  for (const option of Array.from(select.options)) {
-    const gi = Number(option.value);
-    const stopId = groups[gi]?.stopId;
-    const p = stopId !== null ? liveNodePoint(stopId) : null;
-    if (!p) continue;
-    const d = distanceMeters(endPoint, p);
-    if (d < bestD) { bestD = d; bestIdx = gi; }
-  }
-  select.value = String(bestIdx);
   drawRouteFace(document.getElementById('modify-finish-face') as HTMLCanvasElement | null, faceOverrideFromProps(relation, mod.props));
   const summary = document.getElementById('modify-finish-summary');
   if (summary) {
-    summary.textContent = 'Записано: way ' + draft.ways.length + ' · остановок в новом участке: ' + draft.stops.length
-      + ' · старт: ' + mod.startLabel;
+    summary.textContent = extension === 'start'
+      ? 'Записано: way ' + draft.ways.length + ' · остановок в новом участке: ' + draft.stops.length
+        + ' · до остановки «' + mod.startLabel + '» (продление в начало)'
+      : extension === 'end'
+        ? 'Записано: way ' + draft.ways.length + ' · остановок в новом участке: ' + draft.stops.length
+          + ' · от остановки «' + mod.startLabel + '» (продление в конец)'
+        : 'Записано: way ' + draft.ways.length + ' · остановок в новом участке: ' + draft.stops.length
+          + ' · старт: ' + mod.startLabel;
   }
   const error = document.getElementById('modify-finish-error');
   if (error) error.textContent = '';
@@ -3846,15 +3952,25 @@ async function applyRouteModification(): Promise<void> {
   if (applyBtn) applyBtn.disabled = true;
   if (errorEl) errorEl.textContent = '';
   try {
+    const extension = mod.extension ?? null;
     const select = document.getElementById('modify-return-stop') as HTMLSelectElement | null;
-    const returnIdx = Number(select?.value ?? '-1');
     const groups = extractStopGroupsForModify(relation);
-    if (!Number.isInteger(returnIdx) || returnIdx <= mod.startStopIndex || returnIdx >= groups.length) {
-      throw new Error('Выберите остановку возврата после стартовой');
+    let returnIdx: number;
+    let returnNodeId: number | null = null;
+    let returnPoint: LonLat | null = null;
+    if (extension === 'end') {
+      returnIdx = groups.length;
+    } else if (extension === 'start') {
+      returnIdx = 0;
+    } else {
+      returnIdx = Number(select?.value ?? '-1');
+      if (!Number.isInteger(returnIdx) || returnIdx <= mod.startStopIndex || returnIdx >= groups.length) {
+        throw new Error('Выберите остановку возврата после стартовой');
+      }
+      returnNodeId = groups[returnIdx].stopId;
+      returnPoint = returnNodeId !== null ? liveNodePoint(returnNodeId) : null;
+      if (returnNodeId === null || !returnPoint) throw new Error('Не найдена точка остановки возврата');
     }
-    const returnNodeId = groups[returnIdx].stopId;
-    const returnPoint = returnNodeId !== null ? liveNodePoint(returnNodeId) : null;
-    if (returnNodeId === null || !returnPoint) throw new Error('Не найдена точка остановки возврата');
     const modStartPoint = mod.startPoint;
     const oldData = data;
     const originalWayIds = relation.members.filter((m) => m.type === 'way' && !isPlatformMemberRole(m.role)).map((m) => m.ref);
@@ -3862,10 +3978,14 @@ async function applyRouteModification(): Promise<void> {
     const firstStopPointForOrient = firstStopIdForOrient !== null ? liveNodePoint(firstStopIdForOrient) : null;
     const originalEntries = orientedRouteWaysFromIds(originalWayIds, oldData, firstStopPointForOrient);
     const startProj = projectPointOnChain(originalEntries, modStartPoint);
-    const returnProj = projectPointOnChain(originalEntries, returnPoint);
-    if (!startProj || !returnProj) throw new Error('Не удалось привязаться к линии маршрута');
-    if (returnProj.distance <= startProj.distance + 0.5) {
-      throw new Error('Остановка возврата должна быть дальше по маршруту');
+    if (!startProj) throw new Error('Не удалось привязаться к линии маршрута');
+    let returnProj: { distance: number; wayId: number } | null = null;
+    if (!extension) {
+      returnProj = projectPointOnChain(originalEntries, returnPoint!);
+      if (!returnProj) throw new Error('Не удалось привязаться к линии маршрута');
+      if (returnProj.distance <= startProj.distance + 0.5) {
+        throw new Error('Остановка возврата должна быть дальше по маршруту');
+      }
     }
     const requests: SplitRequest[] = [];
     const addCut = (wayId: number, point: LonLat, nodeId: number): void => {
@@ -3878,7 +3998,9 @@ async function applyRouteModification(): Promise<void> {
       }
     };
     addCut(startProj.wayId, modStartPoint, mod.startNodeId);
-    addCut(returnProj.wayId, returnPoint, returnNodeId);
+    if (!extension && returnProj && returnPoint && returnNodeId !== null) {
+      addCut(returnProj.wayId, returnPoint, returnNodeId);
+    }
     const draftPath = draft.path;
     const draftEndPoint = draftPath[draftPath.length - 1];
     const draftEntriesRaw = orientedRouteWaysAlongPath(draft.ways, oldData, draftPath);
@@ -3886,27 +4008,30 @@ async function applyRouteModification(): Promise<void> {
     // (стартовое ребро у перекрёстка). Оставляем только реально покрытые записанным путём.
     const draftEntriesCovered = draftEntriesRaw.filter((entry) => wayCoverageByPath(entry.coords, draftPath).covered >= 4);
     const draftEntries0 = draftEntriesCovered.length > 0 ? draftEntriesCovered : draftEntriesRaw;
-    const draftProjT0 = projectPointOnChainDetailed(draftEntries0, returnPoint);
-    // Переехали остановку возврата: точка возврата лежит внутри записанного пути (а не в его конце).
-    // Считаем по реальному draft.path, а не по полной геометрии way (way может продолжаться за точкой остановки).
-    const pathProjT = projectPointOnPathDetailed(draftPath, returnPoint);
-    const overshoot = !!pathProjT
-      && pathProjT.distance <= 30
-      && pathProjT.s < pathProjT.total - 0.5
-      && distanceMeters(returnPoint, draftEndPoint) > 0.5;
-    if (overshoot && draftProjT0) addCut(draftProjT0.wayId, returnPoint, returnNodeId);
-    // При переезде T записанный хвост сохраняем; ищем, куда он возвращается на старую линию,
-    // чтобы продолжить старый маршрут именно с этой точки (а не отбрасывать хвост).
+    let overshoot = false;
     let rejoinPoint: LonLat | null = null;
-    if (overshoot) {
-      const oldEndProj = projectPointOnChainDetailed(originalEntries, draftEndPoint);
-      if (oldEndProj && oldEndProj.dist <= 35 && oldEndProj.distance > returnProj.distance + 0.5) {
-        const rp: LonLat = oldEndProj.nearest;
-        rejoinPoint = rp;
-        const rejoinWay = oldData.ways.get(oldEndProj.wayId);
-        if (rejoinWay && cutNeeded(rejoinWay, oldData, rp)) {
-          if (!requests.some((r) => r.wayId === oldEndProj.wayId && distanceMeters(r.point, rp) < 1)) {
-            requests.push({ wayId: oldEndProj.wayId, point: rp, end: 'way' });
+    if (!extension) {
+      const draftProjT0 = projectPointOnChainDetailed(draftEntries0, returnPoint!);
+      // Переехали остановку возврата: точка возврата лежит внутри записанного пути (а не в его конце).
+      // Считаем по реальному draft.path, а не по полной геометрии way (way может продолжаться за точкой остановки).
+      const pathProjT = projectPointOnPathDetailed(draftPath, returnPoint!);
+      overshoot = !!pathProjT
+        && pathProjT.distance <= 30
+        && pathProjT.s < pathProjT.total - 0.5
+        && distanceMeters(returnPoint!, draftEndPoint) > 0.5;
+      if (overshoot && draftProjT0) addCut(draftProjT0.wayId, returnPoint!, returnNodeId!);
+      // При переезде T записанный хвост сохраняем; ищем, куда он возвращается на старую линию,
+      // чтобы продолжить старый маршрут именно с этой точки (а не отбрасывать хвост).
+      if (overshoot) {
+        const oldEndProj = projectPointOnChainDetailed(originalEntries, draftEndPoint);
+        if (oldEndProj && oldEndProj.dist <= 35 && oldEndProj.distance > returnProj!.distance + 0.5) {
+          const rp: LonLat = oldEndProj.nearest;
+          rejoinPoint = rp;
+          const rejoinWay = oldData.ways.get(oldEndProj.wayId);
+          if (rejoinWay && cutNeeded(rejoinWay, oldData, rp)) {
+            if (!requests.some((r) => r.wayId === oldEndProj.wayId && distanceMeters(r.point, rp) < 1)) {
+              requests.push({ wayId: oldEndProj.wayId, point: rp, end: 'way' });
+            }
           }
         }
       }
@@ -3956,21 +4081,35 @@ async function applyRouteModification(): Promise<void> {
       }
     }
     const startChain = projectPointOnChain(chainEntries, modStartPoint);
-    const returnChain = projectPointOnChain(chainEntries, returnPoint);
-    if (!startChain || !returnChain || returnChain.distance <= startChain.distance + 0.5) {
-      throw new Error('Не удалось построить участок замены');
+    if (!startChain) throw new Error('Не удалось построить участок замены');
+    let returnChain: { distance: number; wayId: number } | null = null;
+    if (!extension) {
+      returnChain = projectPointOnChain(chainEntries, returnPoint!);
+      if (!returnChain || returnChain.distance <= startChain.distance + 0.5) {
+        throw new Error('Не удалось построить участок замены');
+      }
     }
     // Если меняем маршрут с самой первой остановки, перед ней нет старых way маршрута:
     // даже если в сломанном отношении перед стартом стояли лишние/закольцованные way
     // (например, 970910828/85479315 у маршрута 33), они должны уйти из маршрута.
-    const prefixWays = mod.startStopIndex === 0
+    // При продлении в начало перед новой частью старых way тоже нет.
+    const prefixWays = extension === 'start' || mod.startStopIndex === 0
       ? []
       : chainEntries.filter((entry) => entry.end <= startChain.distance + 1).map((entry) => entry.id);
     const rejoinChain = rejoinPoint ? projectPointOnChainDetailed(chainEntries, rejoinPoint) : null;
-    const suffixStartDist = overshoot && rejoinChain && rejoinChain.distance > returnChain.distance + 0.5
-      ? rejoinChain.distance
-      : returnChain.distance;
-    const suffixWays = chainEntries.filter((entry) => entry.start >= suffixStartDist - 1).map((entry) => entry.id);
+    let suffixWays: number[];
+    if (extension === 'end') {
+      // Продление в конец: старые way после последней остановки не сохраняем.
+      suffixWays = [];
+    } else if (extension === 'start') {
+      // Продление в начало: сохраняем старый маршрут от первой остановки до конца.
+      suffixWays = chainEntries.filter((entry) => entry.end > startChain.distance + 0.5).map((entry) => entry.id);
+    } else {
+      const suffixStartDist = overshoot && rejoinChain && rejoinChain.distance > returnChain!.distance + 0.5
+        ? rejoinChain.distance
+        : returnChain!.distance;
+      suffixWays = chainEntries.filter((entry) => entry.start >= suffixStartDist - 1).map((entry) => entry.id);
+    }
     const newWays: number[] = [];
     const addWay = (id: number | null): void => {
       // Повтор way в отношении допустим (например, разворот и движение обратно по той же улице).
@@ -3980,7 +4119,7 @@ async function applyRouteModification(): Promise<void> {
     prefixWays.forEach(addWay);
     // Если запись началась не точно на линии старой остановки (соседняя полоса/смещение),
     // дорисовываем короткий соединитель от остановки к началу записанного участка.
-    if (draft.path.length > 0 && distanceMeters(modStartPoint, draft.path[0]) > 1.0) {
+    if (extension !== 'start' && draft.path.length > 0 && distanceMeters(modStartPoint, draft.path[0]) > 1.0) {
       const startConnector = createPathWay(workData, [modStartPoint, draft.path[0]], null, null);
       if (startConnector !== null) addWay(startConnector);
     }
@@ -4009,7 +4148,21 @@ async function applyRouteModification(): Promise<void> {
     });
     const draftEntries = orientedRouteWaysAlongPath(expandedDraftIds, workData, draft.path);
     let keptDraftStops = draft.stops.slice();
-    if (overshoot) {
+    if (extension === 'start') {
+      // Продление в начало: записанный путь от новой стартовой точки до первой остановки маршрута.
+      for (const entry of draftEntries) addWay(entry.id);
+      const lastDraftEntry = draftEntries.length ? draftEntries[draftEntries.length - 1] : null;
+      const connectorStart = lastDraftEntry
+        ? lastDraftEntry.coords[lastDraftEntry.coords.length - 1]
+        : draftEndPoint;
+      if (distanceMeters(connectorStart, modStartPoint) > 1.0) {
+        const connector = createPathWay(workData, [connectorStart, modStartPoint], mod.startNodeId, lastDraftEntry ? lastDraftEntry.id : null);
+        if (connector !== null) addWay(connector);
+      }
+    } else if (extension === 'end') {
+      // Продление в конец: старый маршрут до последней остановки + записанный новый хвост.
+      for (const entry of draftEntries) addWay(entry.id);
+    } else if (overshoot) {
       // Переехали остановку возврата: записанный хвост после неё сохраняем целиком.
       // Все остановки, которые пользователь явно включил в черновике, тоже сохраняем.
       for (const entry of draftEntries) addWay(entry.id);
@@ -4024,19 +4177,19 @@ async function applyRouteModification(): Promise<void> {
       const oldEnd = projectPointOnChainDetailed(chainEntries, connectorStart);
       const prevDraftWay = lastDraftEntry ? lastDraftEntry.id : null;
       let extCoords: LonLat[];
-      if (oldEnd && oldEnd.dist <= 35 && oldEnd.distance > startChain.distance - 1 && oldEnd.distance < returnChain.distance - 0.5) {
-        extCoords = [connectorStart, ...coordsAlongChain(chainEntries, oldEnd.distance, returnChain.distance, oldEnd.nearest, returnPoint)];
+      if (oldEnd && oldEnd.dist <= 35 && oldEnd.distance > startChain.distance - 1 && oldEnd.distance < returnChain!.distance - 0.5) {
+        extCoords = [connectorStart, ...coordsAlongChain(chainEntries, oldEnd.distance, returnChain!.distance, oldEnd.nearest, returnPoint!)];
       } else {
-        extCoords = [connectorStart, returnPoint];
+        extCoords = [connectorStart, returnPoint!];
       }
-      const connector = createPathWay(workData, extCoords, returnNodeId, prevDraftWay);
+      const connector = createPathWay(workData, extCoords, returnNodeId!, prevDraftWay);
       if (connector !== null) addWay(connector);
     }
-    if (overshoot) {
+    if (!extension && overshoot) {
       const lastDraftEntry = draftEntries.length ? draftEntries[draftEntries.length - 1] : null;
       const tailEnd = lastDraftEntry ? lastDraftEntry.coords[lastDraftEntry.coords.length - 1] : draftEndPoint;
-      const targetPoint = rejoinChain ? rejoinChain.nearest : returnPoint;
-      const targetNodeId = rejoinChain ? null : returnNodeId;
+      const targetPoint = rejoinChain ? rejoinChain.nearest : returnPoint!;
+      const targetNodeId = rejoinChain ? null : returnNodeId!;
       if (distanceMeters(tailEnd, targetPoint) > 1.0) {
         const connector = createPathWay(workData, [tailEnd, targetPoint], targetNodeId, lastDraftEntry ? lastDraftEntry.id : null);
         if (connector !== null) addWay(connector);
@@ -4127,13 +4280,15 @@ async function applyRouteModification(): Promise<void> {
       }
     }
 
-    // Остановки и платформы: сохраняем S и T, между ними вставляем новые.
+    // Остановки и платформы: сохраняем старые (кроме заменяемого участка) и вставляем новые.
+    const prefixEndIndex = extension === 'start' ? -1 : extension === 'end' ? groups.length - 1 : mod.startStopIndex;
+    const suffixStartIndex = extension === 'start' ? 0 : extension === 'end' ? groups.length : returnIdx;
     const skipIds = new Set<number>();
-    for (let gi = 0; gi <= mod.startStopIndex; gi++) {
+    for (let gi = 0; gi <= prefixEndIndex; gi++) {
       if (groups[gi].stopId !== null) skipIds.add(groups[gi].stopId!);
       for (const platform of groups[gi].platforms) skipIds.add(platform.ref);
     }
-    for (let gi = returnIdx; gi < groups.length; gi++) {
+    for (let gi = suffixStartIndex; gi < groups.length; gi++) {
       if (groups[gi].stopId !== null) skipIds.add(groups[gi].stopId!);
       for (const platform of groups[gi].platforms) skipIds.add(platform.ref);
     }
@@ -4142,7 +4297,7 @@ async function applyRouteModification(): Promise<void> {
       if (group.stop) members.push({ ...group.stop });
       for (const platform of group.platforms) members.push({ ...platform });
     };
-    for (let i = 0; i <= mod.startStopIndex; i++) pushGroup(groups[i]);
+    for (let i = 0; i <= prefixEndIndex; i++) pushGroup(groups[i]);
     for (const stop of orderRouteStops(keptDraftStops)) {
       const isPlatform = (stop.role ?? 'stop') === 'platform';
       if (isPlatform) {
@@ -4156,7 +4311,7 @@ async function applyRouteModification(): Promise<void> {
         members.push({ type: stop.platform.type, ref: stop.platform.id, role: 'platform' });
       }
     }
-    for (let i = returnIdx; i < groups.length; i++) pushGroup(groups[i]);
+    for (let i = suffixStartIndex; i < groups.length; i++) pushGroup(groups[i]);
     for (const id of newWays) members.push({ type: 'way', ref: id, role: '' });
 
     // Удаляем новые узлы, созданные только для схлопнутых разрезов.
@@ -4174,12 +4329,15 @@ async function applyRouteModification(): Promise<void> {
 
     const tags = { ...relation.tags };
     applyRoutePropEdits(tags, relation, mod.props);
-    const firstStopGroup = groups.find((g) => g.stopId !== null);
-    const lastStopGroup = [...groups].reverse().find((g) => g.stopId !== null);
-    const firstStopId = firstStopGroup?.stopId ?? null;
-    const lastStopId = lastStopGroup?.stopId ?? null;
-    const firstLabel = firstStopId !== null ? stopLabelForModify(firstStopId) : '';
-    const lastLabel = lastStopId !== null ? stopLabelForModify(lastStopId) : '';
+    const stopMembersFinal = members.filter((mem) => mem.type === 'node' && isStopRole(mem.role));
+    const stopLabelByIdFinal = (id: number): string => {
+      const created = createdStops.find((item) => item.tempId === id);
+      if (created) return created.tags?.name?.trim() || created.name;
+      const nodeTags = liveTagsFor('node', id) ?? data.nodes.get(id)?.tags;
+      return nodeTags?.name?.trim() || stopLabelForModify(id);
+    };
+    const firstLabel = stopMembersFinal.length ? stopLabelByIdFinal(stopMembersFinal[0].ref) : '';
+    const lastLabel = stopMembersFinal.length ? stopLabelByIdFinal(stopMembersFinal[stopMembersFinal.length - 1].ref) : '';
     if (firstLabel) tags.from = firstLabel;
     if (lastLabel) tags.to = lastLabel;
     tags.name = routeTagsNameAfterModify(tags.name ?? '', tags.from ?? '', tags.to ?? '');
@@ -4264,8 +4422,12 @@ async function applyRouteModification(): Promise<void> {
       }
       const summary = document.getElementById('modify-compare-summary');
       if (summary) {
-        summary.textContent = 'Маршрут: ' + (tags.name ?? mod.group.name) + ' · ' + (tags.from ?? '') + ' → ' + (tags.to ?? '')
-          + ' · изменён участок от «' + mod.startLabel + '» до «' + stopLabelForModify(returnNodeId) + '»';
+        const changeText = extension === 'start'
+          ? ' · продление в начало до «' + mod.startLabel + '»'
+          : extension === 'end'
+            ? ' · продление в конец от «' + mod.startLabel + '»'
+            : ' · изменён участок от «' + mod.startLabel + '» до «' + stopLabelForModify(returnNodeId!) + '»';
+        summary.textContent = 'Маршрут: ' + (tags.name ?? mod.group.name) + ' · ' + (tags.from ?? '') + ' → ' + (tags.to ?? '') + changeText;
       }
       compareModal.classList.remove('hidden');
       requestAnimationFrame(() => drawModifyCompareCanvas());
@@ -10300,6 +10462,7 @@ async function startDrive(): Promise<void> {
     start = draft.path[draft.path.length - 1];
   }
   const isModification = !!routeModification;
+  const extensionStart = routeModification?.extension === 'start';
   startPairPlatformToAdd = null;
   if (!continueDraft && !isModification) {
     const pairResult = await resolveStartPair();
@@ -10405,14 +10568,14 @@ async function startDrive(): Promise<void> {
       const startPlatformPt = startCand?.platform ? livePlatformPoint(startCand.platform, routeModification!.startPoint) : null;
       updateActiveStop(map, routeModification!.startPoint, startPlatformPt);
     }
-    if (!continueDraft && !isModification && startStopCandidate) {
+    if (!continueDraft && (!isModification || extensionStart) && startStopCandidate) {
       const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
       drive.addInitialStop(startStopCandidate, createdRef);
       if (startPairPlatformToAdd) {
         drive.addInitialPlatform(startPairPlatformToAdd);
         startPairPlatformToAdd = null;
       }
-    } else if (!continueDraft && !isModification && startPlatformCandidate) {
+    } else if (!continueDraft && (!isModification || extensionStart) && startPlatformCandidate) {
       const startPlatform = startPlatformCandidate;
       const startAnchor: LonLat = startPoint ? nearestPointOnPlatformCandidate(startPlatform, startPoint) : [startPlatform.lon, startPlatform.lat];
       const plan = planAutoStopForPlatform(startPlatform.ref, startAnchor);
@@ -13283,6 +13446,8 @@ function bindUi(): void {
   document.getElementById('modify-trim-start')?.addEventListener('click', () => void applyRouteTrim('start'));
   document.getElementById('modify-trim-end')?.addEventListener('click', () => void applyRouteTrim('finish'));
   document.getElementById('modify-start')?.addEventListener('click', () => startModificationFromModal());
+  document.getElementById('modify-extend-start')?.addEventListener('click', () => startExtensionModification('start'));
+  document.getElementById('modify-extend-end')?.addEventListener('click', () => startExtensionModification('end'));
   document.getElementById('modify-return-btn')?.addEventListener('click', () => {
     if (!routeModification) return;
     stopDrive('Участок записан', false);
@@ -14854,7 +15019,7 @@ interface LocalDraftV1 {
   counters: { nextTempId: number; nextPlatformId: number; nextXmasId: number; nextRoadNodeId: number; nextAreaId: number; nextMasterTempId: number };
   draft: RouteDraft | null;
   draftSnapshot: { ways: number; stops: number } | null;
-  routeModification: null | { relationId: number; startStopIndex: number; startNodeId: number; startPoint: [number, number]; startLabel: string; props?: RoutePropEdits };
+  routeModification: null | { relationId: number; startStopIndex: number; startNodeId: number; startPoint: [number, number]; startLabel: string; props?: RoutePropEdits; extension?: 'start' | 'end' };
   pendingModifiedRouteXmlParts: string[];
   locallyModifiedNodes: OsmNode[];
   locallyModifiedWays: OsmWay[];
@@ -14939,6 +15104,7 @@ function buildLocalDraftSnapshot(): LocalDraftV1 | null {
       startPoint: [routeModification.startPoint[0], routeModification.startPoint[1]],
       startLabel: routeModification.startLabel,
       ...(routeModification.props ? { props: JSON.parse(JSON.stringify(routeModification.props)) as RoutePropEdits } : {}),
+      ...(routeModification.extension ? { extension: routeModification.extension } : {}),
     } : null,
     pendingModifiedRouteXmlParts: pendingModifiedRouteXmlParts.slice(),
     locallyModifiedNodes: [...locallyModifiedNodes.values()].map((item) => JSON.parse(JSON.stringify(item)) as OsmNode),
@@ -15096,6 +15262,7 @@ function restoreLocalDraftIfNeeded(): void {
           startPoint: [mod.startPoint[0], mod.startPoint[1]],
           startLabel: mod.startLabel,
           ...(mod.props ? { props: JSON.parse(JSON.stringify(mod.props)) as RoutePropEdits } : {}),
+          ...(mod.extension ? { extension: mod.extension } : {}),
         };
       }
     }

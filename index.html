@@ -558,6 +558,14 @@
           <button type="button" id="modify-trim-end" title="Сделать выбранную остановку концом маршрута; всё после неё убирается">Закончить на этой</button>
         </div>
       </div>
+      <div class="modify-trim">
+        <div class="modify-trim-title">Или продлить маршрут:</div>
+        <div class="actions split-actions">
+          <button type="button" id="modify-extend-start" title="Выбрать остановку вне маршрута (или новую точку) и доехать до первой остановки маршрута — маршрут продлится в начало">⬅ Начать с другой остановки</button>
+          <button type="button" id="modify-extend-end" title="Начать с последней остановки маршрута и проехать дальше — маршрут продлится в конец">Продлить в конец ➡</button>
+        </div>
+        <div class="modify-hint">«Начать с другой остановки» — старт вне маршрута, доезжаем до первой остановки; «Продлить в конец» — едем от последней остановки дальше.</div>
+      </div>
     </div>
   </div>
   <div id="modify-finish-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="modify-finish-title">
@@ -565,7 +573,7 @@
       <h3 id="modify-finish-title">Изменение записано</h3>
       <canvas id="modify-finish-face" class="route-face" width="440" height="280" aria-label="Маршрут после изменения"></canvas>
       <div id="modify-finish-summary" class="modify-info"></div>
-      <label class="feedback-label" for="modify-return-stop">Куда возвращаемся на маршрут?</label>
+      <label class="feedback-label" for="modify-return-stop" id="modify-return-label">Куда возвращаемся на маршрут?</label>
       <select id="modify-return-stop"></select>
       <div id="modify-finish-error" class="feedback-status error"></div>
       <div class="actions split-actions">
