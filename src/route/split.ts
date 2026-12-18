@@ -562,7 +562,7 @@ export function buildSplitOsm(plan: SplitPlan): string {
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
   for (const relation of plan.relations) {
-    xml += '  <relation id="' + relation.id + '" version="' + relation.version + '">\n';
+    xml += '  <relation id="' + relation.id + '" version="' + relation.version + '"' + (relation.id > 0 ? ' action="modify"' : '') + '>\n';
     for (const member of relation.members) {
       xml += '    <member type="' + member.type + '" ref="' + member.ref + '" role="'
         + escapeXml(member.role) + '"/>\n';

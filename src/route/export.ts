@@ -382,7 +382,8 @@ export function buildRouteOsm(
   for (const id of wayIds) {
     const way = data.ways.get(id);
     if (!way) continue;
-    xml += '  <way id="' + id + '" version="' + way.version + '">\n';
+    const wayModified = id > 0 && way.nodes.some((nodeId) => nodeId < 0);
+    xml += '  <way id="' + id + '" version="' + way.version + '"' + (wayModified ? ' action="modify"' : '') + '>\n';
     for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
     xml += tagsXml(way.tags);
     xml += '  </way>\n';
@@ -526,9 +527,11 @@ function nodeXml(
   lat: number,
   lon: number,
   tags: Record<string, string>,
+  action?: 'modify',
 ): string {
-  let xml = '  <node id="' + id + '" version="' + version + '" lat="'
-    + lat.toFixed(7) + '" lon="' + lon.toFixed(7) + '">\n';
+  let xml = '  <node id="' + id + '" version="' + version + '"'
+    + (action && id > 0 ? ' action="' + action + '"' : '')
+    + ' lat="' + lat.toFixed(7) + '" lon="' + lon.toFixed(7) + '">\n';
   xml += tagsXml(tags);
   xml += '  </node>\n';
   return xml;
@@ -540,8 +543,10 @@ function relationXml(
   version: number,
   members: OsmMember[],
   tags: Record<string, string>,
+  modified = false,
 ): string {
-  let xml = '  <relation id="' + id + '" version="' + version + '">\n';
+  let xml = '  <relation id="' + id + '" version="' + version + '"'
+    + (modified && id > 0 ? ' action="modify"' : '') + '>\n';
   for (const member of members) {
     xml += '    <member type="' + member.type + '" ref="' + member.ref
       + '" role="' + esc(member.role) + '"/>\n';
@@ -564,6 +569,7 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
 
   // существующие узлы: перенос и/или правка тегов; один id — один элемент
   const nodes = new Map<number, { lat: number; lon: number; tags: Record<string, string> }>();
+  const modifiedExistingNodes = new Set<number>();
   for (const move of changes.moved) {
     if (deleted.has(move.id) || deletedRoadNodes.has(move.id) || nodes.has(move.id)) continue;
     const node = data.nodes.get(move.id);
@@ -573,12 +579,14 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
       lon: move.lon,
       tags: editedNodes.get(move.id) ?? node.tags,
     });
+    if (move.id > 0) modifiedExistingNodes.add(move.id);
   }
   for (const [id, tags] of editedNodes) {
     if (deleted.has(id) || deletedRoadNodes.has(id) || nodes.has(id)) continue;
     const node = data.nodes.get(id);
     if (!node) continue;
     nodes.set(id, { lat: node.lat, lon: node.lon, tags });
+    if (id > 0) modifiedExistingNodes.add(id);
   }
 
   for (const id of changes.deleted) {
@@ -634,7 +642,8 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
   for (const [id, out] of nodes) {
     const node = data.nodes.get(id);
     if (!node) continue;
-    xml += nodeXml(id, node.version, out.lat, out.lon, out.tags);
+    xml += nodeXml(id, node.version, out.lat, out.lon, out.tags,
+      modifiedExistingNodes.has(id) ? 'modify' : undefined);
   }
 
   // существующие way: правленые теги и/или геометрия (nd), один раз на id
@@ -647,7 +656,7 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
     if (!way) continue;
     const nodes = wayNodesMap.get(id) ?? way.nodes;
     const tags = editedWays.get(id) ?? way.tags;
-    xml += '  <way id="' + id + '" version="' + way.version + '">\n';
+    xml += '  <way id="' + id + '" version="' + way.version + '"' + (id > 0 ? ' action="modify"' : '') + '>\n';
     for (const nodeId of nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
     xml += tagsXml(tags);
     xml += '  </way>\n';
@@ -680,7 +689,7 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
     const tags = editedRelations.get(id) ?? relation.tags;
     if (extraMembers.length === 0 && !editedRelations.has(id)) continue;
     emittedRelations.add(id);
-    xml += relationXml(id, relation.version, [...relation.members, ...extraMembers], tags);
+    xml += relationXml(id, relation.version, [...relation.members, ...extraMembers], tags, true);
   }
   for (const id of deletedRelations) {
     const relation = data.relations.get(id);
@@ -743,7 +752,7 @@ export function buildMastersOsm(creates: MasterCreateSpec[], updates: MasterUpda
     if (add.length === 0 && kept.length === update.relation.members.length) continue;
     const members: OsmMember[] = kept.slice();
     for (const ref of add) members.push({ type: 'relation', ref, role: '' });
-    xml += relationXml(update.relation.id, update.relation.version, members, update.relation.tags);
+    xml += relationXml(update.relation.id, update.relation.version, members, update.relation.tags, true);
   }
   xml += '</osm>\n';
   return xml;
@@ -754,7 +763,7 @@ export function buildDisabledRoutesOsm(relations: OsmRelation[]): string {
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
   xml += '<osm version="0.6" generator="osm-transit-editor">\n';
   for (const relation of relations) {
-    xml += relationXml(relation.id, relation.version, relation.members, disabledRouteTags(relation.tags));
+    xml += relationXml(relation.id, relation.version, relation.members, disabledRouteTags(relation.tags), true);
   }
   xml += '</osm>\n';
   return xml;
@@ -806,11 +815,16 @@ export function buildRouteModificationOsm(
       const node = splitData.nodes.get(id) ?? originalData.nodes.get(id);
       if (!node) continue;
       const before = originalData.nodes.get(id);
-      xml += nodeXml(id, before ? before.version : 0, node.lat, node.lon, node.tags);
+      const changed = !!before && (before.lat !== node.lat || before.lon !== node.lon
+        || JSON.stringify(before.tags) !== JSON.stringify(node.tags));
+      xml += nodeXml(id, before ? before.version : 0, node.lat, node.lon, node.tags, changed ? 'modify' : undefined);
     }
     for (const way of emittedWays) {
       const before = originalData.ways.get(way.id);
-      xml += '  <way id="' + way.id + '" version="' + (before ? before.version : 0) + '">\n';
+      const changed = !!before && (before.nodes.length !== way.nodes.length
+        || before.nodes.some((nodeId, idx) => nodeId !== way.nodes[idx])
+        || JSON.stringify(before.tags) !== JSON.stringify(way.tags));
+      xml += '  <way id="' + way.id + '" version="' + (before ? before.version : 0) + '"' + (changed ? ' action="modify"' : '') + '>\n';
       for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
       xml += tagsXml(way.tags);
       xml += '  </way>\n';
@@ -818,9 +832,9 @@ export function buildRouteModificationOsm(
   }
   for (const other of otherRelations) {
     if (other.id === relation.id) continue;
-    xml += relationXml(other.id, other.version, other.members, other.tags);
+    xml += relationXml(other.id, other.version, other.members, other.tags, true);
   }
-  xml += relationXml(relation.id, relation.version, relation.members, relation.tags);
+  xml += relationXml(relation.id, relation.version, relation.members, relation.tags, true);
   xml += '</osm>\n';
   return xml;
 }
