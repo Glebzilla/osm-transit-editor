@@ -2477,3 +2477,12 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .auto-stop-card #auto-stop-text { white-space: pre-line; line-height: 1.5; }
 .auto-stop-actions { flex-wrap: wrap; }
 
+
+/* Окно «О программе» (README, CHANGELOG, alpha) */
+.about-card { width: min(520px, calc(100vw - 24px)); }
+.about-text { display: flex; flex-direction: column; gap: 6px; }
+.about-text p { margin: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.about-text b { color: var(--text); }
+.about-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.about-link { display: inline-flex; align-items: center; justify-content: center; padding: 7px 12px; border: 1px solid var(--border); border-radius: 8px; background: #121a28; color: #dfe9ff; font-size: 12px; text-decoration: none; }
+.about-link:hover { border-color: #4f7fe0; color: #fff; }

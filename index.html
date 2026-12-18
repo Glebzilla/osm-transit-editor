@@ -31,7 +31,7 @@
       <header>
         <div class="head-text">
           <h1>OSM Transit Editor</h1>
-          <p class="sub">M0–M2 · просмотр, запись маршрута, остановки <span class="alpha-badge" title="Ранняя версия: возможны ошибки и потеря черновика">alpha</span></p>
+          <p class="sub">M0–M2 · просмотр, запись маршрута, остановки <span class="alpha-badge" title="Ранняя версия: возможны ошибки; черновик сохраняется локально в браузере">alpha</span></p>
         </div>
         <div class="head-toggles">
           <button id="pro-toggle" type="button" class="pro-toggle" title="Pro-режим: все поля, теги, слои и история" aria-pressed="false">Pro</button>
@@ -39,6 +39,7 @@
           <button id="location-btn" type="button" class="loc-toggle" title="Перейти в другую локацию (город, адрес или координаты)">🧭</button>
           <button id="xmas-toggle" type="button" class="xmas-toggle active" title="Новогодние объекты: ёлки, катки, лыжни" aria-pressed="true">🎄</button>
           <button id="osm-auth-btn" type="button" class="osm-auth-btn" title="Войти через OpenStreetMap">👤<span id="osm-auth-text">OSM</span></button>
+          <button id="about-btn" type="button" class="loc-toggle about-toggle" title="О программе: README, CHANGELOG, статус alpha" aria-label="О программе">?</button>
           <button id="feedback-toggle" type="button" class="feedback-toggle" title="Обратная связь: рассказать о проблеме или предложить улучшение" aria-label="Обратная связь">💬<span class="feedback-label-text">Отзыв</span></button>
         </div>
       </header>
@@ -375,12 +376,6 @@
           <button id="route-tag-add" type="button">+ добавить тег</button>
         </div>
       </section>
-
-      <footer class="panel-footer pro-only">
-        <a class="gh-link" href="https://github.com/Glebzilla/osm-transit-editor/blob/main/README.md" target="_blank" rel="noreferrer">README</a>
-        <a class="gh-link" href="https://github.com/Glebzilla/osm-transit-editor/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">CHANGELOG</a>
-        <span class="alpha-note">alpha · черновик не сохраняется между перезагрузками</span>
-      </footer>
 
     </aside>
 
@@ -847,6 +842,25 @@
           <button type="button" id="auto-stop-create" class="primary">Создать stop_position</button>
           <button type="button" id="auto-stop-without">Без stop_position</button>
           <button type="button" id="auto-stop-cancel">Не включать</button>
+        </div>
+      </div>
+    </div>
+    <div id="about-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="about-title">
+      <div class="split-card start-card about-card">
+        <h3 id="about-title">О программе</h3>
+        <div class="about-text">
+          <p><b>OSM Transit Editor</b> — редактор маршрутов и остановок общественного транспорта по данным OpenStreetMap.</p>
+          <p>Это <b>alpha</b>-версия: возможны ошибки. Перед загрузкой в OSM проверяйте изменения в окне загрузки.</p>
+          <p>Черновик сохраняется локально в браузере и восстанавливается после перезагрузки или входа через OSM; после успешной загрузки в OSM он очищается.</p>
+          <p>Данные © участники OpenStreetMap · подложка © Esri.</p>
+        </div>
+        <div class="about-links">
+          <a class="about-link" href="https://github.com/Glebzilla/osm-transit-editor/blob/main/README.md" target="_blank" rel="noreferrer">README</a>
+          <a class="about-link" href="https://github.com/Glebzilla/osm-transit-editor/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">CHANGELOG</a>
+          <a class="about-link" href="https://github.com/Glebzilla/osm-transit-editor" target="_blank" rel="noreferrer">GitHub</a>
+        </div>
+        <div class="actions split-actions">
+          <button type="button" id="about-close" class="primary">Закрыть</button>
         </div>
       </div>
     </div>

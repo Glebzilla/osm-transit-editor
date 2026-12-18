@@ -13491,6 +13491,13 @@ function bindUi(): void {
   });
   refreshOsmAuthUi();
   void initOsmAuth();
+  const openAbout = (): void => document.getElementById('about-modal')?.classList.remove('hidden');
+  const closeAbout = (): void => document.getElementById('about-modal')?.classList.add('hidden');
+  document.getElementById('about-btn')?.addEventListener('click', openAbout);
+  document.getElementById('about-close')?.addEventListener('click', closeAbout);
+  document.getElementById('about-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeAbout();
+  });
   document.getElementById('auto-stop-create')?.addEventListener('click', () => closeAutoStopModal('create'));
   document.getElementById('auto-stop-without')?.addEventListener('click', () => closeAutoStopModal('without'));
   document.getElementById('auto-stop-cancel')?.addEventListener('click', () => closeAutoStopModal('cancel'));
@@ -14536,6 +14543,11 @@ function bindUi(): void {
     }
     if (controlsTutorialResolve) {
       if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault(); closeControlsTutorial(); }
+      return;
+    }
+    if (event.key === 'Escape' && !document.getElementById('about-modal')?.classList.contains('hidden')) {
+      event.preventDefault();
+      document.getElementById('about-modal')?.classList.add('hidden');
       return;
     }
     if (event.key === 'Escape' && !document.getElementById('upload-modal')?.classList.contains('hidden')) {
