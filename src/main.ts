@@ -8932,6 +8932,10 @@ function cancelStartModal(): void {
   pendingStart = false;
   stopPickingStart();
   hideStartModal();
+  if (routeModification && routeModification.extension === 'start' && !driving) {
+    cancelModification();
+    return;
+  }
   setDriveStatus(startPoint ? 'Старт: ' + startLabel : 'Выбор старта отменён');
 }
 function beginPickStart(kind: StartPickKind): void {
@@ -16983,6 +16987,11 @@ function bindUi(): void {
       if (event.key === 'Escape') closeWireModal(false);
       return;
     }
+    if (event.key === 'Escape' && !document.getElementById('modify-finish-modal')?.classList.contains('hidden')) {
+      event.preventDefault();
+      cancelModification();
+      return;
+    }
     if (event.key === 'Escape' && !document.getElementById('finish-modal')?.classList.contains('hidden')) {
       closeFinishModal();
       event.preventDefault();
@@ -17073,6 +17082,23 @@ function bindUi(): void {
       }
     }
     if (event.code === 'Escape' || event.key === 'Escape') {
+      // Во время вождения/изменения Esc сначала останавливает запись, а не снимает
+      // выбор маршрута (иначе изменение оставалось «висеть» без автобуса и с блокировкой).
+      if (driving && drive) {
+        event.preventDefault();
+        if (routeModification) {
+          if (draft && draft.path.length >= 2) stopDrive('Участок записан', true);
+          else cancelModification();
+        } else {
+          stopDrive();
+        }
+        return;
+      }
+      if (routeModification) {
+        event.preventDefault();
+        cancelModification();
+        return;
+      }
       if (addMemberMode) {
         setAddMemberMode(false);
         setDriveStatus('Выбор члена отменён');
