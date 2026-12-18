@@ -2446,3 +2446,7 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .xmas-created-row button { border: none; background: transparent; color: #ff9a9a; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 3px; }
 .pro-tip { margin: 6px 0 0; padding: 5px 7px; border: 1px solid #3b4f78; border-radius: 7px; background: #121c2e; color: #b9d7ff; font-size: 10px; line-height: 1.35; }
 .pro-tip:empty { display: none; }
+
+/* Экспорт и загрузка в OSM — внутри панели истории правок */
+.history-transfer-actions { margin-top: 6px; }
+.history-transfer-actions button { min-width: 0; }

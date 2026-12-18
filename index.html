@@ -81,8 +81,6 @@
         <label>Платформы</label>
         <div class="actions">
           <button id="add-stop" title="Поставить платформу в реальном месте на карте; stop_position создастся автоматически при выборе платформы на маршруте">+ Платформа</button>
-          <button id="export-stops" disabled>Экспорт остановок</button>
-          <button type="button" class="upload-osm-btn" title="Загрузить накопленные изменения в OpenStreetMap (нужен вход через OSM)">⬆ В OSM</button>
         </div>
         <div id="stop-form" class="stop-form platform-form hidden">
           <div class="platform-form-title">Новая платформа</div>
@@ -284,8 +282,6 @@
           <button id="pick-start" class="pro-only" title="Выбрать/сменить стартовую точку отдельно (в простом режиме старт выбирается при нажатии «Поехали»)">Старт</button>
           <button id="drive-start" class="primary" title="Начать запись маршрута; если старт ещё не выбран — сначала спросим, с какой остановки начать">▶ Поехали</button>
           <button id="drive-stop" title="Закончить запись маршрута и открыть итоги">⏹ Закончить</button>
-          <button id="export-route">Экспорт .osm</button>
-          <button type="button" class="upload-osm-btn primary" title="Загрузить накопленные изменения в OpenStreetMap (нужен вход через OSM)">⬆ В OSM</button>
         </div>
         <div class="route-meta">
           <input id="route-ref" placeholder="ref" />
@@ -476,6 +472,10 @@
       <div class="history-actions">
         <button id="history-undo" disabled>Отменить</button>
         <button id="history-redo" disabled>Повторить</button>
+      </div>
+      <div class="history-actions history-transfer-actions">
+        <button id="export-route" type="button" title="Скачать все накопленные изменения одним файлом .osm для JOSM">Экспорт .osm</button>
+        <button type="button" class="upload-osm-btn" title="Загрузить накопленные изменения в OpenStreetMap (нужен вход через OSM)">⬆ В OSM</button>
       </div>
     </aside>
 

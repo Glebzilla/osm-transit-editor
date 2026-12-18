@@ -4904,6 +4904,7 @@ function render(): void {
   setRoadVerticesVisible(map, proUi && uiMode === 'stops' && roadNodeEdit);
   signals3d.setCrossingHighlight(proUi && uiMode === 'stops' && roadNodeEdit);
   updateRoadNodeUi();
+  updateExportButton();
 }
 
 async function loadArea(bbox: BBox, auto = false): Promise<void> {
@@ -7077,58 +7078,26 @@ function stopChangeCount(): number {
     + deletedRelations.size;
 }
 
-function updateExportButton(): void {
-  const button = document.getElementById('export-stops') as HTMLButtonElement;
-  const count = stopChangeCount();
-  button.disabled = count === 0;
-  button.textContent = 'Экспорт остановок';
-  button.title = count ? 'Изменений: ' + count : 'Пока нечего экспортировать';
+function totalPendingChangeCount(): number {
+  const draftChanges = draft && draft.ways.length > 0 ? 1 : 0;
+  return stopChangeCount() + draftChanges + createdXmas.length + pendingModifiedRouteXmlParts.length
+    + pendingMasterCreates.filter((create) => create.routeIds.length > 0).length
+    + pendingMasterJoins.size + pendingMasterRemovals.size + disabledRoutes.size;
 }
 
-function exportStops(): void {
-  const changes = stopChangeCount();
-  if (changes === 0) {
-    setDriveStatus('Изменений по остановкам пока нет');
-    return;
+function updateExportButton(): void {
+  const count = totalPendingChangeCount();
+  const button = document.getElementById('export-route') as HTMLButtonElement | null;
+  if (button) {
+    button.disabled = count === 0;
+    button.title = count ? 'Скачать все накопленные изменения одним файлом .osm для JOSM' : 'Пока нечего экспортировать';
   }
-  const areas: StopAreaDraft[] = newAreas.map(stopAreaWithTags);
-  for (const stop of createdStops) {
-    if (stop.platform && stop.areaId) {
-      areas.push({
-        id: stop.areaId,
-        name: stop.name,
-        stopId: stop.tempId,
-        platformType: 'node',
-        platformId: stop.platform.tempId,
-        tags: createdAreaTags.get(stop.areaId) ?? areaTagsFromSources(stop.name, stop.tags, stop.platform.tags),
-      });
-    }
+  for (const uploadButton of Array.from(document.querySelectorAll<HTMLButtonElement>('.upload-osm-btn'))) {
+    uploadButton.disabled = count === 0;
+    uploadButton.title = count
+      ? 'Загрузить накопленные изменения в OpenStreetMap (нужен вход через OSM)'
+      : 'Нет изменений для загрузки в OSM';
   }
-  const moved = [...movedStops].map(([id, point]) => ({ id, lat: point.lat, lon: point.lon }));
-  const xml = buildStopsOsm({
-    created: createdStops,
-    platforms: createdPlatforms.map((platform) => ({
-      tempId: platform.tempId,
-      lon: platform.lon,
-      lat: platform.lat,
-      name: platform.name,
-      mode: platform.mode,
-      tags: platform.tags,
-    })),
-    areas,
-    moved,
-    deleted: [...deletedStops],
-    editedNodes,
-    editedWays,
-    editedRelations,
-    areaAddedStops: addedAreaStops,
-    createdRoadNodes: createdRoadNodes.filter((node) => data.nodes.has(node.id)),
-    deletedRoadNodes: [...deletedRoadNodes],
-    editedWayNodes,
-    deletedRelations: [...deletedRelations],
-  }, data);
-  downloadOsm(xml, 'stops-' + changes + '.osm');
-  setDriveStatus('Экспортировано изменений по остановкам: ' + changes);
 }
 
 function saveStop(): void {
@@ -12713,8 +12682,6 @@ function bindUi(): void {
     .addEventListener('click', () => saveStop());
   (document.getElementById('stop-cancel') as HTMLButtonElement)
     .addEventListener('click', () => hideStopForm());
-  (document.getElementById('export-stops') as HTMLButtonElement)
-    .addEventListener('click', () => exportStops());
   (document.getElementById('stop-tag-add') as HTMLButtonElement)
     .addEventListener('click', () => addStopTag());
   (document.getElementById('stop-move') as HTMLButtonElement)
