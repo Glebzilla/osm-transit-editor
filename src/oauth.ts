@@ -3,7 +3,7 @@
  * Публичный клиент без секрета: безопасно для статического сайта на GitHub Pages.
  * Пока используется только для входа/показа имени; токен с write_api готов для будущей загрузки.
  */
-export const OSM_CLIENT_ID = '';
+export const OSM_CLIENT_ID = 'Jra7TKjwtKhnfzet6ohlvTKT1d48fiWGtp05AKdyGSo';
 const OSM_AUTH_URL = 'https://www.openstreetmap.org/oauth2/authorize';
 const OSM_TOKEN_URL = 'https://www.openstreetmap.org/oauth2/token';
 const OSM_USER_URL = 'https://api.openstreetmap.org/api/0.6/user/details.json';
