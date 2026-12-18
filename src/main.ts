@@ -11397,6 +11397,7 @@ function resetPendingStateAfterUpload(): void {
   releaseFleetFollow(false);
   document.getElementById('finish-modal')?.classList.add('hidden');
   document.getElementById('modify-finish-modal')?.classList.add('hidden');
+  document.getElementById('modify-compare-modal')?.classList.add('hidden');
   document.getElementById('modify-return-btn')?.classList.add('hidden');
   document.getElementById('modify-minimap')?.classList.add('hidden');
   routeModification = null;
@@ -13166,6 +13167,8 @@ function bindUi(): void {
     closeFinishModal();
     void exportAll();
   });
+  document.getElementById('finish-upload')?.addEventListener('click', () => void openUploadModal());
+  document.getElementById('modify-compare-upload')?.addEventListener('click', () => void openUploadModal());
   (document.getElementById('export-route') as HTMLButtonElement)
     .addEventListener('click', () => void exportAll());
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.upload-osm-btn'))) {

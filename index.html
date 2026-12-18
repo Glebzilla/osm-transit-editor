@@ -469,7 +469,7 @@
       </section>
     </aside>
 
-    <aside id="history-panel" class="history-panel pro-only" aria-label="История правок">
+    <aside id="history-panel" class="history-panel" aria-label="История правок">
       <header>
         <h2>История правок</h2>
       </header>
@@ -588,6 +588,7 @@
       <div class="actions split-actions">
         <button type="button" id="modify-compare-zoom" title="Сбросить масштаб схемы">↺ Сброс масштаба</button>
         <button type="button" id="modify-compare-export" class="primary">💾 Экспортировать .osm</button>
+        <button type="button" id="modify-compare-upload" class="primary" title="Загрузить накопленные изменения в OpenStreetMap (нужен вход через OSM)">⬆ Загрузить в OSM</button>
         <button type="button" id="modify-compare-close">Готово</button>
       </div>
     </div>
@@ -744,6 +745,7 @@
         <div id="finish-name" class="finish-name"></div>
         <p id="finish-summary" class="start-modal-hint"></p>
         <button type="button" id="finish-export" class="start-choice primary-choice"><b>💾 Экспортировать .osm</b><span>файл для JOSM (way разрежутся при необходимости)</span></button>
+        <button type="button" id="finish-upload" class="start-choice"><b>⬆ Загрузить в OSM</b><span>отправить накопленные правки в OpenStreetMap (нужен вход через OSM)</span></button>
         <button type="button" id="finish-continue" class="start-choice"><b>▶ Продолжить поездку</b><span>вернуться к записи с последней точки</span></button>
         <div class="actions split-actions">
           <button type="button" id="finish-close">Закрыть</button>
