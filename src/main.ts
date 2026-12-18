@@ -10,7 +10,7 @@ import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } f
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer, routeLineAltitude } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
@@ -81,8 +81,9 @@ const stopAmenities3d = new StopAmenities3DLayer();
 const stopDomes3d = new StopDomes3DLayer();
 let activeDomePoints: StopDomePoint[] = [];
 let draftDomePoints: StopDomePoint[] = [];
+let referenceConePoints: StopDomePoint[] = [];
 function syncStopDomes(): void {
-  stopDomes3d.setPoints([...draftDomePoints, ...activeDomePoints]);
+  stopDomes3d.setPoints([...referenceConePoints, ...draftDomePoints, ...activeDomePoints]);
 }
 function updateDraftLine(path: number[][]): void {
   updateDraft(map, path);
@@ -18549,6 +18550,19 @@ map.on('load', () => {
       color: p.kind === 'platform' ? 0x8cf5bd : 0xffd166,
       radius: p.kind === 'platform' ? 3.1 : 3.5,
       opacity: 0.38,
+    }));
+    syncStopDomes();
+  });
+  // Остановки/платформы ориентира — объёмные полупрозрачные конусы (жёлтые stop, зелёные platform).
+  setReferenceStopSink((points) => {
+    referenceConePoints = points.map((p) => ({
+      lon: p.lon,
+      lat: p.lat,
+      color: p.kind === 'platform' ? 0x8cf5bd : 0xffd166,
+      radius: 2.6,
+      height: 8,
+      opacity: 0.34,
+      shape: 'cone' as const,
     }));
     syncStopDomes();
   });

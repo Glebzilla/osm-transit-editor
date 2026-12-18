@@ -367,6 +367,10 @@ export class Routes3DLayer implements CustomLayerInterface {
         // Маршрут-ориентир при рисовании нового маршрута: ярко и толще обычных линий.
         entry.material.linewidth = base >= 4 ? base * 1.8 : base * 1.6;
         entry.material.opacity = 0.95;
+      } else if (this.referenceKey && this.referenceKey !== entry.key && !selected) {
+        // Остальные (не ориентир) маршруты — совсем бледные, чтобы не мешать ориентиру.
+        entry.material.linewidth = Math.max(1.4, base * 0.7);
+        entry.material.opacity = 0.08;
       } else if (this.recordDim) {
         // Во время рисования чужие маршруты приглушены, но хорошо различимы для ориентира.
         entry.material.linewidth = selected ? (base >= 4 ? base * 1.25 : base * 1.2) : Math.max(1.6, base * 0.8);

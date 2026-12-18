@@ -738,6 +738,7 @@ export function initLayers(map: MapLibreMap): void {
     id: 'reference-route-stops',
     type: 'circle',
     source: 'reference-route-stops',
+    layout: { visibility: 'none' },
     paint: {
       'circle-radius': ['case', ['==', ['get', 'kind'], 'platform'], 8, 9],
       'circle-color': ['case', ['==', ['get', 'kind'], 'platform'], '#8cf5bd', '#ffd166'],
@@ -1714,15 +1715,23 @@ export function updateActiveStop(
   activeStopDomeSink?.(domes);
 }
 
-/** Подсветить остановки/платформы маршрута-ориентира при рисовании нового маршрута. */
+export interface ReferenceStopPoint {
+  lon: number;
+  lat: number;
+  kind: 'stop' | 'platform';
+}
+let referenceStopSink: ((points: ReferenceStopPoint[]) => void) | null = null;
+export function setReferenceStopSink(sink: ((points: ReferenceStopPoint[]) => void) | null): void {
+  referenceStopSink = sink;
+}
+
+/** Остановки/платформы маршрута-ориентира: отдаём вниз в 3D-слой (конусы). */
 export function updateReferenceRouteStops(
-  map: MapLibreMap,
+  _map: MapLibreMap,
   relation: { members: Array<{ type: string; ref: number; role: string }> } | null,
   data: { nodes: Map<number, { lon: number; lat: number }> },
 ): void {
-  const source = map.getSource('reference-route-stops');
-  if (!source) return;
-  const features: Feature[] = [];
+  const points: ReferenceStopPoint[] = [];
   if (relation) {
     for (const member of relation.members) {
       if (member.type !== 'node') continue;
@@ -1730,14 +1739,10 @@ export function updateReferenceRouteStops(
       if (!node) continue;
       const isPlatform = member.role === 'platform' || member.role.startsWith('platform_');
       if (!isPlatform && !(member.role === 'stop' || member.role.startsWith('stop_'))) continue;
-      features.push({
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: [node.lon, node.lat] },
-        properties: { kind: isPlatform ? 'platform' : 'stop' },
-      });
+      points.push({ lon: node.lon, lat: node.lat, kind: isPlatform ? 'platform' : 'stop' });
     }
   }
-  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+  referenceStopSink?.(points);
 }
 
 export function updateStart(map: MapLibreMap, point: [number, number] | null, label = 'старт'): void {

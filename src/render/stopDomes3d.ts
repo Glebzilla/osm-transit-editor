@@ -4,11 +4,22 @@ import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodI
 export interface StopDomePoint {
   lon: number;
   lat: number;
-  /** Цвет полусферы (0xRRGGBB). */
+  /** Цвет фигуры (0xRRGGBB). */
   color: number;
-  /** Радиус полусферы на земле, м. */
+  /** dome — полусфера (по умолчанию), cone — конус-указатель (для ориентира). */
+  shape?: 'dome' | 'cone';
+  /** Радиус основания, м. */
   radius?: number;
+  /** Высота конуса, м (для dome не используется). */
+  height?: number;
   opacity?: number;
+}
+
+interface ConeModelEntry {
+  model: THREE.Group;
+  unit: number;
+  radius: number;
+  height: number;
 }
 
 const ORIGIN: [number, number] = [49.105, 55.774];
@@ -27,9 +38,13 @@ export class StopDomes3DLayer implements CustomLayerInterface {
   private renderer?: THREE.WebGLRenderer;
   private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
   private geometry = new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  private coneGeometry = new THREE.ConeGeometry(1, 1, 20, 1, false);
+  private coneModels: ConeModelEntry[] = [];
   private mats = new Map<string, THREE.Material>();
 
   constructor() {
+    // Основание конуса на земле (y=0), вершина сверху (y=1).
+    this.coneGeometry.translate(0, 0.5, 0);
     this.camera.matrixAutoUpdate = false;
     this.camera.matrixWorldAutoUpdate = false;
     this.scene.add(this.root);
@@ -46,6 +61,7 @@ export class StopDomes3DLayer implements CustomLayerInterface {
     this.map?.off('resize', this.resize);
     this.root.clear();
     this.geometry.dispose();
+    this.coneGeometry.dispose();
     for (const mat of this.mats.values()) mat.dispose();
     this.mats.clear();
     this.renderer?.dispose();
@@ -70,16 +86,27 @@ export class StopDomes3DLayer implements CustomLayerInterface {
 
   setPoints(points: StopDomePoint[]): void {
     this.root.clear();
+    this.coneModels = [];
     for (const point of points) {
       const merc = MercatorCoordinate.fromLngLat([point.lon, point.lat], 0);
       const unit = merc.meterInMercatorCoordinateUnits();
       const outer = new THREE.Group();
       outer.position.set(merc.x - this.origin.x, merc.y - this.origin.y, 0.12 * unit);
       const model = new THREE.Group();
-      // Локальная полусфера поднята по +Y; поворачиваем, чтобы +Y стал высотой (Z) в Mercator.
+      // Локальная фигура поднята по +Y; поворачиваем, чтобы +Y стал высотой (Z) в Mercator.
       model.rotation.x = Math.PI / 2;
-      model.scale.setScalar(unit * (point.radius ?? DEFAULT_RADIUS_M));
-      model.add(new THREE.Mesh(this.geometry, this.material(point.color, point.opacity ?? 0.4)));
+      const isCone = point.shape === 'cone';
+      const radius = point.radius ?? DEFAULT_RADIUS_M;
+      const height = point.height ?? 8;
+      const mat = this.material(point.color, point.opacity ?? (isCone ? 0.34 : 0.4));
+      if (isCone) {
+        model.scale.set(unit * radius, unit * height, unit * radius);
+        model.add(new THREE.Mesh(this.coneGeometry, mat));
+        this.coneModels.push({ model, unit, radius, height });
+      } else {
+        model.scale.setScalar(unit * radius);
+        model.add(new THREE.Mesh(this.geometry, mat));
+      }
       outer.add(model);
       this.root.add(outer);
     }
@@ -92,6 +119,16 @@ export class StopDomes3DLayer implements CustomLayerInterface {
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
     if (!this.renderer || !this.map || this.root.children.length === 0) return;
+    // Конусы-ориентиры держим заметными на любом зуме (на обзорном масштабе они крупнее в метрах).
+    const zoom = this.map.getZoom();
+    const coneFactor = Math.max(0.8, Math.min(16, Math.pow(2, 16 - zoom)));
+    for (const entry of this.coneModels) {
+      entry.model.scale.set(
+        entry.unit * entry.radius * coneFactor,
+        entry.unit * entry.height * coneFactor,
+        entry.unit * entry.radius * coneFactor,
+      );
+    }
     const projection = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix);
     const translation = new THREE.Matrix4().makeTranslation(this.origin.x, this.origin.y, this.origin.z);
     const viewProjection = projection.multiply(translation);
