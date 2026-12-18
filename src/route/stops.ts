@@ -134,13 +134,27 @@ export function nearestPointOnPlatform(
   return nearestPointOnPlatformGeom(coords, target, isClosedCoords(coords));
 }
 
-export function collectStops(data: OsmData, resolve?: NodePointResolver): StopCandidate[] {
+/**
+ * Старая схема: highway=bus_stop без public_transport=stop_position/platform —
+ * это платформа/павильон остановки (часто с bench/shelter), а не stop_position на дороге.
+ * В обычном PTv2 режиме её считаем платформой и предлагаем создать stop_position на дороге;
+ * в экспериментальном PTv3 (Refined) highway=bus_stop — сама остановка, как и раньше.
+ */
+function isOldSchemeBusStop(tags: Record<string, string>): boolean {
+  return tags.highway === 'bus_stop'
+    && tags['public_transport'] !== 'stop_position'
+    && tags['public_transport'] !== 'platform';
+}
+
+export function collectStops(data: OsmData, resolve?: NodePointResolver, refined = false): StopCandidate[] {
   const out: StopCandidate[] = [];
   for (const node of data.nodes.values()) {
-    const isPlatform = node.tags['public_transport'] === 'platform' || node.tags.railway === 'platform';
+    const pt = node.tags['public_transport'];
+    const isPlatform = pt === 'platform' || node.tags.railway === 'platform'
+      || (!refined && isOldSchemeBusStop(node.tags));
     if (isPlatform) continue;
-    const isStop = node.tags['public_transport'] === 'stop_position';
-    const isBus = node.tags.highway === 'bus_stop';
+    const isStop = pt === 'stop_position';
+    const isBus = node.tags.highway === 'bus_stop' && (refined || !isOldSchemeBusStop(node.tags));
     const isTram = node.tags.railway === 'tram_stop';
     if (!isStop && !isBus && !isTram) continue;
     const point = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
@@ -156,10 +170,13 @@ export function collectStops(data: OsmData, resolve?: NodePointResolver): StopCa
 }
 
 /** Все платформы области: узлы и линии (для линии — центр). */
-export function collectPlatforms(data: OsmData, resolve?: NodePointResolver): PlatformCandidate[] {
+export function collectPlatforms(data: OsmData, resolve?: NodePointResolver, refined = false): PlatformCandidate[] {
   const out: PlatformCandidate[] = [];
   for (const node of data.nodes.values()) {
-    if (node.tags['public_transport'] !== 'platform' && node.tags.railway !== 'platform') continue;
+    const isPlatform = node.tags['public_transport'] === 'platform'
+      || node.tags.railway === 'platform'
+      || (!refined && isOldSchemeBusStop(node.tags));
+    if (!isPlatform) continue;
     const point = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
     out.push({
       ref: { type: 'node', id: node.id },

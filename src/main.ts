@@ -1548,11 +1548,11 @@ function writeBBoxFromMap(): void {
 }
 
 function refreshStopCandidates(): void {
-  const freshStops = collectStops(data, (id) => liveNodePoint(id))
+  const freshStops = collectStops(data, (id) => liveNodePoint(id), rptEnabled)
     .filter((stop) => !deletedRoadNodes.has(stop.node.id));
   stopCandidates.length = 0;
   stopCandidates.push(...freshStops);
-  const freshPlatforms = collectPlatforms(data, (id) => liveNodePoint(id))
+  const freshPlatforms = collectPlatforms(data, (id) => liveNodePoint(id), rptEnabled)
     .filter((platform) => platform.ref.type !== 'node' || !deletedRoadNodes.has(platform.ref.id));
   platformCandidates.length = 0;
   platformCandidates.push(...freshPlatforms);
