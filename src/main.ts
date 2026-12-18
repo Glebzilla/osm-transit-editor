@@ -14544,22 +14544,46 @@ function confirmRouteDeletion(): void {
       parentMasterIds.add(master.id);
     }
   }
+  const masterChanges: Array<{ masterId: number; before: number[] | undefined }> = [];
   for (const masterId of parentMasterIds) {
     const master = masterRelations.get(masterId) ?? data.relations.get(masterId);
     if (!master || !isRouteMaster(master)) continue;
-    const set = pendingMasterRemovals.get(masterId) ?? new Set<number>();
+    const prev = pendingMasterRemovals.get(masterId);
+    masterChanges.push({ masterId, before: prev ? [...prev] : undefined });
+    const set = new Set(prev ?? []);
     set.add(relation.id);
     pendingMasterRemovals.set(masterId, set);
   }
-  deletedRelations.add(relation.id);
+  const label = relation.tags.name || relation.tags.ref || ('#' + relation.id);
+  const setDeleted = (deleted: boolean): void => {
+    if (deleted) deletedRelations.add(relation.id);
+    else deletedRelations.delete(relation.id);
+    for (const change of masterChanges) {
+      if (deleted) {
+        const set = new Set(change.before ?? []);
+        set.add(relation.id);
+        pendingMasterRemovals.set(change.masterId, set);
+      } else if (change.before === undefined) {
+        pendingMasterRemovals.delete(change.masterId);
+      } else {
+        pendingMasterRemovals.set(change.masterId, new Set(change.before));
+      }
+    }
+    if (deleted) {
+      selectedRouteKey = null;
+      selectedRouteRelationId = null;
+      routes3d.setSelected(null, false);
+    }
+    render();
+    updateRoutePanel();
+    updateRunButtons();
+    updateExportButton();
+    syncRelationUrl();
+  };
   closeRouteDeleteModal();
   selectRoute(null);
-  render();
-  updateRoutePanel();
-  updateRunButtons();
-  updateExportButton();
-  syncRelationUrl();
-  const label = relation.tags.name || relation.tags.ref || ('#' + relation.id);
+  setDeleted(true);
+  pushHistory('удаление маршрута «' + label + '»', () => setDeleted(false), () => setDeleted(true));
   const message = 'Маршрут «' + label + '» помечен на удаление — уйдёт из OSM при экспорте или загрузке (⬆ В OSM)';
   setStatus(message);
   setDriveStatus(message);
