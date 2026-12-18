@@ -461,7 +461,7 @@
           <button id="route-clear" class="route-clear hidden" title="Снять выделение маршрута">×</button>
         </div>
         <div id="route-subtitle" class="route-subtitle"></div>
-        <button id="route-change" type="button" class="route-change-btn hidden" title="Изменить маршрут: проехать новый участок от выбранной остановки">✏️ Изменить маршрут</button>
+        <button id="route-change" type="button" class="route-change-btn hidden" title="Изменить маршрут или создать копию на его базе">✏️ Изменить маршрут</button>
         <div id="route-edit-hint" class="route-edit-hint hidden"></div>
         <div id="route-gaps" class="route-gaps hidden"></div>
         <div id="route-meta" class="pro-only"></div>
@@ -475,7 +475,7 @@
             <button id="route-auto" title="Автопросмотр: автобус едет сам, притормаживая и делая паузу на остановках. Повторное нажатие — выключить" aria-pressed="false">авто</button>
           </div>
           <div class="route-actions pro-only">
-            <button id="route-edit" disabled title="Редактирование существующего маршрута — следующий этап (M4)">Редактировать</button>
+            <button id="route-edit" disabled title="Изменить маршрут или создать копию на его базе">Редактировать</button>
             <button id="route-disable" title="Пометить маршрут как выключенный (disused:*) — уйдёт в экспорт изменений; повторное нажатие вернёт маршрут">Выключить</button>
             <button id="route-delete" title="Убрать маршрут с карты в этом сеансе (в OSM ничего не удаляется; после перезагрузки появится снова)">Удалить</button>
           </div>
@@ -523,6 +523,17 @@
       </div>
       <button type="button" id="tip-close">Понятно</button>
     </div>
+    <div id="edit-choice-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="edit-choice-title">
+      <div class="split-card start-card">
+        <h3 id="edit-choice-title">Что сделать с маршрутом?</h3>
+        <p id="edit-choice-route" class="start-modal-hint"></p>
+        <button type="button" id="edit-choice-modify" class="start-choice primary-choice"><b>✏️ Изменить существующий</b><span>поменять участок, остановки, продлить или обрезать · исходное отношение изменится</span></button>
+        <button type="button" id="edit-choice-copy" class="start-choice"><b>📄 Создать копию на базе этого</b><span>новый маршрут с теми же линиями и остановками: задать тип, номер, фонари, затем при желании поправить</span></button>
+        <div class="actions split-actions">
+          <button type="button" id="edit-choice-cancel">Отмена</button>
+        </div>
+      </div>
+    </div>
     <div id="modify-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="modify-title">
     <div class="split-card start-card modify-card">
       <h3 id="modify-title">Изменение маршрута</h3>
@@ -567,6 +578,7 @@
       <select id="modify-start-stop"></select>
       <div id="modify-error" class="feedback-status error"></div>
       <div class="actions split-actions">
+        <button type="button" id="modify-copy-save" class="primary hidden" title="Создать новый маршрут-копию с этими свойствами без изменения геометрии; исходный маршрут не изменится">💾 Создать копию</button>
         <button type="button" id="modify-start" class="primary">Начать изменение</button>
         <button type="button" id="modify-cancel">Отмена</button>
       </div>

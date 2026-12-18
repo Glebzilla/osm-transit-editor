@@ -64,6 +64,11 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 
 ### Editing existing routes
 
+- the “Edit route” button first asks: **modify the existing route** or **create a copy based on it**;
+- the copy goes through the new-route wizard pre-filled from the original (vehicle type, ref, bulbs,
+  e-bus type), then the existing-route editing dialog opens: save the copy as is or replace a section /
+  trim / extend it; a new relation is created and the original route stays intact (shared ways are split
+  as usual if needed);
 - replace a section between two existing stops (choose start and return stop, drive the new section);
 - trim the route to a stop (make a stop the start or the end);
 - **extend at the end**: start from the last stop and drive the new tail;
