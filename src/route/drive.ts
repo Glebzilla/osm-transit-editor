@@ -604,6 +604,46 @@ export class DriveController {
   }
 
   /**
+   * Проекция на текущее ребро или на продолжение той же проезжей части (следующее
+   * ребро, соединённое с текущим и с тем же направлением). Нужна у перекрёстка, когда
+   * платформа/остановка фактически лежит на следующем way, а автобус ещё на предыдущем.
+   */
+  /** Текущее ребро и несколько следующих рёбер той же проезжей части (общий узел, то же направление). */
+  private continuationEdges(): GraphEdge[] {
+    const out: GraphEdge[] = [];
+    const seen = new Set<GraphEdge>();
+    const queue: Array<{ edge: GraphEdge; depth: number }> = [{ edge: this.edge, depth: 0 }];
+    const mode = this.edge.mode;
+    while (queue.length > 0) {
+      const item = queue.shift()!;
+      if (seen.has(item.edge)) continue;
+      seen.add(item.edge);
+      out.push(item.edge);
+      if (item.depth >= 4) continue;
+      for (const next of item.edge.to.edges) {
+        if (next.mode !== mode || seen.has(next)) continue;
+        if (Math.abs(angleDelta(item.edge.heading, next.heading)) > 60) continue;
+        queue.push({ edge: next, depth: item.depth + 1 });
+      }
+    }
+    return out;
+  }
+
+  projectOnCurrentOrContinuation(point: LonLat): { point: LonLat; dist: number; wayId: number; nodeA: number; nodeB: number } | null {
+    const parseId = (id: string): number => Number(id.replace(/^n/, ''));
+    let best: { point: LonLat; dist: number; wayId: number; nodeA: number; nodeB: number } | null = null;
+    for (const edge of this.continuationEdges()) {
+      for (let i = 1; i < edge.coords.length; i++) {
+        const hit = nearestPointOnSegment(point, edge.coords[i - 1], edge.coords[i]);
+        if (!best || hit.dist < best.dist) {
+          best = { point: hit.point, dist: hit.dist, wayId: edge.wayId, nodeA: parseId(edge.from.id), nodeB: parseId(edge.to.id) };
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
    * Стоит ли существующий stop_position на текущей дороге, а не на старой/соседней
    * половине. В пределах 2 м от ребра — да. Если дальше (криво нарисованная остановка
    * в стороне от дороги), считаем своей только когда текущее ребро — ближайшая к точке
@@ -619,7 +659,15 @@ export class DriveController {
       const d = distanceToSegment(point, edge.coords[0], edge.coords[1]);
       if (d < nearest) nearest = d;
     }
-    return own.dist <= nearest + 0.5;
+    if (own.dist <= nearest + 0.5) return true;
+    // Стоп стоит на продолжении той же проезжей части (следующие way с общим узлом и
+    // тем же направлением), а не на параллельной полосе или другой улице.
+    for (const edge of this.continuationEdges()) {
+      for (let i = 1; i < edge.coords.length; i++) {
+        if (distanceToSegment(point, edge.coords[i - 1], edge.coords[i]) <= 2) return true;
+      }
+    }
+    return false;
   }
 
   /** Закончить выбор у остановки («Ехать далее»): все объекты считаются пройденными, едем. */

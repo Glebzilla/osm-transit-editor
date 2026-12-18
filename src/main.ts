@@ -9622,13 +9622,13 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
   if (!drive || item.kind !== 'platform' || !item.ref) return;
   const key = platformRefKey(item.ref);
   if (autoStopsByPlatform.has(key)) return;
-  const proj = drive.projectOnCurrentEdge([item.lon, item.lat]);
+  const proj = drive.projectOnCurrentOrContinuation([item.lon, item.lat]);
   if (!proj || proj.dist > 35) {
     setDriveStatus('Платформа «' + item.label + '» далеко от дороги — stop_position не создан');
     return;
   }
   if (platformHasStopNear(item.ref, proj.point, drive)) return;
-  const record = createAutoStopForPlatform(item.ref, item.label, proj.point, drive.currentEdgeAttachInfo());
+  const record = createAutoStopForPlatform(item.ref, item.label, proj.point, { wayId: proj.wayId, nodeA: proj.nodeA, nodeB: proj.nodeB });
   if (!record) return;
   const stopMember: RouteStop = {
     stopId: record.created.tempId,
@@ -9674,13 +9674,14 @@ function closeAutoStopModal(choice: AutoStopChoice): void {
 
 interface AutoStopPlan {
   point: LonLat;
+  attachWay: { wayId: number; nodeA: number; nodeB: number };
   existingStop: StopCandidate | null;
   areaRelation: OsmRelation | null;
 }
 /** Что произойдёт при автосоздании stop_position для платформы (без самого создания). */
 function planAutoStopForPlatform(ref: PlatformRef, anchor: LonLat): AutoStopPlan | null {
   if (!drive) return null;
-  const proj = drive.projectOnCurrentEdge(anchor);
+  const proj = drive.projectOnCurrentOrContinuation(anchor);
   if (!proj || proj.dist > 35) return null;
   if (platformHasStopNear(ref, proj.point, drive)) return null;
   const areaStopIds = stopIdsInAreaWithPlatform(ref);
@@ -9694,7 +9695,12 @@ function planAutoStopForPlatform(ref: PlatformRef, anchor: LonLat): AutoStopPlan
     const dist = distanceMeters([stop.lon, stop.lat], proj.point);
     if (dist < bestDist) { bestDist = dist; existingStop = stop; }
   }
-  return { point: proj.point, existingStop, areaRelation: stopAreaRelationWithPlatform(ref) };
+  return {
+    point: proj.point,
+    attachWay: { wayId: proj.wayId, nodeA: proj.nodeA, nodeB: proj.nodeB },
+    existingStop,
+    areaRelation: stopAreaRelationWithPlatform(ref),
+  };
 }
 function autoStopPromptText(platformName: string, plan: AutoStopPlan): string {
   const reason = plan.existingStop
@@ -10250,7 +10256,7 @@ async function startDrive(): Promise<void> {
         });
         updateActiveStop(map, null, null);
         if (choice === 'create') {
-          const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, plan.point, drive.currentEdgeAttachInfo());
+          const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, plan.point, plan.attachWay);
           if (record) {
             const created = record.created;
             drive.addInitialStop({
