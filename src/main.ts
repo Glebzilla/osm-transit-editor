@@ -17171,6 +17171,65 @@ function scheduleLocalDraftSave(): void {
   }, 350);
 }
 
+/**
+ * Геометрия несохранённого маршрута (копии/изменения) хранится в XML-частях очереди:
+ * после перезагрузки в data может не быть его way/узлов (вне загруженной области),
+ * поэтому восстанавливаем недостающие объекты из pending-XML.
+ */
+function hydratePendingRouteGeometry(): void {
+  const tagsOf = (el: Element): Record<string, string> => {
+    const tags: Record<string, string> = {};
+    for (const child of Array.from(el.children)) {
+      if (child.tagName !== 'tag') continue;
+      const k = child.getAttribute('k');
+      const v = child.getAttribute('v');
+      if (k !== null && v !== null) tags[k] = v;
+    }
+    return tags;
+  };
+  for (const part of pendingModifiedRouteXmlParts) {
+    let doc: Document;
+    try {
+      doc = new DOMParser().parseFromString(part, 'application/xml');
+    } catch { continue; }
+    if (doc.getElementsByTagName('parsererror').length > 0) continue;
+    for (const el of Array.from(doc.getElementsByTagName('node'))) {
+      const id = Number(el.getAttribute('id'));
+      if (!Number.isFinite(id) || data.nodes.has(id)) continue;
+      const lon = Number(el.getAttribute('lon'));
+      const lat = Number(el.getAttribute('lat'));
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      const version = Number(el.getAttribute('version') ?? '0');
+      data.nodes.set(id, {
+        type: 'node',
+        id,
+        version: Number.isFinite(version) ? version : 0,
+        lon,
+        lat,
+        tags: tagsOf(el),
+      });
+    }
+    for (const el of Array.from(doc.getElementsByTagName('way'))) {
+      const id = Number(el.getAttribute('id'));
+      if (!Number.isFinite(id) || data.ways.has(id)) continue;
+      const refs: number[] = [];
+      for (const child of Array.from(el.children)) {
+        if (child.tagName !== 'nd') continue;
+        const ref = Number(child.getAttribute('ref'));
+        if (Number.isFinite(ref)) refs.push(ref);
+      }
+      const version = Number(el.getAttribute('version') ?? '0');
+      data.ways.set(id, {
+        type: 'way',
+        id,
+        version: Number.isFinite(version) ? version : 0,
+        nodes: refs,
+        tags: tagsOf(el),
+      });
+    }
+  }
+}
+
 function restoreLocalDraftIfNeeded(): void {
   if (localDraftReady) return;
   localDraftReady = true;
@@ -17282,6 +17341,11 @@ function restoreLocalDraftIfNeeded(): void {
     }
     // Применяем сохранённые правки поверх свежих данных области.
     applyLocalDataModifications(data);
+    hydratePendingRouteGeometry();
+    for (const rel of locallyModifiedRelations.values()) {
+      if (rel.id < 0 && (rel.tags.type === 'route' || rel.tags.type === 'route_master')) fullRelations.add(rel.id);
+      if (rel.tags.type === 'route' && routeMode(rel) !== null && !routeIds.includes(rel.id)) routeIds.push(rel.id);
+    }
     reapplyRoadEdits();
     routeTagsViewState = '';
     updateDraft(map, draft?.path ?? []);
