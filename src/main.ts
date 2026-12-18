@@ -2978,7 +2978,12 @@ function updateRoadNodeUi(): void {
     if (meta) meta.textContent = roadInsertMode
       ? 'Кликните по дороге — вставим новую вершину в way'
       : 'Кликните по жёлтой вершине дороги';
-    if (moveBtn) { moveBtn.disabled = true; moveBtn.classList.remove('active'); moveBtn.textContent = 'Переместить'; }
+    if (moveBtn) {
+      moveBtn.disabled = true;
+      moveBtn.classList.remove('active');
+      moveBtn.textContent = 'Переместить';
+      moveBtn.title = 'Переместить точку (M) — сначала выберите точку';
+    }
     if (deleteBtn) deleteBtn.disabled = true;
     if (status) status.textContent = '';
     for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#road-preset-table button'))) {
@@ -3001,6 +3006,9 @@ function updateRoadNodeUi(): void {
     moveBtn.disabled = false;
     moveBtn.classList.toggle('active', moving);
     moveBtn.textContent = moving ? 'Кликните по карте…' : 'Переместить';
+    moveBtn.title = moving
+      ? 'Отменить перемещение (M или Esc)'
+      : 'Переместить точку (M) · затем кликните новое место на карте; отмена — M или Esc';
   }
   if (deleteBtn) {
     deleteBtn.disabled = !canDeleteRoadNode(node.id);
@@ -3147,7 +3155,7 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
   refreshGraph(true);
   render();
   updateRoadNodeUi();
-  setDriveStatus('Точка #' + id + ' на новом месте · кликайте дальше или Esc');
+  setDriveStatus('Точка #' + id + ' на новом месте · кликайте дальше · M или Esc — выключить');
 }
 function toggleRoadNodeMoveMode(): void {
   if (!roadNodeEdit || selectedRoadNodeId === null) return;
@@ -7172,6 +7180,14 @@ function openStopCardAt(point: { x: number; y: number }): boolean {
   return false;
 }
 
+/** Подсказка для кнопки «Переместить» с клавишами M / Esc. */
+function moveButtonTooltip(moving: boolean, disabledReason = ''): string {
+  if (disabledReason) return disabledReason;
+  return moving
+    ? 'Отменить перемещение (M или Esc)'
+    : 'Переместить (M) · затем кликните новое место на карте; отмена — M или Esc';
+}
+
 function renderStopEditFields(): void {
   const section = document.getElementById('stop-edit') as HTMLElement;
   const moveButton = document.getElementById('stop-move') as HTMLButtonElement;
@@ -7256,7 +7272,7 @@ function renderStopEditFields(): void {
     moveButton.textContent = 'Переместить';
     moveButton.disabled = !canEdit;
     moveButton.classList.toggle('active', platformMoving && canEdit);
-    moveButton.title = canEdit ? '' : 'Перенос платформы-линии пока не поддержан';
+    moveButton.title = moveButtonTooltip(platformMoving && canEdit, canEdit ? '' : 'Перенос платформы-линии пока не поддержан');
     deleteButton.textContent = 'Удалить';
     deleteButton.disabled = !canEdit;
     deleteButton.classList.toggle('active', canEdit && deletedStops.has(platform.id));
@@ -7276,11 +7292,12 @@ function renderStopEditFields(): void {
     (document.getElementById('stop-edit-title') as HTMLElement).textContent = 'Платформа «' + owner.name + '» · новая';
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       'остановка: #' + owner.tempId + ' · отношение остановки: есть'
-      + (moveTargetNewPlatform === owner ? ' · режим перемещения: кликайте по карте, Esc — выключить' : '');
+      + (moveTargetNewPlatform === owner ? ' · режим перемещения: кликайте по карте, M или Esc — выключить' : '');
     const platformMoving = moveTargetNewPlatform === owner;
     moveButton.textContent = 'Переместить';
     moveButton.classList.toggle('active', platformMoving);
     moveButton.disabled = false;
+    moveButton.title = moveButtonTooltip(platformMoving);
     deleteButton.textContent = 'Удалить';
     deleteButton.classList.remove('active');
     areaButton.disabled = true;
@@ -7313,7 +7330,7 @@ function renderStopEditFields(): void {
         : createdArea ? 'есть · новый черновик'
           : addedArea ? 'есть · #' + addedArea.relation.id
             + (addedArea.relation.tags.name ? ' «' + addedArea.relation.tags.name + '»' : '') : 'нет')
-      + (moveTargetCreated === created ? ' · режим перемещения: кликайте по карте, Esc — выключить' : '');
+      + (moveTargetCreated === created ? ' · режим перемещения: кликайте по карте, M или Esc — выключить' : '');
     if (created.platform) {
       const link = document.createElement('button');
       link.type = 'button';
@@ -7339,6 +7356,7 @@ function renderStopEditFields(): void {
     moveButton.textContent = 'Переместить';
     moveButton.classList.toggle('active', createdMoving);
     moveButton.disabled = false;
+    moveButton.title = moveButtonTooltip(createdMoving);
     deleteButton.textContent = 'Удалить';
     deleteButton.classList.remove('active');
     areaButton.disabled = true;
@@ -7374,10 +7392,12 @@ function renderStopEditFields(): void {
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       (platform.stopId > 0 ? 'остановка: #' + platform.stopId : 'stop_position создастся автоматически при выборе платформы на маршруте')
       + (amenity ? ' · ' + amenity : '')
-      + (moveTargetDraftPlatform === platform ? ' · режим перемещения: кликайте по карте, Esc — выключить' : '');
+      + (moveTargetDraftPlatform === platform ? ' · режим перемещения: кликайте по карте, M или Esc — выключить' : '');
+    const draftPlatformMoving = moveTargetDraftPlatform === platform;
     moveButton.textContent = 'Переместить';
-    moveButton.classList.toggle('active', moveTargetDraftPlatform === platform);
+    moveButton.classList.toggle('active', draftPlatformMoving);
     moveButton.disabled = false;
+    moveButton.title = moveButtonTooltip(draftPlatformMoving);
     deleteButton.textContent = 'Удалить';
     deleteButton.disabled = false;
     deleteButton.classList.remove('active');
@@ -7416,7 +7436,7 @@ function renderStopEditFields(): void {
   ];
   if (isMoved) parts.push('перемещена');
   if (isDeleted) parts.push('будет удалена');
-  if (stopMoving) parts.push('режим перемещения: кликайте по карте, Esc — выключить');
+  if (stopMoving) parts.push('режим перемещения: кликайте по карте, M или Esc — выключить');
   const metaEl = document.getElementById('stop-edit-meta') as HTMLElement;
   metaEl.textContent = parts.join(' · ');
   if (stop.platform) {
@@ -7444,6 +7464,7 @@ function renderStopEditFields(): void {
   moveButton.textContent = 'Переместить';
   moveButton.classList.toggle('active', stopMoving);
   moveButton.disabled = isDeleted;
+  moveButton.title = moveButtonTooltip(stopMoving, isDeleted ? 'Остановка помечена на удаление' : '');
   deleteButton.textContent = 'Удалить';
   deleteButton.classList.toggle('active', isDeleted);
   areaButton.disabled = area || (!stop.platform && !draftPlatform) || isDeleted;
@@ -7662,6 +7683,22 @@ function endMoveMode(): void {
   renderStopEdit();
 }
 
+/** Есть ли выбранный объект, который можно двигать в режиме «Остановки». */
+function hasStopMoveSelection(): boolean {
+  return !!(selectedExistingPlatform || selectedDraftPlatform || selectedNewPlatform || selectedCreated || selectedStop);
+}
+
+/** M в режиме «Остановки»: включить перемещение выбранного объекта или сбросить его. */
+function toggleStopMoveMode(): void {
+  if (isMoving()) {
+    endMoveMode();
+    setDriveStatus('Режим перемещения выключен');
+    return;
+  }
+  if (!hasStopMoveSelection()) return;
+  beginMove();
+}
+
 function beginMove(): void {
   if (selectedExistingPlatform) {
     if (selectedExistingPlatform.type !== 'node') {
@@ -7669,9 +7706,7 @@ function beginMove(): void {
       return;
     }
     if (moveTargetExistingPlatform && moveTargetExistingPlatform.id === selectedExistingPlatform.id) {
-      moveTargetExistingPlatform = null;
-      map.getCanvas().style.cursor = '';
-      renderStopEdit();
+      endMoveMode();
       setDriveStatus('Режим перемещения выключен');
       return;
     }
@@ -7686,6 +7721,11 @@ function beginMove(): void {
   }
   if (selectedDraftPlatform) {
     const platform = selectedDraftPlatform;
+    if (moveTargetDraftPlatform === platform) {
+      endMoveMode();
+      setDriveStatus('Режим перемещения выключен');
+      return;
+    }
     moveTargetDraftPlatform = platform;
     moveTarget = null;
     moveTargetCreated = null;
@@ -7719,6 +7759,10 @@ function beginMove(): void {
     return;
   }
   if (!selectedStop) return;
+  if (deletedStops.has(selectedStop.node.id)) {
+    setDriveStatus('Остановка помечена на удаление — перемещать нельзя');
+    return;
+  }
   const stopToMove = selectedStop;
   moveTarget = stopToMove;
   map.getCanvas().style.cursor = 'crosshair';
@@ -14843,7 +14887,7 @@ function bindUi(): void {
       });
       render();
       renderStopEdit();
-      setDriveStatus('Платформа «' + platform.name + '» на новом месте · кликайте дальше или Esc');
+      setDriveStatus('Платформа «' + platform.name + '» на новом месте · кликайте дальше · M или Esc — выключить');
       return;
     }
     if (moveTargetDraftPlatform) {
@@ -14869,7 +14913,7 @@ function bindUi(): void {
       renderCreatedStops();
       render();
       renderStopEdit();
-      setDriveStatus('Платформа «' + platform.name + '» на новом месте · кликайте дальше или Esc');
+      setDriveStatus('Платформа «' + platform.name + '» на новом месте · кликайте дальше · M или Esc — выключить');
       return;
     }
     if (pendingPlatformForStop) {
@@ -15000,7 +15044,7 @@ function bindUi(): void {
       renderCreatedStops();
       render();
       renderStopEdit();
-      setDriveStatus('Платформа «' + owner.name + '» на новом месте · кликайте дальше или «Готово»');
+      setDriveStatus('Платформа «' + owner.name + '» на новом месте · кликайте дальше · M или Esc — выключить');
       return;
     }
     if (moveTargetCreated) {
@@ -15019,7 +15063,7 @@ function bindUi(): void {
       renderCreatedStops();
       render();
       renderStopEdit();
-      setDriveStatus('Остановка «' + created.name + '» на новом месте · кликайте дальше или «Готово»');
+      setDriveStatus('Остановка «' + created.name + '» на новом месте · кликайте дальше · M или Esc — выключить');
       return;
     }
     if (moveTarget) {
@@ -15035,7 +15079,7 @@ function bindUi(): void {
       });
       render();
       renderStopEdit();
-      setDriveStatus('Остановка «' + name + '» на новом месте · кликайте дальше или «Готово»');
+      setDriveStatus('Остановка «' + name + '» на новом месте · кликайте дальше · M или Esc — выключить');
       return;
     }
     if (platformTarget) {
@@ -15588,11 +15632,17 @@ function bindUi(): void {
     if (event.target instanceof HTMLInputElement) return;
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement
         || (event.target instanceof HTMLElement && event.target.isContentEditable)) return;
-    if (roadNodeEdit && selectedRoadNodeId !== null
-        && (event.code === 'KeyM' || event.key.toLowerCase() === 'm')
+    const isMoveKey = event.code === 'KeyM' || event.key.toLowerCase() === 'm';
+    if (roadNodeEdit && selectedRoadNodeId !== null && isMoveKey
         && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       toggleRoadNodeMoveMode();
+      return;
+    }
+    if (isMoveKey && !event.ctrlKey && !event.metaKey && !event.altKey
+        && uiMode === 'stops' && (isMoving() || hasStopMoveSelection())) {
+      event.preventDefault();
+      toggleStopMoveMode();
       return;
     }
     if (event.code === 'Escape' || event.key === 'Escape') {
