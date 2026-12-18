@@ -15,8 +15,6 @@ const MIN_ZOOM = 16.0;
 /** Увеличение моделей, чтобы их было видно на карте. */
 const SCALE = 2.4;
 
-export type AmenityOrientation = 'road' | 'pairedStop';
-
 export interface AmenityPlatform {
   key: string;
   lon: number;
@@ -113,7 +111,6 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
   private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
   private signature: string | null = null;
   private visible = true;
-  private orientation: AmenityOrientation = 'road';
 
   private unitBox = new THREE.BoxGeometry(1, 1, 1);
   private unitCyl = new THREE.CylinderGeometry(1, 1, 1, 14);
@@ -155,17 +152,10 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  /** Вариант ориентации: к ближайшей дороге или к парной stop_position. */
-  setOrientationMode(mode: AmenityOrientation): void {
-    if (this.orientation === mode) return;
-    this.orientation = mode;
-    this.signature = null;
-  }
-
   /** Пересобрать 3D-объекты, если изменились платформы или их теги. */
   setData(data: OsmData, platforms: AmenityPlatform[]): void {
     const active = platforms.filter((p) => hasAmenity(p.tags));
-    const sig = this.orientation + '|' + active.map((p) =>
+    const sig = active.map((p) =>
       p.key + '@' + p.lon.toFixed(6) + ',' + p.lat.toFixed(6) + ':'
       + AMENITY_KEYS.map((k) => k + '=' + (p.tags[k] ?? '')).join(',')
       + (p.pairedStop ? '~' + p.pairedStop.lon.toFixed(6) + ',' + p.pairedStop.lat.toFixed(6) : '~')
@@ -254,8 +244,10 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     model.scale.setScalar(unit * SCALE);
     outer.add(model);
     const local = new THREE.Group();
+    // По умолчанию — к своей парной stop_position; если пары нет или она неоднозначна,
+    // collectAmenityPlatforms не передаёт pairedStop, и модель смотрит к ближайшей дороге.
     let vec = towardRoad(platform, segments);
-    if (this.orientation === 'pairedStop' && platform.pairedStop) {
+    if (platform.pairedStop) {
       const kx = 111320 * Math.cos((platform.lat * Math.PI) / 180);
       const ky = 110540;
       const dx = (platform.pairedStop.lon - platform.lon) * kx;
@@ -263,7 +255,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       const len = Math.hypot(dx, dz);
       if (len > 0.05) vec = { dx: dx / len, dz: dz / len };
     }
-    // Локальный +Z смотрит на дорогу или на парную stop_position.
+    // Локальный +Z смотрит на парную остановку или на дорогу.
     local.rotation.y = Math.atan2(vec.dx, vec.dz);
     model.add(local);
     const tags = platform.tags;

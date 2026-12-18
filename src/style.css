@@ -2477,9 +2477,3 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .auto-stop-card #auto-stop-text { white-space: pre-line; line-height: 1.5; }
 .auto-stop-actions { flex-wrap: wrap; }
 
-/* Ориентация 3D-объектов платформ */
-.amenity-orient-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; font-size: 10px; color: var(--muted); }
-.amenity-orient-row > span { margin-right: 2px; }
-.amenity-orient-btn { padding: 4px 7px; border: 1px solid var(--border); border-radius: 999px; background: #0f1622; color: var(--text); font-size: 10px; cursor: pointer; }
-.amenity-orient-btn:hover { border-color: #4c6f9e; }
-.amenity-orient-btn.active { border-color: #4f7fe0; background: #24406f; color: #fff; }

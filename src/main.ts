@@ -17,7 +17,7 @@ import { Xmas3DLayer } from './render/xmas3d';
 import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
 import { StreetSigns3DLayer } from './render/streetsigns3d';
-import { StopAmenities3DLayer, type AmenityOrientation, type AmenityPlatform } from './render/amenities3d';
+import { StopAmenities3DLayer, type AmenityPlatform } from './render/amenities3d';
 import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
@@ -78,24 +78,6 @@ function syncStopAmenitiesVisibility(): void {
   stopAmenities3d.setVisible(uiMode === 'stops' && layerOn);
 }
 
-/** Ориентация 3D-объектов платформ: к ближайшей дороге (по умолчанию) или к парной stop_position. */
-const AMENITY_ORIENT_KEY = 'otc.amenityOrientation';
-let amenityOrientation: AmenityOrientation = 'road';
-try { if (localStorage.getItem(AMENITY_ORIENT_KEY) === 'pairedStop') amenityOrientation = 'pairedStop'; } catch { /* приватный режим */ }
-function applyAmenityOrientation(): void {
-  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.amenity-orient-btn'))) {
-    const active = btn.dataset.orient === amenityOrientation;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-pressed', String(active));
-  }
-  stopAmenities3d.setOrientationMode(amenityOrientation);
-  stopAmenities3d.setData(data, collectAmenityPlatforms());
-}
-function setAmenityOrientation(mode: AmenityOrientation): void {
-  amenityOrientation = mode;
-  try { localStorage.setItem(AMENITY_ORIENT_KEY, mode); } catch { /* не критично */ }
-  applyAmenityOrientation();
-}
 /** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость слоёв signals-3d). */
 function setSignalsVisible(on: boolean): void {
   signals3d.setVisible(on);
@@ -4849,13 +4831,23 @@ function pairedStopPointForPlatform(refKey: string, platformLon: number, platfor
       if (stop.platform && stop.platform.tempId === createdId) addPoint([stop.lon, stop.lat]);
     }
   }
-  let best: LonLat | null = null;
-  let bestDist = Infinity;
+  // Убираем дубли (один и тот же стоп из stop_area и черновика).
+  const unique: LonLat[] = [];
   for (const point of candidates) {
-    const dist = distanceMeters(point, [platformLon, platformLat]);
-    if (dist < bestDist) { bestDist = dist; best = point; }
+    if (!unique.some((other) => distanceMeters(other, point) < 1)) unique.push(point);
   }
-  return best ? { lon: best[0], lat: best[1] } : null;
+  if (unique.length === 0) return null;
+  if (unique.length === 1) return { lon: unique[0][0], lat: unique[0][1] };
+  // Несколько кандидатов: если ближайший явно ближе остальных — это пара; если расстояния
+  // почти равны (например, одна stop_area на две платформы/две полосы без ясной пары) —
+  // считаем пару неоднозначной и возвращаем null (тогда модели смотрят к дороге).
+  const sorted = unique
+    .map((point) => ({ point, dist: distanceMeters(point, [platformLon, platformLat]) }))
+    .sort((a, b) => a.dist - b.dist);
+  const best = sorted[0];
+  const second = sorted[1];
+  if (best.dist <= second.dist * 0.75) return { lon: best.point[0], lat: best.point[1] };
+  return null;
 }
 
 /** Платформы (существующие, правленые и новые) с тегами для 3D-слоя обустройства. */
@@ -12729,13 +12721,6 @@ function bindUi(): void {
   } catch { /* ignore */ }
   setupCollapse();
   refreshAltLangInputs();
-  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.amenity-orient-btn'))) {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.orient === 'pairedStop' ? 'pairedStop' : 'road';
-      setAmenityOrientation(mode);
-    });
-  }
-  applyAmenityOrientation();
   for (const id of ['stop-name-alt-lang', 'start-new-alt-lang']) {
     const langInput = document.getElementById(id) as HTMLInputElement | null;
     langInput?.addEventListener('input', () => handleAltLangEdited(id));
