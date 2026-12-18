@@ -1,0 +1,342 @@
+import * as THREE from 'three';
+import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
+import type { LonLat, OsmData } from '../osm/types';
+import { wayCoords } from '../osm/types';
+
+/**
+ * 3D-объекты обустройства остановок (платформ): навес, скамейка, мусорка,
+ * табло и фонарь. Строятся по тегам платформы (shelter, bench, bin, lit,
+ * departures_board/departure_board). Объекты яркие, увеличенные и развёрнуты
+ * лицом к ближайшей дороге.
+ */
+
+const ORIGIN: [number, number] = [49.105, 55.774];
+const MIN_ZOOM = 16.0;
+/** Увеличение моделей, чтобы их было видно на карте. */
+const SCALE = 2.4;
+
+export interface AmenityPlatform {
+  key: string;
+  lon: number;
+  lat: number;
+  tags: Record<string, string>;
+}
+
+const AMENITY_KEYS = ['shelter', 'bench', 'bin', 'lit', 'departures_board', 'departure_board'];
+
+function hasAmenity(tags: Record<string, string>): boolean {
+  if (tags.shelter === 'yes' || tags.shelter === 'shelter' || tags.amenity === 'shelter') return true;
+  if (tags.bench === 'yes') return true;
+  if (tags.bin === 'yes' || tags.waste_basket === 'yes') return true;
+  if (tags.lit === 'yes') return true;
+  if (tags.departures_board && tags.departures_board !== 'no') return true;
+  if (tags.departure_board && tags.departure_board !== 'no') return true;
+  return false;
+}
+
+function boardValue(tags: Record<string, string>): string {
+  const raw = (tags.departures_board || tags.departure_board || '').trim().toLowerCase();
+  if (!raw || raw === 'no') return '';
+  return raw;
+}
+
+function collectRoadSegments(data: OsmData): Array<{ a: LonLat; b: LonLat }> {
+  const segments: Array<{ a: LonLat; b: LonLat }> = [];
+  const ROAD = new Set([
+    'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified',
+    'residential', 'living_street', 'service', 'busway', 'bus_guideway',
+    'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',
+  ]);
+  const RAIL = new Set(['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge']);
+  for (const way of data.ways.values()) {
+    const highway = way.tags.highway ?? '';
+    const railway = way.tags.railway ?? '';
+    if (!ROAD.has(highway) && !RAIL.has(railway)) continue;
+    const coords = wayCoords(way, data);
+    for (let i = 1; i < coords.length; i++) {
+      const a = coords[i - 1];
+      const b = coords[i];
+      if (a[0] === b[0] && a[1] === b[1]) continue;
+      segments.push({ a, b });
+    }
+  }
+  return segments;
+}
+
+/** Вектор от платформы к ближайшей точке дороги (в локальных метрах: X восток, Z север). */
+function towardRoad(platform: AmenityPlatform, segments: Array<{ a: LonLat; b: LonLat }>): { dx: number; dz: number } {
+  const lat = platform.lat;
+  const kx = 111320 * Math.cos((lat * Math.PI) / 180);
+  const ky = 110540;
+  let bestDist = Infinity;
+  let bestX = 0;
+  let bestZ = 1;
+  for (const seg of segments) {
+    const ax = (seg.a[0] - platform.lon) * kx;
+    const ay = (seg.a[1] - platform.lat) * ky;
+    const bx = (seg.b[0] - platform.lon) * kx;
+    const by = (seg.b[1] - platform.lat) * ky;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 1e-9) continue;
+    let t = -(ax * dx + ay * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    const px = ax + t * dx;
+    const py = ay + t * dy;
+    const d = px * px + py * py;
+    if (d < bestDist) {
+      bestDist = d;
+      bestX = px;
+      bestZ = py;
+    }
+  }
+  const len = Math.hypot(bestX, bestZ);
+  if (!Number.isFinite(bestDist) || len < 0.01) return { dx: 0, dz: 1 };
+  return { dx: bestX / len, dz: bestZ / len };
+}
+
+export class StopAmenities3DLayer implements CustomLayerInterface {
+  readonly id = 'stop-amenities-3d';
+  readonly type = 'custom' as const;
+  readonly renderingMode = '3d' as const;
+
+  private map?: MapLibreMap;
+  private camera = new THREE.Camera();
+  private scene = new THREE.Scene();
+  private root = new THREE.Group();
+  private renderer?: THREE.WebGLRenderer;
+  private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
+  private signature: string | null = null;
+  private visible = true;
+
+  private unitBox = new THREE.BoxGeometry(1, 1, 1);
+  private unitCyl = new THREE.CylinderGeometry(1, 1, 1, 14);
+  private unitSphere = new THREE.SphereGeometry(1, 14, 10);
+  private mats = new Map<string, THREE.Material>();
+
+  constructor() {
+    this.camera.matrixAutoUpdate = false;
+    this.camera.matrixWorldAutoUpdate = false;
+    this.scene.add(this.root);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x4a586e, 1.5));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.85);
+    sun.position.set(0.4, -0.5, 1.0);
+    this.scene.add(sun);
+  }
+
+  onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
+    this.map = map;
+    this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
+    this.renderer.autoClear = false;
+    map.on('resize', this.resize);
+  }
+
+  onRemove(): void {
+    this.map?.off('resize', this.resize);
+    this.root.clear();
+    this.unitBox.dispose();
+    this.unitCyl.dispose();
+    this.unitSphere.dispose();
+    for (const mat of this.mats.values()) mat.dispose();
+    this.mats.clear();
+    this.signature = null;
+    this.renderer?.dispose();
+  }
+
+  setVisible(on: boolean): void {
+    if (this.visible === on) return;
+    this.visible = on;
+    this.map?.triggerRepaint();
+  }
+
+  /** Пересобрать 3D-объекты, если изменились платформы или их теги. */
+  setData(data: OsmData, platforms: AmenityPlatform[]): void {
+    const active = platforms.filter((p) => hasAmenity(p.tags));
+    const sig = active.map((p) =>
+      p.key + '@' + p.lon.toFixed(6) + ',' + p.lat.toFixed(6) + ':'
+      + AMENITY_KEYS.map((k) => k + '=' + (p.tags[k] ?? '')).join(',')
+    ).join(';') + '|' + data.ways.size + ':' + data.nodes.size;
+    if (sig === this.signature) return;
+    this.signature = sig;
+    this.root.clear();
+    if (active.length === 0) {
+      this.map?.triggerRepaint();
+      return;
+    }
+    const segments = collectRoadSegments(data);
+    for (const platform of active) this.buildPlatform(platform, segments);
+    this.map?.triggerRepaint();
+  }
+
+  private resize = (): void => {
+    this.map?.triggerRepaint();
+  };
+
+  private lambert(color: number, opacity = 1): THREE.Material {
+    const key = 'l:' + color + ':' + opacity;
+    let mat = this.mats.get(key);
+    if (!mat) {
+      mat = new THREE.MeshLambertMaterial({
+        color,
+        emissive: new THREE.Color(color).multiplyScalar(0.22),
+        transparent: opacity < 1,
+        opacity,
+        depthWrite: opacity >= 1,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      this.mats.set(key, mat);
+    }
+    return mat;
+  }
+
+  private glow(color: number, opacity = 1): THREE.Material {
+    const key = 'g:' + color + ':' + opacity;
+    let mat = this.mats.get(key);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: opacity < 1,
+        opacity,
+        depthWrite: opacity >= 1,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      this.mats.set(key, mat);
+    }
+    return mat;
+  }
+
+  private box(parent: THREE.Object3D, w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material): void {
+    const mesh = new THREE.Mesh(this.unitBox, mat);
+    mesh.scale.set(w, h, d);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+  }
+
+  private cyl(parent: THREE.Object3D, radius: number, height: number, x: number, y: number, z: number, mat: THREE.Material, radiusTop = radius): void {
+    const mesh = new THREE.Mesh(this.unitCyl, mat);
+    mesh.scale.set(radius, height, radius);
+    // unitCyl с радиусами 1/1; для конуса можно scale; оставляем цилиндр
+    void radiusTop;
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+  }
+
+  private sphere(parent: THREE.Object3D, radius: number, x: number, y: number, z: number, mat: THREE.Material): void {
+    const mesh = new THREE.Mesh(this.unitSphere, mat);
+    mesh.scale.setScalar(radius);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+  }
+
+  private buildPlatform(platform: AmenityPlatform, segments: Array<{ a: LonLat; b: LonLat }>): void {
+    const merc = MercatorCoordinate.fromLngLat([platform.lon, platform.lat], 0);
+    const unit = merc.meterInMercatorCoordinateUnits();
+    const outer = new THREE.Group();
+    outer.position.set(merc.x - this.origin.x, merc.y - this.origin.y, 0);
+    const model = new THREE.Group();
+    model.rotation.x = Math.PI / 2;
+    model.scale.setScalar(unit * SCALE);
+    outer.add(model);
+    const local = new THREE.Group();
+    const vec = towardRoad(platform, segments);
+    // Локальный +Z смотрит на дорогу: поворачиваем модель лицом к проезжей части.
+    local.rotation.y = Math.atan2(vec.dx, vec.dz);
+    model.add(local);
+    const tags = platform.tags;
+
+    // Навес — ярко-синий, открытой стороной к дороге (+Z), задняя стенка от дороги.
+    if (tags.shelter === 'yes' || tags.shelter === 'shelter' || tags.amenity === 'shelter') {
+      const g = new THREE.Group();
+      g.position.set(0, 0, -1.95);
+      local.add(g);
+      const blue = this.lambert(0x1c9bff);
+      const glass = this.lambert(0x8fe4ff, 0.38);
+      // крыша и козырёк к дороге
+      this.box(g, 4.9, 0.18, 2.5, 0, 3.12, 0.1, blue);
+      this.box(g, 4.9, 0.10, 0.35, 0, 3.0, 1.35, this.lambert(0x63c7ff));
+      // задняя и боковые стенки
+      this.box(g, 4.5, 2.25, 0.07, 0, 1.72, -1.12, glass);
+      this.box(g, 0.07, 2.25, 2.15, -2.22, 1.72, -0.05, glass);
+      this.box(g, 0.07, 2.25, 2.15, 2.22, 1.72, -0.05, glass);
+      // стойки
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1.12, 1.05]) {
+          this.box(g, 0.16, 3.15, 0.16, sx * 2.25, 1.57, sz, blue);
+        }
+      }
+      // верхняя обвязка
+      this.box(g, 4.7, 0.14, 0.14, 0, 2.85, -1.12, blue);
+      this.box(g, 4.7, 0.14, 0.14, 0, 2.85, 1.05, blue);
+    }
+
+    // Скамейка — ярко-жёлтая, сиденьем и спинкой к дороге.
+    if (tags.bench === 'yes') {
+      const g = new THREE.Group();
+      g.position.set(0, 0, -0.75);
+      local.add(g);
+      const yellow = this.lambert(0xffd21f);
+      this.box(g, 3.1, 0.18, 0.78, 0, 0.68, 0.02, yellow);
+      this.box(g, 3.1, 0.72, 0.15, 0, 1.28, -0.37, yellow);
+      this.box(g, 0.18, 0.62, 0.62, -1.15, 0.31, -0.02, yellow);
+      this.box(g, 0.18, 0.62, 0.62, 1.15, 0.31, -0.02, yellow);
+    }
+
+    // Мусорка — ярко-зелёная.
+    if (tags.bin === 'yes' || tags.waste_basket === 'yes') {
+      const g = new THREE.Group();
+      g.position.set(2.95, 0, 0.15);
+      local.add(g);
+      const green = this.lambert(0x24d46a);
+      this.cyl(g, 0.42, 1.35, 0, 0.675, 0, green);
+      this.cyl(g, 0.48, 0.16, 0, 1.42, 0, this.lambert(0x16b556));
+      this.box(g, 0.24, 0.16, 0.16, 0, 1.53, 0, this.lambert(0x0f8f43));
+    }
+
+    // Табло — фиолетовая стойка с ярким экраном лицом к дороге.
+    const board = boardValue(tags);
+    if (board) {
+      const g = new THREE.Group();
+      g.position.set(-3.0, 0, 0.3);
+      local.add(g);
+      const purple = this.lambert(0xb36bff);
+      this.box(g, 0.18, 2.9, 0.18, 0, 1.45, 0, purple);
+      this.box(g, 1.75, 1.0, 0.2, 0, 3.15, 0, purple);
+      // экран (светится) — на стороне +Z, к дороге
+      this.box(g, 1.48, 0.76, 0.05, 0, 3.15, 0.13, this.glow(0xfff06a));
+      this.box(g, 1.48, 0.1, 0.07, 0, 2.55, 0.14, this.glow(0x7df9ff));
+      this.box(g, 0.85, 0.08, 0.07, -0.15, 3.28, 0.14, this.glow(0x1a6dff));
+      this.box(g, 1.0, 0.08, 0.07, 0.05, 3.08, 0.14, this.glow(0x1a6dff));
+    }
+
+    // Фонарь — ярко-оранжевый столб со светящимся фонарём.
+    if (tags.lit === 'yes') {
+      const g = new THREE.Group();
+      g.position.set(3.0, 0, 0.75);
+      local.add(g);
+      const orange = this.lambert(0xff8a1f);
+      this.box(g, 0.16, 4.1, 0.16, 0, 2.05, 0, orange);
+      this.box(g, 0.9, 0.14, 0.16, 0.35, 4.08, 0, orange);
+      this.sphere(g, 0.28, 0.78, 3.92, 0, this.glow(0xfff2a8));
+      this.sphere(g, 0.55, 0.78, 3.92, 0, this.glow(0xffc94d, 0.22));
+    }
+
+    this.root.add(outer);
+  }
+
+  render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
+    if (!this.renderer || !this.visible || !this.map) return;
+    if (this.map.getZoom() < MIN_ZOOM || this.root.children.length === 0) return;
+    const projection = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix);
+    const translation = new THREE.Matrix4().makeTranslation(this.origin.x, this.origin.y, this.origin.z);
+    const viewProjection = projection.multiply(translation);
+    this.camera.projectionMatrix.copy(viewProjection);
+    this.camera.projectionMatrixInverse.copy(viewProjection).invert();
+    this.camera.matrixWorld.identity();
+    this.camera.matrixWorldInverse.identity();
+    this.renderer.resetState();
+    this.renderer.render(this.scene, this.camera);
+  }
+}

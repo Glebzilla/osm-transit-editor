@@ -2393,3 +2393,35 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 @media (max-width: 700px) {
   .feedback-card-form #feedback-iframe { min-height: 460px; }
 }
+
+/* Новая форма платформы */
+.platform-form { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.platform-form-title { font-size: 11px; color: #dbe7fa; font-weight: 600; }
+.platform-form input[type="text"], .platform-form input:not([type]) { width: 100%; box-sizing: border-box; }
+.platform-amenities { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; padding: 5px 6px; border: 1px solid var(--border); border-radius: 7px; background: #0f1622; }
+.amenity-check { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text); cursor: pointer; white-space: nowrap; }
+.amenity-check input { margin: 0; }
+.amenity-board { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; color: var(--muted); width: 100%; }
+.amenity-board select { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: #0f1622; color: var(--text); font-size: 11px; }
+.platform-form-actions { margin: 0; }
+.platform-form-actions button { flex: 1; }
+@media (max-width: 700px) { .platform-form-actions button { min-height: 38px; } }
+
+/* Чеклист перед маршрутом */
+.stops-check-card { width: min(560px, calc(100vw - 24px)); max-height: 90vh; overflow: auto; }
+.stops-check-text { display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 1.45; color: #dbe7fa; }
+.stops-check-text p { margin: 0; }
+.stops-check-text code { padding: 1px 4px; border-radius: 4px; background: #1b2a40; color: #b9d7ff; font-size: 11px; }
+.stops-check-actions { flex-wrap: wrap; }
+.stops-check-actions button { flex: 1 1 150px; }
+
+/* Обучение управлению */
+.controls-card { width: min(600px, calc(100vw - 24px)); max-height: 90vh; overflow: auto; }
+.controls-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.controls-grid > div { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #dbe7fa; }
+.controls-grid kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; padding: 3px 6px; border: 1px solid #40567a; border-bottom-width: 3px; border-radius: 5px; background: #17243a; color: #ffffff; font-family: "Consolas", monospace; font-size: 11px; white-space: nowrap; }
+@media (max-width: 600px) { .controls-grid { grid-template-columns: 1fr; } }
+
+/* Единые всплывающие подсказки */
+.ui-tooltip { position: fixed; z-index: 120; max-width: 270px; padding: 5px 8px; border: 1px solid #3b4f78; border-radius: 6px; background: rgba(11, 17, 28, 0.96); color: #e8f1ff; font-size: 11px; line-height: 1.35; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55); pointer-events: none; }
+.ui-tooltip.hidden { display: none; }

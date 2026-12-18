@@ -78,23 +78,37 @@
       </section>
 
       <section class="stops-new" data-modes="stops">
-        <label>Остановки</label>
+        <label>Платформы</label>
         <div class="actions">
-          <button id="add-stop">+ Остановка</button>
+          <button id="add-stop" title="Поставить платформу в реальном месте на карте; stop_position создастся автоматически при выборе платформы на маршруте">+ Платформа</button>
           <button id="export-stops" disabled>Экспорт остановок</button>
         </div>
-        <div id="stop-form" class="stop-form hidden">
-          <input id="stop-name" placeholder="Название остановки" />
+        <div id="stop-form" class="stop-form platform-form hidden">
+          <div class="platform-form-title">Новая платформа</div>
+          <input id="stop-name" placeholder="Название платформы" />
           <div class="name-alt-row">
             <input id="stop-name-alt-lang" value="tt" maxlength="12" title="Код языка: tt — татарский, en — английский, cv — чувашский…" aria-label="Код языка названия" />
             <input id="stop-name-alt" placeholder="Название на другом языке (необязательно)" autocomplete="off" aria-label="Название на другом языке" />
           </div>
-          <div id="stop-platform-picker" class="platform-picker">
-            <button type="button" id="stop-platform-btn" class="stop-platform-btn" aria-haspopup="listbox" aria-expanded="false" title="Существующая платформа рядом (необязательно)">Без платформы (создать позже)</button>
-            <input type="hidden" id="stop-platform-select" value="" />
+          <div class="platform-amenities">
+            <label class="amenity-check"><input type="checkbox" id="stop-shelter" /> <span>Навес</span></label>
+            <label class="amenity-check"><input type="checkbox" id="stop-bench" /> <span>Скамейка</span></label>
+            <label class="amenity-check"><input type="checkbox" id="stop-bin" /> <span>Мусорка</span></label>
+            <label class="amenity-check"><input type="checkbox" id="stop-lit" /> <span>Освещение</span></label>
+            <label class="amenity-board">Табло
+              <select id="stop-board">
+                <option value="">— не указано —</option>
+                <option value="realtime">реальное время</option>
+                <option value="delay">задержки</option>
+                <option value="timetable">расписание</option>
+                <option value="no">нет</option>
+              </select>
+            </label>
           </div>
-          <button id="stop-save" class="primary">Сохранить</button>
-          <button id="stop-cancel">Отмена</button>
+          <div class="actions platform-form-actions">
+            <button id="stop-save" class="primary">Сохранить</button>
+            <button id="stop-cancel">Отмена</button>
+          </div>
         </div>
         <div id="new-stops" class="new-stops"></div>
       </section>
@@ -756,6 +770,40 @@
         </div>
       </div>
     </div>
+    <div id="stops-check-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="stops-check-title">
+      <div class="split-card start-card stops-check-card">
+        <h3 id="stops-check-title">Сначала проверьте остановки</h3>
+        <div class="stops-check-text">
+          <p><b>Очень важно:</b> перед рисованием или изменением маршрута проверьте, что все остановки уже есть на карте и стоят в правильных местах.</p>
+          <p><b>Платформы — в приоритете.</b> Ставьте и поправляйте платформы в режиме «Остановки»: <code>stop_position</code> создастся автоматически на текущей дороге при выборе платформы во время записи маршрута.</p>
+        </div>
+        <div class="actions split-actions stops-check-actions">
+          <button type="button" id="stops-check-open">Открыть «Остановки»</button>
+          <button type="button" id="stops-check-ok" class="primary">Я проверил — продолжить</button>
+          <button type="button" id="stops-check-cancel">Отмена</button>
+        </div>
+      </div>
+    </div>
+    <div id="controls-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="controls-title">
+      <div class="split-card start-card controls-card">
+        <h3 id="controls-title">Управление автобусом</h3>
+        <div class="controls-grid">
+          <div><kbd>W</kbd><span>прямо / ехать вперёд</span></div>
+          <div><kbd>A</kbd><span>налево на развилке</span></div>
+          <div><kbd>D</kbd><span>направо на развилке</span></div>
+          <div><kbd>S</kbd><span>назад / откатиться</span></div>
+          <div><kbd>Space</kbd><span>включить или пропустить остановку</span></div>
+          <div><kbd>Мышь</kbd><span>тащить — двигать карту, колесо — зум</span></div>
+          <div><kbd>Esc</kbd><span>остановить запись / закрыть</span></div>
+          <div><kbd>⏸ ⏹</kbd><span>пауза, скорость и конец записи — на нижней панели</span></div>
+        </div>
+        <p class="start-modal-hint">На остановках нажимайте ✔ чтобы включить объект в маршрут или ✖ чтобы пропустить; чтобы ехать дальше — кликните по дороге впереди или нажмите W.</p>
+        <div class="actions split-actions">
+          <button type="button" id="controls-ok" class="primary">Понял, поехали</button>
+        </div>
+      </div>
+    </div>
+    <div id="ui-tooltip" class="ui-tooltip hidden" role="tooltip"></div>
     <div id="stop-platform-list" class="platform-list hidden" role="listbox" aria-label="Существующая платформа рядом"></div>
     <script src="https://forms.yandex.ru/_static/embed.js"></script>
     <script type="module" src="/src/main.ts"></script>
