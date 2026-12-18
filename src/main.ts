@@ -3044,6 +3044,11 @@ function updateRoadNodeUi(): void {
     insertBtn.disabled = !active;
     insertBtn.classList.toggle('active', active && roadInsertMode);
     insertBtn.textContent = roadInsertMode ? 'Отменить вставку' : '+ Точка';
+    insertBtn.title = active
+      ? (roadInsertMode
+        ? 'Отменить вставку точки (N или Esc)'
+        : 'Вставить новую точку в way (N) · затем кликните по дороге')
+      : 'Сначала включите «Редактировать точки»';
   }
   // маркер выбранной точки
   if (roadNodeMarker) {
@@ -3282,6 +3287,17 @@ function toggleRoadNodeMoveMode(): void {
   roadInsertMode = false;
   map.getCanvas().style.cursor = moveTargetRoadNode !== null ? 'crosshair' : '';
   updateRoadNodeUi();
+}
+/** N / Insert в режиме точек: включить/сбросить вставку новой точки (сама точка ставится кликом). */
+function toggleRoadInsertMode(): void {
+  if (!roadNodeEdit || !proUi || uiMode !== 'stops') return;
+  roadInsertMode = !roadInsertMode;
+  moveTargetRoadNode = null;
+  map.getCanvas().style.cursor = roadNodeEdit ? 'crosshair' : '';
+  updateRoadNodeUi();
+  setDriveStatus(roadInsertMode
+    ? 'Кликните по дороге — вставим новую вершину · N или Esc — отмена'
+    : 'Вставка точки отменена');
 }
 function deleteRoadNode(id: number): void {
   if (roadNodeDeleteBlockReason(id)) return;
@@ -14676,12 +14692,7 @@ function bindUi(): void {
     render();
     updateRoadNodeUi();
   });
-  (document.getElementById('road-insert-toggle') as HTMLButtonElement).addEventListener('click', () => {
-    if (!roadNodeEdit || !proUi || uiMode !== 'stops') return;
-    roadInsertMode = !roadInsertMode;
-    moveTargetRoadNode = null;
-    updateRoadNodeUi();
-  });
+  (document.getElementById('road-insert-toggle') as HTMLButtonElement).addEventListener('click', () => toggleRoadInsertMode());
   (document.getElementById('road-node-move') as HTMLButtonElement).addEventListener('click', () => toggleRoadNodeMoveMode());
   (document.getElementById('road-node-delete') as HTMLButtonElement).addEventListener('click', () => void requestDeleteRoadNode());
   document.getElementById('road-tags-delete-ok')?.addEventListener('click', () => closeRoadTagsDeleteModal(true));
@@ -15793,6 +15804,15 @@ function bindUi(): void {
         && uiMode === 'stops' && (isMoving() || hasStopMoveSelection())) {
       event.preventDefault();
       toggleStopMoveMode();
+      return;
+    }
+    const isInsertKey = event.code === 'KeyN' || event.code === 'Insert'
+      || event.key.toLowerCase() === 'n' || event.key === 'Insert';
+    if (isInsertKey && !event.ctrlKey && !event.metaKey && !event.altKey
+        && roadNodeEdit && proUi && uiMode === 'stops'
+        && !document.querySelector('.split-modal:not(.hidden)')) {
+      event.preventDefault();
+      toggleRoadInsertMode();
       return;
     }
     const isDeleteKey = event.key === 'Delete' || event.code === 'Delete';
