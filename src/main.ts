@@ -20,6 +20,7 @@ import { StreetSigns3DLayer } from './render/streetsigns3d';
 import { StopAmenities3DLayer, type AmenityPlatform } from './render/amenities3d';
 import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
+import { gpxTrackBounds, parseGpxTrack, type GpxTrack } from './route/gpx';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
 import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, routeNameLanguageForCountry, type RouteMeta, type StopAreaDraft } from './route/export';
@@ -309,6 +310,161 @@ let pickingStartPlatformFor: StopCandidate | null = null;
 let preparedStartPlatform: PlatformCandidate | null = null;
 let startPairPlatformToAdd: PlatformCandidate | null = null;
 let draft: RouteDraft | null = null;
+
+/**
+ * GPX-трек-ориентир для создания/изменения маршрута.
+ *
+ * Это НЕ импорт геометрии маршрута и НЕ перенос линии трека в OSM: трек не
+ * попадает в черновик, экспорт и изменения OSM. Он нужен только во время
+ * вождения — рисуется на карте такой же объёмной 3D-линией, как остальные
+ * маршруты (и дополнительной линией при изменении существующего маршрута),
+ * чтобы было видно, куда ехать. Маршрут по-прежнему записывается по дорогам OSM.
+ */
+const GPX_TRACK_KEY = 'otc.gpxTrack.v1';
+function normalizeGpxTrack(raw: unknown): GpxTrack | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  if (typeof record.name !== 'string' || !Array.isArray(record.segments)) return null;
+  const segments: LonLat[][] = [];
+  for (const rawSegment of record.segments) {
+    if (!Array.isArray(rawSegment)) continue;
+    const segment: LonLat[] = [];
+    for (const rawPoint of rawSegment) {
+      if (!Array.isArray(rawPoint) || rawPoint.length < 2) continue;
+      const lon = Number(rawPoint[0]);
+      const lat = Number(rawPoint[1]);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      if (Math.abs(lon) > 180 || Math.abs(lat) > 90) continue;
+      segment.push([lon, lat]);
+    }
+    if (segment.length >= 2) segments.push(segment);
+  }
+  if (segments.length === 0) return null;
+  const pointCount = Number(record.pointCount);
+  const lengthM = Number(record.lengthM);
+  return {
+    name: record.name.trim() || 'GPX-трек',
+    segments,
+    pointCount: Number.isFinite(pointCount) && pointCount > 0
+      ? pointCount
+      : segments.reduce((sum, segment) => sum + segment.length, 0),
+    lengthM: Number.isFinite(lengthM) && lengthM > 0 ? lengthM : 0,
+  };
+}
+let gpxTrack: GpxTrack | null = null;
+try {
+  gpxTrack = normalizeGpxTrack(JSON.parse(localStorage.getItem(GPX_TRACK_KEY) ?? 'null'));
+} catch { /* приватный режим или битый JSON */ }
+
+function persistGpxTrack(): void {
+  try {
+    if (gpxTrack) localStorage.setItem(GPX_TRACK_KEY, JSON.stringify(gpxTrack));
+    else localStorage.removeItem(GPX_TRACK_KEY);
+  } catch { /* переполнение хранилища — трек останется только в памяти */ }
+}
+function gpxTrackSummary(): string {
+  if (!gpxTrack) return '';
+  const length = gpxTrack.lengthM >= 1000
+    ? (gpxTrack.lengthM / 1000).toFixed(gpxTrack.lengthM >= 10000 ? 0 : 1) + ' км'
+    : Math.round(gpxTrack.lengthM) + ' м';
+  return '«' + gpxTrack.name + '» · ' + gpxTrack.pointCount + ' точек · ' + length;
+}
+function updateGpxUi(): void {
+  const info = document.getElementById('gpx-info');
+  if (info) {
+    info.classList.toggle('hidden', !gpxTrack);
+    info.textContent = gpxTrack
+      ? '🧭 GPX-ориентир: ' + gpxTrackSummary()
+        + ' — объёмная линия на карте, как у маршрутов; в маршрут и OSM не экспортируется'
+      : '';
+  }
+  document.getElementById('gpx-clear')?.classList.toggle('hidden', !gpxTrack);
+  const startStatus = document.getElementById('start-gpx-status');
+  if (startStatus) {
+    startStatus.classList.remove('error');
+    startStatus.textContent = gpxTrack
+      ? 'Загружен GPX-трек-ориентир: ' + gpxTrackSummary()
+        + '. Выберите старт — трек будет виден при вождении объёмной линией.'
+      : '';
+  }
+  const modifyInfo = document.getElementById('modify-gpx-info');
+  if (modifyInfo) {
+    modifyInfo.textContent = gpxTrack
+      ? 'Трек-ориентир: ' + gpxTrackSummary() + ' — показан объёмной линией на карте'
+      : 'GPX-трек как дополнительная линия-ориентир (необязательно)';
+  }
+  document.getElementById('modify-gpx-clear')?.classList.toggle('hidden', !gpxTrack);
+}
+function syncGpxTrackLayer(): void {
+  routes3d.setGpxTrack(gpxTrack ? gpxTrack.segments : null);
+}
+function fitGpxTrack(): void {
+  if (!gpxTrack) return;
+  const bounds = gpxTrackBounds(gpxTrack);
+  if (!bounds) return;
+  const spanLon = bounds.east - bounds.west;
+  const spanLat = bounds.north - bounds.south;
+  if (spanLon < 0.0002 && spanLat < 0.0002) {
+    map.flyTo({
+      center: [(bounds.west + bounds.east) / 2, (bounds.south + bounds.north) / 2],
+      zoom: Math.max(map.getZoom(), 16),
+      duration: 600,
+    });
+    return;
+  }
+  const padLon = Math.max(0.0005, spanLon * 0.08);
+  const padLat = Math.max(0.0005, spanLat * 0.08);
+  suppressFollowUntil = Date.now() + 1200;
+  map.fitBounds([
+    [bounds.west - padLon, bounds.south - padLat],
+    [bounds.east + padLon, bounds.north + padLat],
+  ], { padding: 70, pitch: 45, bearing: 0, duration: 700 });
+}
+function clearGpxTrack(message = 'GPX-трек убран с карты'): void {
+  if (!gpxTrack) return;
+  gpxTrack = null;
+  persistGpxTrack();
+  syncGpxTrackLayer();
+  updateGpxUi();
+  setDriveStatus(message);
+}
+async function loadGpxTrackFile(file: File): Promise<void> {
+  if (file.size > 25 * 1024 * 1024) {
+    const message = 'GPX-файл слишком большой (больше 25 МБ)';
+    setDriveStatus(message);
+    setStatus(message, 'error');
+    return;
+  }
+  setDriveStatus('Читаем GPX-трек-ориентир…');
+  try {
+    const text = await file.text();
+    const track = parseGpxTrack(text, file.name);
+    gpxTrack = track;
+    persistGpxTrack();
+    syncGpxTrackLayer();
+    updateGpxUi();
+    if (!driving) fitGpxTrack();
+    const message = 'GPX-трек-ориентир: ' + gpxTrackSummary()
+      + ' — показан объёмной линией, как маршруты; в OSM не экспортируется';
+    setDriveStatus(message);
+    setStatus(message);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setDriveStatus('GPX-трек не загружен: ' + message);
+    setStatus('GPX-трек не загружен: ' + message, 'error');
+    const startStatus = document.getElementById('start-gpx-status');
+    if (startStatus) {
+      startStatus.textContent = 'Не удалось прочитать GPX: ' + message;
+      startStatus.classList.add('error');
+    }
+  }
+}
+function triggerGpxFilePicker(): void {
+  const input = document.getElementById('gpx-file') as HTMLInputElement | null;
+  if (!input) return;
+  input.value = '';
+  input.click();
+}
 let frameId = 0;
 let lastFrame = 0;
 let savedCamera: { center: [number, number]; bearing: number; pitch: number; zoom: number } | null = null;
@@ -1212,6 +1368,10 @@ function segmentDistance(point: { x: number; y: number }, a: { x: number; y: num
 
 /** Поиск ближайшей цветной 3D-линии в экранных координатах. */
 function routeAt(point: { x: number; y: number }): RouteGroup | null {
+  // Во время записи или изменения маршрута чужие маршруты остаются видны
+  // (приглушёнными) как ориентир, но не должны перехватывать клик/наведение:
+  // иначе легко случайно ткнуть в почти прозрачный чужой маршрут.
+  if (driving || routeModification) return null;
   let best: RouteGroup | null = null;
   let bestDistance = 14;
   // Когда в просмотре выбраны маршруты, остальные невидимые не должны ловить клик.
@@ -13592,6 +13752,19 @@ function bindUi(): void {
   document.getElementById('wizard-next')?.addEventListener('click', () => wizardNext());
   document.getElementById('wizard-back')?.addEventListener('click', () => wizardBack());
   document.getElementById('wizard-cancel')?.addEventListener('click', () => closeRouteWizard());
+  // GPX-трек-ориентир: загрузка/снятие (в панели вождения, в стартовом окне и в окне изменения маршрута).
+  document.getElementById('gpx-load')?.addEventListener('click', () => triggerGpxFilePicker());
+  document.getElementById('start-gpx')?.addEventListener('click', () => triggerGpxFilePicker());
+  document.getElementById('modify-gpx-load')?.addEventListener('click', () => triggerGpxFilePicker());
+  for (const id of ['gpx-clear', 'modify-gpx-clear']) {
+    document.getElementById(id)?.addEventListener('click', () => clearGpxTrack());
+  }
+  (document.getElementById('gpx-file') as HTMLInputElement | null)?.addEventListener('change', (event) => {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) void loadGpxTrackFile(file);
+  });
   document.getElementById('route-wizard')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeRouteWizard();
   });
@@ -14839,7 +15012,7 @@ function bindUi(): void {
     // выбор маршрута кликом по линии: в просмотре всегда,
     // в редактировании — когда не идёт запись и не выбираем старт
     // в «Транспорте» линии скрыты: маршрут там выбирается кликом по модельке, а не по невидимой линии
-    const canSelectRoute = uiMode !== 'stops' && !fleetActive();
+    const canSelectRoute = uiMode !== 'stops' && !fleetActive() && !driving && !routeModification;
     if (canSelectRoute) {
       const route = routeAt({ x: event.point.x, y: event.point.y });
       if (route) {
@@ -15562,6 +15735,8 @@ map.on('load', () => {
   setSignalsVisible(roadsChip ? roadsChip.classList.contains('active') : true);
   syncStopAmenitiesVisibility();
   bindUi();
+  updateGpxUi();
+  syncGpxTrackLayer();
   syncUrlReady = true;
   const hadHash = /^#\d/.test(window.location.hash);
   if (initialRelationLink) {

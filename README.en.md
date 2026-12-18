@@ -41,6 +41,10 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
   speed ×1…×100 and pause;
 - stop/platform decisions on the way: ✔ include, ✖ skip, ↩ reset; circular routes;
 - member roles `stop`, `platform`, `*_entry_only`, `*_exit_only`; manual add/remove/reorder in Pro;
+- **GPX track guide**: in the start dialog, the Driving panel and the route modification dialog you can
+  load a `.gpx` track; it is drawn on the map as the same volumetric 3D line as routes, so you can see
+  where to drive while recording/editing. This is not geometry import: the track never goes into the
+  draft, export or OSM; the route itself is still recorded along OSM roads;
 - relation tag editor with hints; default route name localized by country
   (Russia «Автобус N: …», France «Bus N : …», etc.);
 - export and OSM upload; way splitting at start/finish/turns and collapsing redundant splits;

@@ -12,6 +12,10 @@ const BASE_ALTITUDE = 0.5;
 const STEP_ALTITUDE = 0.3;
 /** Длина куска линии одного цвета при чередовании цветов маршрута, м. */
 const COLOR_CHUNK_METERS = 80;
+/** GPX-трек-ориентир: яркая линия, чтобы её было видно и на спутнике, и поверх маршрутов. */
+const GPX_TRACK_COLOR = '#ff2bd6';
+const GPX_TRACK_WIDTH = 4;
+const GPX_TRACK_OPACITY = 0.95;
 
 /** Режет линию на куски с чередующимися цветами (соседние куски делят точку стыка). */
 function splitColoredLine(coords: LonLat[], colors: string[]): { coords: LonLat[]; color: string }[] {
@@ -85,6 +89,15 @@ export class Routes3DLayer implements CustomLayerInterface {
   private dimOthers = false;
   /** Идёт запись маршрута: чужие маршруты приглушаются, чтобы не мешать рисовать. */
   private recordDim = false;
+  /**
+   * GPX-трек-ориентир (не маршрут и не геометрия для OSM). Рисуется такой же
+   * объёмной Line2-линией, как маршруты, но поверх стопки и не приглушается
+   * при записи — по нему водитель видит, куда ехать.
+   */
+  private gpxSegments: LonLat[][] = [];
+  private gpxLines: RouteLine[] = [];
+  private maxRouteSlot = -1;
+  private gpxBuiltAltitude = Number.NaN;
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     this.map = map;
@@ -142,9 +155,76 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  /**
+   * Задать GPX-трек-ориентир для показа во время вождения. Это только
+   * визуальная подсказка: она не попадает в черновик, экспорт и OSM.
+   */
+  setGpxTrack(segments: LonLat[][] | null): void {
+    this.gpxSegments = (segments ?? [])
+      .filter((segment) => segment.length >= 2)
+      .map((segment) => segment.map((coord) => [coord[0], coord[1]] as LonLat));
+    this.rebuildGpxLines();
+  }
+
+  private clearGpxLines(): void {
+    for (const entry of this.gpxLines) {
+      this.scene.remove(entry.line);
+      entry.line.geometry.dispose();
+      entry.material.dispose();
+    }
+    this.gpxLines = [];
+    this.gpxBuiltAltitude = Number.NaN;
+  }
+
+  /** Пересобрать 3D-линию GPX-трека; высота — над всеми маршрутами, чтобы не сливалась. */
+  private rebuildGpxLines(): void {
+    this.clearGpxLines();
+    if (this.gpxSegments.length === 0) {
+      this.map?.triggerRepaint();
+      return;
+    }
+    const altitude = BASE_ALTITUDE + (this.maxRouteSlot + 1) * STEP_ALTITUDE;
+    for (const coords of this.gpxSegments) {
+      if (coords.length < 2) continue;
+      const positions: number[] = [];
+      for (const coord of coords) {
+        const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
+        positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
+      }
+      const geometry = new LineGeometry();
+      geometry.setPositions(positions);
+      const material = new LineMaterial({
+        color: GPX_TRACK_COLOR,
+        linewidth: GPX_TRACK_WIDTH,
+        worldUnits: false,
+        depthTest: true,
+        depthWrite: false,
+        transparent: true,
+        opacity: GPX_TRACK_OPACITY,
+      });
+      material.resolution.copy(this.resolution);
+      const line = new Line2(geometry, material);
+      line.renderOrder = 101;
+      line.computeLineDistances();
+      this.scene.add(line);
+      this.gpxLines.push({
+        key: '__gpx_track__',
+        line,
+        material,
+        baseWidth: GPX_TRACK_WIDTH,
+        baseOpacity: GPX_TRACK_OPACITY,
+      });
+    }
+    this.gpxBuiltAltitude = altitude;
+    this.scene.visible = this.visible;
+    this.map?.triggerRepaint();
+  }
+
   setData(data: OsmData, groups: RouteGroup[]): void {
-    this.clear();
+    this.clearRoutes();
+    this.maxRouteSlot = -1;
     groups.forEach((group) => {
+      if (group.slot > this.maxRouteSlot) this.maxRouteSlot = group.slot;
       const altitude = BASE_ALTITUDE + group.slot * STEP_ALTITUDE;
       const palette = group.colors && group.colors.length > 0 ? group.colors : [group.color];
       for (const coords of routeLines(group.relation, data)) {
@@ -181,6 +261,8 @@ export class Routes3DLayer implements CustomLayerInterface {
         }
       }
     });
+    const gpxAltitude = BASE_ALTITUDE + (this.maxRouteSlot + 1) * STEP_ALTITUDE;
+    if (gpxAltitude !== this.gpxBuiltAltitude) this.rebuildGpxLines();
     this.scene.visible = this.visible;
     this.applyStyle();
     this.map?.triggerRepaint();
@@ -208,16 +290,22 @@ export class Routes3DLayer implements CustomLayerInterface {
     if (!canvas) return;
     this.resolution.set(canvas.clientWidth || canvas.width, canvas.clientHeight || canvas.height);
     for (const entry of this.lines) entry.material.resolution.copy(this.resolution);
+    for (const entry of this.gpxLines) entry.material.resolution.copy(this.resolution);
     this.map?.triggerRepaint();
   };
 
-  private clear(): void {
+  private clearRoutes(): void {
     for (const entry of this.lines) {
       this.scene.remove(entry.line);
       entry.line.geometry.dispose();
       entry.material.dispose();
     }
     this.lines = [];
+  }
+
+  private clear(): void {
+    this.clearRoutes();
+    this.clearGpxLines();
   }
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {

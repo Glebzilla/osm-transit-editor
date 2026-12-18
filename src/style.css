@@ -255,6 +255,30 @@ footer {
   opacity: 0.35;
 }
 
+/* GPX-трек-ориентир при создании маршрута: объёмная линия на карте, не часть OSM-маршрута */
+.gpx-track-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.gpx-track-bar button { padding: 5px 8px; font-size: 10px; }
+.gpx-track-bar button.hidden { display: none; }
+.gpx-info {
+  margin-top: 4px;
+  padding: 5px 7px;
+  border: 1px solid #5a2a55;
+  border-radius: 6px;
+  background: #241524;
+  color: #f3b7ea;
+  font-size: 10px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.gpx-info.hidden { display: none; }
+.modify-gpx-bar { margin: 4px 0 2px; }
+.gpx-inline-info { flex-basis: 100%; color: var(--muted); font-size: 10px; line-height: 1.3; word-break: break-word; }
+
 .data-lists details {
   margin-bottom: 6px;
 }

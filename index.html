@@ -298,6 +298,12 @@
           <input id="route-from" placeholder="откуда" />
           <input id="route-to" placeholder="куда" />
         </div>
+        <div class="gpx-track-bar" title="GPX-трек — ориентир для вождения: рисуется объёмной 3D-линией, как маршруты, но не переносится в OSM и не экспортируется">
+          <button id="gpx-load" type="button">📁 GPX-трек</button>
+          <button id="gpx-clear" type="button" class="hidden" title="Убрать GPX-трек с карты">✖ Убрать трек</button>
+          <input id="gpx-file" type="file" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden />
+        </div>
+        <div id="gpx-info" class="gpx-info hidden"></div>
         <div id="drive-status">Маршрут не начат</div>
         <div id="wrong-way" class="wrong-way hidden">⚠ едем против одностороннего</div>
         <div id="split-warning" class="wrong-way hidden">⚠ старт или финиш в середине way — при экспорте будет разрезано</div>
@@ -543,6 +549,11 @@
       </details>
       <div class="modify-warning">⚠ Перед изменением проверьте, что все недостающие остановки уже нарисованы в режиме «Остановки».</div>
       <div class="modify-hint">Новый участок записывается до выбранной остановки возврата. Заканчивайте поездку («Закончить участок» / Esc) <b>ПОСЛЕ</b> места внесения изменений.</div>
+      <div class="gpx-track-bar modify-gpx-bar" title="GPX-трек — дополнительная объёмная линия-ориентир при изменении маршрута; не переносится в OSM и не экспортируется">
+        <button type="button" id="modify-gpx-load" title="Загрузить GPX-трек как дополнительную линию-ориентир при изменении маршрута">📁 GPX-трек (ориентир)</button>
+        <button type="button" id="modify-gpx-clear" class="hidden" title="Убрать GPX-трек с карты">✖ Убрать</button>
+        <span id="modify-gpx-info" class="gpx-inline-info">GPX-трек как дополнительная линия-ориентир (необязательно)</span>
+      </div>
       <label class="feedback-label" for="modify-start-stop">С какой остановки меняем маршрут?</label>
       <select id="modify-start-stop"></select>
       <div id="modify-error" class="feedback-status error"></div>
@@ -782,6 +793,8 @@
           <button type="button" id="start-existing" class="start-choice primary-choice"><b>🚏 Существующая остановка</b><span>кликните по ней или платформе на карте</span></button>
           <button type="button" id="start-new" class="start-choice"><b>➕ Создать новую остановку</b><span>укажите место на дороге и введите название</span></button>
           <button type="button" id="start-road" class="start-choice pro-only"><b>🛣 С дороги</b><span>просто клик по дороге (Pro)</span></button>
+          <button type="button" id="start-gpx" class="start-choice" title="GPX-трек — ориентир при вождении: объёмная линия, как у маршрутов, но не геометрия для OSM"><b>📁 Загрузить GPX-трек</b><span>объёмная линия-ориентир при вождении · маршрут по-прежнему записывается по дорогам OSM</span></button>
+          <div id="start-gpx-status" class="quick-jump-status"></div>
           <div class="actions split-actions">
             <button type="button" id="start-modal-cancel">Отмена</button>
           </div>
