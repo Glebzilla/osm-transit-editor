@@ -23,9 +23,14 @@ const COLOR_CHUNK_METERS = 80;
 const GPX_TRACK_COLOR = '#ff2bd6';
 const GPX_TRACK_WIDTH = 4;
 const GPX_TRACK_OPACITY = 0.95;
+/** «Червь» черновика: самый низкий уровень (ниже маршрутов), толще линий маршрутов. */
+const WORM_ALTITUDE = 0.12;
+const WORM_OUTLINE_WIDTH = 12.5;
+const WORM_BODY_WIDTH = 9;
+const WORM_CHUNK_METERS = 7;
 
 /** Режет линию на куски с чередующимися цветами (соседние куски делят точку стыка). */
-function splitColoredLine(coords: LonLat[], colors: string[]): { coords: LonLat[]; color: string }[] {
+function splitColoredLine(coords: LonLat[], colors: string[], chunkMeters = COLOR_CHUNK_METERS): { coords: LonLat[]; color: string }[] {
   const out: { coords: LonLat[]; color: string }[] = [];
   let idx = 0;
   let current: LonLat[] = [coords[0]];
@@ -37,13 +42,13 @@ function splitColoredLine(coords: LonLat[], colors: string[]): { coords: LonLat[
     let pos = 0;
     if (segLen <= 0) continue;
     while (segLen - pos > 1e-6) {
-      const take = Math.min(COLOR_CHUNK_METERS - walked, segLen - pos);
+      const take = Math.min(chunkMeters - walked, segLen - pos);
       const t = (pos + take) / segLen;
       const point: LonLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
       current.push(point);
       walked += take;
       pos += take;
-      if (walked >= COLOR_CHUNK_METERS - 1e-6) {
+      if (walked >= chunkMeters - 1e-6) {
         out.push({ coords: current, color: colors[idx % colors.length] });
         idx++;
         current = [point];
@@ -93,6 +98,7 @@ export class Routes3DLayer implements CustomLayerInterface {
   private lines: RouteLine[] = [];
   private visible = true;
   private selectedKey: string | null = null;
+  private referenceKey: string | null = null;
   private dimOthers = false;
   /** Идёт запись маршрута: чужие маршруты приглушаются, чтобы не мешать рисовать. */
   private recordDim = false;
@@ -103,6 +109,8 @@ export class Routes3DLayer implements CustomLayerInterface {
    */
   private gpxSegments: LonLat[][] = [];
   private gpxLines: RouteLine[] = [];
+  private draftPath: LonLat[] = [];
+  private wormLines: RouteLine[] = [];
   private maxRouteAltitude = BASE_ALTITUDE;
   /** Фактические высоты линий по ключу группы из последнего setData. */
   private groupAltitudes = new Map<string, number>();
@@ -162,10 +170,75 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  /** Маршрут-ориентир, выбранный за основу при рисовании нового маршрута. */
+  setReference(key: string | null): void {
+    if (this.referenceKey === key) return;
+    this.referenceKey = key;
+    this.applyStyle();
+    this.map?.triggerRepaint();
+  }
+
+  /** Линия черновика «червь»: чёрно-белая объёмная, на самом низком уровне. */
+  setDraftPath(path: LonLat[] | null): void {
+    const next = (path ?? []).map((p) => [p[0], p[1]] as LonLat);
+    const same = next.length === this.draftPath.length
+      && next.every((p, i) => p[0] === this.draftPath[i][0] && p[1] === this.draftPath[i][1]);
+    if (same) return;
+    this.draftPath = next;
+    this.rebuildWormLines();
+  }
+
   /** Во время записи приглушить чужие маршруты (они остаются видны для ориентира). */
   setRecordDim(dim: boolean): void {
     this.recordDim = dim;
     this.applyStyle();
+    this.map?.triggerRepaint();
+  }
+
+  private clearWormLines(): void {
+    for (const entry of this.wormLines) {
+      this.scene.remove(entry.line);
+      entry.line.geometry.dispose();
+      entry.material.dispose();
+    }
+    this.wormLines = [];
+  }
+
+  private rebuildWormLines(): void {
+    this.clearWormLines();
+    if (this.draftPath.length < 2) {
+      this.map?.triggerRepaint();
+      return;
+    }
+    const addLine = (coords: LonLat[], color: string, width: number, altitude: number, renderOrder: number): void => {
+      if (coords.length < 2) return;
+      const positions: number[] = [];
+      for (const coord of coords) {
+        const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
+        positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
+      }
+      const geometry = new LineGeometry();
+      geometry.setPositions(positions);
+      const material = new LineMaterial({
+        color,
+        linewidth: width,
+        worldUnits: false,
+        depthTest: true,
+        depthWrite: false,
+        transparent: true,
+        opacity: 0.98,
+      });
+      material.resolution.copy(this.resolution);
+      const line = new Line2(geometry, material);
+      line.renderOrder = renderOrder;
+      line.computeLineDistances();
+      this.scene.add(line);
+      this.wormLines.push({ key: '__draft_worm__', line, material, baseWidth: width, baseOpacity: 0.98 });
+    };
+    // Тёмный контур-основа, затем чередующиеся белые и чёрные сегменты поверх.
+    addLine(this.draftPath, '#0b0b0b', WORM_OUTLINE_WIDTH, WORM_ALTITUDE - 0.01, 98);
+    const chunks = splitColoredLine(this.draftPath, ['#f8f8f8', '#141414'], WORM_CHUNK_METERS);
+    for (const chunk of chunks) addLine(chunk.coords, chunk.color, WORM_BODY_WIDTH, WORM_ALTITUDE, 99);
     this.map?.triggerRepaint();
   }
 
@@ -287,9 +360,14 @@ export class Routes3DLayer implements CustomLayerInterface {
   private applyStyle(): void {
     for (const entry of this.lines) {
       const selected = entry.key === this.selectedKey;
+      const reference = entry.key === this.referenceKey;
       const dimmed = this.dimOthers && this.selectedKey !== null && !selected;
       const base = entry.baseWidth;
-      if (this.recordDim) {
+      if (reference && !selected) {
+        // Маршрут-ориентир при рисовании нового маршрута: ярко и толще обычных линий.
+        entry.material.linewidth = base >= 4 ? base * 1.8 : base * 1.6;
+        entry.material.opacity = 0.95;
+      } else if (this.recordDim) {
         // Во время рисования чужие маршруты приглушены, но хорошо различимы для ориентира.
         entry.material.linewidth = selected ? (base >= 4 ? base * 1.25 : base * 1.2) : Math.max(1.6, base * 0.8);
         entry.material.opacity = selected ? 0.75 : 0.34;
@@ -299,7 +377,7 @@ export class Routes3DLayer implements CustomLayerInterface {
       }
       entry.material.transparent = true;
       // Выбранная линия всегда рисуется поверх остальных (даже если она ниже по высоте).
-      entry.line.renderOrder = selected ? 102 : 100;
+      entry.line.renderOrder = selected ? 102 : reference ? 101 : 100;
     }
   }
 
@@ -309,6 +387,7 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.resolution.set(canvas.clientWidth || canvas.width, canvas.clientHeight || canvas.height);
     for (const entry of this.lines) entry.material.resolution.copy(this.resolution);
     for (const entry of this.gpxLines) entry.material.resolution.copy(this.resolution);
+    for (const entry of this.wormLines) entry.material.resolution.copy(this.resolution);
     this.map?.triggerRepaint();
   };
 
@@ -324,6 +403,7 @@ export class Routes3DLayer implements CustomLayerInterface {
   private clear(): void {
     this.clearRoutes();
     this.clearGpxLines();
+    this.clearWormLines();
   }
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {

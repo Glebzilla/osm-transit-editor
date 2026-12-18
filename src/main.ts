@@ -10,7 +10,7 @@ import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } f
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer, routeLineAltitude } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
@@ -18,6 +18,7 @@ import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3
 import { Signals3DLayer } from './render/signals3d';
 import { StreetSigns3DLayer } from './render/streetsigns3d';
 import { StopAmenities3DLayer, type AmenityPlatform } from './render/amenities3d';
+import { StopDomes3DLayer, type StopDomePoint } from './render/stopDomes3d';
 import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { gpxTrackBounds, parseGpxTrack, type GpxTrack } from './route/gpx';
@@ -47,6 +48,11 @@ const MAX_AUTO_AREA = 0.006;
 
 initEsriImageryProtocol();
 
+// MapLibre с hash:true сам дописывает #zoom/lat/lon при создании карты — запоминаем,
+// был ли хэш в исходной ссылке, иначе ?rel=ID без хэша считался «с видом из ссылки»
+// и маршрут не приближался.
+const hadInitialUrlHash = /^#\d/.test(window.location.hash);
+
 const map = new MapLibreMap({
   container: 'map',
   style: baseStyle(),
@@ -72,6 +78,16 @@ const bus3d = new BusExtrasLayer();
 const signals3d = new Signals3DLayer();
 const streetSigns3d = new StreetSigns3DLayer();
 const stopAmenities3d = new StopAmenities3DLayer();
+const stopDomes3d = new StopDomes3DLayer();
+let activeDomePoints: StopDomePoint[] = [];
+let draftDomePoints: StopDomePoint[] = [];
+function syncStopDomes(): void {
+  stopDomes3d.setPoints([...draftDomePoints, ...activeDomePoints]);
+}
+function updateDraftLine(path: number[][]): void {
+  updateDraft(map, path);
+  routes3d.setDraftPath(path.length > 1 ? path.map((p) => [p[0], p[1]] as LonLat) : null);
+}
 /** 3D-обустройство остановок показываем только в режиме «Остановки» (и по чипу слоя). */
 function syncStopAmenitiesVisibility(): void {
   const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
@@ -465,6 +481,98 @@ function triggerGpxFilePicker(): void {
   input.value = '';
   input.click();
 }
+/**
+ * Маршрут-ориентир при рисовании нового маршрута: показываем его линию (или только
+ * остановки, если way нет) и подсвечиваем остановки. В новый маршрут и OSM он не
+ * переносится; сбрасывается после загрузки нового маршрута или кнопкой «Убрать ориентир».
+ */
+const DRAFT_REFERENCE_KEY = 'otc.draftReferenceRoute.v1';
+let draftReferenceRelationId: number | null = null;
+try {
+  const raw = Number(localStorage.getItem(DRAFT_REFERENCE_KEY));
+  if (Number.isInteger(raw) && raw > 0) draftReferenceRelationId = raw;
+} catch { /* приватный режим */ }
+
+function persistDraftReference(): void {
+  try {
+    if (draftReferenceRelationId !== null) localStorage.setItem(DRAFT_REFERENCE_KEY, String(draftReferenceRelationId));
+    else localStorage.removeItem(DRAFT_REFERENCE_KEY);
+  } catch { /* не критично */ }
+}
+
+function draftReferenceRelation(): OsmRelation | null {
+  const id = draftReferenceRelationId;
+  if (id === null || deletedRelations.has(id)) return null;
+  return data.relations.get(id) ?? null;
+}
+
+function draftReferenceGroup(): RouteGroup | null {
+  const id = draftReferenceRelationId;
+  if (id === null || deletedRelations.has(id)) return null;
+  return groupRoutes(routeRelations()).find((group) => group.relation.id === id) ?? null;
+}
+
+function updateDraftReferenceUi(): void {
+  const group = draftReferenceGroup();
+  const relation = group?.relation ?? draftReferenceRelation();
+  const bar = document.getElementById('route-reference-bar');
+  const info = document.getElementById('route-reference-info');
+  if (!group || !relation) {
+    bar?.classList.add('hidden');
+    info?.classList.add('hidden');
+    return;
+  }
+  const wayCount = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).length;
+  const stopCount = relation.members.filter((member) => member.type === 'node'
+    && (isStopRole(member.role) || isPlatformMemberRole(member.role))).length;
+  bar?.classList.remove('hidden');
+  if (info) {
+    info.classList.remove('hidden');
+    info.textContent = '🧭 Ориентир: ' + group.label + ' · ' + group.name
+      + ' · дорог: ' + wayCount + ', остановок: ' + stopCount
+      + (wayCount === 0 ? ' — только остановки (дорог в отношении нет)' : ' — линия и остановки видны на карте');
+  }
+}
+
+function setDraftReferenceRoute(id: number | null, refresh = true): void {
+  draftReferenceRelationId = id;
+  persistDraftReference();
+  updateDraftReferenceUi();
+  if (refresh) {
+    render();
+    updateRoutePanel();
+  }
+}
+
+let referenceRouteLoading = false;
+async function ensureReferenceRouteLoaded(): Promise<void> {
+  const id = draftReferenceRelationId;
+  if (id === null || id <= 0) return;
+  if (data.relations.has(id) && fullRelations.has(id)) {
+    updateDraftReferenceUi();
+    return;
+  }
+  if (referenceRouteLoading) return;
+  referenceRouteLoading = true;
+  try {
+    const loaded = await fetchRelationFull(id);
+    fullCache.set(id, loaded);
+    mergeData(data, loaded);
+    applyLocalDataModifications(data);
+    reapplyRoadEdits();
+    refreshGraph(false);
+    fullRelations.add(id);
+    if (!routeIds.includes(id)) routeIds.push(id);
+    render();
+    updateRoutePanel();
+    updateDraftReferenceUi();
+  } catch (error) {
+    console.warn('reference route load failed', error);
+  } finally {
+    referenceRouteLoading = false;
+  }
+}
+
 let frameId = 0;
 let lastFrame = 0;
 let savedCamera: { center: [number, number]; bearing: number; pitch: number; zoom: number } | null = null;
@@ -3705,6 +3813,10 @@ function closeStopsChecklist(ok: boolean): void {
 }
 async function beginNewRouteWithCheck(): Promise<void> {
   if (!(await askStopsChecklist())) return;
+  const refGroup = selectedGroup();
+  if (refGroup && isTransitGroup(refGroup) && refGroup.relation.id > 0) {
+    setDraftReferenceRoute(refGroup.relation.id, false);
+  }
   hideWelcome();
   setMode('route');
   selectRoute(null);
@@ -4015,7 +4127,7 @@ function startModificationFromModal(): void {
   routeCopy = null;
   closeModifyModal();
   draft = null;
-  updateDraft(map, []);
+  updateDraftLine([]);
   startStopCandidate = null;
   startPlatformCandidate = null;
   startPoint = [startPointCoord[0], startPointCoord[1]];
@@ -4063,7 +4175,7 @@ function startExtensionModification(mode: 'start' | 'end'): void {
     routeCopy = null;
     closeModifyModal();
     draft = null;
-    updateDraft(map, []);
+    updateDraftLine([]);
     startStopCandidate = null;
     startPlatformCandidate = null;
     startPoint = null;
@@ -4110,7 +4222,7 @@ function startExtensionModification(mode: 'start' | 'end'): void {
   routeCopy = null;
   closeModifyModal();
   draft = null;
-  updateDraft(map, []);
+  updateDraftLine([]);
   startStopCandidate = null;
   startPlatformCandidate = null;
   startPoint = [lastPoint[0], lastPoint[1]];
@@ -5409,7 +5521,7 @@ async function applyRouteModification(): Promise<void> {
     document.getElementById('modify-minimap')?.classList.add('hidden');
     routeModification = null;
     draft = null;
-    updateDraft(map, []);
+    updateDraftLine([]);
     updateStart(map, null);
     setStart(null);
     startPoint = null;
@@ -5668,7 +5780,7 @@ function cancelModification(): void {
   routeCopy = null;
   if (driving) stopDrive('Изменение отменено');
   draft = null;
-  updateDraft(map, []);
+  updateDraftLine([]);
   updateStart(map, null);
   setStart(null);
   startPoint = null;
@@ -6292,13 +6404,18 @@ function render(): void {
   updateNewStops(map, createdStops);
   renderOutlines();
   // Если маршрут выбран, подписи остальных не засоряют карту (линии остаются приглушёнными).
+  const referenceGroup = draftReferenceGroup();
   const labelKeys = new Set<string>();
   if (selectedGroup) labelKeys.add(selectedGroup.key);
+  if (referenceGroup) labelKeys.add(referenceGroup.key);
   if (uiMode === 'view') for (const key of viewPinnedRoutes) labelKeys.add(key);
   const labelGroups = labelKeys.size > 0
     ? drawGroups.filter((group) => labelKeys.has(group.key))
     : drawGroups;
   updateRouteLabels(map, data, labelGroups);
+  routes3d.setReference(referenceGroup?.key ?? null);
+  updateReferenceRouteStops(map, referenceGroup ? referenceGroup.relation : null, data);
+  updateDraftReferenceUi();
   updateModifyDirectionArrows();
   drawModifyMinimap();
   updateRouteHit(map, data, drawGroups);
@@ -6377,6 +6494,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     }
     void ensurePendingRouteGeometryLoaded();
     void ensureDraftRouteGeometryLoaded();
+    void ensureReferenceRouteLoaded();
     if (localDraftRestoreNotice) {
       setStatus(localDraftRestoreNotice);
       localDraftRestoreNotice = '';
@@ -6421,6 +6539,7 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
     render();
     void ensurePendingRouteGeometryLoaded();
     void ensureDraftRouteGeometryLoaded();
+    void ensureReferenceRouteLoaded();
     if (localDraftRestoreNotice) {
       setStatus(localDraftRestoreNotice);
       localDraftRestoreNotice = '';
@@ -10148,7 +10267,7 @@ function syncFaceFromRoute(): void {
 function openFinishModal(): void {
   if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) return;
   if (!routeModification && alignNewRouteToStops(draft)) {
-    updateDraft(map, draft.path);
+    updateDraftLine(draft.path);
     refreshDraftStops();
   }
   syncFaceFromRoute();
@@ -10407,21 +10526,23 @@ function memberAccessLabel(access?: StopAccess): string {
 }
 
 function refreshDraftStops(): void {
-  const points: [number, number][] = [];
+  const points: StopDomePoint[] = [];
   for (const stop of draft?.stops ?? []) {
     if ((stop.role ?? 'stop') === 'platform') {
       const platformPt = livePlatformPoint(stop.platform ?? { type: 'node', id: stop.stopId });
-      if (platformPt) points.push(platformPt);
+      if (platformPt) points.push({ lon: platformPt[0], lat: platformPt[1], color: 0xffa94d, radius: 3.7, opacity: 0.38 });
       continue;
     }
     const point = liveNodePoint(stop.stopId);
-    if (point) points.push(point);
+    if (point) points.push({ lon: point[0], lat: point[1], color: 0xf5f7fb, radius: 4, opacity: 0.4 });
     if (stop.platform) {
       const platformPt = livePlatformPoint(stop.platform);
-      if (platformPt) points.push(platformPt);
+      if (platformPt) points.push({ lon: platformPt[0], lat: platformPt[1], color: 0xffa94d, radius: 3.7, opacity: 0.38 });
     }
   }
-  updateDraftStops(map, points);
+  draftDomePoints = points;
+  syncStopDomes();
+  updateDraftStops(map, []);
 }
 
 
@@ -10884,7 +11005,7 @@ function memberAccessSelect(member: RouteStop, index: number): HTMLSelectElement
 /** Всё, что нужно обновить после правки состава, когда контроллера уже нет. */
 function refreshAfterDraftStops(): void {
   if (!draft) return;
-  updateDraft(map, draft.path);
+  updateDraftLine(draft.path);
   refreshDraftStops();
   renderDraftMembers();
   updateRoutePanel();
@@ -11286,7 +11407,7 @@ function cloneDraftState(value: RouteDraft): RouteDraft {
 
 function refreshAfterDraftTrim(): void {
   draftSnapshot = draft ? { ways: draft.ways.length, stops: draft.stops.length } : null;
-  updateDraft(map, draft?.path ?? []);
+  updateDraftLine(draft?.path ?? []);
   refreshDraftStops();
   updateSplitWarning();
   updateDriveStatus();
@@ -11488,7 +11609,8 @@ function deleteDraftFromRepair(): void {
   discardDraftCutPick();
   draft = null;
   draftSnapshot = null;
-  updateDraft(map, []);
+  if (!routeModification) setDraftReferenceRoute(null, false);
+  updateDraftLine([]);
   refreshDraftStops();
   updateSplitWarning();
   updateRoutePanel();
@@ -12360,7 +12482,7 @@ async function startDrive(): Promise<void> {
         // «Начать новый маршрут» из вопроса о черновике — через мастер нового маршрута.
         draft = null;
         draftSnapshot = null;
-        updateDraft(map, []);
+        updateDraftLine([]);
         refreshDraftStops();
         renderDraftMembers();
         updateRoutePanel();
@@ -12394,7 +12516,7 @@ async function startDrive(): Promise<void> {
   };
   if (!continueDraft && !isModification) {
     draft = null;
-    updateDraft(map, []);
+    updateDraftLine([]);
   }
   if (!controlsTutorialSeen && !continueDraft) await showControlsTutorial();
   updateStart(map, null);
@@ -12469,7 +12591,7 @@ async function startDrive(): Promise<void> {
       ensureRoads: (node) => ensureNodeRoads(node),
       onDraft: (next) => {
         draft = next;
-        updateDraft(map, next.path);
+        updateDraftLine(next.path);
         refreshDraftStops();
         updateDriveStatus();
         updateRoutePanel();
@@ -12584,7 +12706,7 @@ function stopDrive(message = 'Маршрут остановлен', offerFinish 
   updateHoverRoad(map, null);
   showJunction(null);
   showStop(null);
-  updateDraft(map, draft?.path ?? []);
+  updateDraftLine(draft?.path ?? []);
   updateStart(map, startPoint, startLabel);
   updateDriveControls();
   document.getElementById('wrong-way')?.classList.add('hidden');
@@ -13205,7 +13327,7 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
 async function prepareSplit(): Promise<SplitPlan | string | null> {
   if (!draft || draft.ways.length === 0) return null;
   if (alignNewRouteToStops(draft)) {
-    updateDraft(map, draft.path);
+    updateDraftLine(draft.path);
     refreshDraftStops();
   }
   const requests = splitRequestsForDraft(draft);
@@ -13726,7 +13848,8 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   routeModification = null;
   draft = null;
   draftSnapshot = null;
-  updateDraft(map, []);
+  setDraftReferenceRoute(null, false);
+  updateDraftLine([]);
   updateStart(map, null);
   setStart(null);
   startPoint = null;
@@ -15881,6 +16004,10 @@ function bindUi(): void {
   document.getElementById('wizard-cancel')?.addEventListener('click', () => closeRouteWizard());
   // GPX-трек-ориентир: загрузка/снятие (в панели вождения, в стартовом окне и в окне изменения маршрута).
   document.getElementById('gpx-load')?.addEventListener('click', () => triggerGpxFilePicker());
+  document.getElementById('route-reference-clear')?.addEventListener('click', () => {
+    setDraftReferenceRoute(null);
+    setDriveStatus('Маршрут-ориентир убран');
+  });
   document.getElementById('start-gpx')?.addEventListener('click', () => triggerGpxFilePicker());
   document.getElementById('modify-gpx-load')?.addEventListener('click', () => triggerGpxFilePicker());
   for (const id of ['gpx-clear', 'modify-gpx-clear']) {
@@ -18333,7 +18460,7 @@ function restoreLocalDraftIfNeeded(): void {
     }
     reapplyRoadEdits();
     routeTagsViewState = '';
-    updateDraft(map, draft?.path ?? []);
+    updateDraftLine(draft?.path ?? []);
     refreshStopCandidates();
     renderCreatedStops();
     renderCreatedXmasList();
@@ -18356,6 +18483,16 @@ document.addEventListener('visibilitychange', () => {
 
 map.on('load', () => {
   initLayers(map);
+  setActiveStopDomeSink((points) => {
+    activeDomePoints = points.map((p) => ({
+      lon: p.lon,
+      lat: p.lat,
+      color: p.kind === 'platform' ? 0x8cf5bd : 0xffd166,
+      radius: p.kind === 'platform' ? 3.1 : 3.5,
+      opacity: 0.38,
+    }));
+    syncStopDomes();
+  });
   // Светофоры, знаки, зебры и стоп-линии — обычные слои MapLibre. Добавляем их
   // ДО 3D-слоёв (транспорт, маршруты, ёлки), чтобы разметка не рисовалась поверх машин.
   signals3d.attach(map);
@@ -18365,6 +18502,7 @@ map.on('load', () => {
   map.addLayer(fleet3d);
   map.addLayer(streetSigns3d);
   map.addLayer(stopAmenities3d);
+  map.addLayer(stopDomes3d);
   if (map.getLayer('platform-points')) map.moveLayer('platform-points');
   if (map.getLayer('platform-labels')) map.moveLayer('platform-labels');
   if (map.getLayer('new-stops-dot')) map.moveLayer('new-stops-dot');
@@ -18386,8 +18524,10 @@ map.on('load', () => {
   bindUi();
   updateGpxUi();
   syncGpxTrackLayer();
+  updateDraftReferenceUi();
+  void ensureReferenceRouteLoaded();
   syncUrlReady = true;
-  const hadHash = /^#\d/.test(window.location.hash);
+  const hadHash = hadInitialUrlHash;
   if (initialRelationLink) {
     // Ссылка на отношение: ?rel=ID&mode=edit / ?edit=ID / ?view=ID
     setMode(initialRelationLink.mode);

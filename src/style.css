@@ -2596,3 +2596,6 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .route-disable-prefix { margin: 0 0 8px; color: #c6d2e6; font-size: 11px; line-height: 1.4; }
 .route-disable-prefix code { color: #9fe7b5; font-family: Consolas, "Courier New", monospace; }
 #route-disable-modal .actions { align-items: center; }
+
+#route-reference-info { border-color: #3b5f9e; background: #13213a; color: #cfe0ff; }
+#route-reference-bar button { border-color: #3b5f9e; background: #1b2a44; color: #dfe9ff; }

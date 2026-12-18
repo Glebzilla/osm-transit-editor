@@ -389,7 +389,7 @@ function onewayArrowFeatures(coords: LonLat[], direction: number): Feature[] {
 export function initLayers(map: MapLibreMap): void {
   addOnewayArrowImage(map);
   addRouteDirectionArrowImage(map);
-  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices']) addSource(map, id);
+  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices']) addSource(map, id);
   // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
   // на отдалённых масштабах, где наши данные ещё не загружены.
   if (!map.getSource('place-labels')) {
@@ -725,12 +725,25 @@ export function initLayers(map: MapLibreMap): void {
     id: 'active-stop',
     type: 'circle',
     source: 'active-stop',
+    layout: { visibility: 'none' },
     paint: {
       'circle-radius': 11,
       'circle-color': ['case', ['==', ['get', 'kind'], 'platform'], '#8cf5bd', '#ffd166'],
       'circle-opacity': 0.35,
       'circle-stroke-color': ['case', ['==', ['get', 'kind'], 'platform'], '#8cf5bd', '#ffd166'],
       'circle-stroke-width': 3,
+    },
+  });
+  map.addLayer({
+    id: 'reference-route-stops',
+    type: 'circle',
+    source: 'reference-route-stops',
+    paint: {
+      'circle-radius': ['case', ['==', ['get', 'kind'], 'platform'], 8, 9],
+      'circle-color': ['case', ['==', ['get', 'kind'], 'platform'], '#8cf5bd', '#ffd166'],
+      'circle-opacity': 0.2,
+      'circle-stroke-color': ['case', ['==', ['get', 'kind'], 'platform'], '#8cf5bd', '#ffd166'],
+      'circle-stroke-width': 2.5,
     },
   });
 
@@ -865,7 +878,7 @@ export function initLayers(map: MapLibreMap): void {
     id: 'draft-route-casing',
     type: 'line',
     source: 'draft',
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    layout: { 'line-cap': 'round', 'line-join': 'round', visibility: 'none' },
     paint: {
       'line-color': '#141414',
       'line-width': 12,
@@ -876,7 +889,7 @@ export function initLayers(map: MapLibreMap): void {
     id: 'draft-route',
     type: 'line',
     source: 'draft',
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    layout: { 'line-cap': 'round', 'line-join': 'round', visibility: 'none' },
     paint: {
       'line-color': '#ffd166',
       'line-width': 7,
@@ -888,6 +901,7 @@ export function initLayers(map: MapLibreMap): void {
     id: 'draft-stop-ring-black',
     type: 'line',
     source: 'draft-stop-rings',
+    layout: { visibility: 'none' },
     paint: {
       'line-color': '#111111',
       'line-width': 5,
@@ -898,6 +912,7 @@ export function initLayers(map: MapLibreMap): void {
     id: 'draft-stop-ring-white',
     type: 'line',
     source: 'draft-stop-rings',
+    layout: { visibility: 'none' },
     paint: {
       'line-color': '#ffffff',
       'line-width': 3,
@@ -1664,6 +1679,16 @@ export function updateCurrentRoad(map: MapLibreMap, path: number[][] | null): vo
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 
+export interface ActiveStopDomePoint {
+  lon: number;
+  lat: number;
+  kind: 'stop' | 'platform';
+}
+let activeStopDomeSink: ((points: ActiveStopDomePoint[]) => void) | null = null;
+export function setActiveStopDomeSink(sink: ((points: ActiveStopDomePoint[]) => void) | null): void {
+  activeStopDomeSink = sink;
+}
+
 export function updateActiveStop(
   map: MapLibreMap,
   point: [number, number] | null,
@@ -1681,6 +1706,36 @@ export function updateActiveStop(
       geometry: { type: 'Point', coordinates: platformPoint },
       properties: { kind: 'platform' },
     });
+  }
+  (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
+  const domes: ActiveStopDomePoint[] = [];
+  if (point) domes.push({ lon: point[0], lat: point[1], kind: 'stop' });
+  if (platformPoint) domes.push({ lon: platformPoint[0], lat: platformPoint[1], kind: 'platform' });
+  activeStopDomeSink?.(domes);
+}
+
+/** Подсветить остановки/платформы маршрута-ориентира при рисовании нового маршрута. */
+export function updateReferenceRouteStops(
+  map: MapLibreMap,
+  relation: { members: Array<{ type: string; ref: number; role: string }> } | null,
+  data: { nodes: Map<number, { lon: number; lat: number }> },
+): void {
+  const source = map.getSource('reference-route-stops');
+  if (!source) return;
+  const features: Feature[] = [];
+  if (relation) {
+    for (const member of relation.members) {
+      if (member.type !== 'node') continue;
+      const node = data.nodes.get(member.ref);
+      if (!node) continue;
+      const isPlatform = member.role === 'platform' || member.role.startsWith('platform_');
+      if (!isPlatform && !(member.role === 'stop' || member.role.startsWith('stop_'))) continue;
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [node.lon, node.lat] },
+        properties: { kind: isPlatform ? 'platform' : 'stop' },
+      });
+    }
   }
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
@@ -1823,7 +1878,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     foot: LINEAR_LEVELS.flatMap((level) => ['pedestrian-casing-' + level, 'pedestrian-paths-' + level, 'pedestrian-dashed-' + level]),
     addresses: ['addresses', 'address-labels'],
     stops: ['platform-fill', 'platform-line', 'stops', 'stop-labels'],
-    routes: ['route-hit', 'route-labels', 'junction-arrows', 'route-direction-arrows'],
+    routes: ['route-hit', 'route-labels', 'junction-arrows', 'route-direction-arrows', 'reference-route-stops'],
   };
   for (const id of ids[group] ?? []) {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
