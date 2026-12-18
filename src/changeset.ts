@@ -83,6 +83,14 @@ export function osmChangeFromOsm(osmXml: string): { xml: string; created: number
   return { xml: osmChange, created, modified, deleted, total: created + modified + deleted, osmChange };
 }
 
+/** Добавить changeset="id" ко всем node/way/relation в osmChange: OSM API требует его у изменяемых и удаляемых объектов. */
+export function withChangesetId(osmChangeXml: string, changesetId: number): string {
+  return osmChangeXml.replace(/<(node|way|relation)\b([^>]*?)(\/?)>/g, (full, tag: string, attrs: string, slash: string) => {
+    if (/\bchangeset="/.test(attrs)) return full;
+    return '<' + tag + attrs + ' changeset="' + changesetId + '"' + slash + '>';
+  });
+}
+
 const OSM_API = 'https://api.openstreetmap.org/api/0.6';
 
 /** Текст ошибки OSM API: убираем HTML-страницу, оставляем короткую суть. */
@@ -152,7 +160,7 @@ export async function uploadOsmChange(
     const uploadRes = await fetch(OSM_API + '/changeset/' + changesetId + '/upload', {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'text/xml; charset=utf-8' },
-      body: osmChangeXml,
+      body: withChangesetId(osmChangeXml, changesetId),
     });
     const uploadText = await uploadRes.text().catch(() => '');
     if (!uploadRes.ok) {
