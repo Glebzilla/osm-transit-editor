@@ -750,7 +750,62 @@ function renderHistory(): void {
   button.disabled = history.length === 0;
   const redoButton = document.getElementById('history-redo') as HTMLButtonElement;
   if (redoButton) redoButton.disabled = !undone.some((entry) => !!entry.redo);
+  renderPendingRouteDeletions();
   layoutPanels();
+}
+
+/** Удалённые, но ещё не загруженные в OSM маршруты: показываем в истории с кнопкой возврата. */
+function renderPendingRouteDeletions(): void {
+  const box = document.getElementById('pending-deletions');
+  if (!box) return;
+  const deleted = [...deletedRelations]
+    .map((id) => data.relations.get(id))
+    .filter((rel): rel is OsmRelation => !!rel
+      && (rel.tags.type === 'route' || rel.tags.type === 'route_master' || !!rel.tags.route || !!rel.tags.route_master));
+  box.textContent = '';
+  box.classList.toggle('hidden', deleted.length === 0);
+  if (deleted.length === 0) return;
+  const title = document.createElement('div');
+  title.className = 'pending-deletions-title';
+  title.textContent = 'Удалённые маршруты (ещё не загружены в OSM) — можно вернуть:';
+  box.appendChild(title);
+  for (const rel of deleted) {
+    const row = document.createElement('div');
+    row.className = 'pending-deletion-row';
+    const label = document.createElement('span');
+    const name = rel.tags.name || rel.tags.ref || ('#' + rel.id);
+    label.textContent = name + ' · relation #' + rel.id;
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.textContent = '↩ Вернуть';
+    restore.title = 'Отменить удаление этого маршрута и вернуть его на карту и в список';
+    restore.addEventListener('click', () => restoreDeletedRoute(rel.id));
+    row.append(label, restore);
+    box.appendChild(row);
+  }
+}
+
+function restoreDeletedRoute(id: number): void {
+  const rel = data.relations.get(id);
+  if (!rel || !deletedRelations.has(id)) return;
+  deletedRelations.delete(id);
+  for (const [masterId, set] of [...pendingMasterRemovals]) {
+    if (!set.has(id)) continue;
+    const next = new Set(set);
+    next.delete(id);
+    if (next.size === 0) pendingMasterRemovals.delete(masterId);
+    else pendingMasterRemovals.set(masterId, next);
+  }
+  render();
+  updateRoutePanel();
+  updateRunButtons();
+  updateExportButton();
+  renderHistory();
+  scheduleLocalDraftSave();
+  const label = rel.tags.name || rel.tags.ref || ('#' + id);
+  const message = 'Маршрут «' + label + '» возвращён — удаление отменено';
+  setStatus(message);
+  setDriveStatus(message);
 }
 
 function pushHistory(label: string, undo: () => void, redo?: () => void): void {
