@@ -752,7 +752,9 @@ async function confirmReferenceAdd(): Promise<void> {
 
 let referenceRoutesLoading = false;
 async function ensureReferenceRouteLoaded(): Promise<void> {
-  const ids = referenceRouteIds.filter((id) => id > 0 && !(data.relations.has(id) && fullRelations.has(id)));
+  const partialActive = partialLoadingActive();
+  const ids = referenceRouteIds.filter((id) => id > 0 && !(data.relations.has(id)
+    && (fullRelations.has(id) || (partialActive && partialRelations.has(id)))));
   if (ids.length === 0) {
     updateDraftReferenceUi();
     return;
@@ -763,15 +765,37 @@ async function ensureReferenceRouteLoaded(): Promise<void> {
     let changed = false;
     for (const id of ids) {
       try {
-        const loaded = await fetchRelationFull(id);
-        fullCache.set(id, loaded);
-        mergeData(data, loaded);
-        applyLocalDataModifications(data);
-        reapplyRoadEdits();
-        refreshGraph(false);
-        fullRelations.add(id);
-        if (!routeIds.includes(id)) routeIds.push(id);
-        changed = true;
+        if (partialActive) {
+          // Ориентиры подчиняются тому же режиму неполной загрузки: видимая часть + начало и конец.
+          let localChanged = false;
+          if (!data.relations.has(id)) {
+            const meta = await fetchRelation(id);
+            mergeData(data, meta);
+            applyLocalDataModifications(data);
+            localChanged = true;
+          }
+          if (!routeIds.includes(id)) {
+            routeIds.push(id);
+            localChanged = true;
+          }
+          if (localChanged) {
+            reapplyRoadEdits();
+            refreshGraph(false);
+          }
+          await ensurePartialRelationById(id, { silent: true });
+          changed = true;
+        } else {
+          const loaded = await fetchRelationFull(id);
+          fullCache.set(id, loaded);
+          mergeData(data, loaded);
+          applyLocalDataModifications(data);
+          reapplyRoadEdits();
+          refreshGraph(false);
+          fullRelations.add(id);
+          partialRelations.delete(id);
+          if (!routeIds.includes(id)) routeIds.push(id);
+          changed = true;
+        }
       } catch (error) {
         console.warn('reference route load failed #' + id, error);
       }
@@ -1917,10 +1941,7 @@ function mergeKnownRoutesInto(target: OsmData): void {
 
 
 /** Частичная загрузка отношения: метаданные + уже загруженная видимая геометрия + первый/последний way и крайние остановки. */
-async function ensurePartialRelation(key: string): Promise<void> {
-  const group = visibleGroups().find((entry) => entry.key === key);
-  if (!group) return;
-  const id = group.relation.id;
+async function ensurePartialRelationById(id: number, options?: { silent?: boolean }): Promise<void> {
   if (id < 0) return;
   const inFlight = partialRelationLoads.get(id) ?? relationLoads.get(id);
   if (inFlight) return inFlight;
@@ -2011,13 +2032,12 @@ async function ensurePartialRelation(key: string): Promise<void> {
       }
       partialRelations.add(id);
       fullRelations.delete(id);
-      relation = data.relations.get(id) ?? relation;
       render();
       updateRoutePanel();
-      setStatus('Маршрут загружен частично: видимая часть + начало и конец');
+      if (!options?.silent) setStatus('Маршрут загружен частично: видимая часть + начало и конец');
     } catch (error) {
       console.warn('partial relation load failed', error);
-      setStatus('Не удалось частично загрузить маршрут: ' + (error instanceof Error ? error.message : String(error)), 'error');
+      if (!options?.silent) setStatus('Не удалось частично загрузить маршрут: ' + (error instanceof Error ? error.message : String(error)), 'error');
     } finally {
       partialRelationLoads.delete(id);
     }
@@ -2026,14 +2046,17 @@ async function ensurePartialRelation(key: string): Promise<void> {
   return task;
 }
 
+function ensurePartialRelation(key: string): Promise<void> {
+  const group = visibleGroups().find((entry) => entry.key === key);
+  if (!group) return Promise.resolve();
+  return ensurePartialRelationById(group.relation.id);
+}
+
 function ensureRelationLoaded(key: string): Promise<void> {
   return partialLoadingActive() ? ensurePartialRelation(key) : ensureFullRelation(key);
 }
 
-async function ensureFullRelation(key: string): Promise<void> {
-  const group = visibleGroups().find((entry) => entry.key === key);
-  if (!group) return;
-  const id = group.relation.id;
+async function ensureFullRelationById(id: number): Promise<void> {
   // Копия маршрута до загрузки имеет временный отрицательный id — её не нужно тянуть из OSM API.
   if (id < 0) return;
   const inFlight = relationLoads.get(id);
@@ -2058,6 +2081,12 @@ async function ensureFullRelation(key: string): Promise<void> {
   })();
   relationLoads.set(id, task);
   return task;
+}
+
+function ensureFullRelation(key: string): Promise<void> {
+  const group = visibleGroups().find((entry) => entry.key === key);
+  if (!group) return Promise.resolve();
+  return ensureFullRelationById(group.relation.id);
 }
 
 
@@ -17004,11 +17033,13 @@ function bindUi(): void {
     if (partialRelationsPref) {
       const group = selectedGroup();
       if (group && group.relation.id > 0 && !fullRelations.has(group.relation.id)) void ensurePartialRelation(group.key);
+      void ensureReferenceRouteLoaded();
       setStatus('Неполная загрузка маршрутов включена: видимая часть + начало и конец');
     } else {
       for (const id of [...partialRelations]) {
         const group = visibleGroups().find((entry) => entry.relation.id === id);
         if (group) void ensureFullRelation(group.key);
+        else void ensureFullRelationById(id);
       }
       setStatus('Неполная загрузка маршрутов выключена — маршруты загружаются полностью');
     }
