@@ -130,6 +130,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
   private root = new THREE.Group();
   private renderer?: THREE.WebGLRenderer;
   private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
+  private models: Array<{ outer: THREE.Group; merc: MercatorCoordinate }> = [];
   private signature: string | null = null;
   private visible = true;
 
@@ -160,6 +161,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
   onRemove(): void {
     this.map?.off('resize', this.resize);
     this.root.clear();
+    this.models = [];
     this.unitBox.dispose();
     this.unitCyl.dispose();
     this.unitSphere.dispose();
@@ -187,6 +189,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     if (sig === this.signature) return;
     this.signature = sig;
     this.root.clear();
+    this.models = [];
     if (active.length === 0) {
       this.map?.triggerRepaint();
       return;
@@ -471,11 +474,19 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     }
 
     this.root.add(outer);
+    this.models.push({ outer, merc });
   }
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
     if (!this.renderer || !this.visible || !this.map) return;
     if (this.map.getZoom() < MIN_ZOOM || this.root.children.length === 0) return;
+    // Локальный origin — в центре текущего вида: мировые координаты моделей малы,
+    // float32-матрицы не теряют мелкие детали (иначе фигурки «дрожат» и z-fighting).
+    const center = this.map.getCenter();
+    this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    for (const item of this.models) {
+      item.outer.position.set(item.merc.x - this.origin.x, item.merc.y - this.origin.y, 0);
+    }
     const projection = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix);
     const translation = new THREE.Matrix4().makeTranslation(this.origin.x, this.origin.y, this.origin.z);
     const viewProjection = projection.multiply(translation);

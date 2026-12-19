@@ -27,6 +27,9 @@ interface DomeEntry {
   model: THREE.Group;
   mesh: THREE.Mesh;
   isCone: boolean;
+  merc: MercatorCoordinate;
+  radius: number;
+  height: number;
 }
 
 const ORIGIN: [number, number] = [49.105, 55.774];
@@ -116,9 +119,12 @@ export class StopDomes3DLayer implements CustomLayerInterface {
         model.add(mesh);
         outer.add(model);
         this.root.add(outer);
-        entry = { outer, model, mesh, isCone };
+        entry = { outer, model, mesh, isCone, merc, radius: 0, height: 0 };
         this.entries[i] = entry;
       }
+      entry.merc = merc;
+      entry.radius = points[i].radius ?? DEFAULT_RADIUS_M;
+      entry.height = points[i].height ?? 8;
       entry.outer.position.set(merc.x - this.origin.x, merc.y - this.origin.y, 0.12 * unit);
       // Локальная фигура поднята по +Y; поворачиваем, чтобы +Y стал высотой (Z) в Mercator.
       entry.model.rotation.x = Math.PI / 2;
@@ -142,6 +148,13 @@ export class StopDomes3DLayer implements CustomLayerInterface {
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
     if (!this.renderer || !this.map || this.root.children.length === 0) return;
+    // Локальный origin в центре вида — меньше ошибка float32 для мелких полусфер.
+    const center = this.map.getCenter();
+    this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    for (const entry of this.entries) {
+      const zMerc = 0.12 * entry.merc.meterInMercatorCoordinateUnits();
+      entry.outer.position.set(entry.merc.x - this.origin.x, entry.merc.y - this.origin.y, zMerc);
+    }
     // Конусы-ориентиры держим заметными на любом зуме (на обзорном масштабе они крупнее в метрах).
     const zoom = this.map.getZoom();
     const coneFactor = Math.max(0.8, Math.min(16, Math.pow(2, 16 - zoom)));
