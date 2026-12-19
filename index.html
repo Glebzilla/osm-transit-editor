@@ -9,6 +9,13 @@
     <link rel="icon" href="./favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <meta name="theme-color" content="#0f1622" />
+    <link rel="alternate" hreflang="ru" href="https://glebzilla.github.io/osm-transit-editor/" />
+    <link rel="alternate" hreflang="en" href="https://glebzilla.github.io/osm-transit-editor/?lang=en" />
+    <link rel="alternate" hreflang="fr" href="https://glebzilla.github.io/osm-transit-editor/?lang=fr" />
+    <link rel="alternate" hreflang="es" href="https://glebzilla.github.io/osm-transit-editor/?lang=es" />
+    <link rel="alternate" hreflang="zh" href="https://glebzilla.github.io/osm-transit-editor/?lang=zh" />
+    <link rel="alternate" hreflang="ar" href="https://glebzilla.github.io/osm-transit-editor/?lang=ar" />
+    <link rel="alternate" hreflang="x-default" href="https://glebzilla.github.io/osm-transit-editor/" />
   </head>
   <body>
     <div id="splash" aria-hidden="true">
@@ -1108,6 +1115,10 @@
           <p>Это <b>alpha</b>-версия: возможны ошибки. Перед загрузкой в OSM проверяйте изменения в окне загрузки.</p>
           <p>Черновик сохраняется локально в браузере и восстанавливается после перезагрузки или входа через OSM; после успешной загрузки в OSM он очищается.</p>
           <p>Данные © участники OpenStreetMap · подложка © Esri · подписи © OpenFreeMap.</p>
+        </div>
+        <div class="about-lang">
+          <label for="lang-select">Язык интерфейса</label>
+          <select id="lang-select" title="Язык интерфейса (официальные языки ООН)"></select>
         </div>
         <div class="about-experiment pro-only">
           <div class="about-experiment-title">Экспериментальная идея</div>

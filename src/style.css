@@ -2808,3 +2808,8 @@ body:not(.pro-ui) .visual-tag-toggle.state-unset {
 
 .feedback-telegram { margin-top: -4px; }
 .feedback-telegram a { color: #8fc7ff; font-weight: 600; }
+
+/* Выбор языка интерфейса в окне «О программе» */
+.about-lang { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 4px; padding: 6px 8px; border: 1px solid #3b4f78; border-radius: 8px; background: #121c2e; font-size: 11px; color: #cfe3ff; }
+.about-lang select { flex: 0 1 190px; min-width: 0; padding: 4px 6px; border: 1px solid #3b4f78; border-radius: 6px; background: #0f1828; color: var(--text); font-size: 11px; }
+html[dir="rtl"] body { direction: rtl; }

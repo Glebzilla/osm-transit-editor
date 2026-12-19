@@ -40,8 +40,10 @@ import { groupRoutes, isStopRole, parseOsmBulbColors, routeBounds, routeColor, r
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
 import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange, type OsmUploadResult, type OsmVersionConflict } from './changeset';
+import { initI18n, t } from './i18n';
 
 setWorkerUrl(workerUrl);
+initI18n();
 
 const KAZAN: BBox = { west: 49.100, south: 55.770, east: 49.110, north: 55.778 };
 const MAX_AUTO_AREA = 0.006;
@@ -19039,7 +19041,7 @@ function bindUi(): void {
   refreshOsmAuthUi();
   void initOsmAuth();
   // Ссылка «Поддержать разработку»: константа или переопределение через localStorage 'otc.donateUrl'.
-  const DEFAULT_DONATE_URL = 'https://github.com/sponsors/Glebzilla';
+  const DEFAULT_DONATE_URL = 'https://boosty.to/glebzilla';
   const resolveDonateUrl = (): string => {
     try {
       const override = localStorage.getItem('otc.donateUrl')?.trim() ?? '';
