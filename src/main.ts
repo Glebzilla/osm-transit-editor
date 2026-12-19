@@ -9098,12 +9098,23 @@ function selectExistingPlatform(platform: ExistingPlatformSel): void {
   renderStopEdit();
 }
 
+function cancelPendingStopPlacement(): boolean {
+  if (!pendingStopForPlatform && !pendingPlatformForStop && !pickingExistingPlatformFor) return false;
+  pendingStopForPlatform = null;
+  pendingPlatformForStop = null;
+  pickingExistingPlatformFor = null;
+  updateActiveStop(map, null, null);
+  map.getCanvas().style.cursor = '';
+  setDriveStatus('Размещение остановки/платформы отменено');
+  return true;
+}
+
 function beginPlatformForStop(): void {
   if (!selectedStop || selectedStop.platform) return;
   pendingPlatformForStop = selectedStop;
   pendingStopForPlatform = null;
   map.getCanvas().style.cursor = 'crosshair';
-  setDriveStatus('Кликните рядом с «' + selectedStop.label + '» — где платформа');
+  setDriveStatus('Кликните рядом с «' + selectedStop.label + '» — где платформа · Esc — отмена');
 }
 
 function beginStopForPlatform(): void {
@@ -9111,7 +9122,7 @@ function beginStopForPlatform(): void {
   pendingStopForPlatform = selectedExistingPlatform;
   pendingPlatformForStop = null;
   map.getCanvas().style.cursor = 'crosshair';
-  setDriveStatus('Кликните, где поставить остановку для платформы «' + selectedExistingPlatform.name + '»');
+  setDriveStatus('Кликните, где поставить остановку для платформы «' + selectedExistingPlatform.name + '» · Esc — отмена');
 }
 
 function beginPickExistingPlatformForStop(): void {
@@ -18495,6 +18506,10 @@ function bindUi(): void {
       map.getCanvas().style.cursor = '';
       setDriveStatus('Создание платформы отменено');
       event.preventDefault();
+      return;
+    }
+    if (event.key === 'Escape' && (pendingStopForPlatform || pendingPlatformForStop || pickingExistingPlatformFor)) {
+      if (cancelPendingStopPlacement()) event.preventDefault();
       return;
     }
     if (wireModalResolve) {
