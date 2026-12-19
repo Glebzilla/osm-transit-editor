@@ -105,10 +105,11 @@ interface SegmentRecord {
   wayAdded: boolean;
   pathStart: number;
   stopsStart: number;
-  /** Первый новый сегмент после «Продолжить»: при откате к нему старый черновик не стирается. */
-  resumedBase?: boolean;
-  /** Направление прохождения первого сегмента продолженного черновика. */
+  /** Направление прохождения сегмента (1 — вдоль ребра, -1 — против). */
   direction?: 1 | -1;
+  /** Прогресс на ребре в начале и конце сегмента (для Continue/обрезки посередине way). */
+  startProgress?: number;
+  endProgress?: number;
 }
 
 const STOP_RADIUS = 28;
@@ -259,7 +260,6 @@ export class DriveController {
   private readonly history: SegmentRecord[] = [];
   /** Продолжаем существующий черновик, а не начинаем с нуля. */
   private readonly resumedFromDraft: boolean;
-  private readonly baseProgress: number;
 
   active = true;
 
@@ -302,7 +302,6 @@ export class DriveController {
       start,
     );
     this.resumedFromDraft = !!initialDraft && initialDraft.path.length > 0;
-    this.baseProgress = this.progress;
     this.duration = segmentDuration(first.length, this.speedFactor);
     this.draft = initialDraft
       ? {
@@ -440,6 +439,7 @@ export class DriveController {
     const oneway = tags.oneway === 'yes' || tags.oneway === '1' || tags.oneway === 'true';
     const reverseOnly = tags.oneway === '-1';
     this.wrongWay = this.direction === -1 ? oneway : reverseOnly;
+    const endProgress = this.direction === 1 ? 1 : 0;
     if (!this.resumedFromDraft) {
       this.draft.ways = [this.edge.wayId];
       // Путь начинается ровно в точке старта (она может быть в середине ребра)
@@ -449,11 +449,13 @@ export class DriveController {
       const end = this.direction === 1 ? coords[coords.length - 1] : coords[0];
       const position = this.position();
       this.draft.path = distanceMeters(position, end) > 0.05 ? [position, end] : [position];
-      this.history.push({ edge: this.edge, wayAdded: true, pathStart: 0, stopsStart: 0 });
+      this.history.push({
+        edge: this.edge, wayAdded: true, pathStart: 0, stopsStart: 0,
+        direction: this.direction, startProgress: this.progress, endProgress,
+      });
     } else {
-      // Продолжение черновика: старый участок не трогаем (только дописываем новый),
-      // но первый новый сегмент кладём в историю, чтобы S откатывал именно его,
-      // возвращая автобус к точке продолжения и не стирая черновик.
+      // Продолжение черновика: дописываем новый участок и кладём сегмент в историю,
+      // чтобы S откатывал именно его (а затем и хвост черновика), не теряя старую линию.
       const pathStart = this.draft.path.length;
       const stopsStart = this.draft.stops.length;
       const wayAdded = this.draft.ways.length === 0 || this.draft.ways[this.draft.ways.length - 1] !== this.edge.wayId;
@@ -461,8 +463,17 @@ export class DriveController {
       const coords = this.edge.coords;
       const end = this.direction === 1 ? coords[coords.length - 1] : coords[0];
       const position = this.position();
-      if (distanceMeters(position, end) > 0.5) this.draft.path.push(end);
-      this.history.push({ edge: this.edge, wayAdded, pathStart, stopsStart, resumedBase: true, direction: this.direction });
+      const appended = distanceMeters(position, end) > 0.5;
+      if (appended) this.draft.path.push(end);
+      // Старт ровно в конце последнего way без нового пути — не плодим пустой
+      // сегмент: задний ход сразу начнёт стирать хвост черновика.
+      const noopStart = !appended && !wayAdded && this.direction === 1 && this.progress >= 0.999;
+      if (!noopStart) {
+        this.history.push({
+          edge: this.edge, wayAdded, pathStart, stopsStart,
+          direction: this.direction, startProgress: this.progress, endProgress,
+        });
+      }
     }
     this.callbacks.onDraft(this.snapshot());
   }
@@ -556,8 +567,18 @@ export class DriveController {
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
     this.visitSkipped.clear();
-    const baseRollback = this.history.length === 1 && !!this.history[0].resumedBase;
-    this.rollbackTarget = baseRollback ? this.baseProgress : (this.direction === 1 ? 0 : 1);
+    if (this.history.length === 0 && this.draft.path.length > 1) {
+      const tail = this.findLastDraftSegment();
+      if (tail) {
+        this.edge = tail.edge;
+        this.direction = tail.direction === -1 ? -1 : 1;
+        this.progress = tail.endProgress !== undefined ? tail.endProgress : 1;
+        this.history.push(tail);
+      }
+    }
+    const top = this.history[this.history.length - 1];
+    const startProgress = top?.startProgress;
+    this.rollbackTarget = startProgress !== undefined ? startProgress : (this.direction === 1 ? 0 : 1);
     this.duration = Math.max(0.05, Math.min(20,
       (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
   }
@@ -1066,7 +1087,7 @@ export class DriveController {
       const last = this.draft.path[this.draft.path.length - 1];
       if (!last || distanceMeters(last, coord) > 0.5) this.draft.path.push(coord);
     }
-    this.history.push({ edge, wayAdded, pathStart, stopsStart });
+    this.history.push({ edge, wayAdded, pathStart, stopsStart, direction: 1, startProgress: 0, endProgress: 1 });
     this.callbacks.onDraft(this.snapshot());
   }
 
@@ -1080,45 +1101,166 @@ export class DriveController {
     this.draft.path.length = Math.min(this.draft.path.length, record.pathStart);
     if (record.wayAdded && this.draft.ways.length > 0) this.draft.ways.pop();
 
+    // История могла закончиться на стыке нового участка и старого черновика:
+    // подхватываем последний сегмент черновика, чтобы задний ход продолжал стирать
+    // линию маршрута, а не останавливался на границе.
+    if (this.history.length === 0 && this.draft.path.length > 1) {
+      const tail = this.findLastDraftSegment();
+      if (tail) this.history.push(tail);
+    }
     if (this.history.length === 0) {
-      if (record.resumedBase) {
-        // Откатились к точке продолжения черновика: старый черновик цел,
-        // снова стоим на старте и даём выбрать направление.
-        this.edge = record.edge;
-        this.direction = 1;
-        this.progress = this.baseProgress;
-        this.wrongWay = false;
-        this.pendingEdge = null;
-        this.pendingTarget = null;
-        this.pendingDouble = false;
-        this.state = 'start';
-        this.callbacks.onEdge(record.edge);
-        this.callbacks.onDraft(this.snapshot());
-        this.callbacks.onPose(this.position(), record.edge.heading, 0);
-        this.callbacks.onStart?.();
-        return;
-      }
       this.active = false;
       this.state = 'idle';
       this.callbacks.onDraft(this.snapshot());
       this.callbacks.onFinished();
       return;
     }
+    this.restoreAtRecord(this.history[this.history.length - 1]);
+  }
 
-    const previous = this.history[this.history.length - 1];
-    const prevDirection: 1 | -1 = previous.resumedBase && previous.direction === -1 ? -1 : 1;
-    this.edge = previous.edge;
-    this.direction = prevDirection;
-    this.progress = prevDirection === 1 ? 1 : 0;
+  /** Вернуть автобус к концу сегмента record (развилка/точка продолжения). */
+  private restoreAtRecord(record: SegmentRecord): void {
+    const direction: 1 | -1 = record.direction === -1 ? -1 : 1;
+    this.edge = record.edge;
+    this.direction = direction;
+    this.progress = record.endProgress !== undefined
+      ? record.endProgress
+      : (direction === 1 ? 1 : 0);
+    this.wrongWay = false;
+    this.pendingEdge = null;
+    this.pendingTarget = null;
+    this.pendingDouble = false;
+    const atEnd = Math.abs(this.progress - 1) <= 0.02 || Math.abs(this.progress) <= 0.02;
+    if (!atEnd) {
+      // Черновик обрезан/остановлен посередине way — продолжаем с этой точки.
+      this.state = 'start';
+      this.junction = null;
+      this.callbacks.onJunction(null);
+      this.callbacks.onEdge(record.edge);
+      this.callbacks.onPose(this.position(), record.edge.heading, 0);
+      this.callbacks.onDraft(this.snapshot());
+      this.callbacks.onStart?.();
+      return;
+    }
+    const atTo = this.progress > 0.5;
+    const prevNode = atTo ? record.edge.to : record.edge.from;
+    const prevNodeId = atTo ? record.edge.from.id : record.edge.to.id;
+    const prevHeading = atTo ? record.edge.heading : (record.edge.heading + 180) % 360;
     this.state = 'junction';
-    const prevNode = prevDirection === 1 ? previous.edge.to : previous.edge.from;
-    const prevNodeId = prevDirection === 1 ? previous.edge.from.id : previous.edge.to.id;
-    const prevHeading = prevDirection === 1 ? previous.edge.heading : (previous.edge.heading + 180) % 360;
-    this.junction = this.graph.options(prevNode, previous.edge, prevHeading, prevNodeId);
+    this.junction = this.graph.options(prevNode, record.edge, prevHeading, prevNodeId);
     this.callbacks.onJunction(this.junction.length > 0 ? this.junction : null);
-    this.callbacks.onEdge(previous.edge);
+    this.callbacks.onEdge(record.edge);
     this.callbacks.onPose(this.position(), prevHeading, 0);
     this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Найти в графе ребро, соответствующее участку полилинии черновика a→b. */
+  private edgeForSegment(a: LonLat, b: LonLat, requiredWayId?: number): GraphEdge | null {
+    if (distanceMeters(a, b) <= 0.5) return null;
+    const mode = this.draft.mode;
+    const allowedWays = new Set(this.draft.ways);
+    let best: { edge: GraphEdge; score: number } | null = null;
+    for (const edge of this.graph.edges) {
+      if (edge.mode !== mode) continue;
+      if (requiredWayId !== undefined) {
+        if (edge.wayId !== requiredWayId) continue;
+      } else if (allowedWays.size > 0 && !allowedWays.has(edge.wayId)) {
+        continue;
+      }
+      const c0 = edge.coords[0];
+      const c1 = edge.coords[edge.coords.length - 1];
+      const distA = distanceToSegment(a, c0, c1);
+      const distB = distanceToSegment(b, c0, c1);
+      if (distA > 2.5 || distB > 2.5) continue;
+      const ta = projectOnEndpoints(c0, c1, a);
+      const tb = projectOnEndpoints(c0, c1, b);
+      if (tb < ta - 0.02) continue;
+      const score = (distA + distB) * 100
+        + (Math.abs(ta) + Math.abs(tb - 1)) * edge.length;
+      if (!best || score < best.score) best = { edge, score };
+    }
+    return best?.edge ?? null;
+  }
+
+  /** Расстояние вдоль текущей полилинии черновика до точки с индексом index. */
+  private pathDistanceToIndex(index: number): number {
+    const path = this.draft.path;
+    let acc = 0;
+    for (let i = 1; i <= index && i < path.length; i++) {
+      acc += distanceMeters(path[i - 1], path[i]);
+    }
+    return acc;
+  }
+
+  /** Расстояние вдоль полилинии до ближайшей к point точки (или null, если далеко). */
+  private pathAlong(point: LonLat): number | null {
+    const path = this.draft.path;
+    let acc = 0;
+    let best = Infinity;
+    let bestAlong = 0;
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1];
+      const b = path[i];
+      const segLen = distanceMeters(a, b);
+      const hit = nearestPointOnSegment(point, a, b);
+      if (hit.dist < best) {
+        best = hit.dist;
+        bestAlong = acc + projectOnEndpoints(a, b, point) * segLen;
+      }
+      acc += segLen;
+    }
+    return best <= 150 ? bestAlong : null;
+  }
+
+  private stopDraftPoint(stop: RouteStop): LonLat | null {
+    if (stop.created) return [stop.created.lon, stop.created.lat];
+    if ((stop.role ?? 'stop') === 'platform' && stop.platform) {
+      const ref = stop.platform;
+      const found = this.platforms.find((item) => item.ref.type === ref.type && item.ref.id === ref.id)
+        ?? this.platforms.find((item) => item.ref.id === ref.id);
+      if (found) return [found.lon, found.lat];
+    }
+    const candidate = this.stops.find((item) => item.node.id === stop.stopId);
+    if (candidate) return [candidate.lon, candidate.lat];
+    return null;
+  }
+
+  /**
+   * Восстановить по полилинии последний сегмент старого черновика:
+   * нужен, чтобы «назад» стирал и ранее нарисованную часть маршрута.
+   */
+  private findLastDraftSegment(): SegmentRecord | null {
+    const path = this.draft.path;
+    const n = path.length;
+    if (n < 2) return null;
+    const a = path[n - 2];
+    const b = path[n - 1];
+    const edge = this.edgeForSegment(a, b);
+    if (!edge) return null;
+    let wayAdded = true;
+    if (n > 2) {
+      const prevEdge = this.edgeForSegment(path[n - 3], path[n - 2], edge.wayId);
+      if (prevEdge) wayAdded = false;
+    }
+    const pathStart = n > 2 ? n - 1 : 0;
+    const startAlong = this.pathDistanceToIndex(n - 2);
+    let stopsStart = 0;
+    for (const stop of this.draft.stops) {
+      const pt = this.stopDraftPoint(stop);
+      const along = pt ? this.pathAlong(pt) : null;
+      if (along === null || along <= startAlong + 1) stopsStart += 1;
+    }
+    const startProgress = projectOnEndpoints(edge.coords[0], edge.coords[1], a);
+    const endProgress = projectOnEndpoints(edge.coords[0], edge.coords[1], b);
+    return {
+      edge,
+      wayAdded,
+      pathStart,
+      stopsStart,
+      direction: 1,
+      startProgress,
+      endProgress,
+    };
   }
 
   /** Ставит автобус в точку остановки на текущем ребре. */
