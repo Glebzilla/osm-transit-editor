@@ -7977,7 +7977,8 @@ let proTipIndex = 0;
 function updateProTip(): void {
   const el = document.getElementById('pro-tip');
   if (!el) return;
-  el.textContent = proUi ? PRO_TIPS[proTipIndex % PRO_TIPS.length] : '';
+  // Панель подсказок показывается в обоих режимах — и в простом, и в Pro.
+  el.textContent = PRO_TIPS[proTipIndex % PRO_TIPS.length] ?? '';
 }
 window.setInterval(() => {
   proTipIndex = (proTipIndex + 1) % PRO_TIPS.length;
