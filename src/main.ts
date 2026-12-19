@@ -8892,6 +8892,7 @@ function applyStopTags(): void {
   const target = resolveStopTagTarget();
   if (!target) return;
   target.setTags(stopTagsFromRows());
+  syncSelectedStopNamesFromTags();
   updateExportButton();
   // Если у остановки/платформы поменяли имя, авто-теги from/to маршрута должны обновиться.
   updateAutoRouteTags();
@@ -8975,6 +8976,7 @@ function applyStopVisualLive(mutate: (tags: Record<string, string>) => void): vo
   const next = { ...target.getTags() };
   mutate(next);
   target.setTags(pruneEmptyStopTags(next));
+  syncSelectedStopNamesFromTags();
   stopTagRows = stopTagRowsFromTags(target.getTags());
   updateExportButton();
   updateAutoRouteTags();
@@ -8989,6 +8991,7 @@ function applyStopVisualDiscrete(field: string, mutate: (tags: Record<string, st
   const cleaned = pruneEmptyStopTags(next);
   if (sameTags(target.getTags(), cleaned)) return;
   target.setTags(cleaned);
+  syncSelectedStopNamesFromTags();
   stopTagRows = stopTagRowsFromTags(cleaned);
   updateExportButton();
   updateAutoRouteTags();
@@ -10218,6 +10221,29 @@ function toggleDelete(): void {
   renderStopEdit();
 }
 
+/** Актуальное имя остановки/платформы из живых тегов (с учётом только что введённого переименования). */
+function liveStopDisplayName(stopId: number, fallback: string): string {
+  const tags = editedNodes.get(stopId) ?? data.nodes.get(stopId)?.tags;
+  return (tags?.name ?? '').trim() || (tags?.ref ?? '').trim() || fallback;
+}
+function livePlatformDisplayName(platform: { id: number; type: 'node' | 'way' }, fallback: string): string {
+  const tags = platform.type === 'node'
+    ? (editedNodes.get(platform.id) ?? data.nodes.get(platform.id)?.tags)
+    : (editedWays.get(platform.id) ?? data.ways.get(platform.id)?.tags);
+  return (tags?.name ?? '').trim() || fallback;
+}
+/** Обновить закэшированные подписи выбранных объектов после правки их тегов/названия. */
+function syncSelectedStopNamesFromTags(): void {
+  if (selectedExistingPlatform) {
+    const live = livePlatformDisplayName(selectedExistingPlatform, '');
+    if (live) selectedExistingPlatform.name = live;
+  }
+  if (selectedStop) {
+    const live = liveStopDisplayName(selectedStop.node.id, '');
+    if (live) selectedStop.label = live;
+  }
+}
+
 function createArea(): void {
   // Платформа без stop_area: создаём отношение от платформы через её парную stop_position.
   if (selectedExistingPlatform) {
@@ -10225,15 +10251,18 @@ function createArea(): void {
     if (stopAreaRelationsForPlatform(platform).length > 0 || stopAreaDraftsForPlatform(platform).length > 0) return;
     const linked = platformLinkedStop(platform);
     if (!linked) return;
+    const areaName = livePlatformDisplayName(platform, platform.name)
+      || liveStopDisplayName(linked.node.id, linked.label)
+      || platform.name;
     const area: StopAreaDraft = {
       id: nextAreaId--,
-      name: platform.name,
+      name: areaName,
       stopId: linked.node.id,
       platformType: platform.type,
       platformId: platform.id,
     };
     newAreas.push(area);
-    pushHistory('отношение остановки для платформы «' + platform.name + '»', () => {
+    pushHistory('отношение остановки для платформы «' + areaName + '»', () => {
       const index = newAreas.indexOf(area);
       if (index >= 0) newAreas.splice(index, 1);
     }, () => {
@@ -10241,7 +10270,7 @@ function createArea(): void {
     });
     renderStopEdit();
     renderOutlines();
-    setDriveStatus('отношение остановки для платформы «' + platform.name + '» и stop_position #' + linked.node.id + ' добавлено в черновик');
+    setDriveStatus('отношение остановки для платформы «' + areaName + '» и stop_position #' + linked.node.id + ' добавлено в черновик');
     return;
   }
   if (!selectedStop) return;
@@ -10251,15 +10280,16 @@ function createArea(): void {
     ? { type: selectedStop.platform.type, id: selectedStop.platform.id }
     : draft ? { type: 'node' as const, id: draft.tempId } : null;
   if (!platformRef) return;
+  const stopName = liveStopDisplayName(selectedStop.node.id, selectedStop.label);
   const area: StopAreaDraft = {
     id: nextAreaId--,
-    name: selectedStop.label,
+    name: stopName,
     stopId: selectedStop.node.id,
     platformType: platformRef.type,
     platformId: platformRef.id,
   };
   newAreas.push(area);
-  pushHistory('отношение остановки для «' + selectedStop.label + '»', () => {
+  pushHistory('отношение остановки для «' + stopName + '»', () => {
     const index = newAreas.indexOf(area);
     if (index >= 0) newAreas.splice(index, 1);
   }, () => {
@@ -10267,7 +10297,7 @@ function createArea(): void {
   });
   renderStopEdit();
   renderOutlines();
-  setDriveStatus('отношение остановки для «' + selectedStop.label + '» добавлено в черновик');
+  setDriveStatus('отношение остановки для «' + stopName + '» добавлено в черновик');
 }
 /** Разрушить stop_area (удалить существующие отношения и/или черновики) для выбранной платформы/остановки. */
 function destroySelectedStopArea(): void {
