@@ -4549,6 +4549,10 @@ interface RouteStopsEditState {
   relationId: number;
 }
 let routeStopsEdit: RouteStopsEditState | null = null;
+/** В визуальном режиме ожидаем клик по карте для создания новой остановки. */
+let routeStopsEditAddPending = false;
+/** Название, введённое для новой остановки в визуальном режиме. */
+let routeStopsNewStopName = '';
 /** Допустимое расстояние от добавляемой остановки до линии маршрута, м. */
 const ROUTE_STOPS_EDIT_CORRIDOR_M = 50;
 const pendingModifiedRouteXmlParts: string[] = [];
@@ -12237,7 +12241,60 @@ function pairedStopForPlatformVisual(platformRef: PlatformRef): number | null {
       return candidate.node.id;
     }
   }
+  for (const area of newAreas) {
+    if (area.platformType === platformRef.type && area.platformId === platformRef.id) {
+      if (createdStops.some((stop) => stop.tempId === area.stopId) || stopCandidates.some((candidate) => candidate.node.id === area.stopId)) {
+        return area.stopId;
+      }
+    }
+  }
+  if (platformRef.type === 'node') {
+    const createdPlatform = createdPlatforms.find((item) => item.tempId === platformRef.id);
+    if (createdPlatform && createdPlatform.stopId && createdPlatform.stopId !== 0) return createdPlatform.stopId;
+    const pairedCreatedStop = createdStops.find((stop) => stop.platform && stop.platform.tempId === platformRef.id);
+    if (pairedCreatedStop) return pairedCreatedStop.tempId;
+  }
   return null;
+}
+
+/** Вставить новые члены-остановки в отношение по порядку вдоль линии маршрута. */
+function visualInsertMembers(
+  relation: OsmRelation,
+  additions: OsmMember[],
+  anchor: LonLat,
+): { ok: true; next: OsmMember[]; dist: number } | { ok: false; reason: 'no-chain' | 'no-proj' | 'far'; dist?: number } {
+  if (additions.length === 0) return { ok: true, next: relation.members.map((member) => ({ ...member })), dist: 0 };
+  const chain = orientedRelationChain(relation);
+  if (chain.length === 0) return { ok: false, reason: 'no-chain' };
+  const proj = projectPointOnChainDetailed(chain, anchor);
+  if (!proj) return { ok: false, reason: 'no-proj' };
+  if (proj.dist > ROUTE_STOPS_EDIT_CORRIDOR_M) return { ok: false, reason: 'far', dist: proj.dist };
+  const groups = extractStopGroupsForModify(relation);
+  const memberIndex = (member: OsmMember): number => relation.members.findIndex((item) => sameOsmMember(item, member));
+  let insertBefore = -1;
+  let lastGroupLastIndex = -1;
+  for (const group of groups) {
+    const groupMembers = [...(group.stop ? [group.stop] : []), ...group.platforms];
+    const indices = groupMembers.map(memberIndex).filter((idx) => idx >= 0);
+    if (indices.length === 0) continue;
+    const firstIdx = Math.min(...indices);
+    const lastIdx = Math.max(...indices);
+    let groupPoint: LonLat | null = group.stopId !== null ? liveNodePoint(group.stopId) : null;
+    if (!groupPoint && group.platforms[0]) groupPoint = memberPointForModify(group.platforms[0]);
+    const groupProj = groupPoint ? projectPointOnChain(chain, groupPoint) : null;
+    if (groupProj && groupProj.distance > proj.distance + 0.5) {
+      insertBefore = firstIdx;
+      break;
+    }
+    lastGroupLastIndex = Math.max(lastGroupLastIndex, lastIdx);
+  }
+  let insertAt: number;
+  if (insertBefore >= 0) insertAt = insertBefore;
+  else if (lastGroupLastIndex >= 0) insertAt = lastGroupLastIndex + 1;
+  else insertAt = 0;
+  const next = relation.members.map((member) => ({ ...member }));
+  next.splice(insertAt, 0, ...additions.map((member) => ({ ...member })));
+  return { ok: true, next, dist: proj.dist };
 }
 
 interface VisualStopPick {
@@ -12330,6 +12387,7 @@ function renderRouteStopsEdit(): void {
     const current = selectedGroup();
     if (!current || current.relation.id !== routeStopsEdit.relationId) {
       routeStopsEdit = null;
+      routeStopsEditAddPending = false;
       map.getCanvas().style.cursor = '';
       clearRouteStopsEditDomes();
     }
@@ -12341,6 +12399,7 @@ function renderRouteStopsEdit(): void {
   const relation = data.relations.get(routeStopsEdit.relationId);
   if (!relation) {
     routeStopsEdit = null;
+    routeStopsEditAddPending = false;
     box.classList.add('hidden');
     clearRouteStopsEditDomes();
     return;
@@ -12363,10 +12422,49 @@ function renderRouteStopsEdit(): void {
   hint.textContent = 'Клик по остановке/платформе в пределах ' + ROUTE_STOPS_EDIT_CORRIDOR_M
     + ' м от линии маршрута — добавить (встроится по порядку); клик по остановке маршрута — убрать из отношения. Дороги и линия не меняются.';
   box.appendChild(hint);
+  const newRow = document.createElement('div');
+  newRow.className = 'route-stops-new';
+  const newName = document.createElement('input');
+  newName.type = 'text';
+  newName.id = 'route-stops-new-name';
+  newName.placeholder = 'Название новой остановки';
+  newName.autocomplete = 'off';
+  newName.value = routeStopsNewStopName;
+  newName.addEventListener('input', () => { routeStopsNewStopName = newName.value; });
+  const newBtn = document.createElement('button');
+  newBtn.type = 'button';
+  newBtn.id = 'route-stops-new-add';
+  newBtn.className = routeStopsEditAddPending ? 'active' : '';
+  newBtn.textContent = routeStopsEditAddPending ? '✖ Отмена' : '➕ Создать';
+  newBtn.title = routeStopsEditAddPending
+    ? 'Отменить создание новой остановки (Esc)'
+    : 'Создать новую остановку прямо в этом режиме: нажмите и кликните по дороге/линии маршрута';
+  newBtn.addEventListener('click', () => {
+    routeStopsEditAddPending = !routeStopsEditAddPending;
+    map.getCanvas().style.cursor = 'crosshair';
+    renderRouteStopsEdit();
+    if (routeStopsEditAddPending) {
+      const msg = 'Кликните по дороге рядом с линией маршрута (до ' + ROUTE_STOPS_EDIT_CORRIDOR_M
+        + ' м) — платформа и stop_position будут созданы и добавлены в маршрут';
+      setDriveStatus(msg);
+      setStatus(msg);
+      (document.getElementById('route-stops-new-name') as HTMLInputElement | null)?.focus();
+    } else {
+      setDriveStatus('Создание новой остановки отменено');
+    }
+  });
+  newRow.append(newName, newBtn);
+  box.appendChild(newRow);
+  const newHint = document.createElement('div');
+  newHint.className = 'route-stops-edit-hint';
+  newHint.textContent = routeStopsEditAddPending
+    ? 'Кликните по дороге рядом с линией маршрута — новая платформа и stop_position создадутся автоматически (Esc — отмена).'
+    : 'Нет нужной остановки? Введите название и нажмите «➕ Создать», затем кликните по дороге у линии маршрута — платформа и stop_position создадутся сразу.';
+  box.appendChild(newHint);
   if (groups.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'route-stops-edit-hint';
-    empty.textContent = 'В маршруте пока нет остановок — кликните по остановке/платформе у линии на карте.';
+    empty.textContent = 'В маршруте пока нет остановок — кликните по остановке/платформе у линии на карте или создайте новую.';
     box.appendChild(empty);
   }
   groups.forEach((group, index) => {
@@ -12416,6 +12514,16 @@ function renderRouteStopsEdit(): void {
     row.append(label, remove);
     box.appendChild(row);
   });
+  const bottomActions = document.createElement('div');
+  bottomActions.className = 'route-stops-edit-actions';
+  const finish = document.createElement('button');
+  finish.type = 'button';
+  finish.className = 'primary';
+  finish.textContent = '✅ Готово — завершить';
+  finish.title = 'Завершить визуальное редактирование остановок (Esc)';
+  finish.addEventListener('click', () => stopRouteStopsEdit());
+  bottomActions.appendChild(finish);
+  box.appendChild(bottomActions);
 }
 
 function startRouteStopsEdit(): void {
@@ -12429,6 +12537,8 @@ function startRouteStopsEdit(): void {
   }
   closeModifyModal();
   routeStopsEdit = { groupKey: group.key, relationId: group.relation.id };
+  routeStopsEditAddPending = false;
+  routeStopsNewStopName = '';
   map.getCanvas().style.cursor = 'crosshair';
   updateRoutePanel();
   renderRouteStopsEdit();
@@ -12442,6 +12552,7 @@ function startRouteStopsEdit(): void {
 function stopRouteStopsEdit(silent = false): void {
   if (!routeStopsEdit) return;
   routeStopsEdit = null;
+  routeStopsEditAddPending = false;
   map.getCanvas().style.cursor = '';
   clearRouteStopsEditDomes();
   renderRouteStopsEdit();
@@ -12509,12 +12620,27 @@ function toggleVisualRouteStop(lon: number, lat: number): void {
     setStatus(msg, 'error');
     return;
   }
-  const hasStop = pick.stopId !== null && relation.members.some((member) =>
-    member.type === 'node' && isStopRole(member.role) && member.ref === pick.stopId);
+  let stopId = pick.stopId;
+  // Платформа без остановки (в т.ч. только что созданная в «Остановках») получает
+  // автоматически созданный stop_position на линии маршрута в ближайшей точке.
+  if (stopId === null && pick.platformRef) {
+    const stopPoint: LonLat = [proj.nearest[0], proj.nearest[1]];
+    const attachWay = wayAttachInfo(proj.wayId, stopPoint);
+    const record = createAutoStopForPlatform(pick.platformRef, pick.label, stopPoint, attachWay);
+    if (record) {
+      stopId = record.created.tempId;
+      if (pick.platformRef.type === 'node') {
+        const createdPlatform = createdPlatforms.find((item) => item.tempId === pick.platformRef!.id);
+        if (createdPlatform) createdPlatform.stopId = stopId;
+      }
+    }
+  }
+  const hasStop = stopId !== null && relation.members.some((member) =>
+    member.type === 'node' && isStopRole(member.role) && member.ref === stopId);
   const hasPlatform = !!pick.platformRef && relation.members.some((member) =>
     member.type === pick.platformRef!.type && isPlatformMemberRole(member.role) && member.ref === pick.platformRef!.id);
   const additions: OsmMember[] = [];
-  if (pick.stopId !== null && !hasStop) additions.push({ type: 'node', ref: pick.stopId, role: 'stop' });
+  if (stopId !== null && !hasStop) additions.push({ type: 'node', ref: stopId, role: 'stop' });
   if (pick.platformRef && !hasPlatform) {
     additions.push({ type: pick.platformRef.type, ref: pick.platformRef.id, role: 'platform' });
   }
@@ -12522,40 +12648,112 @@ function toggleVisualRouteStop(lon: number, lat: number): void {
     setDriveStatus('Остановка «' + pick.label + '» уже в маршруте');
     return;
   }
-  // Позиция по порядку: определяем проекцию новых и существующих остановок на линию маршрута.
-  const memberIndex = (member: OsmMember): number => relation.members.findIndex((item) => sameOsmMember(item, member));
-  let insertBefore = -1;
-  let lastGroupLastIndex = -1;
-  for (const group of groups) {
-    const groupMembers = [...(group.stop ? [group.stop] : []), ...group.platforms];
-    const indices = groupMembers.map(memberIndex).filter((idx) => idx >= 0);
-    if (indices.length === 0) continue;
-    const firstIdx = Math.min(...indices);
-    const lastIdx = Math.max(...indices);
-    let groupPoint: LonLat | null = group.stopId !== null ? liveNodePoint(group.stopId) : null;
-    if (!groupPoint && group.platforms[0]) groupPoint = memberPointForModify(group.platforms[0]);
-    const groupProj = groupPoint ? projectPointOnChain(chain, groupPoint) : null;
-    if (groupProj && groupProj.distance > proj.distance + 0.5) {
-      insertBefore = firstIdx;
-      break;
-    }
-    lastGroupLastIndex = Math.max(lastGroupLastIndex, lastIdx);
+  const inserted = visualInsertMembers(relation, additions, pick.anchor);
+  if (!inserted.ok) {
+    const reason = inserted.reason === 'far'
+      ? 'Остановка далеко от линии маршрута (' + Math.round(inserted.dist ?? 0) + ' м) — встроить нельзя'
+      : 'Не удалось встроить остановку в линию маршрута';
+    setDriveStatus(reason);
+    setStatus(reason, 'error');
+    return;
   }
-  let insertAt: number;
-  if (insertBefore >= 0) insertAt = insertBefore;
-  else if (lastGroupLastIndex >= 0) insertAt = lastGroupLastIndex + 1;
-  else insertAt = 0;
-  const next = relation.members.map((member) => ({ ...member }));
-  next.splice(insertAt, 0, ...additions.map((member) => ({ ...member })));
-  editRouteRelationMembers(relation.id, next, 'добавлена остановка «' + pick.label + '» в маршрут');
+  editRouteRelationMembers(relation.id, inserted.next, 'добавлена остановка «' + pick.label + '» в маршрут');
   const updated = data.relations.get(relation.id) ?? relation;
   const newGroups = extractStopGroupsForModify(updated).filter((group) => group.stop !== null || group.platforms.length > 0);
   const newIndex = newGroups.findIndex((group) =>
-    (pick.stopId !== null && group.stopId === pick.stopId)
+    (stopId !== null && group.stopId === stopId)
     || (!!pick.platformRef && group.platforms.some((member) => member.type === pick.platformRef!.type && member.ref === pick.platformRef!.id)));
+  const autoNote = pick.stopId === null && stopId !== null ? ' · stop_position #' + stopId + ' создан автоматически' : '';
   const msg = 'Остановка «' + pick.label + '» добавлена в маршрут'
     + (newIndex >= 0 ? ' (позиция ' + (newIndex + 1) + ' из ' + newGroups.length + ')' : '')
-    + ' — встроена по линии, геометрия не менялась';
+    + ' — встроена по линии' + autoNote + ', геометрия не менялась';
+  setDriveStatus(msg);
+  setStatus(msg);
+  renderRouteStopsEdit();
+}
+
+/** Создать новую остановку (платформу + stop_position + stop_area) прямо в визуальном режиме. */
+function createRouteStopInVisualMode(lon: number, lat: number): void {
+  if (!routeStopsEdit) return;
+  const relation = data.relations.get(routeStopsEdit.relationId);
+  if (!relation) {
+    stopRouteStopsEdit(true);
+    return;
+  }
+  const chain = orientedRelationChain(relation);
+  if (chain.length === 0) {
+    const msg = 'У маршрута нет загруженной линии — создать остановку у линии нельзя';
+    setDriveStatus(msg);
+    setStatus(msg, 'error');
+    return;
+  }
+  const click: LonLat = [lon, lat];
+  const proj = projectPointOnChainDetailed(chain, click);
+  if (!proj) {
+    setDriveStatus('Не удалось привязаться к линии маршрута');
+    return;
+  }
+  if (proj.dist > ROUTE_STOPS_EDIT_CORRIDOR_M) {
+    const msg = 'Клик далеко от линии маршрута (' + Math.round(proj.dist) + ' м > '
+      + ROUTE_STOPS_EDIT_CORRIDOR_M + ' м) — кликните ближе к линии/дороге';
+    setDriveStatus(msg);
+    setStatus(msg, 'error');
+    return;
+  }
+  const name = routeStopsNewStopName.trim() || ('Новая остановка ' + (createdPlatforms.length + 1));
+  const relMode = routeMode(relation);
+  const mode: CreatedStop['mode'] = relMode === 'tram' || relMode === 'trolleybus' || relMode === 'rail' ? relMode : 'bus';
+  const platformRef: PlatformRef = { type: 'node', id: nextPlatformId-- };
+  const platform: CreatedPlatformNode = {
+    tempId: platformRef.id,
+    lon,
+    lat,
+    name,
+    stopId: 0,
+    mode,
+    tags: rptEnabled ? refinedPlatformTags(name, mode) : defaultPlatformTags(name, mode),
+  };
+  createdPlatforms.push(platform);
+  const stopPoint: LonLat = [proj.nearest[0], proj.nearest[1]];
+  const attachWay = wayAttachInfo(proj.wayId, stopPoint);
+  const record = createAutoStopForPlatform(platformRef, name, stopPoint, attachWay);
+  if (!record) {
+    const idx = createdPlatforms.indexOf(platform);
+    if (idx >= 0) createdPlatforms.splice(idx, 1);
+    const msg = 'Не удалось создать stop_position для новой остановки';
+    setDriveStatus(msg);
+    setStatus(msg, 'error');
+    return;
+  }
+  platform.stopId = record.created.tempId;
+  const additions: OsmMember[] = [
+    { type: 'node', ref: record.created.tempId, role: 'stop' },
+    { type: 'node', ref: platformRef.id, role: 'platform' },
+  ];
+  const inserted = visualInsertMembers(relation, additions, click);
+  if (!inserted.ok) {
+    cleanupAutoStopForPlatform(platformRef);
+    const idx = createdPlatforms.indexOf(platform);
+    if (idx >= 0) createdPlatforms.splice(idx, 1);
+    refreshStopCandidates();
+    renderCreatedStops();
+    render();
+    const msg = 'Не удалось встроить новую остановку в линию маршрута';
+    setDriveStatus(msg);
+    setStatus(msg, 'error');
+    return;
+  }
+  editRouteRelationMembers(relation.id, inserted.next, 'добавлена новая остановка «' + name + '» в маршрут');
+  routeStopsEditAddPending = false;
+  routeStopsNewStopName = '';
+  const updated = data.relations.get(relation.id) ?? relation;
+  const newGroups = extractStopGroupsForModify(updated).filter((group) => group.stop !== null || group.platforms.length > 0);
+  const newIndex = newGroups.findIndex((group) => group.stopId === record.created.tempId);
+  const msg = 'Остановка «' + name + '» создана и добавлена в маршрут'
+    + (newIndex >= 0 ? ' (позиция ' + (newIndex + 1) + ' из ' + newGroups.length + ')' : '')
+    + ': платформа + stop_position #' + record.created.tempId + ' на линии маршрута'
+    + (record.areaId !== undefined || record.existingAreaId !== undefined ? ', stop_area' : '')
+    + ' · геометрия не менялась';
   setDriveStatus(msg);
   setStatus(msg);
   renderRouteStopsEdit();
@@ -19413,7 +19611,8 @@ function bindUi(): void {
 
   map.on('click', (event) => {
     if (routeStopsEdit) {
-      toggleVisualRouteStop(event.lngLat.lng, event.lngLat.lat);
+      if (routeStopsEditAddPending) createRouteStopInVisualMode(event.lngLat.lng, event.lngLat.lat);
+      else toggleVisualRouteStop(event.lngLat.lng, event.lngLat.lat);
       return;
     }
     if (xmasAddMode) {
@@ -20456,7 +20655,14 @@ function bindUi(): void {
       }
       if (routeStopsEdit) {
         event.preventDefault();
-        stopRouteStopsEdit();
+        if (routeStopsEditAddPending) {
+          routeStopsEditAddPending = false;
+          map.getCanvas().style.cursor = 'crosshair';
+          renderRouteStopsEdit();
+          setDriveStatus('Создание новой остановки отменено');
+        } else {
+          stopRouteStopsEdit();
+        }
         return;
       }
       if (routeModification || routeRedraw) {

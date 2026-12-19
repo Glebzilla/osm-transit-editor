@@ -2813,3 +2813,9 @@ body:not(.pro-ui) .visual-tag-toggle.state-unset {
 .about-lang { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 4px; padding: 6px 8px; border: 1px solid #3b4f78; border-radius: 8px; background: #121c2e; font-size: 11px; color: #cfe3ff; }
 .about-lang select { flex: 0 1 190px; min-width: 0; padding: 4px 6px; border: 1px solid #3b4f78; border-radius: 6px; background: #0f1828; color: var(--text); font-size: 11px; }
 html[dir="rtl"] body { direction: rtl; }
+
+.route-stops-new { display: flex; gap: 5px; margin: 6px 0 4px; }
+.route-stops-new input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid #3b4f78; border-radius: 6px; background: #0b1422; color: var(--text); font-size: 11px; }
+.route-stops-new button { flex: none; padding: 4px 8px; font-size: 11px; }
+.route-stops-new button.active { background: #4a2525; border-color: #9a4c4c; color: #ffd0d0; }
+.route-stops-edit-actions button { width: 100%; padding: 6px 8px; font-size: 11px; }
