@@ -4574,10 +4574,21 @@ function rememberLocalDataChanges(before: OsmData, after: OsmData): void {
   }
 }
 
+/** Догруженные теги остановок/платформ маршрута: не терять при перезагрузке области (data = loaded). */
+const routeMemberCacheNodes = new Map<number, OsmNode>();
+const routeMemberCacheWays = new Map<number, OsmWay>();
 function applyLocalDataModifications(target: OsmData): void {
   for (const [id, node] of locallyModifiedNodes) target.nodes.set(id, node);
   for (const [id, way] of locallyModifiedWays) target.ways.set(id, way);
   for (const [id, relation] of locallyModifiedRelations) target.relations.set(id, relation);
+  // Восстанавливаем только отсутствующие/пустые узлы и way, не затирая свежие данные области.
+  for (const [id, node] of routeMemberCacheNodes) {
+    const existing = target.nodes.get(id);
+    if (!existing || Object.keys(existing.tags ?? {}).length === 0) target.nodes.set(id, node);
+  }
+  for (const [id, way] of routeMemberCacheWays) {
+    if (!target.ways.has(id)) target.ways.set(id, way);
+  }
 }
 
 function routeStopEntries(relation: OsmRelation): Array<{ groupIndex: number; nodeId: number; label: string; point: LonLat | null }> {
@@ -12587,10 +12598,12 @@ async function ensureRouteStopMemberNamesLoaded(relationId: number): Promise<voi
             if (Number.isFinite(ref)) nodes.push(ref);
           }
           const version = Number(el.getAttribute('version') ?? '0');
-          data.ways.set(id, {
+          const way: OsmWay = {
             type: 'way', id, version: Number.isFinite(version) ? version : 0,
             nodes, tags: osmElementTagsOf(el),
-          });
+          };
+          data.ways.set(id, way);
+          routeMemberCacheWays.set(id, way);
         }
       });
     }
@@ -12605,10 +12618,12 @@ async function ensureRouteStopMemberNamesLoaded(relationId: number): Promise<voi
           const lat = Number(el.getAttribute('lat'));
           if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
           const version = Number(el.getAttribute('version') ?? '0');
-          data.nodes.set(id, {
+          const node: OsmNode = {
             type: 'node', id, version: Number.isFinite(version) ? version : 0,
             lon, lat, tags: osmElementTagsOf(el),
-          });
+          };
+          data.nodes.set(id, node);
+          routeMemberCacheNodes.set(id, node);
         }
       });
     }
