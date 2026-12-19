@@ -97,10 +97,9 @@
         <div id="stop-form" class="stop-form platform-form hidden">
           <div class="platform-form-title">Новая платформа</div>
           <input id="stop-name" placeholder="Название платформы" />
-          <div class="name-alt-row">
-            <input id="stop-name-alt-lang" value="tt" maxlength="12" list="alt-lang-list" title="Код языка дополнительного названия (tt — татарский, cv — чувашский, en — английский…). Выбор запоминается для всех форм" aria-label="Код языка названия" />
-            <input id="stop-name-alt" placeholder="Название на другом языке (необязательно)" autocomplete="off" aria-label="Название на другом языке" />
-          </div>
+          <div class="finish-block-title stop-form-section-title">Названия на других языках</div>
+          <div id="stop-alt-rows" class="alt-rows"></div>
+          <div class="alt-add-actions"><button type="button" id="stop-alt-add">+ добавить язык</button></div>
           <div class="platform-amenities">
             <label class="amenity-toggle"><input type="checkbox" id="stop-shelter" /><span>⛱ Навес</span></label>
             <label class="amenity-toggle"><input type="checkbox" id="stop-bench" /><span>🪑 Скамейка</span></label>
@@ -788,6 +787,39 @@
     </div>
   </div>
   <canvas id="modify-minimap" class="modify-minimap hidden" width="150" height="150" aria-label="Схема старого и нового маршрута"></canvas>
+  <div id="route-new-stop-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="route-new-stop-title">
+    <div class="split-card start-card route-new-stop-card">
+      <h3 id="route-new-stop-title">Новая остановка</h3>
+      <p id="route-new-stop-coords" class="start-modal-hint"></p>
+      <label class="feedback-label" for="route-new-stop-name">Название остановки</label>
+      <input id="route-new-stop-name" type="text" placeholder="Название остановки" autocomplete="off" />
+      <div class="finish-block-title route-new-stop-section">Названия на других языках</div>
+      <div id="route-new-stop-alts" class="alt-rows"></div>
+      <div class="alt-add-actions"><button type="button" id="route-new-stop-alt-add">+ добавить язык</button></div>
+      <div class="finish-block-title route-new-stop-section">Обустройство платформы</div>
+      <div class="platform-amenities route-new-stop-amenities">
+        <label class="amenity-toggle"><input type="checkbox" id="route-new-stop-shelter" /><span>⛱ Навес</span></label>
+        <label class="amenity-toggle"><input type="checkbox" id="route-new-stop-bench" /><span>🪑 Скамейка</span></label>
+        <label class="amenity-toggle"><input type="checkbox" id="route-new-stop-bin" /><span>🗑 Мусорка</span></label>
+        <label class="amenity-toggle"><input type="checkbox" id="route-new-stop-lit" /><span>💡 Освещение</span></label>
+      </div>
+      <div class="platform-board">
+        <span class="platform-board-title">Табло</span>
+        <div id="route-new-stop-board-choices" class="platform-board-choices" role="group" aria-label="Тип табло">
+          <button type="button" class="board-choice active" data-route-new-stop-board="" aria-pressed="true">— не указано —</button>
+          <button type="button" class="board-choice" data-route-new-stop-board="realtime" aria-pressed="false">📟 Онлайн</button>
+          <button type="button" class="board-choice" data-route-new-stop-board="delay" aria-pressed="false">⏱ Задержки</button>
+          <button type="button" class="board-choice" data-route-new-stop-board="timetable" aria-pressed="false">📋 Расписание</button>
+          <button type="button" class="board-choice" data-route-new-stop-board="no" aria-pressed="false">🚫 Нет</button>
+        </div>
+      </div>
+      <div id="route-new-stop-error" class="feedback-status error"></div>
+      <div class="actions split-actions">
+        <button type="button" id="route-new-stop-create" class="primary">Создать и добавить в маршрут</button>
+        <button type="button" id="route-new-stop-cancel">Отмена</button>
+      </div>
+    </div>
+  </div>
   <div id="feedback-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
     <div class="split-card start-card feedback-card feedback-card-form">
       <h3 id="feedback-title">Обратная связь</h3>

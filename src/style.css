@@ -2934,3 +2934,21 @@ html[dir="rtl"] body { direction: rtl; }
 
 .finish-preview-actions.edit-mode { grid-template-columns: 1fr; }
 .finish-schematic.hidden { display: none; }
+
+/* Множественные дополнительные названия (name:xx) через «+ добавить язык» */
+.alt-rows { display: flex; flex-direction: column; gap: 5px; }
+.alt-name-row { display: flex; align-items: center; gap: 4px; }
+.alt-name-row .alt-name-lang { flex: 0 0 54px; max-width: 54px; text-align: center; }
+.alt-name-row .alt-name-value { flex: 1 1 auto; min-width: 0; }
+.alt-row-remove { flex: none; width: 24px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: #162235; color: var(--muted); font-size: 14px; cursor: pointer; }
+.alt-row-remove:hover { color: #ffb0a0; border-color: #8a4040; }
+.alt-add-actions { margin: 5px 0 4px; }
+.alt-add-actions button { padding: 4px 8px; font-size: 10px; }
+.stop-form-section-title { margin-top: 8px; }
+.route-new-stop-card { width: min(470px, calc(100vw - 24px)); max-height: 92vh; overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 0; }
+.route-new-stop-card h3 { margin-bottom: 4px; }
+.route-new-stop-section { margin-top: 10px; }
+.route-new-stop-amenities { margin-top: 2px; }
+.route-new-stop-card .platform-board { margin-top: 8px; }
+.route-new-stop-card #route-new-stop-error:empty { display: none; }
+.route-new-stop-card .split-actions { margin-top: 10px; }

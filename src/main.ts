@@ -4561,6 +4561,9 @@ let routeStopsEditAddPending = false;
 let routeStopsNewStopName = '';
 /** id отношения, для которого сейчас догружаются названия остановок/платформ. */
 let routeStopsNamesLoading: number | null = null;
+interface RouteNewStopDraft { relationId: number; click: LonLat; stopPoint: LonLat; attachWay?: CreatedStop['attachWay']; }
+let routeNewStopDraft: RouteNewStopDraft | null = null;
+let routeNewStopBoard = '';
 /** Допустимое расстояние от добавляемой остановки до линии маршрута, м. */
 const ROUTE_STOPS_EDIT_CORRIDOR_M = 50;
 const pendingModifiedRouteXmlParts: string[] = [];
@@ -7864,6 +7867,110 @@ function suggestAltNameFromNeighbors(lon: number, lat: number, lang: string, inp
   input.dataset.auto = '1';
   input.title = 'Подхвачено из ближайшей остановки/платформы (name:' + lang + ')';
 }
+const COMMON_ALT_LANGS = ['tt', 'en', 'ru', 'cv', 'ba', 'udm', 'mr', 'uk', 'kk', 'uz', 'tg', 'az', 'hy', 'ka', 'zh', 'ar', 'fr', 'es', 'de', 'tr'];
+let altRowSeq = 0;
+/** Язык новой строки доп. названия: первый из популярных, которого ещё нет в контейнере. */
+function nextAltLangFor(container: HTMLElement): string {
+  const used = new Set(Array.from(container.querySelectorAll<HTMLInputElement>('.alt-name-lang'))
+    .map((input) => normalizeLangCode(input.value)));
+  return COMMON_ALT_LANGS.find((lang) => !used.has(lang)) ?? 'en';
+}
+/** Одна строка «код языка + название на другом языке» с удалением; можно добавить сколько угодно строк. */
+function createAltNameRow(
+  container: HTMLElement,
+  lang: string,
+  options: { value?: string; coords?: LonLat | null; firstIds?: boolean; onChange?: () => void } = {},
+): { row: HTMLDivElement; lang: HTMLInputElement; value: HTMLInputElement } {
+  const row = document.createElement('div');
+  row.className = 'name-alt-row alt-name-row';
+  const langInput = document.createElement('input');
+  langInput.className = 'alt-name-lang';
+  if (options.firstIds) langInput.id = 'stop-name-alt-lang';
+  langInput.value = lang;
+  langInput.maxLength = 12;
+  langInput.setAttribute('list', 'alt-lang-list');
+  langInput.title = 'Код языка дополнительного названия (tt — татарский, cv — чувашский, en — английский…). Выбор запоминается для всех форм';
+  langInput.setAttribute('aria-label', 'Код языка названия');
+  const valueInput = document.createElement('input');
+  valueInput.className = 'alt-name-value';
+  valueInput.id = options.firstIds ? 'stop-name-alt' : 'alt-name-value-' + (++altRowSeq);
+  valueInput.placeholder = 'Название на другом языке (необязательно)';
+  valueInput.autocomplete = 'off';
+  valueInput.setAttribute('aria-label', 'Название на другом языке');
+  if (options.value) valueInput.value = options.value;
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'alt-row-remove';
+  remove.textContent = '×';
+  remove.title = 'Убрать язык';
+  remove.addEventListener('click', () => {
+    if (container.querySelectorAll('.alt-name-row').length <= 1) {
+      langInput.value = '';
+      valueInput.value = '';
+      delete valueInput.dataset.auto;
+      valueInput.title = '';
+    } else {
+      row.remove();
+    }
+    options.onChange?.();
+  });
+  const syncLang = (): void => {
+    const code = normalizeLangCode(langInput.value);
+    if (langInput.value !== code) langInput.value = code;
+    if (/^[a-z]{2,3}(-[a-z0-9]+)?$/.test(code)) {
+      detectedAltLang = code;
+      try { localStorage.setItem(ALT_LANG_KEY, code); } catch { /* ignore */ }
+    }
+    if (valueInput.dataset.auto === '1') {
+      valueInput.value = '';
+      delete valueInput.dataset.auto;
+      valueInput.removeAttribute('title');
+    }
+    if (code && options.coords && !valueInput.value.trim()) {
+      suggestAltNameFromNeighbors(options.coords[0], options.coords[1], code, valueInput.id);
+    }
+    options.onChange?.();
+  };
+  langInput.addEventListener('input', syncLang);
+  langInput.addEventListener('change', syncLang);
+  valueInput.addEventListener('input', () => {
+    delete valueInput.dataset.auto;
+    valueInput.removeAttribute('title');
+    options.onChange?.();
+  });
+  if (options.coords && !valueInput.value.trim()) {
+    suggestAltNameFromNeighbors(options.coords[0], options.coords[1], normalizeLangCode(langInput.value) || effectiveAltLang(), valueInput.id);
+  }
+  row.append(langInput, valueInput, remove);
+  container.appendChild(row);
+  return { row, lang: langInput, value: valueInput };
+}
+
+/** Собрать все name:<lang> из строк контейнера. */
+function readAltNamesFromRows(container: HTMLElement | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!container) return out;
+  for (const row of Array.from(container.querySelectorAll<HTMLElement>('.alt-name-row'))) {
+    const lang = normalizeLangCode((row.querySelector('.alt-name-lang') as HTMLInputElement | null)?.value ?? '');
+    const value = (row.querySelector('.alt-name-value') as HTMLInputElement | null)?.value.trim() ?? '';
+    if (lang && value) out['name:' + lang] = value;
+  }
+  return out;
+}
+
+/** Пересоздать строки доп. названий в форме новой платформы (Stops). */
+function resetStopAltRows(lon: number, lat: number): void {
+  const box = document.getElementById('stop-alt-rows');
+  if (!box) return;
+  const lang = effectiveAltLang();
+  box.textContent = '';
+  createAltNameRow(box, lang, {
+    coords: [lon, lat],
+    firstIds: true,
+    onChange: () => applyStopFormToPlatformSoon(),
+  });
+}
+
 function handleAltLangEdited(sourceId: string): void {
   const source = document.getElementById(sourceId) as HTMLInputElement | null;
   if (!source) return;
@@ -8117,13 +8224,7 @@ function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId
   input.value = '';
   const lang = effectiveAltLang();
   setAltLangInputs(lang);
-  const altInput = document.getElementById('stop-name-alt') as HTMLInputElement | null;
-  if (altInput) {
-    altInput.value = '';
-    delete altInput.dataset.auto;
-    altInput.title = '';
-    suggestAltNameFromNeighbors(lon, lat, normalizeLangCode((document.getElementById('stop-name-alt-lang') as HTMLInputElement | null)?.value ?? '') || lang, 'stop-name-alt');
-  }
+  resetStopAltRows(lon, lat);
   for (const id of ['stop-shelter', 'stop-bench', 'stop-bin', 'stop-lit']) {
     const box = document.getElementById(id) as HTMLInputElement | null;
     if (box) box.checked = false;
@@ -8156,10 +8257,9 @@ function applyStopFormToPlatform(renderNow = true): void {
   if (!createdPlatforms.includes(platform)) return;
   const input = document.getElementById('stop-name') as HTMLInputElement | null;
   const name = (input?.value ?? '').trim() || pendingStop.defaultName;
-  const altName = altNameInputValue('stop-name-alt');
-  const altKey = 'name:' + altNameLangCode('stop-name-alt-lang');
+  const altTags = readAltNamesFromRows(document.getElementById('stop-alt-rows'));
   const base = rptEnabled ? refinedPlatformTags(name, pendingStop.mode) : defaultPlatformTags(name, pendingStop.mode);
-  const tags: Record<string, string> = withAltNames(base, altName ? { [altKey]: altName } : null);
+  const tags: Record<string, string> = withAltNames(base, altTags);
   const checked = (id: string): boolean => !!(document.getElementById(id) as HTMLInputElement | null)?.checked;
   if (checked('stop-shelter')) tags.shelter = 'yes';
   if (checked('stop-bench')) tags.bench = 'yes';
@@ -12929,8 +13029,8 @@ function renderRouteStopsEdit(): void {
   newHint.textContent = routeStopsNamesLoading === routeStopsEdit.relationId
     ? 'Загружаем названия остановок и платформ из OSM…'
     : routeStopsEditAddPending
-      ? 'Кликните по дороге рядом с линией маршрута — новая платформа и stop_position создадутся автоматически (Esc — отмена).'
-      : 'Нет нужной остановки? Введите название и нажмите «➕ Создать», затем кликните по дороге у линии маршрута — платформа и stop_position создадутся сразу.';
+      ? 'Кликните по дороге рядом с линией маршрута — откроется окно новой остановки: название, другие языки, обустройство и табло (Esc — отмена).'
+      : 'Нет нужной остановки? Введите название и нажмите «➕ Создать», затем кликните по дороге у линии маршрута — откроется окно с названием, другими языками, обустройством и табло.';
   box.appendChild(newHint);
   if (groups.length === 0) {
     const empty = document.createElement('div');
@@ -13101,6 +13201,10 @@ function stopRouteStopsEdit(silent = false): void {
   if (!routeStopsEdit) return;
   routeStopsEdit = null;
   routeStopsEditAddPending = false;
+  if (routeNewStopDraft) {
+    routeNewStopDraft = null;
+    document.getElementById('route-new-stop-modal')?.classList.add('hidden');
+  }
   map.getCanvas().style.cursor = '';
   clearRouteStopsEditDomes();
   renderRouteStopsEdit();
@@ -13220,7 +13324,7 @@ function toggleVisualRouteStop(lon: number, lat: number): void {
   renderRouteStopsEdit();
 }
 
-/** Создать новую остановку (платформу + stop_position + stop_area) прямо в визуальном режиме. */
+/** Создать новую остановку: клик у линии маршрута открывает диалог с названием, языками и обустройством. */
 function createRouteStopInVisualMode(lon: number, lat: number): void {
   if (!routeStopsEdit) return;
   const relation = data.relations.get(routeStopsEdit.relationId);
@@ -13248,29 +13352,106 @@ function createRouteStopInVisualMode(lon: number, lat: number): void {
     setStatus(msg, 'error');
     return;
   }
-  const name = routeStopsNewStopName.trim() || ('Новая остановка ' + (createdPlatforms.length + 1));
+  const stopPoint: LonLat = [proj.nearest[0], proj.nearest[1]];
+  const attachWay = wayAttachInfo(proj.wayId, stopPoint);
+  routeNewStopDraft = { relationId: routeStopsEdit.relationId, click, stopPoint, attachWay };
+  routeStopsEditAddPending = false;
+  map.getCanvas().style.cursor = '';
+  renderRouteStopsEdit();
+
+  const modal = document.getElementById('route-new-stop-modal');
+  if (!modal) return;
+  const nameInput = document.getElementById('route-new-stop-name') as HTMLInputElement | null;
+  if (nameInput) {
+    nameInput.value = routeStopsNewStopName.trim() || ('Новая остановка ' + (createdPlatforms.length + 1));
+  }
+  const coordsEl = document.getElementById('route-new-stop-coords');
+  if (coordsEl) {
+    coordsEl.textContent = 'Место: ' + lat.toFixed(5) + ', ' + lon.toFixed(5)
+      + ' · платформа + stop_position на линии маршрута';
+  }
+  resetRouteNewStopAltRows(lon, lat);
+  for (const id of ['route-new-stop-shelter', 'route-new-stop-bench', 'route-new-stop-bin', 'route-new-stop-lit']) {
+    const box = document.getElementById(id) as HTMLInputElement | null;
+    if (box) box.checked = false;
+  }
+  routeNewStopBoard = '';
+  syncRouteNewStopBoardButtons();
+  const errorEl = document.getElementById('route-new-stop-error');
+  if (errorEl) errorEl.textContent = '';
+  modal.classList.remove('hidden');
+  nameInput?.focus();
+  nameInput?.select();
+}
+
+function resetRouteNewStopAltRows(lon: number, lat: number): void {
+  const box = document.getElementById('route-new-stop-alts');
+  if (!box) return;
+  box.textContent = '';
+  const lang = getStoredAltLang() || detectedAltLang || effectiveAltLang();
+  createAltNameRow(box, lang, { coords: [lon, lat] });
+}
+
+function syncRouteNewStopBoardButtons(): void {
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.board-choice[data-route-new-stop-board]'))) {
+    const on = (btn.dataset.routeNewStopBoard ?? '') === routeNewStopBoard;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  }
+}
+
+function cancelRouteNewStopModal(): void {
+  const wasOpen = !!routeNewStopDraft || !document.getElementById('route-new-stop-modal')?.classList.contains('hidden');
+  routeNewStopDraft = null;
+  routeNewStopBoard = '';
+  document.getElementById('route-new-stop-modal')?.classList.add('hidden');
+  if (routeStopsEdit) {
+    map.getCanvas().style.cursor = 'crosshair';
+    renderRouteStopsEdit();
+  }
+  if (wasOpen) setDriveStatus('Создание новой остановки отменено');
+}
+
+function confirmRouteNewStopModal(): void {
+  const draftData = routeNewStopDraft;
+  if (!draftData) return;
+  const relation = data.relations.get(draftData.relationId);
+  if (!relation) {
+    cancelRouteNewStopModal();
+    return;
+  }
+  const errorEl = document.getElementById('route-new-stop-error');
+  if (errorEl) errorEl.textContent = '';
+  const nameInput = document.getElementById('route-new-stop-name') as HTMLInputElement | null;
+  const name = nameInput?.value.trim() || routeStopsNewStopName.trim() || ('Новая остановка ' + (createdPlatforms.length + 1));
   const relMode = routeMode(relation);
   const mode: CreatedStop['mode'] = relMode === 'tram' || relMode === 'trolleybus' || relMode === 'rail' ? relMode : 'bus';
+  const base = rptEnabled ? refinedPlatformTags(name, mode) : defaultPlatformTags(name, mode);
+  const altTags = readAltNamesFromRows(document.getElementById('route-new-stop-alts'));
+  const tags: Record<string, string> = withAltNames(base, altTags);
+  const checked = (id: string): boolean => !!(document.getElementById(id) as HTMLInputElement | null)?.checked;
+  if (checked('route-new-stop-shelter')) tags.shelter = 'yes';
+  if (checked('route-new-stop-bench')) tags.bench = 'yes';
+  if (checked('route-new-stop-bin')) tags.bin = 'yes';
+  if (checked('route-new-stop-lit')) tags.lit = 'yes';
+  if (routeNewStopBoard) tags.departures_board = routeNewStopBoard;
+
   const platformRef: PlatformRef = { type: 'node', id: nextPlatformId-- };
   const platform: CreatedPlatformNode = {
     tempId: platformRef.id,
-    lon,
-    lat,
+    lon: draftData.click[0],
+    lat: draftData.click[1],
     name,
     stopId: 0,
     mode,
-    tags: rptEnabled ? refinedPlatformTags(name, mode) : defaultPlatformTags(name, mode),
+    tags,
   };
   createdPlatforms.push(platform);
-  const stopPoint: LonLat = [proj.nearest[0], proj.nearest[1]];
-  const attachWay = wayAttachInfo(proj.wayId, stopPoint);
-  const record = createAutoStopForPlatform(platformRef, name, stopPoint, attachWay);
+  const record = createAutoStopForPlatform(platformRef, name, draftData.stopPoint, draftData.attachWay);
   if (!record) {
     const idx = createdPlatforms.indexOf(platform);
     if (idx >= 0) createdPlatforms.splice(idx, 1);
-    const msg = 'Не удалось создать stop_position для новой остановки';
-    setDriveStatus(msg);
-    setStatus(msg, 'error');
+    if (errorEl) errorEl.textContent = 'Не удалось создать stop_position для новой остановки';
     return;
   }
   platform.stopId = record.created.tempId;
@@ -13278,7 +13459,7 @@ function createRouteStopInVisualMode(lon: number, lat: number): void {
     { type: 'node', ref: record.created.tempId, role: 'stop' },
     { type: 'node', ref: platformRef.id, role: 'platform' },
   ];
-  const inserted = visualInsertMembers(relation, additions, click);
+  const inserted = visualInsertMembers(relation, additions, draftData.click);
   if (!inserted.ok) {
     cleanupAutoStopForPlatform(platformRef);
     const idx = createdPlatforms.indexOf(platform);
@@ -13286,17 +13467,19 @@ function createRouteStopInVisualMode(lon: number, lat: number): void {
     refreshStopCandidates();
     renderCreatedStops();
     render();
-    const msg = 'Не удалось встроить новую остановку в линию маршрута';
-    setDriveStatus(msg);
-    setStatus(msg, 'error');
+    if (errorEl) errorEl.textContent = 'Не удалось встроить новую остановку в линию маршрута';
     return;
   }
   editRouteRelationMembers(relation.id, inserted.next, 'добавлена новая остановка «' + name + '» в маршрут');
-  routeStopsEditAddPending = false;
-  routeStopsNewStopName = '';
   const updated = data.relations.get(relation.id) ?? relation;
   const newGroups = extractStopGroupsForModify(updated).filter((group) => group.stop !== null || group.platforms.length > 0);
   const newIndex = newGroups.findIndex((group) => group.stopId === record.created.tempId);
+  routeNewStopDraft = null;
+  routeNewStopBoard = '';
+  routeStopsNewStopName = '';
+  routeStopsEditAddPending = false;
+  document.getElementById('route-new-stop-modal')?.classList.add('hidden');
+  if (routeStopsEdit) map.getCanvas().style.cursor = 'crosshair';
   const msg = 'Остановка «' + name + '» создана и добавлена в маршрут'
     + (newIndex >= 0 ? ' (позиция ' + (newIndex + 1) + ' из ' + newGroups.length + ')' : '')
     + ': платформа + stop_position #' + record.created.tempId + ' на линии маршрута'
@@ -14366,9 +14549,10 @@ function platformHasStopNear(ref: PlatformRef, projectedPoint: LonLat, drive: Dr
 /** Авто-создание stop_position под платформой без стопа (простой режим). */
 function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLat, attachWay?: CreatedStop['attachWay']): AutoStopRecord | null {
   if (autoStopsByPlatform.has(platformRefKey(ref))) return autoStopsByPlatform.get(platformRefKey(ref))!;
-  const srcTags = ref.type === 'node'
+  const createdPlatform = ref.type === 'node' ? createdPlatforms.find((item) => item.tempId === ref.id) : undefined;
+  const srcTags = createdPlatform?.tags ?? (ref.type === 'node'
     ? (editedNodes.get(ref.id) ?? data.nodes.get(ref.id)?.tags ?? {})
-    : (editedWays.get(ref.id) ?? data.ways.get(ref.id)?.tags ?? {});
+    : (editedWays.get(ref.id) ?? data.ways.get(ref.id)?.tags ?? {}));
   const kind = recordingKind();
   const mode: CreatedStop['mode'] = kind === 'tram' ? 'tram' : kind === 'trolleybus' ? 'trolleybus' : 'bus';
   const created: CreatedStop = {
@@ -16532,6 +16716,9 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   routeModification = null;
   routeRedraw = null;
   routeStopsEdit = null;
+  routeNewStopDraft = null;
+  routeNewStopBoard = '';
+  document.getElementById('route-new-stop-modal')?.classList.add('hidden');
   map.getCanvas().style.cursor = '';
   draftDomePoints = [];
   syncStopDomes();
@@ -19379,6 +19566,22 @@ function bindUi(): void {
     const clearLocal = document.getElementById('clear-local-edits') as HTMLButtonElement | null;
     if (clearLocal) wireClearLocalEditsButton(clearLocal, 'Очистить всё');
   }
+  document.getElementById('route-new-stop-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) cancelRouteNewStopModal();
+  });
+  document.getElementById('route-new-stop-create')?.addEventListener('click', () => confirmRouteNewStopModal());
+  document.getElementById('route-new-stop-cancel')?.addEventListener('click', () => cancelRouteNewStopModal());
+  document.getElementById('route-new-stop-alt-add')?.addEventListener('click', () => {
+    const box = document.getElementById('route-new-stop-alts');
+    if (!box) return;
+    createAltNameRow(box, nextAltLangFor(box), { coords: routeNewStopDraft?.click ?? null });
+  });
+  document.getElementById('route-new-stop-board-choices')?.addEventListener('click', (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>('.board-choice[data-route-new-stop-board]');
+    if (!btn) return;
+    routeNewStopBoard = btn.dataset.routeNewStopBoard ?? '';
+    syncRouteNewStopBoardButtons();
+  });
   document.getElementById('finish-close')?.addEventListener('click', () => closeFinishModal());
   document.getElementById('finish-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeFinishModal();
@@ -19783,13 +19986,15 @@ function bindUi(): void {
     if (stopFormApplyTimer !== undefined) { window.clearTimeout(stopFormApplyTimer); stopFormApplyTimer = undefined; }
     applyStopFormToPlatform(true);
   });
-  const newPlatformAltInput = document.getElementById('stop-name-alt') as HTMLInputElement | null;
-  newPlatformAltInput?.addEventListener('input', () => applyStopFormToPlatformSoon());
-  newPlatformAltInput?.addEventListener('change', () => {
-    if (stopFormApplyTimer !== undefined) { window.clearTimeout(stopFormApplyTimer); stopFormApplyTimer = undefined; }
-    applyStopFormToPlatform(true);
+  document.getElementById('stop-alt-add')?.addEventListener('click', () => {
+    const box = document.getElementById('stop-alt-rows');
+    if (!box) return;
+    const coords: LonLat | null = pendingStop ? [pendingStop.lon, pendingStop.lat] : null;
+    createAltNameRow(box, nextAltLangFor(box), {
+      coords,
+      onChange: () => applyStopFormToPlatformSoon(),
+    });
   });
-  (document.getElementById('stop-name-alt-lang') as HTMLInputElement | null)?.addEventListener('change', () => applyStopFormToPlatformSoon());
   for (const id of ['stop-shelter', 'stop-bench', 'stop-bin', 'stop-lit']) {
     document.getElementById(id)?.addEventListener('change', () => applyStopFormToPlatform(true));
   }
@@ -21219,6 +21424,11 @@ function bindUi(): void {
       }
     }
     if (event.code === 'Escape' || event.key === 'Escape') {
+      if (!document.getElementById('route-new-stop-modal')?.classList.contains('hidden')) {
+        event.preventDefault();
+        cancelRouteNewStopModal();
+        return;
+      }
       if (!document.getElementById('old-route-modal')?.classList.contains('hidden')) {
         event.preventDefault();
         const modal = document.getElementById('old-route-modal');
