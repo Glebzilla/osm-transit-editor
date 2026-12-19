@@ -18678,6 +18678,14 @@ function bindUi(): void {
       setXmasAddMode(false);
       return;
     }
+    if (event.key === 'Escape' && addStopMode) {
+      event.preventDefault();
+      const hadPending = !!pendingStop;
+      if (hadPending) cancelStopForm();
+      setAddStopMode(false);
+      setDriveStatus(hadPending ? 'Добавление платформы отменено' : 'Режим добавления платформы выключен');
+      return;
+    }
     if (event.key === 'Escape' && !document.getElementById('stop-card-modal')?.classList.contains('hidden')) {
       closeStopCard();
       event.preventDefault();
