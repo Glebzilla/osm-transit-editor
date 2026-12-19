@@ -18573,6 +18573,28 @@ function bindUi(): void {
     if (event.target instanceof HTMLInputElement) return;
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement
         || (event.target instanceof HTMLElement && event.target.isContentEditable)) return;
+    // Ctrl+Z / Ctrl+Shift+Z (и Ctrl+Y) — отменить/повторить действие в приложении.
+    // В полях ввода не перехватываем: там работает обычная отмена текста.
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && !event.altKey && event.code === 'KeyZ') {
+      if (event.shiftKey) {
+        if (undone.some((entry) => !!entry.redo)) {
+          event.preventDefault();
+          redoLast();
+        }
+      } else if (history.length > 0) {
+        event.preventDefault();
+        undoLast();
+      }
+      return;
+    }
+    if (mod && !event.altKey && !event.shiftKey && (event.code === 'KeyY' || event.key.toLowerCase() === 'y')) {
+      if (undone.some((entry) => !!entry.redo)) {
+        event.preventDefault();
+        redoLast();
+      }
+      return;
+    }
     const isMoveKey = event.code === 'KeyM' || event.key.toLowerCase() === 'm';
     if (roadNodeEdit && selectedRoadNodeId !== null && isMoveKey
         && !event.ctrlKey && !event.metaKey && !event.altKey) {
