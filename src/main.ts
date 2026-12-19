@@ -7568,14 +7568,25 @@ function platformLinkedStop(platform: ExistingPlatformSel): StopCandidate | null
     const stop = stopCandidates.find((item) => item.node.id === draftArea.stopId);
     if (stop) return stop;
   }
-  return null;
+  // Нет stop_area (например, старая пара stop_position + platform в маршруте):
+  // считаем парной ближайшую stop_position, для которой эта платформа — ближайшая.
+  const byPair = stopCandidates.find((stop) =>
+    stop.platform && stop.platform.type === platform.type && stop.platform.id === platform.id);
+  if (byPair) return byPair;
+  return nearbyStopFor(platform);
 }
 
 function nearbyStopFor(platform: ExistingPlatformSel): StopCandidate | null {
+  let best: StopCandidate | null = null;
+  let bestDist = 30;
   for (const stop of stopCandidates) {
-    if (distanceMeters([stop.lon, stop.lat], [platform.lon, platform.lat]) <= 30) return stop;
+    const d = distanceMeters([stop.lon, stop.lat], [platform.lon, platform.lat]);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = stop;
+    }
   }
-  return null;
+  return best;
 }
 
 function draftPlatformFor(stopId: number): CreatedPlatformNode | undefined {
