@@ -1,6 +1,9 @@
+import packageInfo from '../package.json';
+
 /** Теги пакетов правок (changeset) для OSM API и OSMCha. */
 export const EDITOR_CHANGESET_NAME = 'osm-transit-editor';
-export const EDITOR_VERSION = '0.1';
+/** Версия берётся из package.json, чтобы created_by в changeset не отставал от релиза. */
+export const EDITOR_VERSION = String(packageInfo.version);
 
 function xmlEscape(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
