@@ -8891,7 +8891,7 @@ function openStopCard(titleText: string, kindLabel: string, ids: Set<string>): v
       row.addEventListener('click', () => {
         closeStopCard();
         selectRoute(group.key, false);
-        void ensureFullRelation(group.key);
+        void ensureRelationLoaded(group.key);
         setDriveStatus('Выбран маршрут «' + group.label + '»');
       });
       list.appendChild(row);
@@ -16996,7 +16996,8 @@ function bindUi(): void {
   });
 
   syncPartialRelationsToggle();
-  document.getElementById('partial-relations-toggle')?.addEventListener('click', () => {
+  document.getElementById('partial-relations-toggle')?.addEventListener('click', (event) => {
+    event.stopPropagation();
     partialRelationsPref = !partialRelationsPref;
     try { localStorage.setItem('otc.partialRelations', partialRelationsPref ? '1' : '0'); } catch { /* ignore */ }
     syncPartialRelationsToggle();
@@ -17015,6 +17016,7 @@ function bindUi(): void {
     updateRoutePanel();
   });
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
+    if (chip.id === 'partial-relations-toggle') continue;
     chip.addEventListener('click', () => {
       const on = !chip.classList.contains('active');
       chip.classList.toggle('active', on);
