@@ -7428,7 +7428,8 @@ function closePlatformList(): void {
 function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId: number): void {
   closePlatformList();
   pendingStop = { lon, lat, mode, wayId };
-  updateActiveStop(map, [lon, lat], null);
+  // Показываем выбранную точку как зелёный призрак платформы (и 3D-полусферу), пока форма открыта.
+  updateActiveStop(map, null, [lon, lat]);
   const form = document.getElementById('stop-form') as HTMLDivElement;
   const input = document.getElementById('stop-name') as HTMLInputElement;
   input.value = '';
@@ -18115,6 +18116,16 @@ function bindUi(): void {
       return;
     }
     if (handleRoadNodeMapClick(event)) return;
+    if (addStopMode) {
+      // Платформу ставим в реальной точке клика (не притягиваем к оси дороги);
+      // ветка должна идти раньше выбора существующих объектов, иначе клик рядом
+      // с существующей остановкой выбирал её вместо создания новой платформы.
+      const lng = event.lngLat.lng;
+      const lat = event.lngLat.lat;
+      const near = snapToWay(data, lng, lat, 60);
+      showStopForm(lng, lat, near?.mode ?? 'bus', near?.wayId ?? 0);
+      return;
+    }
     if (uiMode === 'stops') {
     // точки-кандидаты: ближайшие к курсору
     const R = 16;
@@ -18250,15 +18261,6 @@ function bindUi(): void {
         return;
       }
       attachExistingPlatformToStop(pickingExistingPlatformFor, bestPlatform);
-      return;
-    }
-    if (addStopMode) {
-      // Платформу ставим в реальной точке (не притягиваем к оси дороги);
-      // вид транспорта определяем по ближайшей дороге/рельсам только для тега совместимости.
-      const lng = event.lngLat.lng;
-      const lat = event.lngLat.lat;
-      const near = snapToWay(data, lng, lat, 60);
-      showStopForm(lng, lat, near?.mode ?? 'bus', near?.wayId ?? 0);
       return;
     }
     if (pickingStart) {
@@ -18411,10 +18413,9 @@ function bindUi(): void {
     }
     if (uiMode === 'stops' && !driving) {
       if (addStopMode) {
-        // Платформа — первичный объект и ставится в реальной точке клика (не на оси дороги),
-        // поэтому призрак — зелёный шарик платформы прямо под курсором, а не жёлтый шарик
-        // stop_position, прилипающий к дороге. stop_position создастся позже при выборе на маршруте.
-        updateActiveStop(map, null, [event.lngLat.lng, event.lngLat.lat]);
+        // Платформа — первичный объект и ставится в реальной точке клика (не на оси дороги).
+        // Пока форма выбора точки открыта, не перетираем поставленную точку движением мыши.
+        if (!pendingStop) updateActiveStop(map, null, [event.lngLat.lng, event.lngLat.lat]);
         map.getCanvas().style.cursor = 'crosshair';
         return;
       }
