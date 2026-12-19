@@ -43,15 +43,45 @@ function normalizeLang(value: string | null | undefined): Lang | null {
   return UN_LANGS.some((meta) => meta.code === code) ? code as Lang : null;
 }
 
+/** Языки из того же культурного круга, для которых по умолчанию показываем русский. */
+const RU_RELATED = new Set(['ru', 'uk', 'be', 'kk', 'ky', 'uz', 'tg', 'tk', 'az', 'hy', 'ka', 'mo']);
+
+function detectFromNavigator(): Lang | null {
+  if (typeof navigator === 'undefined') return null;
+  const list = Array.isArray(navigator.languages) && navigator.languages.length > 0
+    ? navigator.languages
+    : (navigator.language ? [navigator.language] : []);
+  for (const raw of list) {
+    const exact = normalizeLang(raw);
+    if (exact) return exact;
+  }
+  for (const raw of list) {
+    const base = String(raw ?? '').trim().toLowerCase().split(/[-_]/)[0];
+    if (RU_RELATED.has(base)) return 'ru';
+  }
+  return null;
+}
+
 function detectLang(): Lang {
+  // 1) явный выбор в ссылке (?lang=...) — всегда главнее
   try {
     const url = new URL(window.location.href);
     const fromUrl = normalizeLang(url.searchParams.get('lang'));
     if (fromUrl) return fromUrl;
   } catch { /* ignore */ }
+  // 2) ранее выбранный пользователем язык
   try {
     const stored = normalizeLang(localStorage.getItem(LANG_STORAGE_KEY));
     if (stored) return stored;
+  } catch { /* ignore */ }
+  // 3) первая загрузка без сохранённого выбора — по языку браузера
+  const fromBrowser = detectFromNavigator();
+  if (fromBrowser) return fromBrowser;
+  // Если браузер на неподдерживаемом языке (de, de-DE и т. п.) — английский;
+  // если язык не определился вовсе — русский.
+  try {
+    const nav = (navigator.language ?? '').toLowerCase();
+    if (nav) return nav.startsWith('ru') ? 'ru' : 'en';
   } catch { /* ignore */ }
   return 'ru';
 }
