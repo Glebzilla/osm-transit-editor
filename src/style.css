@@ -2952,3 +2952,16 @@ html[dir="rtl"] body { direction: rtl; }
 .route-new-stop-card .platform-board { margin-top: 8px; }
 .route-new-stop-card #route-new-stop-error:empty { display: none; }
 .route-new-stop-card .split-actions { margin-top: 10px; }
+
+/* Обязательные теги маршрута (type=route, public_transport:version=2) — неактивны */
+.tag-row.tag-locked .tag-key,
+.tag-row.tag-locked .tag-value {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: #111a28;
+  color: var(--muted);
+}
+.tag-row.tag-locked .stop-remove {
+  visibility: hidden;
+  pointer-events: none;
+}

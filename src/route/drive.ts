@@ -94,6 +94,8 @@ export interface DriveCallbacks {
   onEdge(edge: GraphEdge | null): void;
   ensureRoads(node: GraphNode): Promise<void>;
   onFinished(): void;
+  /** Вернулись в начало продолженного черновика — снова показываем выбор направления. */
+  onStart?(): void;
 }
 
 export type TurnChoice = 'straight' | 'left' | 'right';
@@ -103,6 +105,10 @@ interface SegmentRecord {
   wayAdded: boolean;
   pathStart: number;
   stopsStart: number;
+  /** Первый новый сегмент после «Продолжить»: при откате к нему старый черновик не стирается. */
+  resumedBase?: boolean;
+  /** Направление прохождения первого сегмента продолженного черновика. */
+  direction?: 1 | -1;
 }
 
 const STOP_RADIUS = 28;
@@ -251,6 +257,9 @@ export class DriveController {
   private visitSkipped = new Set<NearStop>();
   private readonly draft: RouteDraft;
   private readonly history: SegmentRecord[] = [];
+  /** Продолжаем существующий черновик, а не начинаем с нуля. */
+  private readonly resumedFromDraft: boolean;
+  private readonly baseProgress: number;
 
   active = true;
 
@@ -292,6 +301,8 @@ export class DriveController {
       first.coords[first.coords.length - 1],
       start,
     );
+    this.resumedFromDraft = !!initialDraft && initialDraft.path.length > 0;
+    this.baseProgress = this.progress;
     this.duration = segmentDuration(first.length, this.speedFactor);
     this.draft = initialDraft
       ? {
@@ -429,7 +440,7 @@ export class DriveController {
     const oneway = tags.oneway === 'yes' || tags.oneway === '1' || tags.oneway === 'true';
     const reverseOnly = tags.oneway === '-1';
     this.wrongWay = this.direction === -1 ? oneway : reverseOnly;
-    if (this.draft.ways.length === 0) {
+    if (!this.resumedFromDraft) {
       this.draft.ways = [this.edge.wayId];
       // Путь начинается ровно в точке старта (она может быть в середине ребра)
       // и идёт к тому концу ребра, куда выбрано направление — без заезда
@@ -439,6 +450,19 @@ export class DriveController {
       const position = this.position();
       this.draft.path = distanceMeters(position, end) > 0.05 ? [position, end] : [position];
       this.history.push({ edge: this.edge, wayAdded: true, pathStart: 0, stopsStart: 0 });
+    } else {
+      // Продолжение черновика: старый участок не трогаем (только дописываем новый),
+      // но первый новый сегмент кладём в историю, чтобы S откатывал именно его,
+      // возвращая автобус к точке продолжения и не стирая черновик.
+      const pathStart = this.draft.path.length;
+      const stopsStart = this.draft.stops.length;
+      const wayAdded = this.draft.ways.length === 0 || this.draft.ways[this.draft.ways.length - 1] !== this.edge.wayId;
+      if (wayAdded) this.draft.ways.push(this.edge.wayId);
+      const coords = this.edge.coords;
+      const end = this.direction === 1 ? coords[coords.length - 1] : coords[0];
+      const position = this.position();
+      if (distanceMeters(position, end) > 0.5) this.draft.path.push(end);
+      this.history.push({ edge: this.edge, wayAdded, pathStart, stopsStart, resumedBase: true, direction: this.direction });
     }
     this.callbacks.onDraft(this.snapshot());
   }
@@ -532,7 +556,8 @@ export class DriveController {
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
     this.visitSkipped.clear();
-    this.rollbackTarget = this.direction === 1 ? 0 : 1;
+    const baseRollback = this.history.length === 1 && !!this.history[0].resumedBase;
+    this.rollbackTarget = baseRollback ? this.baseProgress : (this.direction === 1 ? 0 : 1);
     this.duration = Math.max(0.05, Math.min(20,
       (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
   }
@@ -1047,12 +1072,32 @@ export class DriveController {
 
   private finishRollback(): void {
     const record = this.history.pop();
-    if (!record) return;
+    if (!record) {
+      this.state = 'moving';
+      return;
+    }
     this.draft.stops.length = Math.min(this.draft.stops.length, record.stopsStart);
     this.draft.path.length = Math.min(this.draft.path.length, record.pathStart);
     if (record.wayAdded && this.draft.ways.length > 0) this.draft.ways.pop();
 
     if (this.history.length === 0) {
+      if (record.resumedBase) {
+        // Откатились к точке продолжения черновика: старый черновик цел,
+        // снова стоим на старте и даём выбрать направление.
+        this.edge = record.edge;
+        this.direction = 1;
+        this.progress = this.baseProgress;
+        this.wrongWay = false;
+        this.pendingEdge = null;
+        this.pendingTarget = null;
+        this.pendingDouble = false;
+        this.state = 'start';
+        this.callbacks.onEdge(record.edge);
+        this.callbacks.onDraft(this.snapshot());
+        this.callbacks.onPose(this.position(), record.edge.heading, 0);
+        this.callbacks.onStart?.();
+        return;
+      }
       this.active = false;
       this.state = 'idle';
       this.callbacks.onDraft(this.snapshot());
@@ -1061,14 +1106,18 @@ export class DriveController {
     }
 
     const previous = this.history[this.history.length - 1];
+    const prevDirection: 1 | -1 = previous.resumedBase && previous.direction === -1 ? -1 : 1;
     this.edge = previous.edge;
-    this.direction = 1;
-    this.progress = 1;
+    this.direction = prevDirection;
+    this.progress = prevDirection === 1 ? 1 : 0;
     this.state = 'junction';
-    this.junction = this.graph.options(previous.edge.to, previous.edge);
+    const prevNode = prevDirection === 1 ? previous.edge.to : previous.edge.from;
+    const prevNodeId = prevDirection === 1 ? previous.edge.from.id : previous.edge.to.id;
+    const prevHeading = prevDirection === 1 ? previous.edge.heading : (previous.edge.heading + 180) % 360;
+    this.junction = this.graph.options(prevNode, previous.edge, prevHeading, prevNodeId);
     this.callbacks.onJunction(this.junction.length > 0 ? this.junction : null);
     this.callbacks.onEdge(previous.edge);
-    this.callbacks.onPose(this.position(), previous.edge.heading, 0);
+    this.callbacks.onPose(this.position(), prevHeading, 0);
     this.callbacks.onDraft(this.snapshot());
   }
 

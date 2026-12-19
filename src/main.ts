@@ -11867,6 +11867,7 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
       applyFinishEditRelationTags();
       renderFinishEditTags();
     });
+    applyLockedTagRow(line, key, value, remove, isLockedRouteTag(row));
     line.append(key, value, remove);
     list.appendChild(line);
     if (focusRow === row) focusTarget = key;
@@ -11937,6 +11938,7 @@ function renderFinishTags(focusRow?: RouteTagRow): void {
       updateFinishHeader();
       scheduleLocalDraftSave();
     });
+    applyLockedTagRow(line, key, value, remove, isLockedRouteTag(row));
     line.append(key, value, remove);
     list.appendChild(line);
     if (focusRow === row) focusTarget = key;
@@ -12563,6 +12565,8 @@ function updateDriveControls(): void {
   if (stopInc) stopInc.disabled = !on;
   const stopSkip = document.getElementById('stop-skip') as HTMLButtonElement | null;
   if (stopSkip) stopSkip.disabled = !on;
+  // Нижняя кнопка «⏹» должна становиться активной сразу после старта/продолжения записи.
+  syncPlaybackBar();
 }
 
 function memberRole(member: RouteStop): string {
@@ -15465,6 +15469,10 @@ async function startDrive(): Promise<void> {
         }
       },
       onFinished: () => stopDrive('Маршрут завершён', true),
+      onStart: () => {
+        if (!driving) return;
+        showStartChoice();
+      },
     }, initialDraft, modStartOptions);
     drive.setDoubleStep(doubleStep);
     if (isModification) {
@@ -15599,6 +15607,29 @@ function stopDrive(message = 'Маршрут остановлен', offerFinish 
 interface RouteTagRow {
   key: string;
   value: string;
+}
+/** Обязательные теги маршрута, которые нельзя менять/удалять в таблицах тегов. */
+function isLockedRouteTag(row: RouteTagRow): boolean {
+  const key = row.key.trim();
+  const value = row.value.trim();
+  return (key === 'type' && value === 'route') || (key === 'public_transport:version' && value === '2');
+}
+function applyLockedTagRow(
+  line: HTMLElement,
+  key: HTMLInputElement,
+  value: HTMLInputElement,
+  remove: HTMLButtonElement,
+  locked: boolean,
+): void {
+  if (!locked) return;
+  line.classList.add('tag-locked');
+  key.disabled = true;
+  value.disabled = true;
+  remove.disabled = true;
+  const title = 'Обязательный тег маршрута — изменить нельзя';
+  key.title = title;
+  value.title = title;
+  remove.title = title;
 }
 
 const ROUTE_TAG_DEFAULTS: RouteTagRow[] = [
@@ -15782,6 +15813,7 @@ function renderRouteTags(): void {
       renderRouteTags();
     });
 
+    applyLockedTagRow(line, key, value, remove, isLockedRouteTag(row));
     tagInputs.set(row, { key, value });
     line.append(key, value, remove);
     list.appendChild(line);
@@ -15862,6 +15894,7 @@ function renderSelectedRouteTagRows(): void {
       renderSelectedRouteTagRows();
       updateRoutePanel();
     });
+    applyLockedTagRow(line, key, value, remove, isLockedRouteTag(row));
     line.append(key, value, remove);
     list.appendChild(line);
   }
