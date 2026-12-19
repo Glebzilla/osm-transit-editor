@@ -59,9 +59,9 @@
         <label>Вид просмотра</label>
         <div class="view-fleet-switch" role="group" aria-label="Вид в режиме просмотра">
           <button type="button" class="view-fleet-btn active" data-view-fleet="lines" aria-pressed="true" title="Цветные 3D-линии всех видимых маршрутов">Линии</button>
-          <button type="button" class="view-fleet-btn" data-view-fleet="fleet" aria-pressed="false" title="Модели транспорта едут по своим маршрутам; спереди цветные шарики — цвета маршрута из тегов OSM">Транспорт</button>
+          <button type="button" class="view-fleet-btn" data-view-fleet="fleet" aria-pressed="false" title="Модели транспорта едут по своим маршрутам; спереди цветные софиты — цвета маршрута из тегов OSM">Транспорт</button>
         </div>
-        <div class="view-fleet-hint pro-only">В режиме «Транспорт» модельки едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта (Москва — синий, Казань — красный, Минск — жёлтый и т. д.; для остальных — жёлтый). Шарики спереди — цвета из тега colour:route_bulb (или colour), слева направо при взгляде в лицо транспорту: один цвет — один шарик по центру, два (включая повторы вроде yellow;yellow) — два по краям; если тегов цвета нет, шариков нет.</div>
+        <div class="view-fleet-hint pro-only">В режиме «Транспорт» модельки едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта (Москва — синий, Казань — красный, Минск — жёлтый и т. д.; для остальных — жёлтый). Софиты спереди — цвета из тега colour:route_bulb (или colour), слева направо при взгляде в лицо транспорту: один цвет — один софит по центру, два (включая повторы вроде yellow;yellow) — два по краям; если тегов цвета нет, софитов нет.</div>
       </section>
 
       <label class="follow" title="Следить за картой и само подгружать данные OSM вокруг — в том числе впереди автобуса во время записи"><input type="checkbox" id="follow" checked /> Следить за картой</label>
@@ -653,7 +653,7 @@
         <h3 id="edit-choice-title">Что сделать с маршрутом?</h3>
         <p id="edit-choice-route" class="start-modal-hint"></p>
         <button type="button" id="edit-choice-modify" class="start-choice primary-choice"><b>✏️ Изменить существующий</b><span>поменять участок, остановки, продлить или обрезать · исходное отношение изменится</span></button>
-        <button type="button" id="edit-choice-copy" class="start-choice"><b>📄 Создать копию на базе этого</b><span id="edit-choice-copy-sub">новый маршрут с теми же линиями и остановками: задать тип, номер, фонари, затем при желании поправить</span></button>
+        <button type="button" id="edit-choice-copy" class="start-choice"><b>📄 Создать копию на базе этого</b><span id="edit-choice-copy-sub">новый маршрут с теми же линиями и остановками: задать тип, номер, софиты, затем при желании поправить</span></button>
         <div id="edit-choice-copy-note" class="edit-choice-note hidden"></div>
         <div class="actions split-actions">
           <button type="button" id="edit-choice-cancel">Отмена</button>
@@ -666,7 +666,7 @@
       <canvas id="modify-face" class="route-face" width="440" height="280" aria-label="Текущие настройки маршрута"></canvas>
       <div id="modify-route-info" class="modify-info"></div>
       <details id="modify-props" class="modify-props" open>
-        <summary>Свойства маршрута <span class="modify-props-sub">тип · номер · фонари · кольцевой</span></summary>
+        <summary>Свойства маршрута <span class="modify-props-sub">тип · номер · софиты · кольцевой</span></summary>
         <div class="modify-props-body">
           <div class="modify-props-row">
             <label>Тип
@@ -683,8 +683,8 @@
             </label>
           </div>
           <div class="modify-props-bulbs">
-            <span class="modify-props-caption">Фонари:</span>
-            <button type="button" class="wizard-bulb-count-btn modify-bulb-count-btn" data-modify-bulb-count="0">Без фонарей</button>
+            <span class="modify-props-caption">Софиты:</span>
+            <button type="button" class="wizard-bulb-count-btn modify-bulb-count-btn" data-modify-bulb-count="0">Без софитов</button>
             <button type="button" class="wizard-bulb-count-btn modify-bulb-count-btn" data-modify-bulb-count="1">Один цвет</button>
             <button type="button" class="wizard-bulb-count-btn modify-bulb-count-btn" data-modify-bulb-count="2">Два цвета</button>
           </div>
@@ -828,7 +828,7 @@
           <h3>Что будем делать?</h3>
           <p class="start-modal-hint">Выберите действие — потом всё можно переключить в шапке.</p>
           <button type="button" id="welcome-view" class="start-choice primary-choice"><b>👀 Посмотреть маршруты</b><span>карта, линии и модели транспорта</span></button>
-          <button type="button" id="welcome-new" class="start-choice"><b>✏️ Нарисовать новый маршрут</b><span>пошагово: тип транспорта, номер, фонари, старт</span></button>
+          <button type="button" id="welcome-new" class="start-choice"><b>✏️ Нарисовать новый маршрут</b><span>пошагово: тип транспорта, номер, софиты, старт</span></button>
           <button type="button" id="welcome-edit-route" class="start-choice"><b>✏️ Изменить существующий маршрут</b><span>выберите маршрут в списке справа → «✏️ Изменить маршрут»</span></button>
           <button type="button" id="welcome-stops" class="start-choice"><b>🚏 Изменить остановки</b><span>новые остановки, платформы, отношения</span></button>
           <label class="welcome-pro-toggle" title="Pro-режим: все поля, теги, слои, история правок и отправка изменений">
@@ -873,20 +873,20 @@
           <input id="wizard-ref" type="text" maxlength="16" placeholder="номер, например 6 или 12а" autocomplete="off" />
         </div>
         <div id="wizard-step-bulbs" class="hidden">
-          <p class="start-modal-hint">Цвета фонарей по бокам табло — можно выбрать до двух (или без них).</p>
+          <p class="start-modal-hint">Цвета софитов по бокам табло — можно выбрать до двух (или без них).</p>
           <div class="wizard-bulb-count">
-            <button type="button" class="wizard-bulb-count-btn active" data-bulb-count="0">Без фонарей</button>
+            <button type="button" class="wizard-bulb-count-btn active" data-bulb-count="0">Без софитов</button>
             <button type="button" class="wizard-bulb-count-btn" data-bulb-count="1">Один цвет</button>
             <button type="button" class="wizard-bulb-count-btn" data-bulb-count="2">Два цвета</button>
           </div>
           <div id="wizard-bulb-palette" class="wizard-palette hidden"></div>
           <div id="wizard-bulb-pair" class="wizard-bulb-pair hidden">
             <div class="wizard-bulb-side">
-              <span class="wizard-bulb-caption">Левый фонарь</span>
+              <span class="wizard-bulb-caption">Левый софит</span>
               <div class="wizard-palette" data-bulb-slot="0"></div>
             </div>
             <div class="wizard-bulb-side">
-              <span class="wizard-bulb-caption">Правый фонарь</span>
+              <span class="wizard-bulb-caption">Правый софит</span>
               <div class="wizard-palette" data-bulb-slot="1"></div>
             </div>
           </div>

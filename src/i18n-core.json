@@ -104,8 +104,8 @@
     "Трамвай",
     "ЖД / поезд",
     "Номер",
-    "Фонари:",
-    "Без фонарей",
+    "Софиты:",
+    "Без софитов",
     "Один цвет",
     "Два цвета",
     "Кольцевой маршрут",
@@ -270,8 +270,6 @@
       "Трамвай": "Tram",
       "ЖД / поезд": "Rail / train",
       "Номер": "Number",
-      "Фонари:": "Lights:",
-      "Без фонарей": "No lights",
       "Один цвет": "One color",
       "Два цвета": "Two colors",
       "Кольцевой маршрут": "Circular route",
@@ -327,7 +325,9 @@
       "Создать stop_position автоматически?": "Create stop_position automatically?",
       "Создать новый stop_position": "Create new stop_position",
       "Без stop_position": "Without stop_position",
-      "Не включать": "Do not include"
+      "Не включать": "Do not include",
+      "Софиты:": "Soffits:",
+      "Без софитов": "No soffits"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -434,8 +434,6 @@
       "Трамвай": "ترام",
       "ЖД / поезд": "السكك الحديدية / قطار",
       "Номер": "الرقم",
-      "Фонари:": "أعمدة الإنارة:",
-      "Без фонарей": "بلا أعمدة إنارة",
       "Один цвет": "لون واحد",
       "Два цвета": "لونان",
       "Кольцевой маршрут": "مسار دائري",
@@ -491,7 +489,9 @@
       "Создать stop_position автоматически?": "إنشاء stop_position تلقائيًا؟",
       "Создать новый stop_position": "إنشاء stop_position جديد",
       "Без stop_position": "بلا stop_position",
-      "Не включать": "عدم التضمين"
+      "Не включать": "عدم التضمين",
+      "Софиты:": "كشافات اللوحة:",
+      "Без софитов": "بدون كشافات"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -598,8 +598,6 @@
       "Трамвай": "有轨电车",
       "ЖД / поезд": "铁路 / 火车",
       "Номер": "编号",
-      "Фонари:": "车灯：",
-      "Без фонарей": "无车灯",
       "Один цвет": "单色",
       "Два цвета": "双色",
       "Кольцевой маршрут": "环形路线",
@@ -655,7 +653,9 @@
       "Создать stop_position автоматически?": "自动创建 stop_position？",
       "Создать новый stop_position": "创建新 stop_position",
       "Без stop_position": "无 stop_position",
-      "Не включать": "不包含"
+      "Не включать": "不包含",
+      "Софиты:": "路线灯：",
+      "Без софитов": "无路线灯"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -762,8 +762,6 @@
       "Трамвай": "Tramway",
       "ЖД / поезд": "Rail / train",
       "Номер": "Numéro",
-      "Фонари:": "Lampadaires :",
-      "Без фонарей": "Sans lampadaires",
       "Один цвет": "Une couleur",
       "Два цвета": "Deux couleurs",
       "Кольцевой маршрут": "Itinéraire circulaire",
@@ -819,7 +817,9 @@
       "Создать stop_position автоматически?": "Créer automatiquement un stop_position ?",
       "Создать новый stop_position": "Créer un nouveau stop_position",
       "Без stop_position": "Sans stop_position",
-      "Не включать": "Ne pas inclure"
+      "Не включать": "Ne pas inclure",
+      "Софиты:": "Soffites :",
+      "Без софитов": "Sans soffites"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -926,8 +926,6 @@
       "Трамвай": "Tranvía",
       "ЖД / поезд": "Ferrocarril / tren",
       "Номер": "Número",
-      "Фонари:": "Farolas:",
-      "Без фонарей": "Sin farolas",
       "Один цвет": "Un color",
       "Два цвета": "Dos colores",
       "Кольцевой маршрут": "Ruta circular",
@@ -983,7 +981,9 @@
       "Создать stop_position автоматически?": "¿Crear stop_position automáticamente?",
       "Создать новый stop_position": "Crear nuevo stop_position",
       "Без stop_position": "Sin stop_position",
-      "Не включать": "No incluir"
+      "Не включать": "No incluir",
+      "Софиты:": "Sofitos:",
+      "Без софитов": "Sin sofitos"
     }
   }
 }

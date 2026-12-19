@@ -4662,7 +4662,7 @@ function openEditRouteChoice(): void {
   if (copySub) {
     copySub.textContent = copyLocked
       ? 'Недоступно: маршрут уже изменён и не сохранён в OSM — сначала сохраните изменения'
-      : 'новый маршрут с теми же линиями и остановками: задать тип, номер, фонари, затем при желании поправить';
+      : 'новый маршрут с теми же линиями и остановками: задать тип, номер, софиты, затем при желании поправить';
   }
   const copyNote = document.getElementById('edit-choice-copy-note');
   if (copyNote) {
@@ -7950,7 +7950,7 @@ function wayAttachInfo(wayId: number, point: LonLat): CreatedStop['attachWay'] |
 const PRO_TIPS = [
   '💡 Pro: в «Остановках» выберите вершину дороги — пешеходный переход можно перевести на новую схему (crossing:signals + crossing:markings, приподнятый переход).',
   '🎄 Pro: в «Остановках» есть раздел xmas:feature — ставьте новогодние объекты (ёлки, ярмарки, катки) кликом по карте, 3D-фигурка появляется сразу.',
-  '✏️ В окне «Изменение маршрута» можно поправить тип, номер, фонари, кольцевой и свойства маршрута.',
+  '✏️ В окне «Изменение маршрута» можно поправить тип, номер, софиты, кольцевой и свойства маршрута.',
   '🚏 Новые платформы создаются в «Остановках» (сразу по клику, без «Сохранить»); в Pro при выборе платформы на маршруте приложение всегда спросит про stop_position, в простом — создаст автоматически.',
   '🔄 «Полная перерисовка маршрута» в окне изменения: запись с нуля с заменой всех членов отношения (way, остановки, платформы), id и теги сохраняются.',
   '🚏 Визуальный режим «Добавить / убрать остановки»: клик по остановке у линии (до 50 м) добавляет её по порядку, клик по остановке маршрута — убирает; геометрия не меняется. Новую остановку можно создать прямо в этом режиме.',
@@ -10738,7 +10738,7 @@ function ensureModifyPalette(): void {
       side.dataset.modifySlot = String(slot);
       const caption = document.createElement('span');
       caption.className = 'wizard-bulb-caption';
-      caption.textContent = slot === 0 ? 'Левый фонарь' : 'Правый фонарь';
+      caption.textContent = slot === 0 ? 'Левый софит' : 'Правый софит';
       side.appendChild(caption);
       const palette = document.createElement('div');
       palette.className = 'wizard-palette';
@@ -10857,7 +10857,7 @@ function applyRoutePropEdits(tags: Record<string, string>, relation: OsmRelation
   }
 }
 
-/** Спрайты морд из пиксельного парка; координаты табло и фонарей — в пикселях исходного спрайта. */
+/** Спрайты морд из пиксельного парка; координаты табло и софитов — в пикселях исходного спрайта. */
 const ROUTE_FACE_SPECS: Record<NewRouteKind, {
   url: string;
   w: number;
@@ -10896,7 +10896,7 @@ function pixelPanel(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
 
 /**
  * Морда транспорта из пиксельного спрайта + крупное динамическое LED-табло:
- * на нём горит тип и ref, а по бокам светятся выбранные цвета фонарей.
+ * на нём горит тип и ref, а по бокам светятся выбранные цвета софитов.
  */
 interface RouteFaceOverride {
   kind?: NewRouteKind;
@@ -11109,7 +11109,7 @@ function drawRouteFace(target?: HTMLCanvasElement | null, override?: RouteFaceOv
   // Лёгкие строки развёртки, как у диодного табло.
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   for (let ly = by + 6; ly < by + bh - 4; ly += 4) ctx.fillRect(bx + 4, Math.round(ly), bw - 8, 1);
-  // Цветные фонари по бокам табло (на месте родных фар спрайта).
+  // Цветные софиты по бокам табло (на месте родных фар спрайта).
   const chosen = faceBulbs.slice(0, faceBulbCount);
   if (faceBulbCount > 0 && chosen.length > 0) {
     const hexFor = (token: string): string => WIZARD_BULB_PALETTE.find((item) => item.token === token)?.hex ?? '#ffd43b';
@@ -11131,7 +11131,7 @@ function drawRouteFace(target?: HTMLCanvasElement | null, override?: RouteFaceOv
       ctx.fillRect(Math.round(lx - size / 2 + 1), Math.round(ly - size / 2 + 1), glint, glint);
       ctx.restore();
     };
-    // Фонари вплотную к бокам табло, чтобы цвет был хорошо виден.
+    // Софиты вплотную к бокам табло, чтобы цвет был хорошо виден.
     drawLamp(bx - size / 2 - 4, leftColor);
     drawLamp(bx + bw + size / 2 + 4, rightColor);
   }
@@ -11173,7 +11173,7 @@ function renderWizard(): void {
   if (stepLabel) {
     stepLabel.textContent = wizardStep === 0 ? 'Шаг 1 из 3 · Тип транспорта'
       : wizardStep === 1 ? 'Шаг 2 из 3 · Номер маршрута'
-        : 'Шаг 3 из 3 · Фонари и кольцевой';
+        : 'Шаг 3 из 3 · Софиты и кольцевой';
   }
   const fill = document.getElementById('wizard-progress-fill');
   if (fill) fill.style.width = ((wizardStep + 1) / 3 * 100).toFixed(1) + '%';
@@ -17156,7 +17156,7 @@ interface RouteRun {
   vehicle?: VehicleKind;
   /** Номер маршрута на крыше транспорта. */
   roofLabel?: string;
-  /** Цвета фонарей-шариков из тегов маршрута. */
+  /** Цвета софитов из тегов маршрута. */
   colors?: string[];
   /** Цвет кузова по ливрее города/вида транспорта. */
   liveryBody?: string;
@@ -17872,7 +17872,7 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
   run.liveryBody = livery.body;
   run.liveryRoof = livery.roof;
   const figureRun = isFigureVehicle(run.vehicle);
-  // У не-ОТ фигурок нет фонарей-шариков; для ОТ — colour:route_bulb (или colour) по порядку тега.
+  // У не-ОТ фигурок нет софитов; для ОТ — colour:route_bulb (или colour) по порядку тега.
   run.colors = figureRun ? [] : (fresh.bulbColors ?? []).slice(0, 2);
   run.speed = ROUTE_SPEED_BASE * viewSpeed;
   if (fromCamera) {

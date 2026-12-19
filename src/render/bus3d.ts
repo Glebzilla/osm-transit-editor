@@ -447,7 +447,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private roofLabelText = '';
   private sideTex: THREE.CanvasTexture;
   private sideMat: THREE.MeshBasicMaterial;
-  /** Цветные шарики-фонари спереди (если у маршрута есть теги цветов). */
+  /** Цветные софиты спереди (если у маршрута есть теги цветов). */
   private ballOrbs: THREE.Mesh[] = [];
   /** 3D-фигурки не-ОТ маршрутов: велосипед, пешеход, турист, конь. */
   private bikeModel = new THREE.Group();
@@ -696,7 +696,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
 
     // Билборд над крышей больше не используем: надпись теперь белыми буквами на бортах.
     this.label.visible = false;
-    // Шарики-фонари: только если у маршрута есть цветовые теги (colour / colour:route_bulb).
+    // Софиты: только если у маршрута есть цветовые теги (colour / colour:route_bulb).
     // Один цвет — один шарик по центру; два (включая повторы) — два по краям.
     const palette = (colors ?? []).slice(0, 2);
     // Порядок цветов — слева направо при взгляде в лицо: слева для наблюдателя

@@ -208,7 +208,7 @@ export function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofH
     // даже малейшего пересечения/просвечивания; детали рисуются отдельным мешем.
     // тёмная полоса окон по бокам
     box(2.7, 0.62, 10.4, 0, 2.0, 0, WINDOW_COLOR),
-    // лобовое и заднее стекло (до +6.1 — шарики-фонари начинаются с +6.28)
+    // лобовое и заднее стекло (до +6.1 — софиты начинаются с +6.28)
     box(2.2, 0.72, 0.2, 0, 2.0, BODY_HALF_LENGTH, WINDOW_COLOR),
     box(2.0, 0.6, 0.2, 0, 2.0, -BODY_HALF_LENGTH, WINDOW_COLOR),
     // крыша

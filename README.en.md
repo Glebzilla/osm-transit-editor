@@ -23,7 +23,7 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - three modes: View / Edit / Stops; a simple mode and a **Pro** mode (fields, tags, layers, history);
 - route list with search by number/name/relation id, “visible only” filter, grouping by `ref`,
   route selection by clicking a line or a list row;
-- 3D buses, e-buses, trolleybuses and trams with city liveries and front bulb colours from
+- 3D buses, e-buses, trolleybuses and trams with city liveries and front soffit colours from
   `colour:route_bulb` / `colour`; “Fleet” view with vehicles moving along routes;
 - 3D traffic lights, signs, zebra crossings and stop lines; legacy crossings are highlighted orange
   throughout the Stops mode in Pro;
@@ -58,7 +58,7 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 
 ### New routes
 
-- step-by-step wizard: vehicle type (bus / e-bus / trolleybus / tram), ref, bulb colours;
+- step-by-step wizard: vehicle type (bus / e-bus / trolleybus / tram), ref, soffit colours;
 - driving on the road graph: start, junctions, W/A/D/S, click a road, pick a direction;
   speed ×1…×100 and pause;
 - stop/platform decisions on the way: ✔ include, ✖ skip, ↩ reset; circular routes;
@@ -90,7 +90,7 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 ### Editing existing routes
 
 - the “Edit route” button first asks: **modify the existing route** or **create a copy based on it**;
-- the copy goes through the new-route wizard pre-filled from the original (vehicle type, ref, bulbs,
+- the copy goes through the new-route wizard pre-filled from the original (vehicle type, ref, soffits,
   e-bus type), then the existing-route editing dialog opens: save the copy as is or replace a section /
   trim / extend it; a new relation is created and the original route stays intact (shared ways are split
   as usual if needed);
@@ -99,7 +99,7 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - **extend at the end**: start from the last stop and drive the new tail;
 - **extend at the start**: “Начать с другой остановки” — start from an existing stop outside the route,
   a new stop or a road point, drive to the first stop of the route;
-- route properties: type, ref, bulbs, roundtrip (`roundtrip=yes`);
+- route properties: type, ref, soffits, roundtrip (`roundtrip=yes`);
 - “What changed” screen comparing old and new geometry and stops;
 - way splitting and updating all affected relations; repeated traversal of the same road
   (A → B → A) is preserved;

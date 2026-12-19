@@ -212,7 +212,7 @@ export interface RouteGroup {
   colors: string[];
   /** Только реальные цвета из тегов colour / colour:route_bulb; пусто, если тегов нет. */
   osmColors: string[];
-  /** Цвета фонарей спереди: 0, 1 (один по центру) или 2 (слева, справа); повторы сохраняются. */
+  /** Цвета софитов спереди: 0, 1 (один по центру) или 2 (слева, справа); повторы сохраняются. */
   bulbColors: string[];
   slot: number;
   label: string;
@@ -305,12 +305,12 @@ export function parseOsmColors(raw: string | undefined): string[] {
   return parseOsmColorTokens(raw, true);
 }
 
-/** Цвета фонарей: повторы важны (yellow;yellow — два жёлтых фонаря слева и справа). */
+/** Цвета софитов: повторы важны (yellow;yellow — два жёлтых софита слева и справа). */
 export function parseOsmBulbColors(raw: string | undefined): string[] {
   return parseOsmColorTokens(raw, false);
 }
 
-/** Цвета маршрута из OSM: colour (основной) и цвета фонарей colour:route_bulb. */
+/** Цвета маршрута из OSM: colour (основной) и цвета софитов colour:route_bulb. */
 export function routeOsmColors(relation: OsmRelation): string[] {
   const out = parseOsmColors(relation.tags.colour);
   for (const hex of parseOsmColors(relation.tags['colour:route_bulb'])) {
@@ -334,8 +334,8 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
     const colors = osmColors.length > 0 ? osmColors : [routeColor(baseKey)];
     const bulbFromTag = parseOsmBulbColors(relation.tags['colour:route_bulb']);
     const bulbRaw = bulbFromTag.length > 0 ? bulbFromTag : parseOsmBulbColors(relation.tags.colour);
-    // Сколько цветов в теге — столько фонарей: 1 — один по центру, 2 — два по краям.
-    // Повторы сохраняются: yellow;yellow — два жёлтых фонаря.
+    // Сколько цветов в теге — столько софитов: 1 — один по центру, 2 — два по краям.
+    // Повторы сохраняются: yellow;yellow — два жёлтых софита.
     const bulbColors = bulbRaw.slice(0, 2);
     groups.set(key, {
       key,
