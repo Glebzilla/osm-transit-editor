@@ -7575,8 +7575,8 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     surroundingsPrefetcher.reset();
     surroundingsPrefetcher.markAreaCovered(bbox);
     cancelPrefetchRender();
-    partialRelations.clear();
-    partialRelationLoads.clear();
+    // partialRelations не сбрасываем: иначе после авто-загрузки области выключение
+    // «неполной загрузки» не знало бы, какие маршруты нужно догрузить полностью.
     setStart(null);
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && routeMode(r) !== null)
@@ -18636,7 +18636,7 @@ function bindUi(): void {
   });
 
   syncPartialRelationsToggle();
-  document.getElementById('partial-relations-toggle')?.addEventListener('click', (event) => {
+  document.getElementById('partial-relations-toggle')?.addEventListener('click', async (event) => {
     event.stopPropagation();
     partialRelationsPref = !partialRelationsPref;
     try { localStorage.setItem('otc.partialRelations', partialRelationsPref ? '1' : '0'); } catch { /* ignore */ }
@@ -18646,16 +18646,38 @@ function bindUi(): void {
       if (group && group.relation.id > 0 && !fullRelations.has(group.relation.id)) void ensurePartialRelation(group.key);
       void ensureReferenceRouteLoaded();
       setStatus('Неполная загрузка маршрутов включена: видимая часть + начало и конец');
-    } else {
-      for (const id of [...partialRelations]) {
-        const group = visibleGroups().find((entry) => entry.relation.id === id);
-        if (group) void ensureFullRelation(group.key);
-        else void ensureFullRelationById(id);
-      }
-      setStatus('Неполная загрузка маршрутов выключена — маршруты загружаются полностью');
+      render();
+      updateRoutePanel();
+      return;
     }
+    // Выключили режим: догружаем полностью выбранный маршрут, все ранее частично
+    // загруженные отношения и маршруты-ориентиры.
+    const ids = new Set<number>(partialRelations);
+    const sel = selectedGroup();
+    if (sel && sel.relation.id > 0 && !fullRelations.has(sel.relation.id)) ids.add(sel.relation.id);
+    for (const id of referenceRouteIds) if (id > 0 && !fullRelations.has(id)) ids.add(id);
+    const targets = [...ids].filter((id) => id > 0 && !fullRelations.has(id) && data.relations.has(id));
     render();
     updateRoutePanel();
+    if (targets.length === 0) {
+      setStatus('Неполная загрузка маршрутов выключена — все маршруты уже загружены полностью');
+      return;
+    }
+    setStatus('Неполная загрузка маршрутов выключена — загружаем маршруты полностью из OSM…', 'loading');
+    const completed = await Promise.all(targets.map(async (id) => {
+      await ensureFullRelationById(id);
+      return fullRelations.has(id);
+    }));
+    render();
+    updateRoutePanel();
+    const ok = completed.filter(Boolean).length;
+    if (ok > 0) {
+      setStatus(ok === targets.length
+        ? 'Маршрут загружен полностью из OSM'
+        : 'Загружено полностью маршрутов: ' + ok + ' из ' + targets.length);
+    } else {
+      setStatus('Не удалось загрузить маршрут полностью — проверьте связь и повторите', 'error');
+    }
   });
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
     if (chip.id === 'partial-relations-toggle') continue;
