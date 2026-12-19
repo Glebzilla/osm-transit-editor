@@ -129,7 +129,11 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
   edits, route draft, tags, properties and route changes; restored after reload or OAuth redirect
   together with the map view; undo/redo history is not persisted;
 - changesets are tagged `#osm-transit-editor` and can be found in OSMCha;
-- `.osm` export for JOSM (existing modified objects marked with `action="modify"`).
+- `.osm` export for JOSM (existing modified objects marked with `action="modify"`);
+- **📂 Import .osm**: if the local draft is lost but a saved `changes.osm` / `.osmChange` / `.xml`
+  remains, load it back from the «Правки» panel — changes appear on the map, are stored in the local
+  draft and included in export and «⬆ В OSM» (version conflicts are auto-merged); importing replaces
+  current unsaved edits after confirmation.
 
 ## Run
 
