@@ -8139,8 +8139,6 @@ const STOP_VISUAL_BOOL_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'lit', label: 'Освещение' },
   { key: 'tactile_paving', label: 'Тактильная плитка' },
   { key: 'wheelchair', label: 'Доступно для колясок' },
-  { key: 'covered', label: 'Накрытая' },
-  { key: 'indoor', label: 'В помещении' },
 ];
 const STOP_VISUAL_MODE_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'bus', label: 'Автобус' },
@@ -8303,10 +8301,18 @@ function renderStopVisualEditor(): void {
 
   if (kind === 'platform') {
     // Тип совместимости платформы
-    const compat = tags.railway === 'platform' ? 'rail' : tags.highway === 'platform' ? 'platform' : 'bus';
+    const compat = tags.railway === 'platform' ? 'rail'
+      : tags.highway === 'platform' ? 'platform'
+        : tags.highway === 'bus_stop' ? 'bus'
+          : 'none';
     const typeSelect = document.createElement('select');
     typeSelect.title = 'Тег совместимости платформы';
-    for (const [value, label] of [['bus', 'автобус / троллейбус (highway=bus_stop)'], ['rail', 'трамвай / ЖД (railway=platform)'], ['platform', 'highway=platform (RPT)']] as const) {
+    for (const [value, label] of [
+      ['none', 'только public_transport=platform'],
+      ['bus', 'автобус/троллейбус (highway=bus_stop)'],
+      ['rail', 'трамвай/ЖД (railway=platform)'],
+      ['platform', 'универсальная (highway=platform, PTv3)'],
+    ] as Array<[string, string]>) {
       const option = document.createElement('option');
       option.value = value;
       option.textContent = label;
@@ -8318,7 +8324,8 @@ function renderStopVisualEditor(): void {
       delete t.railway;
       if (typeSelect.value === 'rail') t.railway = 'platform';
       else if (typeSelect.value === 'platform') t.highway = 'platform';
-      else t.highway = 'bus_stop';
+      else if (typeSelect.value === 'bus') t.highway = 'bus_stop';
+      // none — только public_transport=platform, без highway/railway
     }));
     addRow('Тип', typeSelect);
 
