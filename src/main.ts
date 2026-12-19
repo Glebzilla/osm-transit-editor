@@ -19038,7 +19038,28 @@ function bindUi(): void {
   });
   refreshOsmAuthUi();
   void initOsmAuth();
-  const openAbout = (): void => document.getElementById('about-modal')?.classList.remove('hidden');
+  // Ссылка «Поддержать разработку»: константа или переопределение через localStorage 'otc.donateUrl'.
+  const DEFAULT_DONATE_URL = 'https://github.com/sponsors/Glebzilla';
+  const resolveDonateUrl = (): string => {
+    try {
+      const override = localStorage.getItem('otc.donateUrl')?.trim() ?? '';
+      if (/^https?:\/\//i.test(override)) return override;
+    } catch { /* ignore */ }
+    return DEFAULT_DONATE_URL;
+  };
+  const syncAboutDonate = (): void => {
+    const box = document.getElementById('about-donate');
+    const link = document.getElementById('about-donate-link') as HTMLAnchorElement | null;
+    const url = resolveDonateUrl();
+    if (!box || !link) return;
+    box.classList.toggle('hidden', !url);
+    if (url) link.href = url;
+  };
+  syncAboutDonate();
+  const openAbout = (): void => {
+    syncAboutDonate();
+    document.getElementById('about-modal')?.classList.remove('hidden');
+  };
   const closeAbout = (): void => document.getElementById('about-modal')?.classList.add('hidden');
   document.getElementById('about-btn')?.addEventListener('click', openAbout);
   document.getElementById('about-close')?.addEventListener('click', closeAbout);
