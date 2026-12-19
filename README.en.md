@@ -28,18 +28,33 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - 3D traffic lights, signs, zebra crossings and stop lines; legacy crossings are highlighted orange
   throughout the Stops mode in Pro;
 - 3D street-name signposts at intersections while recording/editing a route;
-- 3D platform amenities (shelter, bench, bin, board, lamp) in Stops mode, facing the paired
-  `stop_position` (falling back to the nearest road if there is no unambiguous pair); 1–3 bright
-  stick-figure people stand just in front of them (static, count and colours derived from the platform key;
-  one of them is a girl with two pigtails instead of a cap and a disk skirt);
-- winter 3D layer (`xmas:feature`, ice rinks, ski trails); in Pro you can place new winter objects
-  by clicking the map in Stops mode;
+- 3D platform amenities (shelter, bench, green open-top rectangular bin on two black T-shaped legs,
+  board, lamp) in Stops mode, facing the paired `stop_position` (or the nearest road);
+- stick-figure people are drawn on **every platform**: 1–3 on a platform with amenities
+  (`shelter`/`bench`/`bin`/`lit`/`departures_board`), at least one on a bare platform; count, palette,
+  gender (one girl with pigtails and a disk skirt), rotation and scale are deterministic from an FNV-1a
+  hash of the platform key and coordinates;
+- boards differ by `departures_board`: `realtime` green screen with red LIVE dot, `delay` orange with
+  a red warning bar, `timetable` light screen with a blue grid, `yes`/other yellow with blue lines,
+  `no` none;
+- 3D figures/domes use a dynamic local origin at the current view center to avoid float32 jitter and
+  z-fighting when rotating the map;
+- **winter layer** (`xmas:feature`, ice rinks, ski trails): chip **«Зимний слой»** in the Data panel
+  (visible in both simple and Pro modes); in Pro you can place new winter objects by clicking the map;
 - service roads (`highway=service`: yards, parking, driveways) disappear when zoomed out
   (threshold `SERVICE_ROAD_MIN_ZOOM = 16` in `src/render/layers.ts`) to reduce clutter;
 - **labels at planetary zoom**: countries, regions, capitals and cities from global
   OpenFreeMap OSM tiles (preferring `name:ru`); in vector basemap mode oceans and country
   borders are also shown at low zoom;
-- collapsible panels and sections, mobile adaptation in progress, favicon.
+- collapsible panels and sections with a unified toggle-button style, mobile adaptation in progress, favicon;
+- **reference guides**: one «🧭 Ориентир» block for multiple loaded routes and multiple GPX tracks;
+  reference routes are bright (others pale), their stops/platforms are shown as translucent 3D cones
+  (yellow stop / green platform), GPX tracks as colored 3D lines; kept independently of the draft;
+- **partial route loading (Pro)**: button «Неполная загрузка маршрутов» in Data → Map layers
+  (persisted in localStorage). Selecting a route or reference guide does not fetch the whole
+  `/relation/{id}/full`: relation metadata + already loaded visible geometry + first/last way and
+  endpoint stops/platforms are loaded; gap checks do not produce false gaps across missing ways;
+  «Edit route» opens without a full load; turning the mode off fully loads partial routes and guides;
 
 ### New routes
 
@@ -48,10 +63,11 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
   speed ×1…×100 and pause;
 - stop/platform decisions on the way: ✔ include, ✖ skip, ↩ reset; circular routes;
 - member roles `stop`, `platform`, `*_entry_only`, `*_exit_only`; manual add/remove/reorder in Pro;
-- **GPX track guide**: in the start dialog, the Driving panel and the route modification dialog you can
-  load a `.gpx` track; it is drawn on the map as the same volumetric 3D line as routes, so you can see
-  where to drive while recording/editing. This is not geometry import: the track never goes into the
-  draft, export or OSM; the route itself is still recorded along OSM roads;
+- **reference guides**: load multiple `.gpx` tracks and multiple loaded routes in the «🧭 Ориентир»
+  block; they are map hints while recording/editing and never go into the draft, export or OSM;
+- **thick draft line**: solid 16 px 3D line + 11 px 2D line with 19 px casing;
+- circular routes (`roundtrip=yes` or equal from/to) do not show the missing `route_master` warning;
+  gap/closure checks remain;
 - relation tag editor with hints; default route name localized by country
   (Russia «Автобус N: …», France «Bus N : …», etc.);
 - export and OSM upload; way splitting at start/finish/turns and collapsing redundant splits;
@@ -138,7 +154,7 @@ An internet connection is required.
 - platform multipolygon relations (large railway stations) are not supported;
 - UI and workflows are still evolving; complex or broken route relations may require JOSM;
 - mobile version is in development;
-- simple mode hides Pro tools (tags, layers, history, road point editing);
+- simple mode hides some Pro tools (raw tags, layers, road point editing); the visual stop tag editor is available in both modes;
 - RPT (PTv3) is an experimental idea, hidden in the “О программе” window and not ready for regular use;
 - very large bboxes may fail due to OSM API node limits;
 - OSM is changed only by an explicit upload you confirm; the app never edits OSM automatically.
