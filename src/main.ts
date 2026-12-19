@@ -12375,8 +12375,13 @@ function renderRouteStopsEdit(): void {
     const label = document.createElement('span');
     const stopLabel = group.stopId !== null ? stopLabelForModify(group.stopId) : '';
     const platformLabels = group.platforms.map((member) => memberDisplayNameForModify(member)).filter(Boolean);
+    const normLabel = (value: string): string => value.trim().toLowerCase().replace(/ё/g, 'е');
+    // Не дублируем название, если платформа называется так же, как stop_position.
+    const extraPlatformLabels = stopLabel
+      ? platformLabels.filter((value) => normLabel(value) !== normLabel(stopLabel))
+      : platformLabels;
     label.textContent = (index + 1) + '. ' + (stopLabel || platformLabels[0] || 'остановка')
-      + (stopLabel && platformLabels.length > 0 ? ' · платформа: ' + platformLabels.join(', ') : '')
+      + (stopLabel && extraPlatformLabels.length > 0 ? ' · платформа: ' + extraPlatformLabels.join(', ') : '')
       + (group.stop === null ? ' · только платформа' : '');
     label.title = 'Кликните — показать на карте';
     label.style.cursor = 'pointer';
