@@ -235,9 +235,17 @@ export function baseStyle(): StyleSpecification {
         maxzoom: 19,
         attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
       },
+      'osm-raster': {
+        type: 'raster',
+        tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors',
+      },
     },
     layers: [
       { id: 'satellite', type: 'raster', source: 'satellite', paint: { 'raster-opacity': 0.92 } },
+      { id: 'osm-raster', type: 'raster', source: 'osm-raster', layout: { visibility: 'none' } },
     ],
   };
 }
@@ -1411,12 +1419,14 @@ export function setRoadVerticesVisible(map: MapLibreMap, visible: boolean): void
   }
 }
 
-/** Переключить подложку: спутник Esri или векторная карта из данных OSM. */
-export function setBasemapVector(map: MapLibreMap, vector: boolean): void {
+/** Переключить подложку: спутник Esri, растровая карта OSM или векторная из загруженных данных OSM. */
+export function setBasemapMode(map: MapLibreMap, mode: 'satellite' | 'vector' | 'osm'): void {
   const setVis = (id: string, visible: boolean): void => {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
   };
-  setVis('satellite', !vector);
+  const vector = mode === 'vector';
+  setVis('satellite', mode === 'satellite');
+  setVis('osm-raster', mode === 'osm');
   setVis('vector-bg', vector);
   setVis('vector-land', vector);
   setVis('global-water', vector);

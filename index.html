@@ -446,10 +446,11 @@
       <div id="pro-tip" class="pro-tip pro-only"></div>
       <div class="basemap-switch" role="group" aria-label="Подложка карты">
         <button id="basemap-sat" type="button" class="basemap-btn active" aria-pressed="true" title="Спутниковые снимки (Esri)">🛰 Спутник</button>
-        <button id="basemap-vec" type="button" class="basemap-btn" aria-pressed="false" title="Векторная карта из уже загруженных данных OSM — быстрее при плохой связи">🗺 Вектор</button>
+        <button id="basemap-osm" type="button" class="basemap-btn" aria-pressed="false" title="Растровая карта OpenStreetMap (tile.openstreetmap.org) — привычные улицы и подписи на всех масштабах">🛣 OSM</button>
+        <button id="basemap-vec" type="button" class="basemap-btn" aria-pressed="false" title="Векторная карта из уже загруженных данных OSM — быстрее при плохой связи; на отдалении отключается автоматически">🗺 Вектор</button>
       </div>
       <div id="status">Инициализация…</div>
-      <div class="hint">Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.</div>
+      <div id="basemap-hint" class="hint">Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.</div>
     </aside>
     <aside id="route-panel">
       <header>

@@ -10,7 +10,7 @@ import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } f
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer, GPX_TRACK_COLORS, routeLineAltitude } from './render/routes3d';
 import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
 import { Xmas3DLayer } from './render/xmas3d';
@@ -68,7 +68,7 @@ const map = new MapLibreMap({
 });
 
 map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
-map.addControl(new AttributionControl({ compact: true }), 'bottom-right');
+map.addControl(new AttributionControl({ compact: false }), 'bottom-right');
 map.on('error', (event) => {
   console.error('MapLibre error', event && event.error ? event.error : event);
 });
@@ -143,12 +143,25 @@ function setRptEnabled(on: boolean): void {
     ? 'Экспериментально: PTv3 (Refined Public Transport) включён — новые остановки создаются одной нодой, маршрут экспортируется без дублей stop_position/platform'
     : 'Экспериментальный режим PTv3 (Refined Public Transport) выключен');
 }
-// Подложка карты: спутник Esri или векторная карта из уже загруженных данных OSM.
+// Подложка карты: спутник Esri, растровая карта OSM (tile.openstreetmap.org) или вектор из загруженных данных OSM.
+type BasemapMode = 'satellite' | 'vector' | 'osm';
 const BASEMAP_KEY = 'otc.basemap';
-let basemapPref: 'satellite' | 'vector' = 'satellite';
-try { if (localStorage.getItem(BASEMAP_KEY) === 'vector') basemapPref = 'vector'; } catch { /* приватный режим */ }
-let basemapEffective: 'satellite' | 'vector' = basemapPref;
+/** При отдалении (zoom меньше этого) векторная подложка автоматически уступает растровой карте OSM. */
+const VECTOR_AUTO_OFF_ZOOM = 13;
+let basemapPref: BasemapMode = 'satellite';
+try {
+  const saved = localStorage.getItem(BASEMAP_KEY);
+  if (saved === 'vector' || saved === 'osm' || saved === 'satellite') basemapPref = saved;
+} catch { /* приватный режим */ }
+let basemapEffective: BasemapMode = basemapPref;
 let basemapAutoSwitched = false;
+let basemapEsriFallback = false;
+let basemapVectorAutoOff = false;
+function computeBasemapEffective(): BasemapMode {
+  let mode: BasemapMode = basemapEsriFallback ? 'vector' : basemapPref;
+  if (mode === 'vector' && map.getZoom() < VECTOR_AUTO_OFF_ZOOM) mode = 'osm';
+  return mode;
+}
 function applyDetailStyle(): void {
   applyMapDetailStyle(map, {
     simple: !proUi,
@@ -156,25 +169,56 @@ function applyDetailStyle(): void {
     vector: basemapEffective === 'vector',
   });
 }
-function applyBasemapUi(): void {
-  setBasemapVector(map, basemapEffective === 'vector');
-  applyDetailStyle();
-  const sat = document.getElementById('basemap-sat');
-  const vec = document.getElementById('basemap-vec');
-  sat?.classList.toggle('active', basemapEffective === 'satellite');
-  vec?.classList.toggle('active', basemapEffective === 'vector');
-  sat?.setAttribute('aria-pressed', String(basemapEffective === 'satellite'));
-  vec?.setAttribute('aria-pressed', String(basemapEffective === 'vector'));
+function basemapHintText(mode: BasemapMode): string {
+  if (mode === 'satellite') return 'Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.';
+  if (mode === 'vector') return 'Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.';
+  return 'Данные и подложка © участники OpenStreetMap (openstreetmap.org/copyright).';
 }
-function setBasemapMode(mode: 'satellite' | 'vector'): void {
+function applyBasemapUi(silent = false): void {
+  const next = computeBasemapEffective();
+  const vectorAutoOffNow = basemapPref === 'vector' && !basemapEsriFallback && next === 'osm';
+  if (!silent) {
+    if (vectorAutoOffNow && !basemapVectorAutoOff) {
+      setStatus('На отдалении векторная подложка отключена автоматически — показана растровая карта OSM (приблизьте для возврата к вектору)');
+    } else if (!vectorAutoOffNow && basemapVectorAutoOff && basemapPref === 'vector') {
+      setStatus('Векторная подложка из данных OSM снова включена');
+    }
+  }
+  basemapEffective = next;
+  basemapVectorAutoOff = vectorAutoOffNow;
+  setBasemapMode(map, basemapEffective);
+  applyDetailStyle();
+  const buttons: Array<[string, BasemapMode]> = [
+    ['basemap-sat', 'satellite'],
+    ['basemap-osm', 'osm'],
+    ['basemap-vec', 'vector'],
+  ];
+  for (const [id, mode] of buttons) {
+    const button = document.getElementById(id);
+    const active = basemapEffective === mode;
+    button?.classList.toggle('active', active);
+    button?.setAttribute('aria-pressed', String(active));
+  }
+  const hint = document.getElementById('basemap-hint');
+  if (hint) hint.textContent = basemapHintText(basemapEffective);
+}
+function setBasemapPreference(mode: BasemapMode): void {
   basemapAutoSwitched = true;
-  basemapEffective = mode;
+  basemapEsriFallback = false;
   basemapPref = mode;
   try { localStorage.setItem(BASEMAP_KEY, mode); } catch { /* не критично */ }
-  applyBasemapUi();
-  setStatus(mode === 'vector'
-    ? 'Векторная подложка из данных OSM'
-    : 'Спутниковая подложка Esri');
+  basemapVectorAutoOff = false;
+  applyBasemapUi(true);
+  const messages: Record<BasemapMode, string> = {
+    satellite: 'Спутниковая подложка Esri',
+    osm: 'Растровая карта OpenStreetMap (tile.openstreetmap.org)',
+    vector: 'Векторная подложка из данных OSM',
+  };
+  if (mode === 'vector' && basemapEffective === 'osm') {
+    setStatus('На этом отдалении векторная подложка отключена автоматически — показана растровая карта OSM; приблизьте карту, чтобы вернуться к вектору');
+  } else {
+    setStatus(messages[mode]);
+  }
 }
 
 function stopModeForRpt(tags: Record<string, string>): string {
@@ -18305,13 +18349,17 @@ function bindUi(): void {
     selectRoute(null);
     setDriveStatus('Показаны все маршруты');
   });
-  document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapMode('satellite'));
-  document.getElementById('basemap-vec')?.addEventListener('click', () => setBasemapMode('vector'));
-  applyBasemapUi();
+  document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapPreference('satellite'));
+  document.getElementById('basemap-osm')?.addEventListener('click', () => setBasemapPreference('osm'));
+  document.getElementById('basemap-vec')?.addEventListener('click', () => setBasemapPreference('vector'));
+  map.on('zoom', () => {
+    if (computeBasemapEffective() !== basemapEffective) applyBasemapUi();
+  });
+  applyBasemapUi(true);
   setEsriTileHealthListener((slow) => {
-    if (!slow || basemapEffective === 'vector' || basemapAutoSwitched) return;
+    if (!slow || basemapEffective === 'vector' || basemapAutoSwitched || basemapPref === 'osm') return;
     basemapAutoSwitched = true;
-    basemapEffective = 'vector';
+    basemapEsriFallback = true;
     applyBasemapUi();
     showTip('vector-fallback', 'Медленный спутник', 'Спутниковые тайлы долго не загружаются — временно включена векторная карта из уже загруженных данных OSM. Вернуть спутник можно кнопкой «Спутник».');
   });
