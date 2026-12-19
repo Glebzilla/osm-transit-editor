@@ -95,19 +95,27 @@
             <input id="stop-name-alt" placeholder="Название на другом языке (необязательно)" autocomplete="off" aria-label="Название на другом языке" />
           </div>
           <div class="platform-amenities">
-            <label class="amenity-check"><input type="checkbox" id="stop-shelter" /> <span>Навес</span></label>
-            <label class="amenity-check"><input type="checkbox" id="stop-bench" /> <span>Скамейка</span></label>
-            <label class="amenity-check"><input type="checkbox" id="stop-bin" /> <span>Мусорка</span></label>
-            <label class="amenity-check"><input type="checkbox" id="stop-lit" /> <span>Освещение</span></label>
-            <label class="amenity-board">Табло
-              <select id="stop-board">
-                <option value="">— не указано —</option>
-                <option value="realtime">реальное время</option>
-                <option value="delay">задержки</option>
-                <option value="timetable">расписание</option>
-                <option value="no">нет</option>
-              </select>
-            </label>
+            <label class="amenity-toggle"><input type="checkbox" id="stop-shelter" /><span>⛱ Навес</span></label>
+            <label class="amenity-toggle"><input type="checkbox" id="stop-bench" /><span>🪑 Скамейка</span></label>
+            <label class="amenity-toggle"><input type="checkbox" id="stop-bin" /><span>🗑 Мусорка</span></label>
+            <label class="amenity-toggle"><input type="checkbox" id="stop-lit" /><span>💡 Освещение</span></label>
+          </div>
+          <div class="platform-board">
+            <span class="platform-board-title">Табло</span>
+            <div class="platform-board-choices" role="group" aria-label="Тип табло">
+              <button type="button" class="board-choice active" data-stop-board-value="" aria-pressed="true">— не указано —</button>
+              <button type="button" class="board-choice" data-stop-board-value="realtime" aria-pressed="false">📟 Онлайн</button>
+              <button type="button" class="board-choice" data-stop-board-value="delay" aria-pressed="false">⏱ Задержки</button>
+              <button type="button" class="board-choice" data-stop-board-value="timetable" aria-pressed="false">📋 Расписание</button>
+              <button type="button" class="board-choice" data-stop-board-value="no" aria-pressed="false">🚫 Нет</button>
+            </div>
+            <select id="stop-board" class="hidden" aria-hidden="true" tabindex="-1">
+              <option value="">— не указано —</option>
+              <option value="realtime">реальное время</option>
+              <option value="delay">задержки</option>
+              <option value="timetable">расписание</option>
+              <option value="no">нет</option>
+            </select>
           </div>
           <div class="actions platform-form-actions">
             <button id="stop-save" class="primary">Сохранить</button>

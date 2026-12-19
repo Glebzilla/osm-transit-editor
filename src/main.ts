@@ -7447,8 +7447,21 @@ function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId
   }
   const board = document.getElementById('stop-board') as HTMLSelectElement | null;
   if (board) board.value = '';
+  syncStopBoardChoice('');
   form.classList.remove('hidden');
   input.focus();
+}
+
+/** Синхронизировать большие кнопки выбора табло со скрытым select. */
+function syncStopBoardChoice(value?: string): void {
+  const board = document.getElementById('stop-board') as HTMLSelectElement | null;
+  if (board && value !== undefined) board.value = value;
+  const current = board?.value ?? '';
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.board-choice[data-stop-board-value]'))) {
+    const on = (btn.dataset.stopBoardValue ?? '') === current;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  }
 }
 
 function hideStopForm(): void {
@@ -17326,6 +17339,14 @@ function bindUi(): void {
     .addEventListener('click', () => saveStop());
   (document.getElementById('stop-cancel') as HTMLButtonElement)
     .addEventListener('click', () => hideStopForm());
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.board-choice[data-stop-board-value]'))) {
+    btn.addEventListener('click', () => {
+      const value = btn.dataset.stopBoardValue ?? '';
+      const board = document.getElementById('stop-board') as HTMLSelectElement | null;
+      if (board) board.value = value;
+      syncStopBoardChoice(value);
+    });
+  }
   (document.getElementById('stop-tag-add') as HTMLButtonElement)
     .addEventListener('click', () => addStopTag());
   (document.getElementById('stop-move') as HTMLButtonElement)
@@ -19675,7 +19696,7 @@ map.on('load', () => {
   };
   const targetFrom = (event: Event): Element | null => {
     const target = event.target as Element | null;
-    return target?.closest('button, [role="button"], .layer-chip, .mode-btn, select, label.amenity-check, .route-item') ?? null;
+    return target?.closest('button, [role="button"], .layer-chip, .mode-btn, select, label.amenity-toggle, .board-choice, label.amenity-check, .route-item') ?? null;
   };
   document.addEventListener('pointerover', (event) => {
     const el = targetFrom(event);
