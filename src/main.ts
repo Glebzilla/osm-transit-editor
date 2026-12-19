@@ -8133,26 +8133,26 @@ function commitStopTags(field: string): void {
 }
 
 const STOP_VISUAL_BOOL_FIELDS: Array<{ key: string; label: string }> = [
-  { key: 'shelter', label: 'Навес' },
-  { key: 'bench', label: 'Скамейка' },
-  { key: 'bin', label: 'Мусорка' },
-  { key: 'lit', label: 'Освещение' },
-  { key: 'tactile_paving', label: 'Тактильная плитка' },
-  { key: 'wheelchair', label: 'Доступно для колясок' },
+  { key: 'shelter', label: '⛱ Навес' },
+  { key: 'bench', label: '🪑 Скамейка' },
+  { key: 'bin', label: '🗑 Мусорка' },
+  { key: 'lit', label: '💡 Освещение' },
+  { key: 'tactile_paving', label: '🦯 Тактильная плитка' },
+  { key: 'wheelchair', label: '♿ Доступно для колясок' },
 ];
 const STOP_VISUAL_MODE_FIELDS: Array<{ key: string; label: string }> = [
-  { key: 'bus', label: 'Автобус' },
-  { key: 'tram', label: 'Трамвай' },
-  { key: 'trolleybus', label: 'Троллейбус' },
-  { key: 'train', label: 'Поезд' },
-  { key: 'subway', label: 'Метро' },
+  { key: 'bus', label: '🚌 Автобус' },
+  { key: 'tram', label: '🚋 Трамвай' },
+  { key: 'trolleybus', label: '🚎 Троллейбус' },
+  { key: 'train', label: '🚆 Поезд' },
+  { key: 'subway', label: '🚇 Метро' },
 ];
 const STOP_BOARD_VALUES: Array<{ value: string; label: string }> = [
   { value: '', label: '— не указано —' },
-  { value: 'realtime', label: 'онлайн-табло (realtime)' },
-  { value: 'delay', label: 'задержки (delay)' },
-  { value: 'timetable', label: 'расписание (timetable)' },
-  { value: 'no', label: 'нет (no)' },
+  { value: 'realtime', label: '📟 Онлайн-табло (realtime)' },
+  { value: 'delay', label: '⏱ Задержки (delay)' },
+  { value: 'timetable', label: '📋 Расписание (timetable)' },
+  { value: 'no', label: '🚫 Нет (no)' },
 ];
 
 function stopTagRowsFromTags(tags: Record<string, string>): RouteTagRow[] {
@@ -8459,7 +8459,12 @@ function renderStopTags(): void {
   }
   block.classList.remove('hidden');
   const title = document.getElementById('stop-tags-label');
-  if (title) title.textContent = target.title;
+  if (title) {
+    if (proUi) title.textContent = target.title;
+    else if (target.title === 'Теги платформы') title.textContent = 'Платформа: что здесь есть?';
+    else if (target.title === 'Теги остановки') title.textContent = 'Остановка: что здесь есть?';
+    else title.textContent = 'Что здесь есть?';
+  }
   if (stopTagsTargetKey === target.key) return;
   stopTagsTargetKey = target.key;
   stopTagsBaseline = target.getTags();

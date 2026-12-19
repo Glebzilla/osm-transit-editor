@@ -2670,3 +2670,54 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .local-draft-status.hidden { display: none; }
 .local-draft-status span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .local-draft-status button { flex: none; padding: 3px 7px; font-size: 10px; }
+
+/* Простой режим: игровой визуальный редактор тегов остановки с большими кнопками */
+body:not(.pro-ui) #stop-tags-raw { display: none; }
+body:not(.pro-ui) .stop-tags { margin-top: 8px; }
+body:not(.pro-ui) .stop-tags-title { font-size: 12px; color: #dbe7ff; margin-bottom: 6px; }
+body:not(.pro-ui) .stop-visual-tags { gap: 10px; margin-bottom: 6px; }
+body:not(.pro-ui) .stop-visual-row { align-items: center; gap: 8px; }
+body:not(.pro-ui) .stop-visual-row > span { flex: 0 0 84px; font-size: 12px; color: #aebbd2; }
+body:not(.pro-ui) .stop-visual-row input,
+body:not(.pro-ui) .stop-visual-row select {
+  min-height: 44px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  border-color: #334764;
+  background: #101b2c;
+}
+body:not(.pro-ui) .stop-visual-toggles { gap: 8px; }
+body:not(.pro-ui) .visual-tag-toggle {
+  justify-content: center;
+  text-align: center;
+  min-height: 48px;
+  padding: 9px 7px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  border-width: 2px;
+  transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
+  touch-action: manipulation;
+}
+body:not(.pro-ui) .visual-tag-toggle:active { transform: scale(0.97); }
+body:not(.pro-ui) .visual-tag-toggle.state-yes {
+  border-color: #52c57a;
+  background: #173a27;
+  color: #d6ffe4;
+  box-shadow: 0 0 10px rgba(82, 197, 122, 0.25) inset;
+}
+body:not(.pro-ui) .visual-tag-toggle.state-no {
+  border-color: #d05252;
+  background: #3a1919;
+  color: #ffd2d2;
+  box-shadow: 0 0 8px rgba(208, 82, 82, 0.2) inset;
+}
+body:not(.pro-ui) .visual-tag-toggle.state-unset {
+  border-color: #2f415e;
+  background: #141c2b;
+  color: #9aa8bf;
+  opacity: 1;
+}
