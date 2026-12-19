@@ -2965,3 +2965,52 @@ html[dir="rtl"] body { direction: rtl; }
   visibility: hidden;
   pointer-events: none;
 }
+
+/* Проблемные остановки маршрута: только платформа или только stop_position */
+.route-item .warn-stops { color: #ffb648; font-weight: 700; margin-right: 2px; }
+.route-stops .row.route-stop-row { margin-bottom: 2px; padding: 2px 5px; border-radius: 5px; }
+.route-stops .row.route-stop-row.problem,
+.route-stops-edit-row.problem {
+  background: rgba(140, 52, 34, 0.42);
+  border: 1px solid #8a4638;
+  border-left: 3px solid #ff8a65;
+  color: #ffe0d5;
+  padding: 4px 6px;
+}
+.route-stops .row.route-stop-row.problem .stop-problem-note,
+.route-stops-edit-row.problem .stop-problem-note,
+.stop-problem-note { color: #ffb0a0; font-weight: 700; }
+.route-stops-edit-row { flex-direction: column; align-items: stretch; gap: 3px; padding: 3px 0; }
+.route-stops-edit-row-main { display: flex; align-items: center; gap: 5px; }
+.route-stops-edit-row-main span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.route-stops-edit-row-main button { flex: none; padding: 1px 6px; font-size: 10px; }
+.route-stops-edit-row.problem .route-stops-edit-row-main { align-items: flex-start; }
+.route-stops-fix {
+  margin: 1px 0 2px 8px;
+  padding: 5px 6px;
+  border: 1px dashed #7a5a4a;
+  border-radius: 6px;
+  background: rgba(20, 16, 16, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.route-stops-fix-head { color: #ffd0c0; font-size: 10px; line-height: 1.35; }
+.route-stops-fix-candidates { display: flex; flex-direction: column; gap: 3px; }
+.route-stops-fix-candidate,
+.route-stops-fix-auto {
+  width: 100%;
+  padding: 4px 6px !important;
+  border: 1px solid #4a5a78;
+  border-radius: 5px;
+  background: #162235;
+  color: #cfe0f5;
+  font-size: 10px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.route-stops-fix-candidate:hover { background: #22324e; border-color: #6b86b8; color: #fff; }
+.route-stops-fix-auto { border-color: #4f7a5a; background: #183026; color: #c8f0d5; text-align: center; }
+.route-stops-fix-auto:hover { background: #214435; border-color: #70b085; color: #fff; }
+.route-stops-fix-empty { color: #b8a59a; font-size: 10px; line-height: 1.3; }
