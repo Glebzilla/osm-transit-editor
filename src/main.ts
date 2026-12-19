@@ -11816,6 +11816,147 @@ function renderFinishMembers(): void {
   }
 }
 
+type FinishStep = 1 | 2 | 3;
+let finishStep: FinishStep = 1;
+
+interface FinishAccessGroup {
+  members: RouteStop[];
+  label: string;
+  access?: StopAccess;
+}
+/** Группы остановок черновика (stop_position + его платформа) для таблицы вход/выход. */
+function finishAccessGroups(): FinishAccessGroup[] {
+  const groups: Array<{ members: RouteStop[] }> = [];
+  if (!draft) return [];
+  for (const member of draft.stops) {
+    const isPlatform = (member.role ?? 'stop') === 'platform';
+    if (isPlatform) {
+      const last = groups[groups.length - 1];
+      if (last && last.members.some((item) => (item.role ?? 'stop') !== 'platform')) {
+        last.members.push(member);
+        continue;
+      }
+    }
+    groups.push({ members: [member] });
+  }
+  const norm = (value: string): string => value.trim().toLowerCase().replace(/ё/g, 'е');
+  return groups.map(({ members }) => {
+    const stopMember = members.find((item) => (item.role ?? 'stop') !== 'platform') ?? null;
+    const platformMembers = members.filter((item) => (item.role ?? 'stop') === 'platform');
+    const stopLabel = stopMember ? liveDraftMemberLabel(stopMember) : '';
+    const platformLabels = platformMembers.map((item) => liveDraftMemberLabel(item)).filter(Boolean);
+    const extraPlatforms = stopLabel
+      ? platformLabels.filter((value) => norm(value) !== norm(stopLabel))
+      : platformLabels;
+    const label = (stopLabel || platformLabels[0] || 'остановка')
+      + (stopLabel && extraPlatforms.length > 0 ? ' · платформа: ' + extraPlatforms.join(', ') : '')
+      + (!stopMember ? ' · только платформа' : '');
+    const primary = stopMember ?? members[0];
+    return { members, label, access: primary?.access };
+  });
+}
+
+function setFinishGroupAccess(group: FinishAccessGroup, access?: StopAccess): void {
+  if (group.members.every((member) => member.access === access)) return;
+  const prev: Array<StopAccess | undefined> = group.members.map((member) => member.access);
+  const apply = (value: StopAccess | undefined, restore?: Array<StopAccess | undefined>): void => {
+    group.members.forEach((member, index) => {
+      member.access = restore ? restore[index] : value;
+    });
+    refreshAfterDraftStops();
+    renderFinishAccessTable();
+    scheduleLocalDraftSave();
+  };
+  apply(access);
+  pushHistory('роль «' + group.label + '»: ' + memberAccessLabel(access),
+    () => apply(undefined, prev),
+    () => apply(access));
+}
+
+function renderFinishAccessTable(): void {
+  const table = document.getElementById('finish-stops-table') as HTMLTableElement | null;
+  if (!table) return;
+  table.textContent = '';
+  const groups = finishAccessGroups();
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  for (const text of ['Остановка', 'Только вход', 'Только выход', 'Вход и выход']) {
+    const th = document.createElement('th');
+    th.textContent = text;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+  const tbody = document.createElement('tbody');
+  if (groups.length === 0) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 4;
+    td.className = 'finish-stops-empty';
+    td.textContent = 'Остановок и платформ пока нет';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+  const options: Array<{ value: StopAccess | undefined; label: string }> = [
+    { value: 'entry', label: 'Только вход' },
+    { value: 'exit', label: 'Только выход' },
+    { value: undefined, label: 'Вход и выход' },
+  ];
+  groups.forEach((group, index) => {
+    const tr = document.createElement('tr');
+    const nameTd = document.createElement('td');
+    nameTd.className = 'finish-stop-name';
+    nameTd.textContent = (index + 1) + '. ' + group.label;
+    tr.appendChild(nameTd);
+    for (const option of options) {
+      const td = document.createElement('td');
+      td.className = 'finish-access-cell';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'finish-access-btn' + (group.access === option.value ? ' active' : '');
+      btn.textContent = option.label;
+      btn.setAttribute('aria-pressed', String(group.access === option.value));
+      btn.addEventListener('click', () => setFinishGroupAccess(group, option.value));
+      td.appendChild(btn);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+}
+
+function setFinishStep(step: FinishStep): void {
+  finishStep = step;
+  const steps = ['finish-step-stops', 'finish-step-tags', 'finish-step-preview'];
+  steps.forEach((id, index) => {
+    document.getElementById(id)?.classList.toggle('hidden', index + 1 !== step);
+  });
+  const stepLabel = document.getElementById('finish-step-label');
+  if (stepLabel) stepLabel.textContent = 'Шаг ' + step + ' из 3';
+  const title = document.getElementById('finish-title');
+  if (title) {
+    title.textContent = step === 1 ? 'Остановки: вход и выход'
+      : step === 2 ? 'Теги маршрута' : 'Маршрут записан';
+  }
+  const prev = document.getElementById('finish-prev') as HTMLButtonElement | null;
+  if (prev) {
+    prev.disabled = step === 1;
+    prev.style.visibility = step === 1 ? 'hidden' : 'visible';
+  }
+  const next = document.getElementById('finish-next') as HTMLButtonElement | null;
+  if (next) {
+    next.textContent = step === 1 ? 'Далее: теги маршрута →'
+      : step === 2 ? 'Далее: морда и карта →' : '💾 Экспортировать .osm';
+    next.title = step === 3 ? 'Скачать все накопленные изменения одним файлом .osm для JOSM' : '';
+  }
+  if (step === 1) renderFinishAccessTable();
+  else if (step === 2) renderFinishTags();
+  else {
+    updateFinishHeader();
+    requestAnimationFrame(() => drawFinishSchematic());
+  }
+}
+
 function openFinishModal(): void {
   if (!draft || (draft.ways.length === 0 && draft.stops.length === 0)) return;
   if (!routeModification && alignNewRouteToStops(draft)) {
@@ -11824,7 +11965,9 @@ function openFinishModal(): void {
   }
   syncFaceFromRoute();
   wizardShowTitle = true;
+  finishStep = 1;
   updateFinishHeader();
+  renderFinishAccessTable();
   renderFinishTags();
   renderFinishMembers();
   finishSchematicView.zoom = 1;
@@ -11832,7 +11975,7 @@ function openFinishModal(): void {
   finishSchematicView.panY = 0;
   hideTip();
   document.getElementById('finish-modal')?.classList.remove('hidden');
-  requestAnimationFrame(() => drawFinishSchematic());
+  setFinishStep(1);
 }
 function closeFinishModal(): void {
   document.getElementById('finish-modal')?.classList.add('hidden');
@@ -18985,7 +19128,14 @@ function bindUi(): void {
     resumeDraftDirectly = true;
     void startDrive();
   });
-  document.getElementById('finish-export')?.addEventListener('click', () => {
+  document.getElementById('finish-prev')?.addEventListener('click', () => {
+    if (finishStep > 1) setFinishStep((finishStep - 1) as FinishStep);
+  });
+  document.getElementById('finish-next')?.addEventListener('click', () => {
+    if (finishStep < 3) {
+      setFinishStep((finishStep + 1) as FinishStep);
+      return;
+    }
     closeFinishModal();
     void exportAll();
   });

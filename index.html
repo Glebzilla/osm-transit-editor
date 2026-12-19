@@ -942,45 +942,60 @@
     </div>
     <div id="finish-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="finish-title">
       <div class="split-card start-card finish-card">
-        <h3 id="finish-title">Маршрут записан</h3>
-        <div class="finish-top">
-          <div class="finish-visual">
-            <canvas id="finish-face" class="route-face" width="440" height="280" aria-label="Морда транспорта"></canvas>
-            <div id="finish-name" class="finish-name"></div>
-            <p id="finish-summary" class="start-modal-hint"></p>
+        <div class="finish-head">
+          <div class="finish-head-text">
+            <div id="finish-step-label" class="finish-step-label">Шаг 1 из 3</div>
+            <h3 id="finish-title">Маршрут записан</h3>
           </div>
-          <div class="finish-scheme-wrap">
-            <div class="finish-block-title">Схема маршрута</div>
-            <canvas id="finish-schematic" class="modify-compare-canvas finish-schematic" width="900" height="600" aria-label="Схема нового маршрута"></canvas>
-            <div class="modify-compare-legend finish-schematic-legend">
-              <span><i style="background:#2f6f8f"></i>линия маршрута</span>
-              <span><i style="background:#f3f7ff"></i>остановки</span>
-              <span><i style="background:#ffa94d"></i>платформы</span>
-              <span style="opacity:.65">колесо — масштаб · перетаскивание — сдвиг · двойной клик — сброс</span>
+          <button type="button" id="finish-close" class="finish-close-x" title="Закрыть" aria-label="Закрыть">×</button>
+        </div>
+
+        <section id="finish-step-stops" class="finish-step">
+          <div class="finish-step-hint">Проверьте остановки маршрута: выберите для каждой, где можно входить и выходить. По умолчанию у всех — «Вход и выход».</div>
+          <div class="finish-table-wrap">
+            <table id="finish-stops-table" class="finish-stops-table"></table>
+          </div>
+        </section>
+
+        <section id="finish-step-tags" class="finish-step hidden">
+          <div class="finish-step-hint">Теги маршрута: меняйте значения, удаляйте лишние и добавляйте новые.</div>
+          <div class="finish-tags-header"><span>Ключ</span><span>Значение</span><span></span></div>
+          <div class="finish-table-wrap">
+            <div id="finish-tags" class="route-tags-list finish-tags-list"></div>
+          </div>
+          <div class="actions finish-tag-actions">
+            <button type="button" id="finish-tag-add">+ добавить тег</button>
+          </div>
+        </section>
+
+        <section id="finish-step-preview" class="finish-step hidden">
+          <div class="finish-top">
+            <div class="finish-visual">
+              <canvas id="finish-face" class="route-face" width="440" height="280" aria-label="Морда транспорта"></canvas>
+              <div id="finish-name" class="finish-name"></div>
+              <p id="finish-summary" class="start-modal-hint"></p>
+            </div>
+            <div class="finish-scheme-wrap">
+              <div class="finish-block-title">Схема маршрута</div>
+              <canvas id="finish-schematic" class="modify-compare-canvas finish-schematic" width="900" height="600" aria-label="Схема нового маршрута"></canvas>
+              <div class="modify-compare-legend finish-schematic-legend">
+                <span><i style="background:#2f6f8f"></i>линия маршрута</span>
+                <span><i style="background:#f3f7ff"></i>остановки</span>
+                <span><i style="background:#ffa94d"></i>платформы</span>
+                <span style="opacity:.65">колесо — масштаб · перетаскивание — сдвиг · двойной клик — сброс</span>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="finish-columns">
-          <div class="finish-block finish-tags-block">
-            <div class="finish-block-title">Теги маршрута</div>
-            <div id="finish-tags" class="route-tags-list"></div>
-            <div class="actions finish-tag-actions">
-              <button type="button" id="finish-tag-add">+ добавить тег</button>
-            </div>
+          <div class="finish-actions-grid finish-preview-actions">
+            <button type="button" id="finish-upload" class="start-choice"><b>⬆ Загрузить в OSM</b><span>отправить накопленные правки в OpenStreetMap (нужен вход через OSM)</span></button>
+            <button type="button" id="finish-continue" class="start-choice"><b>▶ Продолжить поездку</b><span>вернуться к записи с последней точки</span></button>
+            <button type="button" id="finish-repair" class="start-choice"><b>↩ Исправить черновик</b><span>убрать последний поворот или обрезать маршрут по точке на карте</span></button>
           </div>
-          <div class="finish-block finish-members-block">
-            <div class="finish-block-title" id="finish-members-title">Члены маршрута</div>
-            <div id="finish-members" class="finish-members-list"></div>
-          </div>
-        </div>
-        <div class="finish-actions-grid">
-          <button type="button" id="finish-export" class="start-choice primary-choice"><b>💾 Экспортировать .osm</b><span>файл для JOSM (way разрежутся при необходимости)</span></button>
-          <button type="button" id="finish-upload" class="start-choice"><b>⬆ Загрузить в OSM</b><span>отправить накопленные правки в OpenStreetMap (нужен вход через OSM)</span></button>
-          <button type="button" id="finish-continue" class="start-choice"><b>▶ Продолжить поездку</b><span>вернуться к записи с последней точки</span></button>
-          <button type="button" id="finish-repair" class="start-choice"><b>↩ Исправить черновик</b><span>убрать последний поворот или обрезать маршрут по точке на карте</span></button>
-        </div>
-        <div class="actions split-actions">
-          <button type="button" id="finish-close">Закрыть</button>
+        </section>
+
+        <div class="finish-footer">
+          <button type="button" id="finish-prev" class="finish-prev">← Назад</button>
+          <button type="button" id="finish-next" class="primary finish-next">Далее: теги маршрута →</button>
         </div>
       </div>
     </div>
