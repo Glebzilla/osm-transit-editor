@@ -422,16 +422,49 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       frontZ = Math.max(frontZ, -0.34);
     }
 
-    // Мусорка — ярко-зелёная.
+    // Мусорка — зелёный прямоугольный бак с открытым верхом на двух чёрных ножках-опорах.
     if (tags.bin === 'yes' || tags.waste_basket === 'yes') {
       const g = new THREE.Group();
       g.position.set(2.95, 0, 0.15);
       local.add(g);
-      const green = this.lambert(0x24d46a);
-      this.cyl(g, 0.42, 1.35, 0, 0.675, 0, green);
-      this.cyl(g, 0.48, 0.16, 0, 1.42, 0, this.lambert(0x16b556));
-      this.box(g, 0.24, 0.16, 0.16, 0, 1.53, 0, this.lambert(0x0f8f43));
-      frontZ = Math.max(frontZ, 0.58);
+      const green = this.lambert(0x22b563);
+      const greenDark = this.lambert(0x0e7a43);
+      const greenRim = this.lambert(0x2bd27a);
+      const black = this.lambert(0x23262b);
+      // Корпус: открытый сверху бак (ширина 0.72, глубина 0.62, высота 1.0).
+      const w = 0.72;
+      const d = 0.62;
+      const h = 1.0;
+      const bottomY = 0.42;
+      const wall = 0.055;
+      // дно и внутреннее тёмное дно
+      this.box(g, w, wall, d, 0, bottomY + wall / 2, 0, green);
+      this.box(g, w - wall * 2, 0.02, d - wall * 2, 0, bottomY + wall + 0.01, 0, greenDark);
+      // четыре стенки (передняя/задняя/боковые), верх открыт
+      this.box(g, w, h, wall, 0, bottomY + h / 2, d / 2 - wall / 2, green);
+      this.box(g, w, h, wall, 0, bottomY + h / 2, -d / 2 + wall / 2, green);
+      this.box(g, wall, h, d - wall * 2, w / 2 - wall / 2, bottomY + h / 2, 0, green);
+      this.box(g, wall, h, d - wall * 2, -w / 2 + wall / 2, bottomY + h / 2, 0, green);
+      // внутренние стенки чуть темнее, чтобы верх читался как открытый бак
+      this.box(g, w - wall * 2, h - 0.08, 0.015, 0, bottomY + h / 2, d / 2 - wall - 0.008, greenDark);
+      this.box(g, w - wall * 2, h - 0.08, 0.015, 0, bottomY + h / 2, -d / 2 + wall + 0.008, greenDark);
+      this.box(g, 0.015, h - 0.08, d - wall * 2, w / 2 - wall - 0.008, bottomY + h / 2, 0, greenDark);
+      this.box(g, 0.015, h - 0.08, d - wall * 2, -w / 2 + wall + 0.008, bottomY + h / 2, 0, greenDark);
+      // верхний ободок
+      const rim = 0.05;
+      this.box(g, w + rim * 2, 0.055, rim, 0, bottomY + h + 0.027, d / 2 + rim / 2, greenRim);
+      this.box(g, w + rim * 2, 0.055, rim, 0, bottomY + h + 0.027, -d / 2 - rim / 2, greenRim);
+      this.box(g, rim, 0.055, d + rim * 2, w / 2 + rim / 2, bottomY + h + 0.027, 0, greenRim);
+      this.box(g, rim, 0.055, d + rim * 2, -w / 2 - rim / 2, bottomY + h + 0.027, 0, greenRim);
+      // Две чёрные опоры по бокам: вертикальная стойка + Т-образная ножка на земле.
+      for (const side of [-1, 1]) {
+        const px = side * (w / 2 + 0.055);
+        this.box(g, 0.075, 0.86, 0.075, px, 0.47, -0.05, black);
+        this.box(g, 0.085, 0.065, d + 0.32, px, 0.045, 0, black);
+        // крепление стойки к боку бака
+        this.box(g, 0.09, 0.08, 0.13, px - side * 0.025, 0.94, -0.05, black);
+      }
+      frontZ = Math.max(frontZ, 0.64);
     }
 
     // Табло — фиолетовая стойка; вариант из departures_board различается цветом
