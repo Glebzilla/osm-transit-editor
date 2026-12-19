@@ -2805,3 +2805,6 @@ body:not(.pro-ui) .visual-tag-toggle.state-unset {
 .about-donate-link { display: inline-block; padding: 6px 12px; border: 1px solid #5c7fb5; border-radius: 7px; background: #1b2a44; color: #d8ebff; font-size: 12px; font-weight: 600; text-decoration: none; }
 .about-donate-link:hover { background: #24385a; border-color: #7ea2d8; }
 .about-donate-note { margin-top: 6px; color: var(--muted); font-size: 10px; line-height: 1.35; text-align: left; }
+
+.feedback-telegram { margin-top: -4px; }
+.feedback-telegram a { color: #8fc7ff; font-weight: 600; }
