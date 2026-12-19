@@ -14964,7 +14964,7 @@ async function openUploadModal(): Promise<void> {
       if (extraNames.length > 0) {
         extraWarning.textContent = '⚠ Кроме текущего черновика/остановок, в пакет войдут несохранённые изменения маршрутов: '
           + extraNames.join(', ')
-          + '. Если они не нужны, закройте окно и уберите их в «Истории правок» (кнопка «×» или «Убрать все»).';
+          + '. Если они не нужны, закройте окно и уберите их в панели «Правки» (кнопка «×» или «Убрать все»).';
         extraWarning.classList.remove('hidden');
       } else {
         extraWarning.textContent = '';
