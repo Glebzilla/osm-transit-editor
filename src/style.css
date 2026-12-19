@@ -2776,3 +2776,6 @@ body:not(.pro-ui) .visual-tag-toggle.state-unset {
   color: #9aa8bf;
   opacity: 1;
 }
+
+.partial-load-row { margin-top: 5px; }
+.layer-chip .swatch.partial { background: #ffb347; }

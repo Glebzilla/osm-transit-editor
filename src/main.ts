@@ -319,6 +319,23 @@ let selectedRouteRelationId: number | null = null;
 /** Маршруты, выбранные для одновременного показа на карте в режиме «Просмотр». */
 const viewPinnedRoutes = new Set<string>();
 const fullRelations = new Set<number>();
+/** Неполная загрузка маршрутов (Pro): видимая часть + начало и конец, без /full. */
+let partialRelationsPref = false;
+try { partialRelationsPref = localStorage.getItem('otc.partialRelations') === '1'; } catch { /* ignore */ }
+const partialRelations = new Set<number>();
+const partialRelationLoads = new Map<number, Promise<void>>();
+function partialLoadingActive(): boolean {
+  return proUi && partialRelationsPref;
+}
+function syncPartialRelationsToggle(): void {
+  const btn = document.getElementById('partial-relations-toggle') as HTMLButtonElement | null;
+  if (!btn) return;
+  btn.classList.toggle('active', partialRelationsPref);
+  btn.setAttribute('aria-pressed', String(partialRelationsPref));
+  btn.title = partialRelationsPref
+    ? 'Неполная загрузка маршрутов включена: при выборе загружаются только видимые дороги + начало и конец'
+    : 'Неполная загрузка маршрутов: при выборе маршрута подгружаются только видимые дороги плюс начало и конец, без полной выгрузки всего отношения';
+}
 const loadedAreas: BBox[] = [];
 let graph: RoadGraph | null = null;
 let stopCandidates: StopCandidate[] = [];
@@ -1899,6 +1916,120 @@ function mergeKnownRoutesInto(target: OsmData): void {
 
 
 
+/** Частичная загрузка отношения: метаданные + уже загруженная видимая геометрия + первый/последний way и крайние остановки. */
+async function ensurePartialRelation(key: string): Promise<void> {
+  const group = visibleGroups().find((entry) => entry.key === key);
+  if (!group) return;
+  const id = group.relation.id;
+  if (id < 0) return;
+  const inFlight = partialRelationLoads.get(id) ?? relationLoads.get(id);
+  if (inFlight) return inFlight;
+  if (fullRelations.has(id)) return;
+  const task = (async () => {
+    try {
+      if (!data.relations.has(id)) {
+        const meta = await fetchRelation(id);
+        mergeData(data, meta);
+        applyLocalDataModifications(data);
+      }
+      let relation = data.relations.get(id);
+      if (!relation) return;
+      const wayMembers = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role));
+      const stopMembers = relation.members.filter((member) => member.type === 'node' && isStopRole(member.role));
+      const platformMembers = relation.members.filter((member) => member.type === 'node' && isPlatformMemberRole(member.role));
+      const missingWays = new Set<number>();
+      const addWay = (wayId: number): void => {
+        if (wayId > 0 && !data.ways.has(wayId)) missingWays.add(wayId);
+      };
+      // Начало и конец маршрута
+      if (wayMembers.length > 0) {
+        addWay(wayMembers[0].ref);
+        if (wayMembers.length > 1) addWay(wayMembers[wayMembers.length - 1].ref);
+      }
+      const missingNodes = new Set<number>();
+      let changed = false;
+      for (const batch of chunkIdList([...missingWays], 500)) {
+        await fetchOsmElementsBatched('ways', batch, (doc) => {
+          for (const el of Array.from(doc.getElementsByTagName('way'))) {
+            const wid = Number(el.getAttribute('id'));
+            if (!Number.isFinite(wid) || data.ways.has(wid)) continue;
+            const nodes: number[] = [];
+            for (const child of Array.from(el.children)) {
+              if (child.tagName !== 'nd') continue;
+              const ref = Number(child.getAttribute('ref'));
+              if (!Number.isFinite(ref)) continue;
+              nodes.push(ref);
+              if (ref > 0 && !data.nodes.has(ref)) missingNodes.add(ref);
+            }
+            const version = Number(el.getAttribute('version') ?? '0');
+            data.ways.set(wid, {
+              type: 'way', id: wid, version: Number.isFinite(version) ? version : 0,
+              nodes, tags: osmElementTagsOf(el),
+            });
+            changed = true;
+          }
+        });
+      }
+      // Крайние остановки/платформы
+      const endpointNodes: number[] = [];
+      const firstStop = stopMembers[0];
+      const lastStop = stopMembers[stopMembers.length - 1];
+      if (firstStop) endpointNodes.push(firstStop.ref);
+      if (lastStop && lastStop.ref !== firstStop?.ref) endpointNodes.push(lastStop.ref);
+      const firstPlatform = platformMembers[0];
+      const lastPlatform = platformMembers[platformMembers.length - 1];
+      if (firstPlatform) endpointNodes.push(firstPlatform.ref);
+      if (lastPlatform && lastPlatform.ref !== firstPlatform?.ref) endpointNodes.push(lastPlatform.ref);
+      for (const nodeId of endpointNodes) {
+        if (nodeId > 0 && (!data.nodes.has(nodeId) || Object.keys(data.nodes.get(nodeId)?.tags ?? {}).length === 0)) {
+          missingNodes.add(nodeId);
+        }
+      }
+      for (const batch of chunkIdList([...missingNodes], 500)) {
+        await fetchOsmElementsBatched('nodes', batch, (doc) => {
+          for (const el of Array.from(doc.getElementsByTagName('node'))) {
+            const nid = Number(el.getAttribute('id'));
+            if (!Number.isFinite(nid)) continue;
+            const existing = data.nodes.get(nid);
+            if (existing && Object.keys(existing.tags).length > 0) continue;
+            const lon = Number(el.getAttribute('lon'));
+            const lat = Number(el.getAttribute('lat'));
+            if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+            const version = Number(el.getAttribute('version') ?? '0');
+            data.nodes.set(nid, {
+              type: 'node', id: nid, version: Number.isFinite(version) ? version : 0,
+              lon, lat, tags: osmElementTagsOf(el),
+            });
+            changed = true;
+          }
+        });
+      }
+      if (changed) {
+        applyLocalDataModifications(data);
+        reapplyRoadEdits();
+        refreshGraph(false);
+      }
+      partialRelations.add(id);
+      fullRelations.delete(id);
+      relation = data.relations.get(id) ?? relation;
+      render();
+      updateRoutePanel();
+      setStatus('Маршрут загружен частично: видимая часть + начало и конец');
+    } catch (error) {
+      console.warn('partial relation load failed', error);
+      setStatus('Не удалось частично загрузить маршрут: ' + (error instanceof Error ? error.message : String(error)), 'error');
+    } finally {
+      partialRelationLoads.delete(id);
+    }
+  })();
+  partialRelationLoads.set(id, task);
+  return task;
+}
+
+function ensureRelationLoaded(key: string): Promise<void> {
+  return partialLoadingActive() ? ensurePartialRelation(key) : ensureFullRelation(key);
+}
+
 async function ensureFullRelation(key: string): Promise<void> {
   const group = visibleGroups().find((entry) => entry.key === key);
   if (!group) return;
@@ -1917,6 +2048,7 @@ async function ensureFullRelation(key: string): Promise<void> {
       reapplyRoadEdits();
       refreshGraph(false);
       fullRelations.add(id);
+      partialRelations.delete(id);
       render();
     } catch (error) {
       console.warn('relation load failed', error);
@@ -2407,7 +2539,7 @@ function selectRelationById(id: number): void {
   const group = visibleGroups().find((entry) => entry.relation.id === id);
   if (group) {
     selectRoute(group.key, false);
-    void ensureFullRelation(group.key);
+    void ensureRelationLoaded(group.key);
     return;
   }
   void loadRoute(id, false);
@@ -2868,7 +3000,7 @@ function toggleViewPinnedRoute(key: string, fit = false): void {
   }
   viewPinnedRoutes.add(key);
   selectRoute(key, fit);
-  void ensureFullRelation(key);
+  void ensureRelationLoaded(key);
 }
 
 function selectRoute(key: string | null, fit = false): void {
@@ -2898,7 +3030,7 @@ function selectRoute(key: string | null, fit = false): void {
   }
   routes3d.setSelected(key, key !== null);
   if (key) {
-    void ensureFullRelation(key);
+    void ensureRelationLoaded(key);
     const chosenForMaster = visibleGroups().find((entry) => entry.key === key);
     if (chosenForMaster && isTransitGroup(chosenForMaster)) ensureMastersForRoute(chosenForMaster.relation, true);
   }
@@ -2966,11 +3098,18 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
   let prevEnd: LonLat | null = null;
   let prevWayId: number | null = null;
   let chainStart: LonLat | null = null;
+  let allWaysLoaded = true;
   const firstStopMember = relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
   const firstStopAnchor = firstStopMember ? liveNodePoint(firstStopMember.ref) : null;
   for (const member of wayMembers) {
     const way = data.ways.get(member.ref);
-    if (!way) continue;
+    if (!way) {
+      // При неполной загрузке часть way отсутствует — не рисуем ложный разрыв через пропуск.
+      allWaysLoaded = false;
+      prevEnd = null;
+      prevWayId = member.ref;
+      continue;
+    }
     let coords = wayCoords(way, data);
     if (coords.length < 2) continue;
     if (!prevEnd && firstStopAnchor) {
@@ -2996,14 +3135,14 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
           mid: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2],
         });
       }
-    } else {
+    } else if (!chainStart) {
       chainStart = coords[0];
     }
     prevEnd = coords[coords.length - 1];
     prevWayId = member.ref;
   }
   const isLoop = isCircularRouteRelation(relation);
-  if (isLoop && chainStart && prevEnd) {
+  if (isLoop && allWaysLoaded && chainStart && prevEnd) {
     const gap = distanceMeters(prevEnd, chainStart);
     if (gap > 2) {
       gaps.push({
@@ -4446,7 +4585,7 @@ async function openModifyModal(options?: { copyProps?: RoutePropEdits; copyEbusT
     setDriveStatus(initialReason);
     return;
   }
-  if (initialGroup.relation.id > 0 && !fullRelations.has(initialGroup.relation.id)) {
+  if (initialGroup.relation.id > 0 && !fullRelations.has(initialGroup.relation.id) && !partialLoadingActive()) {
     setStatus('Загружаем полный маршрут…');
     await ensureFullRelation(initialGroup.key);
     if (!fullRelations.has(initialGroup.relation.id)) {
@@ -6521,7 +6660,7 @@ function updateRoutePanel(): void {
         // выбранному маршруту — приблизить к нему карту.
         const alreadySelected = selectedRouteKey === group.key;
         selectRoute(group.key, alreadySelected);
-        void ensureFullRelation(group.key);
+        void ensureRelationLoaded(group.key);
       }
     });
     list.appendChild(row);
@@ -6540,7 +6679,7 @@ function updateRoutePanel(): void {
   const selectedGroupForGaps = selectedInView ? allGroups.find((group) => group.key === selectedRouteKey) ?? null : null;
   const selectedGaps = selectedGroupForGaps
     && isTransitGroup(selectedGroupForGaps)
-    && fullRelations.has(selectedGroupForGaps.relation.id)
+    && (fullRelations.has(selectedGroupForGaps.relation.id) || partialRelations.has(selectedGroupForGaps.relation.id))
     ? routeGapsFor(selectedGroupForGaps.relation)
     : [];
   updateGapMarkers(selectedGaps);
@@ -6638,6 +6777,9 @@ function updateRoutePanel(): void {
     ];
     if (disabledRoutes.has(selected.relation.id)) {
       rows.push(['Статус', 'выключен — при экспорте type → disused:type, route → disused:route (route_master → disused:route_master)']);
+    }
+    if (partialRelations.has(selected.relation.id) && !fullRelations.has(selected.relation.id)) {
+      rows.push(['Загрузка', 'частичная — видимая часть + начало и конец']);
     }
     for (const [key, value] of rows) {
       if (!value) continue;
@@ -6955,6 +7097,8 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     surroundingsPrefetcher.reset();
     surroundingsPrefetcher.markAreaCovered(bbox);
     cancelPrefetchRender();
+    partialRelations.clear();
+    partialRelationLoads.clear();
     setStart(null);
     routeIds = [...data.relations.values()]
       .filter((r) => r.tags.type === 'route' && routeMode(r) !== null)
@@ -7005,8 +7149,9 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
 async function loadRoute(id: number, fitView = true): Promise<void> {
   setStatus('Загрузка relation ' + id + '…', 'loading');
   try {
-    const loaded = await fetchRelationFull(id);
-    fullCache.set(id, loaded);
+    const partialLoad = partialLoadingActive();
+    const loaded = partialLoad ? await fetchRelation(id) : await fetchRelationFull(id);
+    if (!partialLoad) fullCache.set(id, loaded);
     mergeData(data, loaded);
     rememberKnownRoutes({ nodes: loaded.nodes, ways: loaded.ways, relations: data.relations });
     restoreLocalDraftIfNeeded();
@@ -7018,7 +7163,7 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
     }
     reapplyRoadEdits();
     if (!routeIds.includes(id)) routeIds.push(id);
-    fullRelations.add(id);
+    if (!partialLoad) fullRelations.add(id);
     refreshGraph(false);
     refreshAltLangInputs();
     render();
@@ -16850,6 +16995,25 @@ function bindUi(): void {
     updateRoutePanel();
   });
 
+  syncPartialRelationsToggle();
+  document.getElementById('partial-relations-toggle')?.addEventListener('click', () => {
+    partialRelationsPref = !partialRelationsPref;
+    try { localStorage.setItem('otc.partialRelations', partialRelationsPref ? '1' : '0'); } catch { /* ignore */ }
+    syncPartialRelationsToggle();
+    if (partialRelationsPref) {
+      const group = selectedGroup();
+      if (group && group.relation.id > 0 && !fullRelations.has(group.relation.id)) void ensurePartialRelation(group.key);
+      setStatus('Неполная загрузка маршрутов включена: видимая часть + начало и конец');
+    } else {
+      for (const id of [...partialRelations]) {
+        const group = visibleGroups().find((entry) => entry.relation.id === id);
+        if (group) void ensureFullRelation(group.key);
+      }
+      setStatus('Неполная загрузка маршрутов выключена — маршруты загружаются полностью');
+    }
+    render();
+    updateRoutePanel();
+  });
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
     chip.addEventListener('click', () => {
       const on = !chip.classList.contains('active');
@@ -18483,7 +18647,7 @@ function bindUi(): void {
       if (route) {
         const alreadySelected = selectedRouteKey === route.key;
         selectRoute(route.key, alreadySelected);
-        void ensureFullRelation(route.key);
+        void ensureRelationLoaded(route.key);
         return;
       }
     }
