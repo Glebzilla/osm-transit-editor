@@ -274,8 +274,8 @@ function applyXmasVisible(on: boolean, persist: boolean): void {
   if (button) {
     button.disabled = !xmasSeason;
     button.title = xmasSeason
-      ? 'Новогодние объекты: ёлки, катки, лыжни'
-      : 'Новогодние объекты: показываются только зимой (декабрь–февраль)';
+      ? 'Зимний слой: ёлки, катки, лыжни — выключить/включить'
+      : 'Зимний слой: показывается только зимой (декабрь–февраль)';
   }
   xmas3d.setVisible(on);
   if (map.getLayer('xmas-3d')) {

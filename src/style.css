@@ -1194,31 +1194,12 @@ footer {
   gap: 6px;
   margin-left: auto;
 }
-.xmas-toggle {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border-radius: 7px;
-  border: 1px solid #35503f;
-  background: #17261d;
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
+/* «Зимний слой» — обычный чип в панели «Данные» */
+#xmas-toggle.season-off,
+#xmas-toggle:disabled {
   opacity: 0.45;
-  filter: grayscale(0.7);
+  cursor: default;
 }
-.xmas-toggle.active {
-  opacity: 1;
-  filter: none;
-  border-color: #6b8f5a;
-  background: #223526;
-  box-shadow: 0 0 0 1px rgba(140, 245, 189, 0.25) inset;
-}
-#panel.minimized .xmas-toggle { display: none; }
 .rpt-toggle {
   flex: 0 0 auto;
   display: inline-flex;
@@ -1248,17 +1229,7 @@ footer {
 @media (max-width: 700px) {
   .rpt-toggle { height: 32px; padding: 0 9px; font-size: 12px; }
 }
-.xmas-toggle:disabled,
-.xmas-toggle.season-off {
-  opacity: 0.22;
-  filter: grayscale(1);
-  cursor: default;
-  border-color: #2c3a31;
-  background: #18201a;
-}
-@media (max-width: 700px) {
-  .xmas-toggle { width: 34px; height: 32px; font-size: 18px; }
-}
+
 
 /* Табло просмотра маршрута: номер маршрута, текущая/следующая остановка */
 .run-board {
@@ -2110,8 +2081,8 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
 #panel header .sub { display: none; }
 #panel header .alpha-badge { font-size: 8px; padding: 0 4px; }
 .head-toggles { flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
-.pro-toggle, .rpt-toggle, .loc-toggle, .xmas-toggle, .feedback-toggle { height: 32px; }
-.loc-toggle, .xmas-toggle { width: 32px; }
+.pro-toggle, .rpt-toggle, .loc-toggle, .feedback-toggle { height: 32px; }
+.loc-toggle { width: 32px; }
 .pro-toggle { padding: 0 8px; font-size: 11px; }
 .rpt-toggle { padding: 0 7px; font-size: 10px; }
 .feedback-toggle { padding: 0 7px; font-size: 10px; }
@@ -2371,6 +2342,7 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 
 .signs-row { margin: 6px 0 0; }
 .layer-chip .swatch.signs { background: #f6f9fc; border: 2px solid #1c5fb0; box-sizing: border-box; }
+.layer-chip .swatch.xmas { background: #3fbf6f; }
 
 /* Выпадающий список платформ в форме новой остановки (с подсветкой на карте при наведении) */
 .platform-picker { min-width: 0; }
