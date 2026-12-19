@@ -63,6 +63,16 @@ function boardValue(tags: Record<string, string>): string {
   return raw;
 }
 
+type BoardKind = 'realtime' | 'delay' | 'timetable' | 'generic';
+
+function boardKind(value: string): BoardKind {
+  const v = value.trim().toLowerCase();
+  if (v === 'realtime' || v === 'real-time' || v === 'live') return 'realtime';
+  if (v === 'delay' || v === 'delays') return 'delay';
+  if (v === 'timetable' || v === 'schedule') return 'timetable';
+  return 'generic';
+}
+
 function collectRoadSegments(data: OsmData): Array<{ a: LonLat; b: LonLat }> {
   const segments: Array<{ a: LonLat; b: LonLat }> = [];
   const ROAD = new Set([
@@ -424,20 +434,50 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       frontZ = Math.max(frontZ, 0.58);
     }
 
-    // Табло — фиолетовая стойка с ярким экраном лицом к дороге.
+    // Табло — фиолетовая стойка; вариант из departures_board различается цветом
+    // экрана и «содержимым»: realtime — зелёное табло с красным LIVE-индикатором,
+    // delay — оранжевое с красной полосой задержки, timetable — светлое с сеткой расписания.
     const board = boardValue(tags);
     if (board) {
+      const kind = boardKind(board);
       const g = new THREE.Group();
       g.position.set(-3.0, 0, 0.3);
       local.add(g);
       const purple = this.lambert(0xb36bff);
       this.box(g, 0.18, 2.9, 0.18, 0, 1.45, 0, purple);
       this.box(g, 1.75, 1.0, 0.2, 0, 3.15, 0, purple);
-      // экран (светится) — на стороне +Z, к дороге
-      this.box(g, 1.48, 0.76, 0.05, 0, 3.15, 0.13, this.glow(0xfff06a));
-      this.box(g, 1.48, 0.1, 0.07, 0, 2.55, 0.14, this.glow(0x7df9ff));
-      this.box(g, 0.85, 0.08, 0.07, -0.15, 3.28, 0.14, this.glow(0x1a6dff));
-      this.box(g, 1.0, 0.08, 0.07, 0.05, 3.08, 0.14, this.glow(0x1a6dff));
+      if (kind === 'realtime') {
+        // «Реальное время»: зелёный экран, строка прилёта и красный LIVE-огонёк.
+        this.box(g, 1.48, 0.76, 0.05, 0, 3.15, 0.13, this.glow(0x8cff6a));
+        this.box(g, 0.42, 0.14, 0.07, -0.44, 3.38, 0.14, this.glow(0x0a7a2e));
+        this.box(g, 1.05, 0.09, 0.07, 0.08, 3.38, 0.14, this.glow(0x0a7a2e));
+        this.box(g, 1.2, 0.07, 0.07, -0.08, 3.14, 0.14, this.glow(0x0a7a2e));
+        this.box(g, 0.9, 0.07, 0.07, 0.07, 2.92, 0.14, this.glow(0x0a7a2e));
+        this.box(g, 0.16, 0.16, 0.09, 0.58, 3.38, 0.15, this.glow(0xff3b30));
+      } else if (kind === 'delay') {
+        // «Задержки»: оранжевый экран с красной предупреждающей полосой.
+        this.box(g, 1.48, 0.76, 0.05, 0, 3.15, 0.13, this.glow(0xffa53d));
+        this.box(g, 1.2, 0.12, 0.07, 0, 3.42, 0.14, this.glow(0xd9261c));
+        this.box(g, 0.78, 0.14, 0.07, -0.24, 3.24, 0.14, this.glow(0x9c1d12));
+        this.box(g, 1.05, 0.08, 0.07, 0.05, 3.04, 0.14, this.glow(0x9c1d12));
+        this.box(g, 0.86, 0.08, 0.07, -0.1, 2.86, 0.14, this.glow(0x9c1d12));
+        this.box(g, 0.16, 0.34, 0.09, 0.58, 2.86, 0.15, this.glow(0x9c1d12));
+      } else if (kind === 'timetable') {
+        // «Расписание»: светлое табло с синей сеткой строк/колонок.
+        this.box(g, 1.48, 0.76, 0.05, 0, 3.15, 0.13, this.glow(0xcfe8ff));
+        this.box(g, 1.34, 0.12, 0.07, 0, 3.42, 0.14, this.glow(0x1d5fd0));
+        for (let row = 0; row < 3; row++) {
+          this.box(g, 1.24, 0.055, 0.07, 0, 3.22 - row * 0.16, 0.14, this.glow(0x1d5fd0));
+        }
+        this.box(g, 0.06, 0.54, 0.07, -0.28, 3.12, 0.15, this.glow(0x1d5fd0));
+        this.box(g, 0.06, 0.54, 0.07, 0.28, 3.12, 0.15, this.glow(0x1d5fd0));
+      } else {
+        // Базовое/старое departure_board=yes — жёлтый экран с синими строками.
+        this.box(g, 1.48, 0.76, 0.05, 0, 3.15, 0.13, this.glow(0xfff06a));
+        this.box(g, 1.48, 0.1, 0.07, 0, 2.55, 0.14, this.glow(0x7df9ff));
+        this.box(g, 0.85, 0.08, 0.07, -0.15, 3.28, 0.14, this.glow(0x1a6dff));
+        this.box(g, 1.0, 0.08, 0.07, 0.05, 3.08, 0.14, this.glow(0x1a6dff));
+      }
       frontZ = Math.max(frontZ, 0.46);
     }
 
