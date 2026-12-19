@@ -2603,8 +2603,6 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 #panel.minimized > header > .panel-toggle { position: static; top: auto; right: auto; margin: 0; }
 
 /* Удаление маршрута: рекомендация вместо disused и многошаговое подтверждение */
-.route-delete-advice { margin: 0 0 8px; padding: 6px 8px; border: 1px solid #3e5f9a; border-radius: 7px; background: #152238; color: #cfe0ff; font-size: 10px; line-height: 1.35; }
-.route-delete-advice.hidden { display: none; }
 .route-delete-card { width: min(900px, calc(100vw - 24px)); height: min(74vh, 560px); max-height: min(86vh, 620px); overflow: hidden; }
 .route-delete-step { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; }
 .route-delete-step.hidden { display: none; }
