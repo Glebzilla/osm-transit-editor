@@ -678,19 +678,16 @@ footer {
   #route-panel.minimized {
     max-height: none;
   }
-  /* На телефоне кнопки сворачивания должны быть крупными и заметными */
+  /* На телефоне кнопки сворачивания/разворота — в том же стиле, что у «Данные» */
   .panel-toggle,
   .sec-toggle {
-    width: 34px;
-    height: 32px;
-    font-size: 18px;
-    border-color: #465066;
-    background: #232a38;
-    color: #dfe6f3;
+    width: 26px;
+    height: 26px;
+    font-size: 15px;
     touch-action: manipulation;
   }
   .sec-toggle {
-    top: -4px;
+    top: -2px;
     right: 0;
   }
   #panel header,
@@ -928,7 +925,13 @@ footer {
 }
 #info-panel.collapsed > :not(header) { display: none; }
 #info-panel header .sec-toggle { position: static; }
-#info-panel.collapsed { padding-bottom: 8px; }
+/* Свёрнутая плашка «Данные» — компактная по содержимому, а не во всю ширину панели */
+#info-panel.collapsed {
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  padding: 5px 7px 5px 10px;
+}
+#info-panel.collapsed header { gap: 10px; }
 .start-choices { display: flex; gap: 8px; margin-top: 6px; }
 .start-choices button { flex: 1; padding: 8px 6px; }
 .draft-reset { margin-top: 8px; width: 100%; font-size: 11px; }
@@ -1131,17 +1134,10 @@ footer {
     font-size: 9px;
     letter-spacing: 0.05em;
   }
-  #info-panel header .sec-toggle {
-    width: 28px;
-    height: 26px;
-    font-size: 15px;
-  }
   #info-panel.collapsed {
-    width: fit-content;
     max-width: calc(100vw - 110px);
-    padding: 3px 10px;
+    padding: 3px 7px 3px 10px;
   }
-  #info-panel.collapsed header { gap: 10px; }
 }
 
 .route-title-row {
@@ -2114,8 +2110,8 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
 #panel header .sub { display: none; }
 #panel header .alpha-badge { font-size: 8px; padding: 0 4px; }
 .head-toggles { flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
-.pro-toggle, .rpt-toggle, .loc-toggle, .xmas-toggle, .feedback-toggle, .panel-toggle { height: 32px; }
-.loc-toggle, .xmas-toggle, .panel-toggle { width: 32px; }
+.pro-toggle, .rpt-toggle, .loc-toggle, .xmas-toggle, .feedback-toggle { height: 32px; }
+.loc-toggle, .xmas-toggle { width: 32px; }
 .pro-toggle { padding: 0 8px; font-size: 11px; }
 .rpt-toggle { padding: 0 7px; font-size: 10px; }
 .feedback-toggle { padding: 0 7px; font-size: 10px; }
@@ -2199,7 +2195,7 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
     padding: 7px 9px;
   }
   #history-panel header { align-items: center; }
-  #history-panel .panel-toggle { width: 30px; height: 28px; font-size: 15px; }
+  #history-panel .panel-toggle { width: 26px; height: 26px; font-size: 15px; }
 }
 
 /* Кнопка входа через OpenStreetMap */
@@ -2572,8 +2568,8 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 #panel > header { position: relative; padding-right: 40px; align-items: flex-start; }
 #panel > header > .head-toggles { max-width: 100%; min-width: 0; margin-left: 0; justify-content: flex-start; }
 #panel > header > .panel-toggle { position: absolute; top: 0; right: 0; z-index: 2; }
-#panel.minimized > header { padding-right: 0; min-height: 32px; }
-#panel.minimized > header > .panel-toggle { top: 0; right: 0; }
+#panel.minimized > header { padding-right: 0; min-height: 22px; align-items: center; justify-content: center; }
+#panel.minimized > header > .panel-toggle { position: static; top: auto; right: auto; margin: 0; }
 
 /* Удаление маршрута: рекомендация вместо disused и многошаговое подтверждение */
 .route-delete-advice { margin: 0 0 8px; padding: 6px 8px; border: 1px solid #3e5f9a; border-radius: 7px; background: #152238; color: #cfe0ff; font-size: 10px; line-height: 1.35; }
