@@ -855,7 +855,11 @@ const EBUS_TYPE_INFO: Record<string, string> = {
 let resumeDraftDirectly = false;
 let pendingStart = false;
 let addStopMode = false;
-let pendingStop: { lon: number; lat: number; mode: CreatedStop['mode']; wayId: number } | null = null;
+let pendingStop: {
+  lon: number; lat: number; mode: CreatedStop['mode']; wayId: number;
+  platform: CreatedPlatformNode; defaultName: string;
+} | null = null;
+let stopFormApplyTimer: number | undefined;
 const createdStops: CreatedStop[] = [];
 let nextTempId = -1001;
 let nextPlatformId = -2001;
@@ -7427,9 +7431,34 @@ function closePlatformList(): void {
 
 function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId: number): void {
   closePlatformList();
-  pendingStop = { lon, lat, mode, wayId };
-  // Показываем выбранную точку как зелёный призрак платформы (и 3D-полусферу), пока форма открыта.
-  updateActiveStop(map, null, [lon, lat]);
+  // Если уже редактировали другую новую платформу — сохраняем её последние введённые значения.
+  if (pendingStop) {
+    if (stopFormApplyTimer !== undefined) { window.clearTimeout(stopFormApplyTimer); stopFormApplyTimer = undefined; }
+    applyStopFormToPlatform(false);
+  }
+  const defaultName = 'Платформа ' + (createdPlatforms.length + 1);
+  const platform: CreatedPlatformNode = {
+    tempId: nextPlatformId--,
+    lon, lat, name: defaultName, stopId: 0, mode,
+  };
+  createdPlatforms.push(platform);
+  pendingStop = { lon, lat, mode, wayId, platform, defaultName };
+  pushHistory('платформа «' + defaultName + '»', () => {
+    const i = createdPlatforms.indexOf(platform);
+    if (i >= 0) createdPlatforms.splice(i, 1);
+    if (selectedDraftPlatform === platform) selectedDraftPlatform = null;
+    refreshStopCandidates();
+    renderCreatedStops();
+    render();
+    renderStopEdit();
+  }, () => {
+    if (!createdPlatforms.includes(platform)) createdPlatforms.push(platform);
+    refreshStopCandidates();
+    renderCreatedStops();
+    render();
+    renderStopEdit();
+  });
+  updateActiveStop(map, null, null);
   const form = document.getElementById('stop-form') as HTMLDivElement;
   const input = document.getElementById('stop-name') as HTMLInputElement;
   input.value = '';
@@ -7450,7 +7479,9 @@ function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId
   if (board) board.value = '';
   syncStopBoardChoice('');
   form.classList.remove('hidden');
+  applyStopFormToPlatform(true);
   input.focus();
+  setDriveStatus('Платформа добавлена сразу — меняйте название и обустройство, изменения рисуются сразу');
 }
 
 /** Синхронизировать большие кнопки выбора табло со скрытым select. */
@@ -7465,10 +7496,74 @@ function syncStopBoardChoice(value?: string): void {
   }
 }
 
+/** Живое применение полей формы «Новая платформа» к уже добавленной платформе. */
+function applyStopFormToPlatform(renderNow = true): void {
+  if (!pendingStop) return;
+  const platform = pendingStop.platform;
+  if (!createdPlatforms.includes(platform)) return;
+  const input = document.getElementById('stop-name') as HTMLInputElement | null;
+  const name = (input?.value ?? '').trim() || pendingStop.defaultName;
+  const altName = altNameInputValue('stop-name-alt');
+  const altKey = 'name:' + altNameLangCode('stop-name-alt-lang');
+  const base = rptEnabled ? refinedPlatformTags(name, pendingStop.mode) : defaultPlatformTags(name, pendingStop.mode);
+  const tags: Record<string, string> = withAltNames(base, altName ? { [altKey]: altName } : null);
+  const checked = (id: string): boolean => !!(document.getElementById(id) as HTMLInputElement | null)?.checked;
+  if (checked('stop-shelter')) tags.shelter = 'yes';
+  if (checked('stop-bench')) tags.bench = 'yes';
+  if (checked('stop-bin')) tags.bin = 'yes';
+  if (checked('stop-lit')) tags.lit = 'yes';
+  const board = (document.getElementById('stop-board') as HTMLSelectElement | null)?.value ?? '';
+  if (board) tags.departures_board = board;
+  platform.name = name;
+  platform.tags = tags;
+  refreshStopCandidates();
+  renderCreatedStops();
+  if (renderNow) render();
+  scheduleLocalDraftSave();
+}
+
+function applyStopFormToPlatformSoon(): void {
+  if (stopFormApplyTimer !== undefined) window.clearTimeout(stopFormApplyTimer);
+  stopFormApplyTimer = window.setTimeout(() => {
+    stopFormApplyTimer = undefined;
+    applyStopFormToPlatform(true);
+  }, 160);
+}
+
 function hideStopForm(): void {
   closePlatformList();
+  if (stopFormApplyTimer !== undefined) {
+    window.clearTimeout(stopFormApplyTimer);
+    stopFormApplyTimer = undefined;
+    applyStopFormToPlatform(false);
+  }
   pendingStop = null;
   (document.getElementById('stop-form') as HTMLDivElement).classList.add('hidden');
+}
+
+/** «Убрать» в форме новой платформы: удаляет уже добавленную live-платформу. */
+function cancelStopForm(): void {
+  if (stopFormApplyTimer !== undefined) {
+    window.clearTimeout(stopFormApplyTimer);
+    stopFormApplyTimer = undefined;
+  }
+  if (pendingStop) {
+    const platform = pendingStop.platform;
+    const idx = createdPlatforms.indexOf(platform);
+    if (idx >= 0) createdPlatforms.splice(idx, 1);
+    if (selectedDraftPlatform === platform) selectedDraftPlatform = null;
+    const last = history[history.length - 1];
+    if (last && last.label === 'платформа «' + pendingStop.defaultName + '»') history.pop();
+    pendingStop = null;
+  }
+  hideStopForm();
+  updateActiveStop(map, null, null);
+  refreshStopCandidates();
+  renderCreatedStops();
+  render();
+  renderStopEdit();
+  renderHistory();
+  setDriveStatus('Новая платформа убрана');
 }
 
 function renderCreatedStops(): void {
@@ -9634,35 +9729,13 @@ function updateExportButton(): void {
 
 function saveStop(): void {
   if (!pendingStop) return;
-  const input = document.getElementById('stop-name') as HTMLInputElement;
-  const name = input.value.trim() || ('Платформа ' + (createdPlatforms.length + 1));
-  const altName = altNameInputValue('stop-name-alt');
-  const altKey = 'name:' + altNameLangCode('stop-name-alt-lang');
-  const base = rptEnabled ? refinedPlatformTags(name, pendingStop.mode) : defaultPlatformTags(name, pendingStop.mode);
-  const tags: Record<string, string> = withAltNames(base, altName ? { [altKey]: altName } : null);
-  const checked = (id: string): boolean => !!(document.getElementById(id) as HTMLInputElement | null)?.checked;
-  if (checked('stop-shelter')) tags.shelter = 'yes';
-  if (checked('stop-bench')) tags.bench = 'yes';
-  if (checked('stop-bin')) tags.bin = 'yes';
-  if (checked('stop-lit')) tags.lit = 'yes';
-  const board = (document.getElementById('stop-board') as HTMLSelectElement | null)?.value ?? '';
-  if (board) tags.departures_board = board;
-  const platform: CreatedPlatformNode = {
-    tempId: nextPlatformId--,
-    lon: pendingStop.lon,
-    lat: pendingStop.lat,
-    name,
-    stopId: 0,
-    mode: pendingStop.mode,
-    tags,
-  };
-  createdPlatforms.push(platform);
-  pushHistory('платформа «' + name + '»', () => {
-    const index = createdPlatforms.indexOf(platform);
-    if (index >= 0) createdPlatforms.splice(index, 1);
-  }, () => {
-    createdPlatforms.push(platform);
-  });
+  if (stopFormApplyTimer !== undefined) {
+    window.clearTimeout(stopFormApplyTimer);
+    stopFormApplyTimer = undefined;
+  }
+  applyStopFormToPlatform(false);
+  const platform = pendingStop.platform;
+  const name = platform.name;
   hideStopForm();
   updateActiveStop(map, null, null);
   refreshStopCandidates();
@@ -17339,13 +17412,30 @@ function bindUi(): void {
   (document.getElementById('stop-save') as HTMLButtonElement)
     .addEventListener('click', () => saveStop());
   (document.getElementById('stop-cancel') as HTMLButtonElement)
-    .addEventListener('click', () => hideStopForm());
+    .addEventListener('click', () => cancelStopForm());
+  const newPlatformNameInput = document.getElementById('stop-name') as HTMLInputElement | null;
+  newPlatformNameInput?.addEventListener('input', () => applyStopFormToPlatformSoon());
+  newPlatformNameInput?.addEventListener('change', () => {
+    if (stopFormApplyTimer !== undefined) { window.clearTimeout(stopFormApplyTimer); stopFormApplyTimer = undefined; }
+    applyStopFormToPlatform(true);
+  });
+  const newPlatformAltInput = document.getElementById('stop-name-alt') as HTMLInputElement | null;
+  newPlatformAltInput?.addEventListener('input', () => applyStopFormToPlatformSoon());
+  newPlatformAltInput?.addEventListener('change', () => {
+    if (stopFormApplyTimer !== undefined) { window.clearTimeout(stopFormApplyTimer); stopFormApplyTimer = undefined; }
+    applyStopFormToPlatform(true);
+  });
+  (document.getElementById('stop-name-alt-lang') as HTMLInputElement | null)?.addEventListener('change', () => applyStopFormToPlatformSoon());
+  for (const id of ['stop-shelter', 'stop-bench', 'stop-bin', 'stop-lit']) {
+    document.getElementById(id)?.addEventListener('change', () => applyStopFormToPlatform(true));
+  }
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.board-choice[data-stop-board-value]'))) {
     btn.addEventListener('click', () => {
       const value = btn.dataset.stopBoardValue ?? '';
       const board = document.getElementById('stop-board') as HTMLSelectElement | null;
       if (board) board.value = value;
       syncStopBoardChoice(value);
+      applyStopFormToPlatform(true);
     });
   }
   (document.getElementById('stop-tag-add') as HTMLButtonElement)
