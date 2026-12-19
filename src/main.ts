@@ -12286,6 +12286,43 @@ function visualStopPickAt(lon: number, lat: number): VisualStopPick | null {
   return best ? best.pick : null;
 }
 
+/** Полусферы действующих остановок/платформ маршрута в визуальном режиме остановок. */
+function updateRouteStopsEditDomes(): void {
+  if (!routeStopsEdit) return;
+  const relation = data.relations.get(routeStopsEdit.relationId);
+  const points: StopDomePoint[] = [];
+  if (relation) {
+    const seen = new Set<string>();
+    for (const member of relation.members) {
+      if (member.type === 'node' && isStopRole(member.role)) {
+        const key = 'node:' + member.ref;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const point = liveNodePoint(member.ref);
+        if (point) points.push({ lon: point[0], lat: point[1], color: 0xf5f7fb, radius: 4, opacity: 0.4 });
+      } else if (isPlatformMemberRole(member.role)) {
+        const key = member.type + ':' + member.ref;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const point = member.type === 'node'
+          ? liveNodePoint(member.ref)
+          : (member.type === 'way' ? platformPoint(data, { type: 'way', id: member.ref }) : null);
+        if (point) points.push({ lon: point[0], lat: point[1], color: 0xffa94d, radius: 3.7, opacity: 0.38 });
+      }
+    }
+  }
+  draftDomePoints = points;
+  syncStopDomes();
+}
+
+function clearRouteStopsEditDomes(): void {
+  if (draft) refreshDraftStops();
+  else {
+    draftDomePoints = [];
+    syncStopDomes();
+  }
+}
+
 function renderRouteStopsEdit(): void {
   const box = document.getElementById('route-stops-edit');
   if (!box) return;
@@ -12294,6 +12331,7 @@ function renderRouteStopsEdit(): void {
     if (!current || current.relation.id !== routeStopsEdit.relationId) {
       routeStopsEdit = null;
       map.getCanvas().style.cursor = '';
+      clearRouteStopsEditDomes();
     }
   }
   const active = !!routeStopsEdit;
@@ -12304,8 +12342,10 @@ function renderRouteStopsEdit(): void {
   if (!relation) {
     routeStopsEdit = null;
     box.classList.add('hidden');
+    clearRouteStopsEditDomes();
     return;
   }
+  updateRouteStopsEditDomes();
   const groups = extractStopGroupsForModify(relation).filter((group) => group.stop !== null || group.platforms.length > 0);
   const head = document.createElement('div');
   head.className = 'route-stops-edit-head';
@@ -12398,6 +12438,7 @@ function stopRouteStopsEdit(silent = false): void {
   if (!routeStopsEdit) return;
   routeStopsEdit = null;
   map.getCanvas().style.cursor = '';
+  clearRouteStopsEditDomes();
   renderRouteStopsEdit();
   updateRoutePanel();
   if (!silent) {
@@ -15741,6 +15782,8 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   routeRedraw = null;
   routeStopsEdit = null;
   map.getCanvas().style.cursor = '';
+  draftDomePoints = [];
+  syncStopDomes();
   draft = null;
   draftSnapshot = null;
   updateDraftLine([]);
