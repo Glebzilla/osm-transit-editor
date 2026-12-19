@@ -2068,6 +2068,15 @@ let masterAddFormValue = '';
 function isRouteMaster(rel: OsmRelation): boolean {
   return rel.tags.type === 'route_master' || !!rel.tags.route_master;
 }
+/** Кольцевой маршрут: roundtrip=yes или совпадающие from/to. */
+function isCircularRouteRelation(rel: OsmRelation): boolean {
+  const roundtrip = (rel.tags.roundtrip ?? '').trim().toLowerCase();
+  if (roundtrip === 'yes' || roundtrip === 'true' || roundtrip === '1') return true;
+  const norm = (value: string): string => value.trim().toLowerCase().replace(/ё/g, 'е');
+  const from = norm(rel.tags.from ?? '');
+  const to = norm(rel.tags.to ?? '');
+  return !!from && from === to;
+}
 function masterMode(rel: OsmRelation): RouteMode | null {
   if (!rel.tags.route_master) return null;
   return routeMode({ ...rel, tags: { ...rel.tags, route: rel.tags.route_master } });
@@ -2480,7 +2489,30 @@ function updateMasterDock(): void {
   }
   const selected = group.relation;
   const selectedId = selected.id;
-  ensureMastersForRoute(selected);
+  if (isCircularRouteRelation(selected)) {
+    // Для кольцевых маршрутов проверку мастера не показываем и не запрашиваем:
+    // одиночный кольцевой маршрут без route_master — норма, предупреждение вводило в заблуждение.
+    if (!masterParents.has(selectedId)) {
+      const localIds = new Set<number>();
+      for (const rel of data.relations.values()) {
+        if (isRouteMaster(rel) && rel.members.some((member) => member.type === 'relation' && member.ref === selectedId)) {
+          masterRelations.set(rel.id, rel);
+          localIds.add(rel.id);
+        }
+      }
+      masterParents.set(selectedId, localIds);
+    }
+    const hasMasterOrPending = activeMastersForRoute(selectedId).length > 0
+      || !!pendingMasterCreateForRoute(selectedId)
+      || pendingJoinMasterIdsForRoute(selectedId).length > 0;
+    if (!hasMasterOrPending) {
+      dock.classList.add('hidden');
+      body.textContent = '';
+      return;
+    }
+  } else {
+    ensureMastersForRoute(selected);
+  }
   const masters = activeMastersForRoute(selectedId);
   const failed = masterFailed.get(selectedId) ?? 0;
   const loading = masterLoads.has(selectedId);
@@ -2970,8 +3002,7 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
     prevEnd = coords[coords.length - 1];
     prevWayId = member.ref;
   }
-  const roundtrip = (relation.tags.roundtrip ?? '').trim().toLowerCase();
-  const isLoop = roundtrip === 'yes' || roundtrip === 'true' || roundtrip === '1';
+  const isLoop = isCircularRouteRelation(relation);
   if (isLoop && chainStart && prevEnd) {
     const gap = distanceMeters(prevEnd, chainStart);
     if (gap > 2) {
@@ -6430,8 +6461,10 @@ function updateRoutePanel(): void {
     const row = document.createElement('div');
     const isOff = disabledRoutes.has(group.relation.id);
     const transitGroup = isTransitGroup(group);
-    if (transitGroup) requestMasterStatus(group.relation.id);
-    const noMasterKnown = transitGroup && masterParents.has(group.relation.id) && !isRouteCoveredByMaster(group.relation.id);
+    const circularRoute = transitGroup && isCircularRouteRelation(group.relation);
+    if (transitGroup && !circularRoute) requestMasterStatus(group.relation.id);
+    const noMasterKnown = transitGroup && !circularRoute
+      && masterParents.has(group.relation.id) && !isRouteCoveredByMaster(group.relation.id);
     const geometryGaps = transitGroup && fullRelations.has(group.relation.id)
       ? routeGapsFor(group.relation)
       : [];
