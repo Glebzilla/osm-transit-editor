@@ -4553,6 +4553,8 @@ let routeStopsEdit: RouteStopsEditState | null = null;
 let routeStopsEditAddPending = false;
 /** Название, введённое для новой остановки в визуальном режиме. */
 let routeStopsNewStopName = '';
+/** id отношения, для которого сейчас догружаются названия остановок/платформ. */
+let routeStopsNamesLoading: number | null = null;
 /** Допустимое расстояние от добавляемой остановки до линии маршрута, м. */
 const ROUTE_STOPS_EDIT_CORRIDOR_M = 50;
 const pendingModifiedRouteXmlParts: string[] = [];
@@ -12480,9 +12482,11 @@ function renderRouteStopsEdit(): void {
   box.appendChild(newRow);
   const newHint = document.createElement('div');
   newHint.className = 'route-stops-edit-hint';
-  newHint.textContent = routeStopsEditAddPending
-    ? 'Кликните по дороге рядом с линией маршрута — новая платформа и stop_position создадутся автоматически (Esc — отмена).'
-    : 'Нет нужной остановки? Введите название и нажмите «➕ Создать», затем кликните по дороге у линии маршрута — платформа и stop_position создадутся сразу.';
+  newHint.textContent = routeStopsNamesLoading === routeStopsEdit.relationId
+    ? 'Загружаем названия остановок и платформ из OSM…'
+    : routeStopsEditAddPending
+      ? 'Кликните по дороге рядом с линией маршрута — новая платформа и stop_position создадутся автоматически (Esc — отмена).'
+      : 'Нет нужной остановки? Введите название и нажмите «➕ Создать», затем кликните по дороге у линии маршрута — платформа и stop_position создадутся сразу.';
   box.appendChild(newHint);
   if (groups.length === 0) {
     const empty = document.createElement('div');
@@ -12549,6 +12553,78 @@ function renderRouteStopsEdit(): void {
   box.appendChild(bottomActions);
 }
 
+/** Догрузить теги/названия остановок и платформ отношения (нужно при неполной загрузке маршрута). */
+async function ensureRouteStopMemberNamesLoaded(relationId: number): Promise<void> {
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  const missingNodes = new Set<number>();
+  const missingWays = new Set<number>();
+  for (const member of relation.members) {
+    if (member.ref <= 0) continue;
+    if (member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role))) {
+      const node = data.nodes.get(member.ref);
+      if ((!node || Object.keys(node.tags ?? {}).length === 0)
+        && !locallyModifiedNodes.has(member.ref) && !editedNodes.has(member.ref)) {
+        missingNodes.add(member.ref);
+      }
+    } else if (member.type === 'way' && isPlatformMemberRole(member.role)) {
+      if (!data.ways.has(member.ref) && !locallyModifiedWays.has(member.ref)) missingWays.add(member.ref);
+    }
+  }
+  if (missingNodes.size === 0 && missingWays.size === 0) return;
+  routeStopsNamesLoading = relationId;
+  if (routeStopsEdit?.relationId === relationId) renderRouteStopsEdit();
+  try {
+    for (const batch of chunkIdList([...missingWays], 500)) {
+      await fetchOsmElementsBatched('ways', batch, (doc) => {
+        for (const el of Array.from(doc.getElementsByTagName('way'))) {
+          const id = Number(el.getAttribute('id'));
+          if (!Number.isFinite(id) || data.ways.has(id) || locallyModifiedWays.has(id)) continue;
+          const nodes: number[] = [];
+          for (const child of Array.from(el.children)) {
+            if (child.tagName !== 'nd') continue;
+            const ref = Number(child.getAttribute('ref'));
+            if (Number.isFinite(ref)) nodes.push(ref);
+          }
+          const version = Number(el.getAttribute('version') ?? '0');
+          data.ways.set(id, {
+            type: 'way', id, version: Number.isFinite(version) ? version : 0,
+            nodes, tags: osmElementTagsOf(el),
+          });
+        }
+      });
+    }
+    for (const batch of chunkIdList([...missingNodes], 500)) {
+      await fetchOsmElementsBatched('nodes', batch, (doc) => {
+        for (const el of Array.from(doc.getElementsByTagName('node'))) {
+          const id = Number(el.getAttribute('id'));
+          if (!Number.isFinite(id) || locallyModifiedNodes.has(id) || editedNodes.has(id)) continue;
+          const existing = data.nodes.get(id);
+          if (existing && Object.keys(existing.tags ?? {}).length > 0) continue;
+          const lon = Number(el.getAttribute('lon'));
+          const lat = Number(el.getAttribute('lat'));
+          if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+          const version = Number(el.getAttribute('version') ?? '0');
+          data.nodes.set(id, {
+            type: 'node', id, version: Number.isFinite(version) ? version : 0,
+            lon, lat, tags: osmElementTagsOf(el),
+          });
+        }
+      });
+    }
+  } catch (error) {
+    console.warn('route stop member names load failed', error);
+  } finally {
+    if (routeStopsNamesLoading === relationId) routeStopsNamesLoading = null;
+  }
+  if (routeStopsEdit?.relationId === relationId) {
+    refreshStopCandidates();
+    render();
+    updateRoutePanel();
+    renderRouteStopsEdit();
+  }
+}
+
 function startRouteStopsEdit(): void {
   const group = selectedGroup();
   if (!group || !isTransitGroup(group)) return;
@@ -12570,6 +12646,7 @@ function startRouteStopsEdit(): void {
   setDriveStatus(msg);
   setStatus(msg);
   scheduleLocalDraftSave();
+  void ensureRouteStopMemberNamesLoaded(group.relation.id);
 }
 
 function stopRouteStopsEdit(silent = false): void {
