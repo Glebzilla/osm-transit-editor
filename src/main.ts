@@ -8,7 +8,7 @@ import { AttributionControl, Map as MapLibreMap, Marker, NavigationControl, setW
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
-import { fetchBBox, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs } from './osm/api';
+import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapVector, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import { Routes3DLayer, GPX_TRACK_COLORS, routeLineAltitude } from './render/routes3d';
@@ -39,7 +39,7 @@ import {
 import { groupRoutes, isStopRole, parseOsmBulbColors, routeBounds, routeColor, routeLines, routeMode, routeModeLabel, type RouteGroup, type RouteMode } from './osm/geo';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
-import { osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange } from './changeset';
+import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange, type OsmUploadResult, type OsmVersionConflict } from './changeset';
 
 setWorkerUrl(workerUrl);
 
@@ -14599,7 +14599,7 @@ function updateSplitWarning(): void {
 
 let exporting = false;
 
-async function collectChangesXml(): Promise<string | null> {
+async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): Promise<string | null> {
   const parts: string[] = [];
   const hasStopChanges = createdStops.length + createdPlatforms.length
     + movedStops.size + deletedStops.size + newAreas.length
@@ -14674,7 +14674,7 @@ async function collectChangesXml(): Promise<string | null> {
       return null;
     }
     split = prepared;
-    if (split && !(await askSplitConfirm(split))) {
+    if (split && !options?.assumeSplitConfirmed && !(await askSplitConfirm(split))) {
       setDriveStatus('Экспорт отменён: way не разрезан');
       return null;
     }
@@ -15327,6 +15327,272 @@ function closeUploadModal(): void {
   uploadPendingXml = null;
 }
 
+/** 3-way слияние тегов: локальные изменения применяются поверх свежих тегов OSM. */
+function mergeTags3Way(
+  base: Record<string, string>,
+  local: Record<string, string>,
+  remote: Record<string, string>,
+): { tags: Record<string, string>; conflicts: number } {
+  const out: Record<string, string> = { ...remote };
+  let conflicts = 0;
+  const keys = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)]);
+  for (const key of keys) {
+    const b = base[key];
+    const l = local[key];
+    const r = remote[key];
+    if (l === b) continue; // локально не менялось — остаётся значение из OSM (включая удаление)
+    if (r === b || l === r) {
+      if (l === undefined) delete out[key];
+      else out[key] = l;
+    } else {
+      conflicts++;
+      if (l === undefined) delete out[key];
+      else out[key] = l;
+    }
+  }
+  return { tags: out, conflicts };
+}
+
+function sameMembers(a: OsmMember[], b: OsmMember[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].type !== b[i].type || a[i].ref !== b[i].ref || a[i].role !== b[i].role) return false;
+  }
+  return true;
+}
+
+/** 3-way слияние состава отношения: удаления/добавления/роли из OSM сочетаются с локальными правками. */
+function mergeRelationMembers3Way(
+  base: OsmMember[],
+  local: OsmMember[],
+  remote: OsmMember[],
+): { members: OsmMember[]; conflicts: number } {
+  if (sameMembers(remote, base)) return { members: local.map((m) => ({ ...m })), conflicts: 0 };
+  if (sameMembers(local, base)) return { members: remote.map((m) => ({ ...m })), conflicts: 0 };
+  const keyOf = (m: OsmMember): string => m.type + ':' + m.ref;
+  const baseRole = new Map(base.map((m) => [keyOf(m), m.role] as const));
+  const localRole = new Map(local.map((m) => [keyOf(m), m.role] as const));
+  const remoteRole = new Map(remote.map((m) => [keyOf(m), m.role] as const));
+  let conflicts = 0;
+  const result: OsmMember[] = local.map((m) => ({ ...m }));
+  for (const bm of base) {
+    const key = keyOf(bm);
+    const lr = localRole.get(key);
+    const rr = remoteRole.get(key);
+    if (rr === undefined) {
+      // Член удалён в OSM: убираем и у нас, если мы не меняли его роль.
+      if (lr === bm.role) {
+        for (let i = result.length - 1; i >= 0; i--) if (keyOf(result[i]) === key) result.splice(i, 1);
+      } else if (lr !== undefined) {
+        conflicts++;
+      }
+    } else if (rr !== bm.role) {
+      // Роль изменена в OSM: применяем, если локально роль не меняли.
+      if (lr === bm.role) {
+        for (const m of result) if (keyOf(m) === key) m.role = rr;
+      } else if (lr !== undefined && lr !== rr) {
+        conflicts++;
+      }
+    }
+  }
+  const present = new Set(result.map(keyOf));
+  for (let ri = 0; ri < remote.length; ri++) {
+    const rm = remote[ri];
+    const key = keyOf(rm);
+    if (baseRole.has(key) || present.has(key)) continue;
+    // Новый член из OSM — вставляем рядом с его соседом из OSM, если он уже есть в списке.
+    let insertAt = -1;
+    for (let pj = ri - 1; pj >= 0; pj--) {
+      const pos = result.findIndex((m) => keyOf(m) === keyOf(remote[pj]));
+      if (pos >= 0) { insertAt = pos + 1; break; }
+    }
+    if (insertAt < 0) {
+      for (let nj = ri + 1; nj < remote.length; nj++) {
+        const pos = result.findIndex((m) => keyOf(m) === keyOf(remote[nj]));
+        if (pos >= 0) { insertAt = pos; break; }
+      }
+    }
+    if (insertAt < 0) insertAt = result.length;
+    result.splice(insertAt, 0, { ...rm });
+    present.add(key);
+  }
+  return { members: result, conflicts };
+}
+
+/** Заменить блок <relation id=...> в pending-XML частях (если он там есть) на актуальный. */
+function replacePendingRelationBlockIfPresent(relation: OsmRelation): boolean {
+  const xml = buildRouteModificationOsm(relation, null, null, []);
+  const block = /<relation\b[^>]*>[\s\S]*?<\/relation>/.exec(xml)?.[0];
+  if (!block) return false;
+  const re = new RegExp('<relation\\b[^>]*\\bid="' + relation.id + '"[^>]*>[\\s\\S]*?<\\/relation>');
+  let changed = false;
+  for (let i = 0; i < pendingModifiedRouteXmlParts.length; i++) {
+    const part = pendingModifiedRouteXmlParts[i];
+    if (!re.test(part)) continue;
+    pendingModifiedRouteXmlParts[i] = part.replace(re, block);
+    changed = true;
+  }
+  return changed;
+}
+
+/** Обновить version="..." у элемента во всех pending-XML частях. */
+function patchPendingPartsVersion(type: 'node' | 'way' | 'relation', id: number, version: number): void {
+  const openRe = new RegExp('<' + type + '\\b[^>]*>', 'g');
+  const idRe = new RegExp('\\bid="' + id + '"');
+  for (let i = 0; i < pendingModifiedRouteXmlParts.length; i++) {
+    pendingModifiedRouteXmlParts[i] = pendingModifiedRouteXmlParts[i].replace(openRe, (tag) => {
+      if (!idRe.test(tag)) return tag;
+      if (/\bversion="[^"]*"/.test(tag)) return tag.replace(/\bversion="[^"]*"/, 'version="' + version + '"');
+      return tag;
+    });
+  }
+}
+
+/** После конфликта версий: взять свежие и исходные (provided) версии из OSM, слить правки и обновить локальные данные. */
+async function resolveOsmUploadConflicts(conflicts: OsmVersionConflict[]): Promise<{ notices: string[]; warnings: string[] }> {
+  const notices: string[] = [];
+  const warnings: string[] = [];
+  interface FetchedConflict {
+    conflict: OsmVersionConflict;
+    remote: OsmData;
+    base: OsmData | null;
+  }
+  const fetched: FetchedConflict[] = [];
+  for (const conflict of conflicts) {
+    let remote: OsmData;
+    try {
+      remote = await fetchElement(conflict.type, conflict.id);
+    } catch (error) {
+      throw new Error('Не удалось получить актуальную версию ' + conflict.type + ' ' + conflict.id
+        + ' из OSM: ' + (error instanceof Error ? error.message : String(error))
+        + '. Если объект удалён в OSM — обновите страницу (F5) и проверьте правки.');
+    }
+    // Исходную версию всегда берём из истории OSM API: локальные объекты могли быть
+    // изменены на месте, поэтому кэш не гарантирует неизменную базу для 3-way слияния.
+    let base: OsmData | null = null;
+    try {
+      base = await fetchElementVersion(conflict.type, conflict.id, conflict.providedVersion);
+    } catch (error) {
+      console.warn('base version fetch failed', conflict, error);
+    }
+    fetched.push({ conflict, remote, base });
+  }
+
+  for (const item of fetched) {
+    const { conflict, remote, base } = item;
+    const label = conflict.type.charAt(0).toUpperCase() + conflict.type.slice(1) + ' ' + conflict.id;
+    if (conflict.type === 'relation') {
+      const remoteRel = remote.relations.get(conflict.id);
+      if (!remoteRel) throw new Error('В OSM не найден relation ' + conflict.id + ' (возможно, удалён) — обновите страницу (F5).');
+      const localRel = data.relations.get(conflict.id);
+      let mergeConflicts = 0;
+      let localWins = false;
+      if (localRel) {
+        const baseRel = base?.relations.get(conflict.id) ?? null;
+        const localDesiredTags = editedRelations.get(conflict.id) ?? localRel.tags;
+        let tags = localDesiredTags;
+        let members = localRel.members;
+        if (baseRel) {
+          const mergedTags = mergeTags3Way(baseRel.tags, localDesiredTags, remoteRel.tags);
+          const mergedMembers = mergeRelationMembers3Way(baseRel.members, localRel.members, remoteRel.members);
+          tags = mergedTags.tags;
+          members = mergedMembers.members;
+          mergeConflicts = mergedTags.conflicts + mergedMembers.conflicts;
+        } else {
+          localWins = true;
+        }
+        const updated: OsmRelation = { ...localRel, version: remoteRel.version, tags, members };
+        data.relations.set(conflict.id, updated);
+        if (locallyModifiedRelations.has(conflict.id)) locallyModifiedRelations.set(conflict.id, updated);
+        if (masterRelations.has(conflict.id)) masterRelations.set(conflict.id, updated);
+        replacePendingRelationBlockIfPresent(updated);
+        // Правка тегов через редактор тегов маршрута хранит копию в editedRelations.
+        if (editedRelations.has(conflict.id)) editedRelations.set(conflict.id, { ...updated.tags });
+      } else {
+        data.relations.set(conflict.id, remoteRel);
+      }
+      patchPendingPartsVersion('relation', conflict.id, remoteRel.version);
+      notices.push(label + ': версия ' + conflict.providedVersion + ' → ' + remoteRel.version);
+      if (localWins) warnings.push(label + ': исходная версия ' + conflict.providedVersion + ' недоступна — оставлены ваши правки');
+      if (mergeConflicts > 0) warnings.push(label + ': ваши и чужие правки пересеклись (' + mergeConflicts + ') — оставлены ваши, проверьте результат');
+    } else if (conflict.type === 'node') {
+      const remoteNode = remote.nodes.get(conflict.id);
+      if (!remoteNode) throw new Error('В OSM не найден node ' + conflict.id + ' (возможно, удалён) — обновите страницу (F5).');
+      const localNode = data.nodes.get(conflict.id);
+      let mergeConflicts = 0;
+      let localWins = false;
+      if (localNode) {
+        const baseNode = base?.nodes.get(conflict.id) ?? null;
+        const localDesiredTags = editedNodes.get(conflict.id) ?? localNode.tags;
+        let tags = localDesiredTags;
+        let lat = localNode.lat;
+        let lon = localNode.lon;
+        if (baseNode) {
+          const mergedTags = mergeTags3Way(baseNode.tags, localDesiredTags, remoteNode.tags);
+          tags = mergedTags.tags;
+          mergeConflicts += mergedTags.conflicts;
+          const moved = localNode.lat !== baseNode.lat || localNode.lon !== baseNode.lon;
+          if (!moved) {
+            lat = remoteNode.lat;
+            lon = remoteNode.lon;
+            movedStops.delete(conflict.id);
+            nodeOriginalCoords.delete(conflict.id);
+          }
+        } else {
+          localWins = true;
+        }
+        const updated: OsmNode = { ...localNode, version: remoteNode.version, lat, lon, tags };
+        data.nodes.set(conflict.id, updated);
+        if (locallyModifiedNodes.has(conflict.id)) locallyModifiedNodes.set(conflict.id, updated);
+        if (editedNodes.has(conflict.id)) editedNodes.set(conflict.id, { ...tags });
+      } else {
+        data.nodes.set(conflict.id, remoteNode);
+      }
+      patchPendingPartsVersion('node', conflict.id, remoteNode.version);
+      notices.push(label + ': версия ' + conflict.providedVersion + ' → ' + remoteNode.version);
+      if (localWins) warnings.push(label + ': исходная версия ' + conflict.providedVersion + ' недоступна — оставлены ваши правки');
+      if (mergeConflicts > 0) warnings.push(label + ': ваши и чужие правки пересеклись (' + mergeConflicts + ') — оставлены ваши, проверьте результат');
+    } else {
+      const remoteWay = remote.ways.get(conflict.id);
+      if (!remoteWay) throw new Error('В OSM не найден way ' + conflict.id + ' (возможно, удалён) — обновите страницу (F5).');
+      const localWay = data.ways.get(conflict.id);
+      let mergeConflicts = 0;
+      let localWins = false;
+      if (localWay) {
+        const baseWay = base?.ways.get(conflict.id) ?? null;
+        const localDesiredTags = editedWays.get(conflict.id) ?? localWay.tags;
+        let tags = localDesiredTags;
+        let nodes = localWay.nodes;
+        if (baseWay) {
+          const mergedTags = mergeTags3Way(baseWay.tags, localDesiredTags, remoteWay.tags);
+          tags = mergedTags.tags;
+          mergeConflicts += mergedTags.conflicts;
+          const sameNodes = (a: number[], b: number[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+          const localChangedNodes = !sameNodes(localWay.nodes, baseWay.nodes);
+          const remoteChangedNodes = !sameNodes(remoteWay.nodes, baseWay.nodes);
+          if (!localChangedNodes) nodes = remoteWay.nodes.slice();
+          else if (remoteChangedNodes && !sameNodes(localWay.nodes, remoteWay.nodes)) mergeConflicts++;
+        } else {
+          localWins = true;
+        }
+        const updated: OsmWay = { ...localWay, version: remoteWay.version, nodes, tags };
+        data.ways.set(conflict.id, updated);
+        if (locallyModifiedWays.has(conflict.id)) locallyModifiedWays.set(conflict.id, updated);
+        if (editedWays.has(conflict.id)) editedWays.set(conflict.id, { ...tags });
+        if (editedWayNodes.has(conflict.id)) editedWayNodes.set(conflict.id, nodes.slice());
+      } else {
+        data.ways.set(conflict.id, remoteWay);
+      }
+      patchPendingPartsVersion('way', conflict.id, remoteWay.version);
+      notices.push(label + ': версия ' + conflict.providedVersion + ' → ' + remoteWay.version);
+      if (localWins) warnings.push(label + ': исходная версия ' + conflict.providedVersion + ' недоступна — оставлены ваши правки');
+      if (mergeConflicts > 0) warnings.push(label + ': ваши и чужие правки пересеклись (' + mergeConflicts + ') — оставлены ваши, проверьте результат');
+    }
+  }
+  scheduleLocalDraftSave();
+  return { notices, warnings };
+}
+
 async function confirmUpload(): Promise<void> {
   const token = getOsmToken();
   if (!token) {
@@ -15334,7 +15600,7 @@ async function confirmUpload(): Promise<void> {
     return;
   }
   if (!uploadPendingXml || uploading) return;
-  const sentXml = uploadPendingXml;
+  let sentXml = uploadPendingXml;
   uploading = true;
   const confirm = document.getElementById('upload-confirm') as HTMLButtonElement | null;
   if (confirm) confirm.disabled = true;
@@ -15343,13 +15609,42 @@ async function confirmUpload(): Promise<void> {
     const comment = ((document.getElementById('upload-comment') as HTMLInputElement | null)?.value ?? '').trim()
       || 'OSM Transit Editor: правки маршрутов и остановок';
     const review = !!(document.getElementById('upload-review') as HTMLInputElement | null)?.checked;
-    const result = await uploadOsmChange(
-      token,
-      comment,
-      sentXml,
-      review ? { review_requested: 'yes' } : undefined,
-      (step) => setUploadStatus(step),
-    );
+    const extraTags = review ? { review_requested: 'yes' } : undefined;
+    const conflictNotices: string[] = [];
+    let result: OsmUploadResult | null = null;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        result = await uploadOsmChange(
+          token,
+          comment,
+          sentXml,
+          extraTags,
+          (step) => setUploadStatus(step),
+        );
+        break;
+      } catch (error) {
+        if (!(error instanceof OsmVersionConflictError) || attempt >= 2) throw error;
+        setUploadStatus('Объекты изменились в OSM — обновляем версии и сливаем правки…');
+        const resolution = await resolveOsmUploadConflicts(error.conflicts);
+        conflictNotices.push(...resolution.notices, ...resolution.warnings);
+        // Пакет правок пересобираем из уже обновлённых локальных данных и pending-частей.
+        const xml = await collectChangesXml({ assumeSplitConfirmed: true });
+        if (!xml) throw new Error('Не удалось пересобрать пакет правок после обновления версий');
+        const converted = osmChangeFromOsm(xml);
+        if (converted.total === 0) throw new Error('После обновления версий в пакете не осталось изменений');
+        uploadPendingXml = converted.xml;
+        sentXml = converted.xml;
+        const summary = document.getElementById('upload-summary');
+        if (summary) {
+          summary.textContent = 'Будет создано: ' + converted.created
+            + ' · изменено: ' + converted.modified
+            + ' · удалено: ' + converted.deleted
+            + ' · всего объектов: ' + converted.total;
+        }
+        setUploadStatus('Версии обновлены (' + resolution.notices.join('; ') + ') — повторяем загрузку…');
+      }
+    }
+    if (!result) throw new Error('Загрузка не выполнена');
     uploadPendingXml = null;
     let syncOk = true;
     let syncError = '';
@@ -15376,6 +15671,12 @@ async function confirmUpload(): Promise<void> {
         ? 'Данные в приложении обновлены (новые id подставлены автоматически) — перезагрузка не нужна, можно продолжать.'
         : 'Загружено, но не удалось обновить локальные данные (' + syncError + '). Обновите страницу (F5).';
       statusEl.appendChild(hint);
+      if (conflictNotices.length > 0) {
+        const note = document.createElement('div');
+        note.textContent = '⚠ Во время загрузки объекты уже были изменены в OSM — версии и данные обновлены, правки слиты: '
+          + conflictNotices.join('; ');
+        statusEl.appendChild(note);
+      }
     }
     const close = document.getElementById('upload-close');
     if (close) close.textContent = 'Закрыть';

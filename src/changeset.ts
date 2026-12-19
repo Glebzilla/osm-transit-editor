@@ -136,6 +136,45 @@ export function parseOsmDiffResult(xml: string): Map<string, OsmDiffEntry> {
   return out;
 }
 
+/** Конфликт версий при загрузке в OSM: объект успели изменить на сервере. */
+export interface OsmVersionConflict {
+  type: 'node' | 'way' | 'relation';
+  id: number;
+  providedVersion: number;
+  serverVersion: number;
+}
+
+/** Разобрать ответ OSM API с ошибкой Version mismatch (может быть несколько строк). */
+export function parseOsmVersionConflicts(text: string): OsmVersionConflict[] {
+  const out: OsmVersionConflict[] = [];
+  const re = /Version mismatch:\s*Provided\s+(\d+),\s*server had:\s*(\d+)\s+of\s+(Node|Way|Relation)\s+(\d+)/gi;
+  for (const match of text.matchAll(re)) {
+    const type = match[3].toLowerCase() as OsmVersionConflict['type'];
+    const id = Number(match[4]);
+    const providedVersion = Number(match[1]);
+    const serverVersion = Number(match[2]);
+    if ((type === 'node' || type === 'way' || type === 'relation')
+      && Number.isFinite(id) && Number.isFinite(providedVersion) && Number.isFinite(serverVersion)) {
+      if (!out.some((item) => item.type === type && item.id === id)) {
+        out.push({ type, id, providedVersion, serverVersion });
+      }
+    }
+  }
+  return out;
+}
+
+/** Ошибка загрузки из-за устаревших версий: можно обновить версии/слить правки и повторить. */
+export class OsmVersionConflictError extends Error {
+  conflicts: OsmVersionConflict[];
+  changesetId: number;
+  constructor(message: string, conflicts: OsmVersionConflict[], changesetId: number) {
+    super(message);
+    this.name = 'OsmVersionConflictError';
+    this.conflicts = conflicts;
+    this.changesetId = changesetId;
+  }
+}
+
 /** Создать changeset, загрузить osmChange и закрыть changeset (при ошибке тоже закрываем). */
 export async function uploadOsmChange(
   token: string,
@@ -167,7 +206,10 @@ export async function uploadOsmChange(
     });
     const uploadText = await uploadRes.text().catch(() => '');
     if (!uploadRes.ok) {
-      throw new Error('Не удалось загрузить изменения: ' + shortOsmError(uploadRes.status, uploadText));
+      const message = 'Не удалось загрузить изменения: ' + shortOsmError(uploadRes.status, uploadText);
+      const conflicts = parseOsmVersionConflicts(uploadText);
+      if (conflicts.length > 0) throw new OsmVersionConflictError(message, conflicts, changesetId);
+      throw new Error(message);
     }
     diffResult = uploadText;
   } catch (error) {
@@ -177,6 +219,10 @@ export async function uploadOsmChange(
       await fetch(OSM_API + '/changeset/' + changesetId + '/close', { method: 'PUT', headers });
     } catch { /* попробуем закрыть, даже если сеть моргнула */ }
   }
-  if (uploadError) throw new Error(uploadError.message + ' (changeset #' + changesetId + ' закрыт)');
+  if (uploadError) {
+    uploadError.message += ' (changeset #' + changesetId + ' закрыт)';
+    if (uploadError instanceof OsmVersionConflictError) throw uploadError;
+    throw uploadError;
+  }
   return { changesetId, url: 'https://www.openstreetmap.org/changeset/' + changesetId, diffResult };
 }

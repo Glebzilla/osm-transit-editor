@@ -98,6 +98,18 @@ export async function fetchRelation(id: number): Promise<OsmData> {
   return parseOsmXml(await getXml(url));
 }
 
+/** Один элемент OSM (node/way/relation) без участников — для актуализации версии при конфликте загрузки. */
+export async function fetchElement(type: 'node' | 'way' | 'relation', id: number): Promise<OsmData> {
+  const url = API + '/' + type + '/' + id;
+  return parseOsmXml(await getXml(url));
+}
+
+/** Конкретная (старая) версия элемента — нужна как база для 3-way слияния при конфликте загрузки. */
+export async function fetchElementVersion(type: 'node' | 'way' | 'relation', id: number, version: number): Promise<OsmData> {
+  const url = API + '/' + type + '/' + id + '/' + version;
+  return parseOsmXml(await getXml(url));
+}
+
 /** Родительские отношения, ссылающиеся на данное (например, route_master). */
 export async function fetchRelationParents(id: number): Promise<OsmData> {
   const url = API + '/relation/' + id + '/relations';
