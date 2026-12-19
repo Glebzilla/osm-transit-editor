@@ -180,7 +180,9 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
 
   /** Пересобрать 3D-объекты, если изменились платформы или их теги. */
   setData(data: OsmData, platforms: AmenityPlatform[]): void {
-    const active = platforms.filter((p) => hasAmenity(p.tags));
+    // Люди должны быть на каждой платформе, даже если навес/скамейка/свет не размечены:
+    // обустройство строится по тегам, а человечки — всегда.
+    const active = platforms;
     const sig = active.map((p) =>
       p.key + '@' + p.lon.toFixed(6) + ',' + p.lat.toFixed(6) + ':'
       + AMENITY_KEYS.map((k) => k + '=' + (p.tags[k] ?? '')).join(',')
@@ -455,15 +457,18 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     // 1–3 человечка-палочки чуть впереди обустройства (локальный +Z — к дороге/парной остановке).
     // Число и цвета детерминированы ключом платформы, чтобы при перерисовке не «прыгали».
     const seed = hashString(platform.key + '|' + platform.lon.toFixed(6) + ',' + platform.lat.toFixed(6));
-    const peopleCount = 1 + (seed % 3);
-    const baseZ = Math.max(0.55, frontZ + 0.55);
+    const amenity = hasAmenity(platform.tags);
+    // На платформе с обустройством — 1–3 человека, на «голой» (без тегов) — хотя бы один.
+    const peopleCount = amenity ? 1 + (seed % 3) : 1;
+    const baseZ = amenity ? Math.max(0.55, frontZ + 0.55) : 0.35;
     const slots: Array<[number, number]> = peopleCount === 1
       ? [[0.1, 0]]
       : peopleCount === 2
         ? [[-0.65, 0], [0.6, 0.12]]
         : [[-1.15, 0.1], [0.05, 0], [1.15, 0.14]];
-    // Ровно один человечек из группы — девочка (с хвостиками и юбкой-диском).
-    const girlIndex = (seed >>> 20) % peopleCount;
+    // Ровно один человечек из группы — девочка (с хвостиками и юбкой-диском);
+    // у одиночного человечка пол случаен по seed.
+    const girlIndex = peopleCount === 1 ? (((seed >>> 20) & 1) ? 0 : -1) : (seed >>> 20) % peopleCount;
     for (let i = 0; i < peopleCount; i++) {
       const jitter = (((seed >>> (8 + i * 3)) % 21) - 10) / 100;
       const [sx, sz] = slots[i];
