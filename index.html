@@ -513,6 +513,10 @@
         <button id="export-route" type="button" title="Скачать все накопленные изменения одним файлом .osm для JOSM">Экспорт .osm</button>
         <button type="button" class="upload-osm-btn" title="Загрузить накопленные изменения в OpenStreetMap (нужен вход через OSM)">⬆ В OSM</button>
       </div>
+      <div class="history-actions history-transfer-actions import-osm-actions">
+        <button id="import-osm-button" type="button" title="Загрузить ранее сохранённый changes.osm (или .osmChange) обратно в редактор: изменения появятся на карте, войдут в экспорт и загрузку в OSM">📂 Импорт .osm</button>
+      </div>
+      <input id="import-osm-file" type="file" accept=".osm,.xml,.osmChange,application/xml,text/xml" hidden />
     </aside>
 
     <div id="playback-bar" class="playback-bar" role="toolbar" aria-label="Управление воспроизведением">

@@ -1122,6 +1122,7 @@ function renderLocalDraftStatus(): void {
   if (createdPlatforms.length) bits.push('новых платформ: ' + createdPlatforms.length);
   if (newAreas.length) bits.push('stop_area: ' + newAreas.length);
   if (pendingModifiedRouteXmlParts.length) bits.push('изменённых маршрутов: ' + pendingModifiedRouteXmlParts.length);
+  if (importedOsmParts.length) bits.push('импортированный .osm');
   if (movedStops.size) bits.push('перенесено остановок: ' + movedStops.size);
   const extra = createdXmas.length + editedNodes.size + editedWays.size + editedRelations.size + disabledRoutes.size
     + locallyModifiedNodes.size + locallyModifiedWays.size + locallyModifiedRelations.size;
@@ -4397,6 +4398,8 @@ interface RouteCopyContext {
 let routeModification: RouteModificationState | null = null;
 let routeCopy: RouteCopyContext | null = null;
 const pendingModifiedRouteXmlParts: string[] = [];
+/** Внешние .osm/.osmChange файлы, импортированные в редактор (готовая очередь правок). */
+const importedOsmParts: string[] = [];
 /** Изменённые в этом сеансе отношения/узлы/way: поздние догрузки из OSM не должны их затирать. */
 const locallyModifiedRelations = new Map<number, OsmRelation>();
 const locallyModifiedNodes = new Map<number, OsmNode>();
@@ -9915,6 +9918,7 @@ function stopChangeCount(): number {
 function totalPendingChangeCount(): number {
   const draftChanges = draft && draft.ways.length > 0 ? 1 : 0;
   return stopChangeCount() + draftChanges + createdXmas.length + pendingModifiedRouteXmlParts.length
+    + importedOsmParts.length
     + pendingMasterCreates.filter((create) => create.routeIds.length > 0).length
     + pendingMasterJoins.size + pendingMasterRemovals.size + disabledRoutes.size;
 }
@@ -14723,6 +14727,7 @@ async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): 
     if (disabledXml) parts.push(disabledXml);
   }
   for (const xml of pendingModifiedRouteXmlParts) parts.push(xml);
+  for (const xml of importedOsmParts) parts.push(xml);
   // Черновики мастеров: новые route_master и добавление маршрутов в существующие.
   if (pendingMasterCreates.length > 0 || pendingMasterJoins.size > 0 || pendingMasterRemovals.size > 0) {
     const creates = pendingMasterCreates
@@ -15037,6 +15042,7 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   editedRelations.clear();
   createdAreaTags.clear();
   pendingModifiedRouteXmlParts.length = 0;
+  importedOsmParts.length = 0;
   // Кэш мастеров не сбрасываем целиком (иначе панель маршрутов заново запрашивает всех),
   // а точечно обновляем затронутые маршруты и подменяем известные отношения свежими из data.
   const affectedMasterRoutes = new Set<number>();
@@ -15426,11 +15432,13 @@ function replacePendingRelationBlockIfPresent(relation: OsmRelation): boolean {
   if (!block) return false;
   const re = new RegExp('<relation\\b[^>]*\\bid="' + relation.id + '"[^>]*>[\\s\\S]*?<\\/relation>');
   let changed = false;
-  for (let i = 0; i < pendingModifiedRouteXmlParts.length; i++) {
-    const part = pendingModifiedRouteXmlParts[i];
-    if (!re.test(part)) continue;
-    pendingModifiedRouteXmlParts[i] = part.replace(re, block);
-    changed = true;
+  for (const list of [pendingModifiedRouteXmlParts, importedOsmParts]) {
+    for (let i = 0; i < list.length; i++) {
+      const part = list[i];
+      if (!re.test(part)) continue;
+      list[i] = part.replace(re, block);
+      changed = true;
+    }
   }
   return changed;
 }
@@ -15439,12 +15447,14 @@ function replacePendingRelationBlockIfPresent(relation: OsmRelation): boolean {
 function patchPendingPartsVersion(type: 'node' | 'way' | 'relation', id: number, version: number): void {
   const openRe = new RegExp('<' + type + '\\b[^>]*>', 'g');
   const idRe = new RegExp('\\bid="' + id + '"');
-  for (let i = 0; i < pendingModifiedRouteXmlParts.length; i++) {
-    pendingModifiedRouteXmlParts[i] = pendingModifiedRouteXmlParts[i].replace(openRe, (tag) => {
-      if (!idRe.test(tag)) return tag;
-      if (/\bversion="[^"]*"/.test(tag)) return tag.replace(/\bversion="[^"]*"/, 'version="' + version + '"');
-      return tag;
-    });
+  for (const list of [pendingModifiedRouteXmlParts, importedOsmParts]) {
+    for (let i = 0; i < list.length; i++) {
+      list[i] = list[i].replace(openRe, (tag) => {
+        if (!idRe.test(tag)) return tag;
+        if (/\bversion="[^"]*"/.test(tag)) return tag.replace(/\bversion="[^"]*"/, 'version="' + version + '"');
+        return tag;
+      });
+    }
   }
 }
 
@@ -15591,6 +15601,200 @@ async function resolveOsmUploadConflicts(conflicts: OsmVersionConflict[]): Promi
   }
   scheduleLocalDraftSave();
   return { notices, warnings };
+}
+
+/** Разобрать внешний .osm / .osmChange и привести к формату .osm с action="modify"/"delete" и id<0. */
+function normalizeImportedOsmText(text: string): { xml: string; created: number; modified: number; deleted: number; total: number } {
+  if (!text.trim()) throw new Error('Файл пуст');
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length > 0 || !doc.documentElement) {
+    throw new Error('Не удалось разобрать XML файла .osm');
+  }
+  const root = doc.documentElement;
+  const serializer = new XMLSerializer();
+  const elements: string[] = [];
+  let created = 0;
+  let modified = 0;
+  let deleted = 0;
+  const pushEl = (el: Element, sectionAction?: 'create' | 'modify' | 'delete'): void => {
+    if (el.tagName !== 'node' && el.tagName !== 'way' && el.tagName !== 'relation') return;
+    const clone = el.cloneNode(true) as Element;
+    const id = Number(clone.getAttribute('id'));
+    if (!Number.isFinite(id)) return;
+    let action = sectionAction ?? (clone.getAttribute('action') ?? '');
+    if (action === 'create') {
+      if (id >= 0) throw new Error('В секции create ожидаются новые объекты с отрицательным id');
+      clone.removeAttribute('action');
+      created++;
+    } else if (action === 'delete') {
+      if (id <= 0) throw new Error('Удаляемый объект должен иметь положительный id');
+      clone.setAttribute('action', 'delete');
+      deleted++;
+    } else if (action === 'modify') {
+      if (id <= 0) throw new Error('Изменяемый объект должен иметь положительный id');
+      clone.setAttribute('action', 'modify');
+      modified++;
+    } else if (action) {
+      throw new Error('Неизвестное действие action="' + action + '"');
+    } else if (id < 0) {
+      // Новый объект в JOSM-формате .osm — отрицательный id без action.
+      created++;
+    }
+    // Положительные id без action — контекст для геометрии, в загрузку не идут.
+    elements.push(serializer.serializeToString(clone));
+  };
+  if (root.tagName === 'osmChange') {
+    for (const section of Array.from(root.children)) {
+      if (section.tagName !== 'create' && section.tagName !== 'modify' && section.tagName !== 'delete') continue;
+      for (const el of Array.from(section.children)) pushEl(el, section.tagName);
+    }
+  } else if (root.tagName === 'osm') {
+    for (const el of Array.from(root.children)) pushEl(el);
+  } else {
+    throw new Error('Неизвестный формат: ожидается .osm или .osmChange (корневой тег <osm> или <osmChange>)');
+  }
+  const total = created + modified + deleted;
+  if (total === 0) {
+    throw new Error('В файле нет правок: нужны новые объекты (id<0) или action="modify"/"delete"');
+  }
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<osm version="0.6" generator="osm-transit-editor">\n  '
+    + elements.join('\n  ') + '\n</osm>\n';
+  return { xml, created, modified, deleted, total };
+}
+
+/** Перенести содержимое импортированного .osm в локальные данные, чтобы маршруты/остановки были видны на карте. */
+function applyImportedOsmToData(partXml: string): void {
+  let doc: Document;
+  try {
+    doc = new DOMParser().parseFromString(partXml, 'application/xml');
+  } catch { return; }
+  if (doc.getElementsByTagName('parsererror').length > 0 || !doc.documentElement) return;
+  const tagsOf = (el: Element): Record<string, string> => {
+    const tags: Record<string, string> = {};
+    for (const child of Array.from(el.children)) {
+      if (child.tagName !== 'tag') continue;
+      const k = child.getAttribute('k');
+      const v = child.getAttribute('v');
+      if (k !== null && v !== null) tags[k] = v;
+    }
+    return tags;
+  };
+  for (const el of Array.from(doc.documentElement.children)) {
+    const id = Number(el.getAttribute('id'));
+    if (!Number.isFinite(id)) continue;
+    const action = el.getAttribute('action') ?? '';
+    const isActionable = action === 'modify' || action === 'delete' || id < 0;
+    if (el.tagName === 'node') {
+      if (action === 'delete') {
+        data.nodes.delete(id);
+        locallyModifiedNodes.delete(id);
+        continue;
+      }
+      const lon = Number(el.getAttribute('lon'));
+      const lat = Number(el.getAttribute('lat'));
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      const rawVersion = Number(el.getAttribute('version') ?? '0');
+      const node: OsmNode = {
+        type: 'node', id, version: Number.isFinite(rawVersion) ? rawVersion : 0,
+        lon, lat, tags: tagsOf(el),
+      };
+      data.nodes.set(id, node);
+      if (isActionable) locallyModifiedNodes.set(id, node);
+    } else if (el.tagName === 'way') {
+      if (action === 'delete') {
+        data.ways.delete(id);
+        locallyModifiedWays.delete(id);
+        continue;
+      }
+      const nodes: number[] = [];
+      for (const child of Array.from(el.children)) {
+        if (child.tagName !== 'nd') continue;
+        const ref = Number(child.getAttribute('ref'));
+        if (Number.isFinite(ref)) nodes.push(ref);
+      }
+      const rawVersion = Number(el.getAttribute('version') ?? '0');
+      const way: OsmWay = {
+        type: 'way', id, version: Number.isFinite(rawVersion) ? rawVersion : 0,
+        nodes, tags: tagsOf(el),
+      };
+      data.ways.set(id, way);
+      if (isActionable) locallyModifiedWays.set(id, way);
+    } else if (el.tagName === 'relation') {
+      if (action === 'delete') {
+        data.relations.delete(id);
+        locallyModifiedRelations.delete(id);
+        deletedRelations.add(id);
+        masterRelations.delete(id);
+        continue;
+      }
+      const members: OsmMember[] = [];
+      for (const child of Array.from(el.children)) {
+        if (child.tagName !== 'member') continue;
+        const memberType = child.getAttribute('type');
+        const ref = Number(child.getAttribute('ref'));
+        if ((memberType === 'node' || memberType === 'way' || memberType === 'relation') && Number.isFinite(ref)) {
+          members.push({ type: memberType, ref, role: child.getAttribute('role') ?? '' });
+        }
+      }
+      const rawVersion = Number(el.getAttribute('version') ?? '0');
+      const relation: OsmRelation = {
+        type: 'relation', id, version: Number.isFinite(rawVersion) ? rawVersion : 0,
+        members, tags: tagsOf(el),
+      };
+      data.relations.set(id, relation);
+      if (isActionable) locallyModifiedRelations.set(id, relation);
+      if (relation.tags.type === 'route' && routeMode(relation) !== null && !routeIds.includes(id)) routeIds.push(id);
+      if (isRouteMaster(relation)) masterRelations.set(id, relation);
+      if (id < 0) fullRelations.add(id);
+    }
+  }
+}
+
+/** Импорт ранее сохранённого .osm / .osmChange: возвращает правки в редактор как готовую очередь. */
+async function importOsmFile(file: File): Promise<void> {
+  try {
+    if (file.size > 40 * 1024 * 1024) throw new Error('файл слишком большой (больше 40 МБ)');
+    const normalized = normalizeImportedOsmText(await file.text());
+    if (localDraftHasContent()) {
+      const ok = window.confirm(
+        'В локальном черновике уже есть несохранённые правки.\nЗаменить их содержимым файла «' + file.name + '»?'
+      );
+      if (!ok) return;
+      resetPendingStateAfterUpload();
+    }
+    importedOsmParts.length = 0;
+    importedOsmParts.push(normalized.xml);
+    // Сдвигаем временные id ниже импортированных отрицательных, чтобы новые объекты не совпали.
+    let minNeg = 0;
+    for (const match of normalized.xml.matchAll(/<(?:node|way|relation)\b[^>]*\bid="(-\d+)"/g)) {
+      minNeg = Math.min(minNeg, Number(match[1]));
+    }
+    if (minNeg < 0) {
+      const safe = minNeg - 1;
+      nextTempId = Math.min(nextTempId, safe);
+      nextPlatformId = Math.min(nextPlatformId, safe);
+      nextXmasId = Math.min(nextXmasId, safe);
+      nextRoadNodeId = Math.min(nextRoadNodeId, safe);
+      nextAreaId = Math.min(nextAreaId, safe);
+      nextMasterTempId = Math.min(nextMasterTempId, safe);
+    }
+    applyImportedOsmToData(normalized.xml);
+    refreshGraph(false);
+    render();
+    updateRoutePanel();
+    renderHistory();
+    updateExportButton();
+    saveLocalDraftNow();
+    const msg = 'Импортировано из «' + file.name + '»: создано ' + normalized.created
+      + ' · изменено ' + normalized.modified + ' · удалено ' + normalized.deleted
+      + ' — изменения на карте, войдут в «Экспорт .osm» и «⬆ В OSM»';
+    setStatus(msg);
+    setDriveStatus(msg);
+  } catch (error) {
+    const msg = 'Не удалось импортировать .osm: ' + (error instanceof Error ? error.message : String(error));
+    setStatus(msg, 'error');
+    setDriveStatus(msg);
+  }
 }
 
 async function confirmUpload(): Promise<void> {
@@ -17705,6 +17909,18 @@ function bindUi(): void {
   document.getElementById('modify-compare-upload')?.addEventListener('click', () => void openUploadModal());
   (document.getElementById('export-route') as HTMLButtonElement)
     .addEventListener('click', () => void exportAll());
+  document.getElementById('import-osm-button')?.addEventListener('click', () => {
+    const input = document.getElementById('import-osm-file') as HTMLInputElement | null;
+    if (!input) return;
+    input.value = '';
+    input.click();
+  });
+  (document.getElementById('import-osm-file') as HTMLInputElement | null)?.addEventListener('change', (event) => {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) void importOsmFile(file);
+  });
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.upload-osm-btn'))) {
     btn.addEventListener('click', () => void openUploadModal());
   }
@@ -19533,6 +19749,7 @@ interface LocalDraftV1 {
   draftSnapshot: { ways: number; stops: number } | null;
   routeModification: null | { relationId: number; startStopIndex: number; startNodeId: number; startPoint: [number, number]; startLabel: string; props?: RoutePropEdits; extension?: 'start' | 'end' };
   pendingModifiedRouteXmlParts: string[];
+  importedOsmParts?: string[];
   locallyModifiedNodes: OsmNode[];
   locallyModifiedWays: OsmWay[];
   locallyModifiedRelations: OsmRelation[];
@@ -19566,7 +19783,7 @@ let localDraftQuotaWarned = false;
 /** Есть ли что сохранять в локальный черновик. */
 function localDraftHasContent(): boolean {
   if (draft && (draft.ways.length > 0 || draft.stops.length > 0)) return true;
-  return stopChangeCount() + createdXmas.length + pendingModifiedRouteXmlParts.length
+  return stopChangeCount() + createdXmas.length + pendingModifiedRouteXmlParts.length + importedOsmParts.length
     + pendingMasterCreates.length + pendingMasterJoins.size + pendingMasterRemovals.size
     + disabledRoutes.size + locallyModifiedNodes.size + locallyModifiedWays.size + locallyModifiedRelations.size > 0
     || routeModification !== null;
@@ -19619,6 +19836,7 @@ function buildLocalDraftSnapshot(): LocalDraftV1 | null {
       ...(routeModification.extension ? { extension: routeModification.extension } : {}),
     } : null,
     pendingModifiedRouteXmlParts: pendingModifiedRouteXmlParts.slice(),
+    importedOsmParts: importedOsmParts.slice(),
     locallyModifiedNodes: [...locallyModifiedNodes.values()].map((item) => JSON.parse(JSON.stringify(item)) as OsmNode),
     locallyModifiedWays: [...locallyModifiedWays.values()].map((item) => JSON.parse(JSON.stringify(item)) as OsmWay),
     locallyModifiedRelations: [...locallyModifiedRelations.values()].map((item) => JSON.parse(JSON.stringify(item)) as OsmRelation),
@@ -20081,6 +20299,7 @@ function restoreLocalDraftIfNeeded(): void {
     locallyModifiedRelations.clear();
     for (const relation of snap.locallyModifiedRelations ?? []) locallyModifiedRelations.set(relation.id, relation);
     pendingModifiedRouteXmlParts.splice(0, pendingModifiedRouteXmlParts.length, ...(snap.pendingModifiedRouteXmlParts ?? []));
+    importedOsmParts.splice(0, importedOsmParts.length, ...(snap.importedOsmParts ?? []));
     pendingMasterCreates.splice(0, pendingMasterCreates.length, ...(snap.pendingMasterCreates ?? []));
     pendingMasterJoins.clear();
     for (const [id, ids] of snap.pendingMasterJoins ?? []) pendingMasterJoins.set(id, new Set(ids));
@@ -20142,6 +20361,7 @@ function restoreLocalDraftIfNeeded(): void {
     }
     // Применяем сохранённые правки поверх свежих данных области.
     applyLocalDataModifications(data);
+    for (const part of importedOsmParts) applyImportedOsmToData(part);
     hydratePendingRouteGeometry();
     for (const rel of locallyModifiedRelations.values()) {
       if (rel.id < 0 && (rel.tags.type === 'route' || rel.tags.type === 'route_master')) fullRelations.add(rel.id);

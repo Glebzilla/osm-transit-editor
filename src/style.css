@@ -2779,3 +2779,6 @@ body:not(.pro-ui) .visual-tag-toggle.state-unset {
 
 .partial-load-row { margin-top: 5px; }
 .layer-chip .swatch.partial { background: #ffb347; }
+
+.import-osm-actions { margin-top: 4px; }
+.import-osm-actions button { width: 100%; }
