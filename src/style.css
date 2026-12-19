@@ -2931,3 +2931,6 @@ html[dir="rtl"] body { direction: rtl; }
   .finish-preview-actions { grid-template-columns: 1fr; }
   .finish-next { min-width: 0; flex: 1; }
 }
+
+.finish-preview-actions.edit-mode { grid-template-columns: 1fr; }
+.finish-schematic.hidden { display: none; }
