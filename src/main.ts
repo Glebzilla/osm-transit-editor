@@ -14920,22 +14920,42 @@ function buildAutoUploadComment(): string {
   return text;
 }
 
+/** Показать окно загрузки с сообщением (ошибка подготовки или нужно войти в OSM). */
+function showUploadMessageModal(message: string, withLogin = false): void {
+  const modal = document.getElementById('upload-modal');
+  if (!modal) return;
+  const summary = document.getElementById('upload-summary');
+  if (summary) summary.textContent = withLogin ? 'Чтобы отправить правки в OpenStreetMap, нужно войти через OSM.' : 'Загрузка не начата';
+  const extra = document.getElementById('upload-extra-warning');
+  if (extra) { extra.textContent = ''; extra.classList.add('hidden'); }
+  const login = document.getElementById('upload-login-btn');
+  if (login) login.classList.toggle('hidden', !withLogin);
+  const confirm = document.getElementById('upload-confirm') as HTMLButtonElement | null;
+  if (confirm) { confirm.classList.add('hidden'); confirm.disabled = true; }
+  const close = document.getElementById('upload-close');
+  if (close) close.textContent = 'Закрыть';
+  setUploadStatus(message, withLogin ? 'info' : 'error');
+  modal.classList.remove('hidden');
+}
+
 async function openUploadModal(): Promise<void> {
+  if (uploading) return;
   const token = getOsmToken();
   if (!token) {
-    setDriveStatus('Сначала войдите через OSM (кнопка 👤 OSM). Войти нужно до начала правок — после перехода черновик не сохраняется.');
-    setStatus('Сначала войдите через OSM (кнопка 👤 OSM) — вход до начала правок', 'error');
+    showUploadMessageModal('Войдите через OSM — черновик сохранён локально в браузере и не потеряется после входа.', true);
     return;
   }
-  if (exporting || uploading) return;
+  if (exporting) return;
   exporting = true;
   try {
     const xml = await collectChangesXml();
-    if (!xml) return;
+    if (!xml) {
+      showUploadMessageModal('Не удалось подготовить изменения к загрузке. Проверьте черновик и сообщение в панели «Данные», затем повторите.');
+      return;
+    }
     const converted = osmChangeFromOsm(xml);
     if (converted.total === 0) {
-      setDriveStatus('Нет изменений для загрузки в OSM');
-      setStatus('Нет изменений для загрузки в OSM', 'error');
+      showUploadMessageModal('В подготовленном пакете нет изменяемых объектов (нет действий modify/create/delete). Проверьте, что правка сохранена и объект есть в загруженной области.');
       return;
     }
     uploadPendingXml = converted.xml;
@@ -14978,11 +14998,16 @@ async function openUploadModal(): Promise<void> {
     const review = document.getElementById('upload-review') as HTMLInputElement | null;
     if (review) review.checked = false;
     setUploadStatus('');
+    const login = document.getElementById('upload-login-btn');
+    if (login) login.classList.add('hidden');
     const confirm = document.getElementById('upload-confirm') as HTMLButtonElement | null;
-    if (confirm) confirm.disabled = false;
+    if (confirm) { confirm.classList.remove('hidden'); confirm.disabled = false; }
     const close = document.getElementById('upload-close');
     if (close) close.textContent = 'Отмена';
     document.getElementById('upload-modal')?.classList.remove('hidden');
+  } catch (error) {
+    console.error('openUploadModal failed', error);
+    showUploadMessageModal('Ошибка подготовки загрузки: ' + (error instanceof Error ? error.message : String(error)));
   } finally {
     exporting = false;
   }
@@ -17052,6 +17077,13 @@ function bindUi(): void {
     btn.addEventListener('click', () => void openUploadModal());
   }
   document.getElementById('upload-confirm')?.addEventListener('click', () => void confirmUpload());
+  document.getElementById('upload-login-btn')?.addEventListener('click', () => {
+    saveLocalDraftNow();
+    setUploadStatus('Переход в OpenStreetMap…');
+    void beginOsmLogin().catch((error) => {
+      setUploadStatus(error instanceof Error ? error.message : String(error), 'error');
+    });
+  });
   document.getElementById('upload-close')?.addEventListener('click', () => closeUploadModal());
   document.getElementById('upload-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeUploadModal();

@@ -158,8 +158,10 @@ export function defaultAreaTags(name: string): Record<string, string> {
 function tagsXml(tags: Record<string, string>, indent = '   '): string {
   let out = '';
   for (const [key, value] of Object.entries(tags)) {
-    if (!value) continue;
-    out += indent + '<tag k="' + esc(key) + '" v="' + esc(value) + '"/>\n';
+    if (value === undefined || value === null) continue;
+    const text = String(value);
+    if (!text) continue;
+    out += indent + '<tag k="' + esc(String(key)) + '" v="' + esc(text) + '"/>\n';
   }
   return out;
 }
