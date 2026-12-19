@@ -8784,8 +8784,14 @@ function renderStopEditFields(): void {
     deleteButton.disabled = !canEdit;
     deleteButton.classList.toggle('active', canEdit && platformDeleted);
     deleteButton.title = deleteButtonTooltip(platformDeleted, canEdit ? '' : 'Удаление платформы-линии пока не поддержано');
-    areaButton.disabled = true;
     areaButton.textContent = 'отношение';
+    const hasPlatformArea = platformAreas.length > 0 || platformDrafts.length > 0;
+    areaButton.disabled = !linkedStop || hasPlatformArea;
+    areaButton.title = hasPlatformArea
+      ? 'Отношение остановки для этой платформы уже есть'
+      : linkedStop
+        ? 'Создать отношение остановки (stop_area) для платформы и stop_position #' + linkedStop.node.id
+        : 'Сначала нужна stop_position — нажмите «+ Остановка»';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = true;
     makeStopButton.disabled = false;
     if (makeExistingBtn) { makeExistingBtn.classList.add('hidden'); makeExistingBtn.disabled = true; }
@@ -9410,6 +9416,31 @@ function toggleDelete(): void {
 }
 
 function createArea(): void {
+  // Платформа без stop_area: создаём отношение от платформы через её парную stop_position.
+  if (selectedExistingPlatform) {
+    const platform = selectedExistingPlatform;
+    if (stopAreaRelationsForPlatform(platform).length > 0 || stopAreaDraftsForPlatform(platform).length > 0) return;
+    const linked = platformLinkedStop(platform);
+    if (!linked) return;
+    const area: StopAreaDraft = {
+      id: nextAreaId--,
+      name: platform.name,
+      stopId: linked.node.id,
+      platformType: platform.type,
+      platformId: platform.id,
+    };
+    newAreas.push(area);
+    pushHistory('отношение остановки для платформы «' + platform.name + '»', () => {
+      const index = newAreas.indexOf(area);
+      if (index >= 0) newAreas.splice(index, 1);
+    }, () => {
+      newAreas.push(area);
+    });
+    renderStopEdit();
+    renderOutlines();
+    setDriveStatus('отношение остановки для платформы «' + platform.name + '» и stop_position #' + linked.node.id + ' добавлено в черновик');
+    return;
+  }
   if (!selectedStop) return;
   if (coveredStops().has(selectedStop.node.id)) return;
   const draft = draftPlatformFor(selectedStop.node.id);
