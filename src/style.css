@@ -2782,3 +2782,20 @@ body:not(.pro-ui) .visual-tag-toggle.state-unset {
 
 .import-osm-actions { margin-top: 4px; }
 .import-osm-actions button { width: 100%; }
+
+/* Старые маршруты не по PTv2: строгая метка в списке */
+.warn-old-scheme { color: #ff5c5c; font-weight: 800; margin-right: 2px; }
+.route-item.old-scheme-route .route-name-text { color: #ffb3b3; }
+.route-stops-edit { margin: 6px 0; padding: 7px 8px; border: 1px solid #3b6f8f; border-radius: 8px; background: #102233; font-size: 11px; line-height: 1.35; }
+.route-stops-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; font-weight: 600; color: #cfe9ff; }
+.route-stops-edit-hint { color: #a9c3d8; margin-bottom: 5px; }
+.route-stops-edit-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; }
+.route-stops-edit-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.route-stops-edit-row button { flex: none; padding: 1px 6px; font-size: 10px; }
+.route-stops-edit-actions { display: flex; gap: 6px; margin-top: 6px; }
+.route-stops-edit-actions button { flex: 1; }
+
+.route-old-scheme { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 5px 0; padding: 6px 8px; border: 1px solid #8a3c3c; border-radius: 8px; background: #2a1414; color: #ffc7c7; font-size: 11px; line-height: 1.3; }
+.route-old-scheme.hidden { display: none; }
+.route-old-scheme span { flex: 1; min-width: 0; }
+.route-old-scheme button { flex: none; padding: 3px 7px; font-size: 10px; }

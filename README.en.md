@@ -66,6 +66,15 @@ Repository: https://github.com/Glebzilla/osm-transit-editor
 - **reference guides**: load multiple `.gpx` tracks and multiple loaded routes in the «🧭 Ориентир»
   block; they are map hints while recording/editing and never go into the draft, export or OSM;
 - **thick draft line**: solid 16 px 3D line + 11 px 2D line with 19 px casing;
+- **full route redraw** (in the «Изменение маршрута» dialog): record the route from scratch and replace
+  every member of the existing relation (all ways, stops and platforms), keeping the relation id,
+  version and tags;
+- **visual stop editor** (same dialog): add/remove stops only, without touching geometry — click a
+  stop/platform within 50 m of the route line to insert it in order, click a route stop to remove it
+  from the relation (the OSM object stays); panel list with × buttons, Esc exits;
+- **legacy (non-PTv2) routes**: all transit routes (`type=route`, `route=bus` etc.) are listed and
+  marked with a strict red `⛔` when `public_transport:version=2` is missing; selecting one offers
+  conversion to PTv2, full route redraw or deletion; foot/bike/horse/ski are not included;
 - circular routes (`roundtrip=yes` or equal from/to) do not show the missing `route_master` warning;
   gap/closure checks remain;
 - relation tag editor with hints; default route name localized by country

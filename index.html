@@ -474,6 +474,8 @@
         <div id="route-subtitle" class="route-subtitle"></div>
         <button id="route-change" type="button" class="route-change-btn hidden" title="Изменить маршрут или создать копию на его базе">✏️ Изменить маршрут</button>
         <div id="route-edit-hint" class="route-edit-hint hidden"></div>
+        <div id="route-old-scheme" class="route-old-scheme hidden"></div>
+        <div id="route-stops-edit" class="route-stops-edit hidden"></div>
         <div id="route-gaps" class="route-gaps hidden"></div>
         <div id="route-delete-advice" class="route-delete-advice hidden">Если маршрут больше не нужен, лучше удалить его из OSM (вместе с route_master; остановки остаются). «Выключить» (disused) — только для временно приостановленных маршрутов, которые планируют вернуть.</div>
         <div id="route-meta" class="pro-only"></div>
@@ -709,6 +711,35 @@
           <button type="button" id="modify-extend-end" title="Начать с последней остановки маршрута и проехать дальше — маршрут продлится в конец">Продлить в конец ➡</button>
         </div>
         <div class="modify-hint">«Начать с другой остановки» — старт вне маршрута, доезжаем до первой остановки; «Продлить в конец» — едем от последней остановки дальше.</div>
+      </div>
+      <div class="modify-trim">
+        <div class="modify-trim-title">Или изменить только остановки (без изменения линии):</div>
+        <div class="actions split-actions">
+          <button type="button" id="modify-stops-edit" title="Визуальный режим: добавить или убрать остановки маршрута кликом по остановкам/платформам рядом с линией; геометрия маршрута не меняется">🚏 Добавить / убрать остановки</button>
+        </div>
+        <div class="modify-hint">Визуальный режим: остановки и платформы у линии маршрута можно добавлять или убирать кликом; дороги, way и форма линии не меняются.</div>
+      </div>
+      <div class="modify-trim">
+        <div class="modify-trim-title">Или перерисовать маршрут целиком:</div>
+        <div class="actions split-actions">
+          <button type="button" id="modify-redraw" title="Полная перерисовка: проехать и записать маршрут заново, заменив всех членов отношения (все дороги, остановки и платформы). Id и теги маршрута сохранятся">🔄 Полная перерисовка маршрута</button>
+        </div>
+        <div class="modify-hint">Запись маршрута с нуля: все старые члены отношения (<b>все way, остановки и платформы</b>) будут заменены новыми; id и теги маршрута сохранятся.</div>
+      </div>
+    </div>
+  </div>
+  <div id="old-route-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="old-route-title">
+    <div class="split-card start-card old-route-card">
+      <h3 id="old-route-title">Маршрут старой схемы (не PTv2)</h3>
+      <div id="old-route-info" class="modify-info"></div>
+      <div class="modify-warning">У маршрута нет <code>public_transport:version=2</code> (старая схема <code>type=route</code> + <code>route=bus</code> и т. п.). Выберите действие: конвертировать в PTv2 без изменения геометрии, перерисовать маршрут целиком или удалить.</div>
+      <div class="actions split-actions">
+        <button type="button" id="old-route-convert" class="primary">✅ Конвертировать в PTv2</button>
+        <button type="button" id="old-route-redraw">🔄 Полная перерисовка</button>
+      </div>
+      <div class="actions split-actions">
+        <button type="button" id="old-route-delete">🗑 Удалить маршрут</button>
+        <button type="button" id="old-route-cancel">Оставить как есть</button>
       </div>
     </div>
   </div>

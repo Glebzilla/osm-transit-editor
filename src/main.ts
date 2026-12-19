@@ -24,7 +24,7 @@ import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './ro
 import { gpxTrackBounds, parseGpxTrack, type GpxTrack } from './route/gpx';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
-import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, routeNameLanguageForCountry, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteDraftMembers, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, routeNameLanguageForCountry, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -1606,6 +1606,7 @@ function setMode(mode: UiMode): void {
   }
   if (mode !== 'route') {
     if (addMemberMode) setAddMemberMode(false);
+    if (routeStopsEdit) stopRouteStopsEdit(true);
     if (pickingDraftCut) discardDraftCutPick();
     if (driving) stopDrive();
   }
@@ -1848,6 +1849,14 @@ function visibleGroups(): RouteGroup[] {
 const TRANSIT_MODES: ReadonlySet<RouteMode> = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'rail']);
 function isTransitGroup(group: RouteGroup): boolean {
   return TRANSIT_MODES.has(group.mode);
+}
+/** Старый маршрут ОТ (PTv1 / без public_transport:version=2): type=route + route=bus/tram/...; пешие и вело сюда не входят. */
+function isOldSchemeTransitRoute(relation: OsmRelation): boolean {
+  const mode = routeMode(relation);
+  if (!mode || !TRANSIT_MODES.has(mode)) return false;
+  const type = (relation.tags.type ?? '').trim().toLowerCase();
+  if (type !== 'route') return false;
+  return (relation.tags['public_transport:version'] ?? '').trim() !== '2';
 }
 
 function selectedGroup(): RouteGroup | null {
@@ -2239,6 +2248,88 @@ function isCircularRouteRelation(rel: OsmRelation): boolean {
   const to = norm(rel.tags.to ?? '');
   return !!from && from === to;
 }
+let oldRouteDismissedId: number | null = null;
+
+function oldRoutePromptInfo(group: RouteGroup): string {
+  const relation = group.relation;
+  const stopCount = relation.members.filter((member) =>
+    (member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role)))
+    || (member.type === 'way' && isPlatformMemberRole(member.role))).length;
+  const wayCount = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).length;
+  return group.label + ' · ' + group.name
+    + (relation.tags.from || relation.tags.to ? ' · ' + (relation.tags.from ?? '') + ' → ' + (relation.tags.to ?? '') : '')
+    + ' · relation #' + relation.id
+    + ' · остановок/платформ: ' + stopCount + ' · дорог (way): ' + wayCount;
+}
+
+function closeOldRoutePrompt(): void {
+  document.getElementById('old-route-modal')?.classList.add('hidden');
+}
+
+function openOldRoutePrompt(group: RouteGroup): void {
+  const modal = document.getElementById('old-route-modal');
+  if (!modal) return;
+  const info = document.getElementById('old-route-info');
+  if (info) info.textContent = oldRoutePromptInfo(group);
+  modal.dataset.relationId = String(group.relation.id);
+  modal.classList.remove('hidden');
+}
+
+/** Предложить действия для старого маршрута (не PTv2) при его выборе в режиме редактирования. */
+function maybeOfferOldRoutePrompt(key: string): void {
+  if (uiMode !== 'route' || driving || routeModification || routeRedraw) return;
+  const group = visibleGroups().find((entry) => entry.key === key);
+  if (!group || !isTransitGroup(group)) return;
+  if (!isOldSchemeTransitRoute(group.relation)) {
+    oldRouteDismissedId = null;
+    return;
+  }
+  if (oldRouteDismissedId === group.relation.id) return;
+  openOldRoutePrompt(group);
+}
+
+/** Конвертировать старый маршрут в PTv2 без изменения геометрии: тег версии, роли и порядок остановок. */
+function convertOldRouteToPtv2(relationId: number): void {
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  const prevTags = { ...relation.tags };
+  const prevMembers = relation.members.map((member) => ({ ...member }));
+  const tags: Record<string, string> = { ...relation.tags, type: 'route', 'public_transport:version': '2' };
+  const normalized: OsmMember[] = relation.members.map((member) => {
+    let role = member.role ?? '';
+    if (member.type === 'way' && (role === 'forward' || role === 'backward')) role = '';
+    if (member.type === 'node' && /^stop_(forward|backward)$/i.test(role)) role = 'stop';
+    if (member.type === 'node' && /^platform_(forward|backward)$/i.test(role)) role = 'platform';
+    return { ...member, role };
+  });
+  const isHaltMember = (member: OsmMember): boolean =>
+    isPlatformMemberRole(member.role) || (member.type === 'node' && isStopRole(member.role));
+  const front = normalized.filter(isHaltMember);
+  const back = normalized.filter((member) => !isHaltMember(member));
+  const nextMembers: OsmMember[] = [...front, ...back];
+  const apply = (nextTags: Record<string, string>, members: OsmMember[]): void => {
+    const rel = data.relations.get(relationId);
+    if (!rel) return;
+    rel.tags = { ...nextTags };
+    rel.members = members.map((member) => ({ ...member }));
+    locallyModifiedRelations.set(relationId, rel);
+    updatePendingRouteXmlForRelation(rel);
+    render();
+    updateRoutePanel();
+    renderDraftMembers();
+    updateExportButton();
+    scheduleLocalDraftSave();
+  };
+  const label = relation.tags.name || relation.tags.ref || ('#' + relationId);
+  apply(tags, nextMembers);
+  pushHistory('конвертация маршрута «' + label + '» в PTv2',
+    () => apply(prevTags, prevMembers),
+    () => apply(tags, nextMembers));
+  const msg = 'Маршрут «' + label + '» конвертирован в PTv2: добавлен public_transport:version=2, роли и порядок остановок нормализованы; геометрия не менялась';
+  setStatus(msg);
+  setDriveStatus(msg);
+}
+
 function masterMode(rel: OsmRelation): RouteMode | null {
   if (!rel.tags.route_master) return null;
   return routeMode({ ...rel, tags: { ...rel.tags, route: rel.tags.route_master } });
@@ -4397,6 +4488,23 @@ interface RouteCopyContext {
 }
 let routeModification: RouteModificationState | null = null;
 let routeCopy: RouteCopyContext | null = null;
+/** Полная перерисовка существующего маршрута: запись с нуля, замена всех членов отношения. */
+interface RouteRedrawState {
+  group: RouteGroup;
+  relationId: number;
+  props?: RoutePropEdits;
+  copy?: boolean;
+  copyEbusType?: string;
+}
+let routeRedraw: RouteRedrawState | null = null;
+/** Визуальный режим остановок: только добавление/удаление остановок у линии, без изменения геометрии. */
+interface RouteStopsEditState {
+  groupKey: string;
+  relationId: number;
+}
+let routeStopsEdit: RouteStopsEditState | null = null;
+/** Допустимое расстояние от добавляемой остановки до линии маршрута, м. */
+const ROUTE_STOPS_EDIT_CORRIDOR_M = 50;
 const pendingModifiedRouteXmlParts: string[] = [];
 /** Внешние .osm/.osmChange файлы, импортированные в редактор (готовая очередь правок). */
 const importedOsmParts: string[] = [];
@@ -4642,6 +4750,7 @@ async function openModifyModal(options?: { copyProps?: RoutePropEdits; copyEbusT
   }
   const modal = document.getElementById('modify-modal');
   if (!modal) return;
+  if (routeStopsEdit) stopRouteStopsEdit(true);
   const copyMode = !!copyProps;
   if (copyMode) {
     routeCopy = {
@@ -4868,6 +4977,233 @@ function startExtensionModification(mode: 'start' | 'end'): void {
   if (uiMode !== 'route') setMode('route');
   render();
   void startDrive();
+}
+
+/** Начать полную перерисовку выбранного маршрута: запись с нуля как нового маршрута. */
+function startFullRouteRedraw(): void {
+  const group = selectedGroup();
+  if (!group || !isTransitGroup(group)) return;
+  if (driving || routeModification || routeRedraw) return;
+  const error = document.getElementById('modify-error');
+  if (error) error.textContent = '';
+  const copyInfo = routeCopy;
+  const modalProps = readModifyProps();
+  const finalProps: RoutePropEdits = copyInfo
+    ? { ...modalProps, ...(copyInfo.ebusType ? { ebusType: copyInfo.ebusType } : {}) }
+    : modalProps;
+  routeRedraw = {
+    group,
+    relationId: group.relation.id,
+    props: finalProps,
+    ...(copyInfo ? { copy: true, copyEbusType: copyInfo.ebusType } : {}),
+  };
+  routeCopy = null;
+  if (routeStopsEdit) stopRouteStopsEdit(true);
+  closeModifyModal();
+  draft = null;
+  draftSnapshot = null;
+  updateDraftLine([]);
+  stopPickingStart();
+  startStopCandidate = null;
+  startPlatformCandidate = null;
+  preparedStartPlatform = null;
+  startPairPlatformToAdd = null;
+  setStart(null);
+  startPoint = null;
+  startLabel = 'старт';
+  newRouteKind = finalProps.kind === 'rail' ? 'tram' : finalProps.kind;
+  resumeDraftDirectly = false;
+  selectedRouteKey = group.key;
+  if (uiMode !== 'route') setMode('route');
+  refreshStopCandidates();
+  render();
+  updateRoutePanel();
+  openStartChoice(true);
+  setDriveStatus('Полная перерисовка «' + group.label + '»: выберите стартовую остановку или точку и проедьте весь маршрут заново · Esc — отмена');
+  scheduleLocalDraftSave();
+}
+
+/** Окно завершения полной перерисовки: применяем замену всех членов отношения. */
+function openRedrawFinishModal(): void {
+  const redraw = routeRedraw;
+  if (!redraw || !draft || draft.path.length < 2) {
+    if (redraw) setStatus('Черновик полной перерисовки пуст — проедьте маршрут', 'error');
+    return;
+  }
+  if (alignNewRouteToStops(draft)) {
+    updateDraftLine(draft.path);
+    refreshDraftStops();
+  }
+  const relation = data.relations.get(redraw.relationId) ?? redraw.group.relation;
+  const isCopy = !!redraw.copy;
+  const titleEl = document.getElementById('modify-finish-title');
+  if (titleEl) titleEl.textContent = isCopy ? 'Копия маршрута перерисована' : 'Полная перерисовка записана';
+  const applyBtn = document.getElementById('modify-apply') as HTMLButtonElement | null;
+  if (applyBtn) applyBtn.textContent = isCopy ? 'Создать копию' : 'Заменить всех членов';
+  document.getElementById('modify-return-label')?.classList.add('hidden');
+  document.getElementById('modify-return-stop')?.classList.add('hidden');
+  drawRouteFace(document.getElementById('modify-finish-face') as HTMLCanvasElement | null,
+    faceOverrideFromProps(relation, redraw.props));
+  const summary = document.getElementById('modify-finish-summary');
+  if (summary) {
+    summary.textContent = 'Записано: way ' + draft.ways.length + ' · остановок/платформ: ' + draft.stops.length
+      + ' · старых членов отношения: ' + relation.members.length + ' — все будут заменены'
+      + (isCopy ? ' · будет создан новый маршрут, исходный не изменится' : '');
+  }
+  const error = document.getElementById('modify-finish-error');
+  if (error) error.textContent = '';
+  document.getElementById('modify-finish-modal')?.classList.remove('hidden');
+}
+
+/** Применить полную перерисовку: заменить всех членов отношения маршрута (или создать копию). */
+async function applyFullRouteRedraw(): Promise<void> {
+  const redraw = routeRedraw;
+  if (!redraw || !draft || draft.path.length < 2) return;
+  const isCopy = !!redraw.copy;
+  const relation = data.relations.get(redraw.relationId);
+  if (!relation) return;
+  const errorEl = document.getElementById('modify-finish-error');
+  const applyBtn = document.getElementById('modify-apply') as HTMLButtonElement | null;
+  if (applyBtn) applyBtn.disabled = true;
+  if (errorEl) errorEl.textContent = '';
+  try {
+    if (draft.ways.length === 0) throw new Error('В черновике нет дорог — проедьте маршрут заново');
+    const oldData = data;
+    const requests = splitRequestsForDraft(draft);
+    let plan: SplitPlan | null = null;
+    if (requests.length > 0) {
+      const built = await buildSplitPlan(requests, oldData, splitLoader);
+      if (isSplitFailure(built)) throw new Error('Резка граничных way: ' + built.error);
+      plan = built;
+    }
+    const workData: OsmData = plan
+      ? plan.data
+      : { nodes: new Map(oldData.nodes), ways: new Map(oldData.ways), relations: new Map(oldData.relations) };
+    const routeDraft = plan ? replaceDraftWays(draft, plan) : draft;
+    const createdInRoute = routeDraft.stops
+      .map((member) => member.created ?? createdStops.find((item) => item.tempId === member.stopId))
+      .filter((item): item is CreatedStop => !!item && !!item.attachWay);
+    if (createdInRoute.length > 0) attachCreatedStopsToWays(workData, createdInRoute);
+    const members = buildRouteDraftMembers(routeDraft, workData, rptEnabled);
+    const newWayIds = new Set(members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).map((member) => member.ref));
+    if (newWayIds.size === 0) throw new Error('В новом маршруте нет дорог — проедьте его заново');
+    const oldWayIds = new Set(relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).map((member) => member.ref));
+    const oldStopCount = relation.members.filter((member) => member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role))).length;
+    const newStopCount = members.filter((member) => member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role))).length;
+    const tags: Record<string, string> = isCopy ? buildCopyTags(relation, redraw.props) : { ...relation.tags };
+    if (!isCopy) applyRoutePropEdits(tags, relation, redraw.props);
+    if (rptEnabled) delete tags['public_transport:version'];
+    else tags['public_transport:version'] = '2';
+    const stopMembersFinal = members.filter((member) => member.type === 'node' && isStopRole(member.role));
+    const firstLabel = stopMembersFinal.length ? stopLabelForModify(stopMembersFinal[0].ref) : '';
+    const lastLabel = stopMembersFinal.length ? stopLabelForModify(stopMembersFinal[stopMembersFinal.length - 1].ref) : '';
+    if (firstLabel) tags.from = firstLabel;
+    if (lastLabel) tags.to = lastLabel;
+    tags.name = routeTagsNameAfterModify(tags.name ?? '', tags.from ?? '', tags.to ?? '');
+    const newRelation: OsmRelation = isCopy
+      ? { ...relation, id: nextTempCopyRelationId(), version: 0, members, tags }
+      : { ...relation, members, tags };
+    const otherRelations: OsmRelation[] = [];
+    if (plan) {
+      for (const rel of plan.relations) {
+        if (!isCopy && rel.id === relation.id) continue;
+        const before = oldData.relations.get(rel.id);
+        const changed = before
+          ? before.members.length !== rel.members.length
+            || before.members.some((bm, i) => bm.type !== rel.members[i].type || bm.ref !== rel.members[i].ref || bm.role !== rel.members[i].role)
+            || JSON.stringify(before.tags) !== JSON.stringify(rel.tags)
+          : true;
+        if (changed) otherRelations.push(rel);
+      }
+    }
+    queuePendingRouteXml(buildRouteModificationOsm(newRelation, workData, oldData, otherRelations), newRelation.id);
+    if (newRelation.id < 0) fullRelations.add(newRelation.id);
+    for (const other of otherRelations) {
+      workData.relations.set(other.id, other);
+      locallyModifiedRelations.set(other.id, other);
+    }
+    data = workData;
+    rememberLocalDataChanges(oldData, workData);
+    data.relations.set(newRelation.id, newRelation);
+    locallyModifiedRelations.set(newRelation.id, newRelation);
+    if (isCopy && !routeIds.includes(newRelation.id)) routeIds.push(newRelation.id);
+    if (routeStopsEdit) routeStopsEdit = null;
+    map.getCanvas().style.cursor = '';
+    document.getElementById('modify-finish-modal')?.classList.add('hidden');
+    document.getElementById('modify-minimap')?.classList.add('hidden');
+    routeRedraw = null;
+    routeCopy = null;
+    newRouteKind = null;
+    draft = null;
+    draftSnapshot = null;
+    updateDraftLine([]);
+    updateStart(map, null);
+    setStart(null);
+    startPoint = null;
+    startLabel = 'старт';
+    refreshGraph(true);
+    render();
+    updateRoutePanel();
+    renderDraftMembers();
+    const compareModal = document.getElementById('modify-compare-modal');
+    if (compareModal) {
+      const compareTitle = document.getElementById('modify-compare-title');
+      if (compareTitle) compareTitle.textContent = isCopy ? 'Новый маршрут на базе существующего' : 'Полная перерисовка маршрута';
+      drawRouteFace(document.getElementById('modify-compare-face') as HTMLCanvasElement | null, faceOverrideFromProps(newRelation, redraw.props));
+      const removedLines: LonLat[][] = [];
+      for (const id of oldWayIds) {
+        if (newWayIds.has(id)) continue;
+        const way = oldData.ways.get(id);
+        if (!way) continue;
+        const line = wayCoords(way, oldData);
+        if (line.length > 1) removedLines.push(line);
+      }
+      const addedLines: LonLat[][] = [];
+      for (const id of newWayIds) {
+        if (oldWayIds.has(id)) continue;
+        const way = data.ways.get(id);
+        if (!way) continue;
+        const line = wayCoords(way, data);
+        if (line.length > 1) addedLines.push(line);
+      }
+      modifyCompareData = {
+        oldRelLines: routeLines(relation, oldData),
+        newRelLines: routeLines(newRelation, data),
+        removedLines,
+        addedLines,
+        oldStops: routeStopPoints(relation),
+        newStops: routeStopPoints(newRelation),
+      };
+      modifyCompareView.zoom = 1; modifyCompareView.panX = 0; modifyCompareView.panY = 0;
+      const legend = document.getElementById('modify-compare-legend');
+      if (legend) {
+        legend.innerHTML = isCopy
+          ? '<span><i style="background:#3f6fb5"></i>исходный маршрут</span><span><i style="background:#ff5d5d"></i>не вошло в копию</span><span><i style="background:#4ee08a"></i>новый участок</span><span><i style="background:#f3f7ff"></i>остановки (без названий)</span>'
+          : '<span><i style="background:#3f6fb5"></i>было</span><span><i style="background:#ff5d5d"></i>убрано</span><span><i style="background:#4ee08a"></i>новый участок</span><span><i style="background:#f3f7ff"></i>остановки (без названий)</span>';
+      }
+      const summary = document.getElementById('modify-compare-summary');
+      if (summary) {
+        summary.textContent = (isCopy ? 'Создан новый маршрут: ' + (tags.name ?? redraw.group.name) : 'Маршрут: ' + (tags.name ?? redraw.group.name))
+          + ' · ' + (tags.from ?? '') + ' → ' + (tags.to ?? '')
+          + ' · вся геометрия и остановки заменены: way ' + oldWayIds.size + ' → ' + newWayIds.size
+          + ', остановок/платформ ' + oldStopCount + ' → ' + newStopCount
+          + (isCopy ? ' · на базе «' + redraw.group.name + '» (исходный не изменён)' : '');
+      }
+      compareModal.classList.remove('hidden');
+      requestAnimationFrame(() => drawModifyCompareCanvas());
+    }
+    const msg = isCopy
+      ? 'Создан новый маршрут-копия полной перерисовкой: ' + (tags.name ?? redraw.group.name)
+      : 'Маршрут перерисован: все члены заменены (way ' + oldWayIds.size + ' → ' + newWayIds.size
+        + ', остановок/платформ ' + oldStopCount + ' → ' + newStopCount + ')';
+    setStatus(msg);
+    setDriveStatus(msg);
+    scheduleLocalDraftSave();
+  } catch (error) {
+    if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (applyBtn) applyBtn.disabled = false;
+  }
 }
 
 interface ModifyMinimapViewState {
@@ -6418,10 +6754,18 @@ function cancelModification(): void {
   document.getElementById('modify-finish-modal')?.classList.add('hidden');
   document.getElementById('modify-return-btn')?.classList.add('hidden');
   document.getElementById('modify-minimap')?.classList.add('hidden');
+  const wasRedraw = !!routeRedraw;
   routeModification = null;
   routeCopy = null;
-  if (driving) stopDrive('Изменение отменено');
+  routeRedraw = null;
+  if (routeStopsEdit) {
+    routeStopsEdit = null;
+    map.getCanvas().style.cursor = '';
+  }
+  if (driving) stopDrive(wasRedraw ? 'Полная перерисовка отменена' : 'Изменение отменено');
   draft = null;
+  draftSnapshot = null;
+  newRouteKind = null;
   updateDraftLine([]);
   updateStart(map, null);
   setStart(null);
@@ -6430,7 +6774,10 @@ function cancelModification(): void {
   refreshGraph(true);
   render();
   updateRoutePanel();
-  setDriveStatus('Изменение маршрута отменено');
+  const msg = wasRedraw ? 'Полная перерисовка отменена — исходный маршрут не изменён' : 'Изменение маршрута отменено';
+  setDriveStatus(msg);
+  if (wasRedraw) setStatus(msg);
+  scheduleLocalDraftSave();
 }
 
 function decodeXmlText(value: string): string {
@@ -6479,6 +6826,12 @@ function pendingRouteSaveNames(): string {
 function modificationBlockReason(group: RouteGroup | null): string {
   if (!group || !isTransitGroup(group)) return 'Выберите маршрут общественного транспорта';
   if (driving) return 'Идёт вождение/запись — сначала завершите запись или удалите черновик';
+  if (routeRedraw) {
+    if (routeRedraw.relationId !== group.relation.id) {
+      return 'Сейчас идёт полная перерисовка маршрута ' + routeRedraw.group.label + ' — завершите её или отмените';
+    }
+    return 'Идёт полная перерисовка этого маршрута — завершите её или отмените';
+  }
   if (routeModification) {
     if (routeModification.relationId !== group.relation.id) {
       return 'Сейчас изменяется маршрут ' + routeModification.group.label + ' — сохраните изменение или отмените его';
@@ -6503,6 +6856,9 @@ function modificationBlockReason(group: RouteGroup | null): string {
 function routeDeleteBlockReason(group: RouteGroup | null): string {
   if (!group || !isTransitGroup(group)) return 'Выберите маршрут общественного транспорта';
   if (driving) return 'Идёт вождение/запись — сначала завершите запись или удалите черновик';
+  if (routeRedraw) {
+    return 'Сейчас идёт полная перерисовка маршрута ' + routeRedraw.group.label + ' — завершите её или отмените';
+  }
   if (routeModification) {
     return 'Сейчас изменяется маршрут ' + routeModification.group.label
       + ' — сначала сохраните изменение (экспорт .osm / загрузка в OSM) или отмените его';
@@ -6632,6 +6988,7 @@ function updateRoutePanel(): void {
     const row = document.createElement('div');
     const isOff = disabledRoutes.has(group.relation.id);
     const transitGroup = isTransitGroup(group);
+    const oldScheme = transitGroup && isOldSchemeTransitRoute(group.relation);
     const circularRoute = transitGroup && isCircularRouteRelation(group.relation);
     if (transitGroup && !circularRoute) requestMasterStatus(group.relation.id);
     const noMasterKnown = transitGroup && !circularRoute
@@ -6644,6 +7001,7 @@ function updateRoutePanel(): void {
       + (uiMode === 'view' && viewPinnedRoutes.has(group.key) ? ' pinned' : '')
       + (noMasterKnown ? ' no-master' : '')
       + (isBroken ? ' broken-route' : '')
+      + (oldScheme ? ' old-scheme-route' : '')
       + (isOff ? ' disabled' : '');
     row.dataset.key = group.key;
     const dot = document.createElement('span');
@@ -6662,6 +7020,13 @@ function updateRoutePanel(): void {
     const to = group.relation.tags.to ?? '';
     const infoText = group.name
       + (!routeFilterAll && !inView.some((item) => item.key === group.key) ? ' · вне экрана' : '');
+    if (oldScheme) {
+      const oldIcon = document.createElement('span');
+      oldIcon.className = 'warn-old-scheme';
+      oldIcon.textContent = '⛔ ';
+      oldIcon.title = 'Старый формат маршрута (не PTv2): нет public_transport:version=2 — выберите маршрут, чтобы конвертировать в PTv2, перерисовать или удалить';
+      nameRow.appendChild(oldIcon);
+    }
     if (isBroken) {
       const brokenIcon = document.createElement('span');
       brokenIcon.className = 'warn-geometry';
@@ -6693,6 +7058,7 @@ function updateRoutePanel(): void {
         const alreadySelected = selectedRouteKey === group.key;
         selectRoute(group.key, alreadySelected);
         void ensureRelationLoaded(group.key);
+        maybeOfferOldRoutePrompt(group.key);
       }
     });
     list.appendChild(row);
@@ -6751,6 +7117,22 @@ function updateRoutePanel(): void {
       ? selectedGroupItem
       : undefined);
   document.getElementById('route-clear')?.classList.toggle('hidden', !selected);
+  const oldSchemeBox = document.getElementById('route-old-scheme');
+  if (oldSchemeBox) {
+    oldSchemeBox.textContent = '';
+    const showOld = !!selected && isTransitGroup(selected) && isOldSchemeTransitRoute(selected.relation);
+    oldSchemeBox.classList.toggle('hidden', !showOld);
+    if (showOld && selected) {
+      const text = document.createElement('span');
+      text.textContent = '⛔ Старый формат (не PTv2): нет public_transport:version=2';
+      const actions = document.createElement('button');
+      actions.type = 'button';
+      actions.textContent = 'Действия…';
+      actions.title = 'Конвертировать в PTv2, перерисовать маршрут или удалить';
+      actions.addEventListener('click', () => openOldRoutePrompt(selected));
+      oldSchemeBox.append(text, actions);
+    }
+  }
   const editBlock = selected ? modificationBlockReason(selected) : '';
   updateRouteEditHint(selected ? editBlock : '');
   const deleteAdvice = document.getElementById('route-delete-advice');
@@ -6874,6 +7256,7 @@ function updateRoutePanel(): void {
 
   stopHighlightKey = '';
   syncBoardStopList();
+  renderRouteStopsEdit();
   updateMasterDock();
 }
 
@@ -7217,7 +7600,10 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
         saveModeChips();
       }
       const group = visibleGroups().find((entry) => entry.relation.id === id);
-      if (group) selectRoute(group.key, false);
+      if (group) {
+        selectRoute(group.key, false);
+        maybeOfferOldRoutePrompt(group.key);
+      }
       const stopMember = relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
       const stopNode = stopMember ? data.nodes.get(stopMember.ref) : null;
       const stopPoint = stopMember ? liveNodePoint(stopMember.ref) : null;
@@ -10059,6 +10445,10 @@ function cancelStartModal(): void {
     cancelModification();
     return;
   }
+  if (routeRedraw && !driving) {
+    cancelModification();
+    return;
+  }
   setDriveStatus(startPoint ? 'Старт: ' + startLabel : 'Выбор старта отменён');
 }
 function beginPickStart(kind: StartPickKind): void {
@@ -11779,6 +12169,304 @@ function editRouteRelationMembers(relationId: number, nextMembers: OsmMember[], 
   };
   apply(nextMembers);
   pushHistory(historyLabel, () => apply(prevMembers), () => apply(nextMembers));
+}
+
+function sameOsmMember(a: OsmMember, b: OsmMember): boolean {
+  return a.type === b.type && a.ref === b.ref && a.role === b.role;
+}
+
+/** Парный stop_position для платформы (через stop_area или геометрическую пару). */
+function pairedStopForPlatformVisual(platformRef: PlatformRef): number | null {
+  for (const rel of data.relations.values()) {
+    if (deletedRelations.has(rel.id) || rel.tags.public_transport !== 'stop_area') continue;
+    const hasPlatform = rel.members.some((member) => member.type === platformRef.type && member.ref === platformRef.id);
+    if (!hasPlatform) continue;
+    for (const member of rel.members) {
+      if (member.type !== 'node' || !isStopRole(member.role)) continue;
+      if (stopCandidates.some((candidate) => candidate.node.id === member.ref)) return member.ref;
+    }
+  }
+  for (const candidate of stopCandidates) {
+    if (candidate.platform && candidate.platform.type === platformRef.type && candidate.platform.id === platformRef.id) {
+      return candidate.node.id;
+    }
+  }
+  return null;
+}
+
+interface VisualStopPick {
+  stopId: number | null;
+  platformRef: PlatformRef | null;
+  label: string;
+  anchor: LonLat;
+}
+
+/** Ближайшая к клику остановка/платформа в радиусе ~45 м. */
+function visualStopPickAt(lon: number, lat: number): VisualStopPick | null {
+  const click: LonLat = [lon, lat];
+  let best: { pick: VisualStopPick; dist: number } | null = null;
+  for (const stop of stopCandidates) {
+    const point = liveNodePoint(stop.node.id) ?? [stop.lon, stop.lat];
+    const dist = distanceMeters(click, point);
+    if (dist <= 45 && (!best || dist < best.dist)) {
+      best = {
+        dist,
+        pick: {
+          stopId: stop.node.id,
+          platformRef: stop.platform ?? null,
+          label: stop.label,
+          anchor: point,
+        },
+      };
+    }
+  }
+  for (const platform of platformCandidates) {
+    const point = platform.geom && platform.geom.length > 0
+      ? nearestPointOnPlatformCandidate(platform, click)
+      : [platform.lon, platform.lat] as LonLat;
+    const dist = distanceMeters(click, point);
+    if (dist <= 45 && (!best || dist < best.dist)) {
+      best = {
+        dist,
+        pick: {
+          stopId: pairedStopForPlatformVisual(platform.ref),
+          platformRef: platform.ref,
+          label: platform.label,
+          anchor: point,
+        },
+      };
+    }
+  }
+  return best ? best.pick : null;
+}
+
+function renderRouteStopsEdit(): void {
+  const box = document.getElementById('route-stops-edit');
+  if (!box) return;
+  if (routeStopsEdit) {
+    const current = selectedGroup();
+    if (!current || current.relation.id !== routeStopsEdit.relationId) {
+      routeStopsEdit = null;
+      map.getCanvas().style.cursor = '';
+    }
+  }
+  const active = !!routeStopsEdit;
+  box.classList.toggle('hidden', !active);
+  box.textContent = '';
+  if (!active || !routeStopsEdit) return;
+  const relation = data.relations.get(routeStopsEdit.relationId);
+  if (!relation) {
+    routeStopsEdit = null;
+    box.classList.add('hidden');
+    return;
+  }
+  const groups = extractStopGroupsForModify(relation).filter((group) => group.stop !== null || group.platforms.length > 0);
+  const head = document.createElement('div');
+  head.className = 'route-stops-edit-head';
+  const title = document.createElement('span');
+  title.textContent = '🚏 Остановки маршрута · визуально (без геометрии)';
+  const done = document.createElement('button');
+  done.type = 'button';
+  done.textContent = 'Готово';
+  done.title = 'Выйти из визуального режима остановок (Esc)';
+  done.addEventListener('click', () => stopRouteStopsEdit());
+  head.append(title, done);
+  box.appendChild(head);
+  const hint = document.createElement('div');
+  hint.className = 'route-stops-edit-hint';
+  hint.textContent = 'Клик по остановке/платформе в пределах ' + ROUTE_STOPS_EDIT_CORRIDOR_M
+    + ' м от линии маршрута — добавить (встроится по порядку); клик по остановке маршрута — убрать из отношения. Дороги и линия не меняются.';
+  box.appendChild(hint);
+  if (groups.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'route-stops-edit-hint';
+    empty.textContent = 'В маршруте пока нет остановок — кликните по остановке/платформе у линии на карте.';
+    box.appendChild(empty);
+  }
+  groups.forEach((group, index) => {
+    const row = document.createElement('div');
+    row.className = 'route-stops-edit-row';
+    const label = document.createElement('span');
+    const stopLabel = group.stopId !== null ? stopLabelForModify(group.stopId) : '';
+    const platformLabels = group.platforms.map((member) => memberDisplayNameForModify(member)).filter(Boolean);
+    label.textContent = (index + 1) + '. ' + (stopLabel || platformLabels[0] || 'остановка')
+      + (stopLabel && platformLabels.length > 0 ? ' · платформа: ' + platformLabels.join(', ') : '')
+      + (group.stop === null ? ' · только платформа' : '');
+    label.title = 'Кликните — показать на карте';
+    label.style.cursor = 'pointer';
+    label.addEventListener('click', () => {
+      const member = group.stop ?? group.platforms[0];
+      if (member) focusExistingMember(member);
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.title = 'Убрать остановку из отношения маршрута (объект в OSM остаётся)';
+    remove.addEventListener('click', () => {
+      const currentRelation = data.relations.get(routeStopsEdit?.relationId ?? -1);
+      if (!currentRelation) return;
+      const currentGroups = extractStopGroupsForModify(currentRelation);
+      const target = group.stopId !== null
+        ? currentGroups.find((item) => item.stopId === group.stopId)
+        : currentGroups.find((item) => item.platforms.some((p) => group.platforms.some((gp) => gp.type === p.type && gp.ref === p.ref)));
+      if (!target) return;
+      const removeMembers = [...(target.stop ? [target.stop] : []), ...target.platforms];
+      const next = currentRelation.members
+        .filter((member) => !removeMembers.some((targetMember) => sameOsmMember(member, targetMember)))
+        .map((member) => ({ ...member }));
+      if (next.length === currentRelation.members.length) return;
+      const name = target.stopId !== null ? stopLabelForModify(target.stopId) : label.textContent;
+      editRouteRelationMembers(currentRelation.id, next, 'убрана остановка «' + name + '» из маршрута');
+      const msg = 'Остановка «' + name + '» убрана из маршрута — объект в OSM остался, геометрия не менялась';
+      setDriveStatus(msg);
+      setStatus(msg);
+      renderRouteStopsEdit();
+    });
+    row.append(label, remove);
+    box.appendChild(row);
+  });
+}
+
+function startRouteStopsEdit(): void {
+  const group = selectedGroup();
+  if (!group || !isTransitGroup(group)) return;
+  if (driving || routeModification || routeRedraw) return;
+  routeCopy = null;
+  if (routeStopsEdit) {
+    routeStopsEdit = null;
+    map.getCanvas().style.cursor = '';
+  }
+  closeModifyModal();
+  routeStopsEdit = { groupKey: group.key, relationId: group.relation.id };
+  map.getCanvas().style.cursor = 'crosshair';
+  updateRoutePanel();
+  renderRouteStopsEdit();
+  const msg = 'Визуальный режим остановок: кликайте по остановкам/платформам у линии маршрута (до '
+    + ROUTE_STOPS_EDIT_CORRIDOR_M + ' м) — добавить или убрать · Esc — выход';
+  setDriveStatus(msg);
+  setStatus(msg);
+  scheduleLocalDraftSave();
+}
+
+function stopRouteStopsEdit(silent = false): void {
+  if (!routeStopsEdit) return;
+  routeStopsEdit = null;
+  map.getCanvas().style.cursor = '';
+  renderRouteStopsEdit();
+  updateRoutePanel();
+  if (!silent) {
+    const msg = 'Визуальное редактирование остановок завершено';
+    setDriveStatus(msg);
+    setStatus(msg);
+  }
+}
+
+/** Клик в визуальном режиме остановок: убрать остановку маршрута или добавить остановку рядом с линией. */
+function toggleVisualRouteStop(lon: number, lat: number): void {
+  if (!routeStopsEdit) return;
+  const relation = data.relations.get(routeStopsEdit.relationId);
+  if (!relation) {
+    stopRouteStopsEdit(true);
+    return;
+  }
+  const pick = visualStopPickAt(lon, lat);
+  if (!pick) {
+    setDriveStatus('Кликните ближе к остановке или платформе (в радиусе ~45 м)');
+    return;
+  }
+  const groups = extractStopGroupsForModify(relation);
+  let groupIndex = -1;
+  if (pick.stopId !== null) groupIndex = groups.findIndex((group) => group.stopId === pick.stopId);
+  if (groupIndex < 0 && pick.platformRef) {
+    const ref = pick.platformRef;
+    groupIndex = groups.findIndex((group) => group.platforms.some((member) => member.type === ref.type && member.ref === ref.id));
+  }
+  if (groupIndex >= 0) {
+    const group = groups[groupIndex];
+    const removeMembers = [...(group.stop ? [group.stop] : []), ...group.platforms];
+    const next = relation.members
+      .filter((member) => !removeMembers.some((target) => sameOsmMember(member, target)))
+      .map((member) => ({ ...member }));
+    if (next.length === relation.members.length) return;
+    const label = group.stopId !== null
+      ? stopLabelForModify(group.stopId)
+      : (group.platforms[0] ? memberDisplayNameForModify(group.platforms[0]) : pick.label);
+    editRouteRelationMembers(relation.id, next, 'убрана остановка «' + label + '» из маршрута');
+    const msg = 'Остановка «' + label + '» убрана из маршрута — объект в OSM остался, геометрия не менялась';
+    setDriveStatus(msg);
+    setStatus(msg);
+    renderRouteStopsEdit();
+    return;
+  }
+  // Добавление: остановка должна лежать в непосредственной близости от линии маршрута.
+  const chain = orientedRelationChain(relation);
+  if (chain.length === 0) {
+    setDriveStatus('У маршрута нет линии — добавление остановок недоступно');
+    setStatus('У маршрута нет загруженной линии — визуально встроить остановку нельзя', 'error');
+    return;
+  }
+  const proj = projectPointOnChainDetailed(chain, pick.anchor);
+  if (!proj) {
+    setDriveStatus('Не удалось привязаться к линии маршрута');
+    return;
+  }
+  if (proj.dist > ROUTE_STOPS_EDIT_CORRIDOR_M) {
+    const msg = 'Остановка «' + pick.label + '» далеко от линии маршрута (' + Math.round(proj.dist)
+      + ' м > ' + ROUTE_STOPS_EDIT_CORRIDOR_M + ' м) — встроить нельзя';
+    setDriveStatus(msg);
+    setStatus(msg, 'error');
+    return;
+  }
+  const hasStop = pick.stopId !== null && relation.members.some((member) =>
+    member.type === 'node' && isStopRole(member.role) && member.ref === pick.stopId);
+  const hasPlatform = !!pick.platformRef && relation.members.some((member) =>
+    member.type === pick.platformRef!.type && isPlatformMemberRole(member.role) && member.ref === pick.platformRef!.id);
+  const additions: OsmMember[] = [];
+  if (pick.stopId !== null && !hasStop) additions.push({ type: 'node', ref: pick.stopId, role: 'stop' });
+  if (pick.platformRef && !hasPlatform) {
+    additions.push({ type: pick.platformRef.type, ref: pick.platformRef.id, role: 'platform' });
+  }
+  if (additions.length === 0) {
+    setDriveStatus('Остановка «' + pick.label + '» уже в маршруте');
+    return;
+  }
+  // Позиция по порядку: определяем проекцию новых и существующих остановок на линию маршрута.
+  const memberIndex = (member: OsmMember): number => relation.members.findIndex((item) => sameOsmMember(item, member));
+  let insertBefore = -1;
+  let lastGroupLastIndex = -1;
+  for (const group of groups) {
+    const groupMembers = [...(group.stop ? [group.stop] : []), ...group.platforms];
+    const indices = groupMembers.map(memberIndex).filter((idx) => idx >= 0);
+    if (indices.length === 0) continue;
+    const firstIdx = Math.min(...indices);
+    const lastIdx = Math.max(...indices);
+    let groupPoint: LonLat | null = group.stopId !== null ? liveNodePoint(group.stopId) : null;
+    if (!groupPoint && group.platforms[0]) groupPoint = memberPointForModify(group.platforms[0]);
+    const groupProj = groupPoint ? projectPointOnChain(chain, groupPoint) : null;
+    if (groupProj && groupProj.distance > proj.distance + 0.5) {
+      insertBefore = firstIdx;
+      break;
+    }
+    lastGroupLastIndex = Math.max(lastGroupLastIndex, lastIdx);
+  }
+  let insertAt: number;
+  if (insertBefore >= 0) insertAt = insertBefore;
+  else if (lastGroupLastIndex >= 0) insertAt = lastGroupLastIndex + 1;
+  else insertAt = 0;
+  const next = relation.members.map((member) => ({ ...member }));
+  next.splice(insertAt, 0, ...additions.map((member) => ({ ...member })));
+  editRouteRelationMembers(relation.id, next, 'добавлена остановка «' + pick.label + '» в маршрут');
+  const updated = data.relations.get(relation.id) ?? relation;
+  const newGroups = extractStopGroupsForModify(updated).filter((group) => group.stop !== null || group.platforms.length > 0);
+  const newIndex = newGroups.findIndex((group) =>
+    (pick.stopId !== null && group.stopId === pick.stopId)
+    || (!!pick.platformRef && group.platforms.some((member) => member.type === pick.platformRef!.type && member.ref === pick.platformRef!.id)));
+  const msg = 'Остановка «' + pick.label + '» добавлена в маршрут'
+    + (newIndex >= 0 ? ' (позиция ' + (newIndex + 1) + ' из ' + newGroups.length + ')' : '')
+    + ' — встроена по линии, геометрия не менялась';
+  setDriveStatus(msg);
+  setStatus(msg);
+  renderRouteStopsEdit();
 }
 
 function existingMemberAccessSelect(member: OsmMember, onChange: (access: StopAccess | undefined) => void): HTMLSelectElement {
@@ -13871,6 +14559,8 @@ function stopDrive(message = 'Маршрут остановлен', offerFinish 
   syncPlaybackBar();
   if (routeModification) {
     if (offerFinish || (draft && draft.path.length >= 2)) openModifyFinishModal();
+  } else if (routeRedraw) {
+    if (offerFinish || (draft && draft.path.length >= 2)) openRedrawFinishModal();
   } else if (offerFinish) {
     openFinishModal();
   }
@@ -15002,6 +15692,9 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   document.getElementById('modify-return-btn')?.classList.add('hidden');
   document.getElementById('modify-minimap')?.classList.add('hidden');
   routeModification = null;
+  routeRedraw = null;
+  routeStopsEdit = null;
+  map.getCanvas().style.cursor = '';
   draft = null;
   draftSnapshot = null;
   updateDraftLine([]);
@@ -17077,6 +17770,7 @@ function fillRouteDeleteStops(relation: OsmRelation): void {
 }
 
 async function openRouteDeleteFlow(): Promise<void> {
+  if (routeStopsEdit) stopRouteStopsEdit(true);
   let group = selectedGroup();
   if (!group || !isTransitGroup(group)) return;
   const block = routeDeleteBlockReason(group);
@@ -17982,12 +18676,48 @@ function bindUi(): void {
   document.getElementById('modify-start')?.addEventListener('click', () => startModificationFromModal());
   document.getElementById('modify-extend-start')?.addEventListener('click', () => startExtensionModification('start'));
   document.getElementById('modify-extend-end')?.addEventListener('click', () => startExtensionModification('end'));
+  document.getElementById('modify-redraw')?.addEventListener('click', () => startFullRouteRedraw());
+  document.getElementById('modify-stops-edit')?.addEventListener('click', () => startRouteStopsEdit());
+  document.getElementById('old-route-convert')?.addEventListener('click', () => {
+    const modal = document.getElementById('old-route-modal');
+    const relationId = Number(modal?.dataset.relationId ?? 'NaN');
+    closeOldRoutePrompt();
+    if (Number.isFinite(relationId)) convertOldRouteToPtv2(relationId);
+  });
+  document.getElementById('old-route-redraw')?.addEventListener('click', () => {
+    closeOldRoutePrompt();
+    void openModifyModal().then(() => {
+      const btn = document.getElementById('modify-redraw') as HTMLButtonElement | null;
+      if (btn && !document.getElementById('modify-modal')?.classList.contains('hidden')) {
+        btn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        btn.focus();
+      }
+    });
+  });
+  document.getElementById('old-route-delete')?.addEventListener('click', () => {
+    closeOldRoutePrompt();
+    void openRouteDeleteFlow();
+  });
+  document.getElementById('old-route-cancel')?.addEventListener('click', () => {
+    const modal = document.getElementById('old-route-modal');
+    const relationId = Number(modal?.dataset.relationId ?? 'NaN');
+    if (Number.isFinite(relationId)) oldRouteDismissedId = relationId;
+    closeOldRoutePrompt();
+  });
+  document.getElementById('old-route-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) {
+      const modal = document.getElementById('old-route-modal');
+      const relationId = Number(modal?.dataset.relationId ?? 'NaN');
+      if (Number.isFinite(relationId)) oldRouteDismissedId = relationId;
+      closeOldRoutePrompt();
+    }
+  });
   document.getElementById('modify-return-btn')?.addEventListener('click', () => {
     if (!routeModification) return;
     stopDrive('Участок записан', false);
     openModifyFinishModal();
   });
-  document.getElementById('modify-apply')?.addEventListener('click', () => void applyRouteModification());
+  document.getElementById('modify-apply')?.addEventListener('click', () => void (routeRedraw ? applyFullRouteRedraw() : applyRouteModification()));
   document.getElementById('modify-continue')?.addEventListener('click', () => {
     document.getElementById('modify-finish-modal')?.classList.add('hidden');
     resumeDraftDirectly = true;
@@ -18563,6 +19293,10 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (routeStopsEdit) {
+      toggleVisualRouteStop(event.lngLat.lng, event.lngLat.lat);
+      return;
+    }
     if (xmasAddMode) {
       const kind = (document.getElementById('xmas-kind') as HTMLSelectElement | null)?.value || 'tree';
       const name = ((document.getElementById('xmas-name') as HTMLInputElement | null)?.value ?? '').trim();
@@ -19193,13 +19927,14 @@ function bindUi(): void {
     // выбор маршрута кликом по линии: в просмотре всегда,
     // в редактировании — когда не идёт запись и не выбираем старт
     // в «Транспорте» линии скрыты: маршрут там выбирается кликом по модельке, а не по невидимой линии
-    const canSelectRoute = uiMode !== 'stops' && !fleetActive() && !driving && !routeModification;
+    const canSelectRoute = uiMode !== 'stops' && !fleetActive() && !driving && !routeModification && !routeRedraw;
     if (canSelectRoute) {
       const route = routeAt({ x: event.point.x, y: event.point.y });
       if (route) {
         const alreadySelected = selectedRouteKey === route.key;
         selectRoute(route.key, alreadySelected);
         void ensureRelationLoaded(route.key);
+        maybeOfferOldRoutePrompt(route.key);
         return;
       }
     }
@@ -19577,6 +20312,14 @@ function bindUi(): void {
       }
     }
     if (event.code === 'Escape' || event.key === 'Escape') {
+      if (!document.getElementById('old-route-modal')?.classList.contains('hidden')) {
+        event.preventDefault();
+        const modal = document.getElementById('old-route-modal');
+        const relationId = Number(modal?.dataset.relationId ?? 'NaN');
+        if (Number.isFinite(relationId)) oldRouteDismissedId = relationId;
+        closeOldRoutePrompt();
+        return;
+      }
       // Во время вождения/изменения Esc сначала останавливает запись, а не снимает
       // выбор маршрута (иначе изменение оставалось «висеть» без автобуса и с блокировкой).
       if (driving && drive) {
@@ -19584,12 +20327,20 @@ function bindUi(): void {
         if (routeModification) {
           if (draft && draft.path.length >= 2) stopDrive('Участок записан', true);
           else cancelModification();
+        } else if (routeRedraw) {
+          if (draft && draft.path.length >= 2) stopDrive('Черновик перерисовки записан', true);
+          else cancelModification();
         } else {
           stopDrive();
         }
         return;
       }
-      if (routeModification) {
+      if (routeStopsEdit) {
+        event.preventDefault();
+        stopRouteStopsEdit();
+        return;
+      }
+      if (routeModification || routeRedraw) {
         event.preventDefault();
         cancelModification();
         return;
@@ -19748,6 +20499,7 @@ interface LocalDraftV1 {
   draft: RouteDraft | null;
   draftSnapshot: { ways: number; stops: number } | null;
   routeModification: null | { relationId: number; startStopIndex: number; startNodeId: number; startPoint: [number, number]; startLabel: string; props?: RoutePropEdits; extension?: 'start' | 'end' };
+  routeRedraw?: null | { relationId: number; props?: RoutePropEdits; copy?: boolean; copyEbusType?: string };
   pendingModifiedRouteXmlParts: string[];
   importedOsmParts?: string[];
   locallyModifiedNodes: OsmNode[];
@@ -19786,7 +20538,7 @@ function localDraftHasContent(): boolean {
   return stopChangeCount() + createdXmas.length + pendingModifiedRouteXmlParts.length + importedOsmParts.length
     + pendingMasterCreates.length + pendingMasterJoins.size + pendingMasterRemovals.size
     + disabledRoutes.size + locallyModifiedNodes.size + locallyModifiedWays.size + locallyModifiedRelations.size > 0
-    || routeModification !== null;
+    || routeModification !== null || routeRedraw !== null;
 }
 
 function buildLocalDraftSnapshot(): LocalDraftV1 | null {
@@ -19834,6 +20586,12 @@ function buildLocalDraftSnapshot(): LocalDraftV1 | null {
       startLabel: routeModification.startLabel,
       ...(routeModification.props ? { props: JSON.parse(JSON.stringify(routeModification.props)) as RoutePropEdits } : {}),
       ...(routeModification.extension ? { extension: routeModification.extension } : {}),
+    } : null,
+    routeRedraw: routeRedraw ? {
+      relationId: routeRedraw.relationId,
+      ...(routeRedraw.props ? { props: JSON.parse(JSON.stringify(routeRedraw.props)) as RoutePropEdits } : {}),
+      ...(routeRedraw.copy ? { copy: true } : {}),
+      ...(routeRedraw.copyEbusType ? { copyEbusType: routeRedraw.copyEbusType } : {}),
     } : null,
     pendingModifiedRouteXmlParts: pendingModifiedRouteXmlParts.slice(),
     importedOsmParts: importedOsmParts.slice(),
@@ -20356,6 +21114,22 @@ function restoreLocalDraftIfNeeded(): void {
           startLabel: mod.startLabel,
           ...(mod.props ? { props: JSON.parse(JSON.stringify(mod.props)) as RoutePropEdits } : {}),
           ...(mod.extension ? { extension: mod.extension } : {}),
+        };
+      }
+    }
+    routeRedraw = null;
+    if (snap.routeRedraw) {
+      const red = snap.routeRedraw;
+      const redRelation = data.relations.get(red.relationId) ?? locallyModifiedRelations.get(red.relationId);
+      const redGroup = (redRelation ? groupRoutes([redRelation])[0] : undefined)
+        ?? groupRoutes(routeRelations()).find((entry) => entry.relation.id === red.relationId) ?? null;
+      if (redGroup) {
+        routeRedraw = {
+          group: redGroup,
+          relationId: red.relationId,
+          ...(red.props ? { props: JSON.parse(JSON.stringify(red.props)) as RoutePropEdits } : {}),
+          ...(red.copy ? { copy: true } : {}),
+          ...(red.copyEbusType ? { copyEbusType: red.copyEbusType } : {}),
         };
       }
     }

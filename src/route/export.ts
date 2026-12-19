@@ -410,6 +410,41 @@ export function attachCreatedStopsToWays(target: OsmData, stops: CreatedStop[]):
   return changed;
 }
 
+/** Члены отношения маршрута из черновика: остановки/платформы в PTv2-порядке + дороги. */
+export function buildRouteDraftMembers(draft: RouteDraft, data: OsmData, refined = false): OsmMember[] {
+  const out: OsmMember[] = [];
+  const stopsForRelation = dedupeConsecutiveStops(draft.stops);
+  if (refined) {
+    for (const member of refinedRouteMembers(stopsForRelation)) {
+      out.push({ type: member.type, ref: member.ref, role: member.role });
+    }
+  } else {
+    let lastMemberKey = '';
+    const emitMember = (type: OsmMember['type'], ref: number, role: string): void => {
+      const key = type + ':' + ref + ':' + role;
+      if (key === lastMemberKey) return;
+      lastMemberKey = key;
+      out.push({ type, ref, role });
+    };
+    for (const member of orderRouteStops(stopsForRelation)) {
+      if ((member.role ?? 'stop') === 'platform') {
+        const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
+        emitMember(ref.type, ref.id, relationRole(member, 'platform'));
+        continue;
+      }
+      const stopRef = member.created ? member.created.tempId : member.stopId;
+      emitMember('node', stopRef, relationRole(member, 'stop'));
+      if (member.platform) {
+        emitMember(member.platform.type, member.platform.id, relationRole(member, 'platform'));
+      }
+    }
+  }
+  for (const wayId of draft.ways) {
+    if (data.ways.has(wayId)) out.push({ type: 'way', ref: wayId, role: '' });
+  }
+  return out;
+}
+
 export function buildRouteOsm(
   draft: RouteDraft,
   data: OsmData,
@@ -515,35 +550,9 @@ export function buildRouteOsm(
   }
 
   xml += '  <relation id="-1" version="0">\n';
-  const stopsForRelation = dedupeConsecutiveStops(draft.stops);
-  if (refined) {
-    for (const member of refinedRouteMembers(stopsForRelation)) {
-      xml += '    <member type="' + member.type + '" ref="' + member.ref + '" role="'
-        + member.role + '"/>\n';
-    }
-  } else {
-    let lastMemberKey = '';
-    const emitMember = (type: string, ref: number, role: string): void => {
-      const key = type + ':' + ref + ':' + role;
-      if (key === lastMemberKey) return;
-      lastMemberKey = key;
-      xml += '    <member type="' + type + '" ref="' + ref + '" role="' + role + '"/>\n';
-    };
-    for (const member of orderRouteStops(stopsForRelation)) {
-      if ((member.role ?? 'stop') === 'platform') {
-        const ref = member.platform ?? { type: 'node' as const, id: member.stopId };
-        emitMember(ref.type, ref.id, relationRole(member, 'platform'));
-        continue;
-      }
-      const stopRef = member.created ? member.created.tempId : member.stopId;
-      emitMember('node', stopRef, relationRole(member, 'stop'));
-      if (member.platform) {
-        emitMember(member.platform.type, member.platform.id, relationRole(member, 'platform'));
-      }
-    }
-  }
-  for (const wayId of draft.ways) {
-    if (data.ways.has(wayId)) xml += '    <member type="way" ref="' + wayId + '" role=""/>\n';
+  for (const member of buildRouteDraftMembers(draft, data, refined)) {
+    xml += '    <member type="' + member.type + '" ref="' + member.ref + '" role="'
+      + esc(member.role) + '"/>\n';
   }
   const tags: Record<string, string> = {
     type: 'route',
