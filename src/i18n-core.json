@@ -162,7 +162,16 @@
     "Создать новый stop_position",
     "Без stop_position",
     "Не включать",
-    "Назад"
+    "Назад",
+    "— редактор маршрутов и остановок общественного транспорта по данным OpenStreetMap.",
+    "— ранняя версия: возможны ошибки. Перед загрузкой в OSM проверяйте изменения в окне загрузки.",
+    "Черновик сохраняется локально в браузере и восстанавливается после перезагрузки или входа через OSM; после успешной загрузки в OSM он очищается.",
+    "Данные © участники OpenStreetMap · подложка © Esri · подписи © OpenFreeMap.",
+    "Refined Public Transport: одна остановка = одна нода, без дублей stop_position/platform. Идея экспериментальная и пока не готова для обычной работы.",
+    "Проект неофициальный и не связан с OpenStreetMap Foundation. Донат — добровольная поддержка разработки и развития функций; редактор остаётся бесплатным и открытым, донат ничего не открывает и не ускоряет.",
+    "Язык интерфейса (официальные языки ООН)",
+    "Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform",
+    "О программе: README, CHANGELOG, статус alpha"
   ],
   "translations": {
     "en": {
@@ -327,7 +336,16 @@
       "Без stop_position": "Without stop_position",
       "Не включать": "Do not include",
       "Софиты:": "Soffits:",
-      "Без софитов": "No soffits"
+      "Без софитов": "No soffits",
+      "— редактор маршрутов и остановок общественного транспорта по данным OpenStreetMap.": "— a public transport routes and stops editor based on OpenStreetMap data.",
+      "— ранняя версия: возможны ошибки. Перед загрузкой в OSM проверяйте изменения в окне загрузки.": "— early version: errors are possible. Before uploading to OSM, check your changes in the upload window.",
+      "Черновик сохраняется локально в браузере и восстанавливается после перезагрузки или входа через OSM; после успешной загрузки в OSM он очищается.": "The draft is saved locally in the browser and restored after a page reload or signing in via OSM; it is cleared after a successful upload to OSM.",
+      "Данные © участники OpenStreetMap · подложка © Esri · подписи © OpenFreeMap.": "Data © OpenStreetMap contributors · basemap © Esri · labels © OpenFreeMap.",
+      "Refined Public Transport: одна остановка = одна нода, без дублей stop_position/platform. Идея экспериментальная и пока не готова для обычной работы.": "Refined Public Transport: one stop = one node, no duplicate stop_position/platform. The idea is experimental and not yet ready for regular use.",
+      "Проект неофициальный и не связан с OpenStreetMap Foundation. Донат — добровольная поддержка разработки и развития функций; редактор остаётся бесплатным и открытым, донат ничего не открывает и не ускоряет.": "This project is unofficial and not affiliated with the OpenStreetMap Foundation. A donation is voluntary support for development and feature growth; the editor remains free and open, and a donation unlocks nothing and speeds nothing up.",
+      "Язык интерфейса (официальные языки ООН)": "Interface language (official UN languages)",
+      "Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform": "Experimental: Refined Public Transport (PTv3) — one stop = one node, no duplicate stop_position/platform",
+      "О программе: README, CHANGELOG, статус alpha": "About: README, CHANGELOG, alpha status"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -491,7 +509,16 @@
       "Без stop_position": "بلا stop_position",
       "Не включать": "عدم التضمين",
       "Софиты:": "كشافات اللوحة:",
-      "Без софитов": "بدون كشافات"
+      "Без софитов": "بدون كشافات",
+      "— редактор маршрутов и остановок общественного транспорта по данным OpenStreetMap.": "— محرر لمسارات ومواقف النقل العام بناءً على بيانات OpenStreetMap.",
+      "— ранняя версия: возможны ошибки. Перед загрузкой в OSM проверяйте изменения в окне загрузки.": "— نسخة مبكرة: قد توجد أخطاء. تحقق من التغييرات في نافذة الرفع قبل رفعها إلى OSM.",
+      "Черновик сохраняется локально в браузере и восстанавливается после перезагрузки или входа через OSM; после успешной загрузки в OSM он очищается.": "تُحفظ المسودة محليًا في المتصفح وتُستعاد بعد إعادة التحميل أو تسجيل الدخول عبر OSM؛ وتُمسح بعد الرفع الناجح إلى OSM.",
+      "Данные © участники OpenStreetMap · подложка © Esri · подписи © OpenFreeMap.": "البيانات © مساهمو OpenStreetMap · الخريطة الأساسية © Esri · التسميات © OpenFreeMap.",
+      "Refined Public Transport: одна остановка = одна нода, без дублей stop_position/platform. Идея экспериментальная и пока не готова для обычной работы.": "Refined Public Transport: موقف واحد = عقدة واحدة، بدون تكرار stop_position/platform. الفكرة تجريبية وليست جاهزة بعد للاستخدام العادي.",
+      "Проект неофициальный и не связан с OpenStreetMap Foundation. Донат — добровольная поддержка разработки и развития функций; редактор остаётся бесплатным и открытым, донат ничего не открывает и не ускоряет.": "المشروع غير رسمي وغير مرتبط بـ OpenStreetMap Foundation. التبرع هو دعم طوعي للتطوير وتطوير الميزات؛ ويظل المحرر مجانيًا ومفتوحًا، والتبرع لا يفتح أي شيء ولا يسرّع أي شيء.",
+      "Язык интерфейса (официальные языки ООН)": "لغة الواجهة (لغات الأمم المتحدة الرسمية)",
+      "Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform": "تجريبي: Refined Public Transport (PTv3) — موقف واحد = عقدة واحدة، بدون تكرار stop_position/platform",
+      "О программе: README, CHANGELOG, статус alpha": "حول البرنامج: README، CHANGELOG، حالة alpha"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -655,7 +682,16 @@
       "Без stop_position": "无 stop_position",
       "Не включать": "不包含",
       "Софиты:": "路线灯：",
-      "Без софитов": "无路线灯"
+      "Без софитов": "无路线灯",
+      "— редактор маршрутов и остановок общественного транспорта по данным OpenStreetMap.": "— 基于 OpenStreetMap 数据的公共交通线路与站点编辑器。",
+      "— ранняя версия: возможны ошибки. Перед загрузкой в OSM проверяйте изменения в окне загрузки.": "— 早期版本：可能存在错误。上传至 OSM 前，请在上传窗口中检查更改。",
+      "Черновик сохраняется локально в браузере и восстанавливается после перезагрузки или входа через OSM; после успешной загрузки в OSM он очищается.": "草稿会保存在浏览器本地，并在重新加载或通过 OSM 登录后恢复；成功上传至 OSM 后会被清除。",
+      "Данные © участники OpenStreetMap · подложка © Esri · подписи © OpenFreeMap.": "数据 © OpenStreetMap 贡献者 · 底图 © Esri · 标注 © OpenFreeMap。",
+      "Refined Public Transport: одна остановка = одна нода, без дублей stop_position/platform. Идея экспериментальная и пока не готова для обычной работы.": "Refined Public Transport：一个站点 = 一个节点，无重复的 stop_position/platform。该设想是实验性的，目前尚未准备好用于常规使用。",
+      "Проект неофициальный и не связан с OpenStreetMap Foundation. Донат — добровольная поддержка разработки и развития функций; редактор остаётся бесплатным и открытым, донат ничего не открывает и не ускоряет.": "本项目为非官方项目，与 OpenStreetMap Foundation 无关。捐款是对开发和功能拓展的自愿支持；编辑器保持免费和开放，捐款不会解锁任何内容，也不会加快任何进度。",
+      "Язык интерфейса (официальные языки ООН)": "界面语言（联合国官方语言）",
+      "Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform": "实验性：Refined Public Transport (PTv3) — 一个站点 = 一个节点，无重复的 stop_position/platform",
+      "О программе: README, CHANGELOG, статус alpha": "关于程序：README、CHANGELOG、alpha 状态"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -819,7 +855,16 @@
       "Без stop_position": "Sans stop_position",
       "Не включать": "Ne pas inclure",
       "Софиты:": "Soffites :",
-      "Без софитов": "Sans soffites"
+      "Без софитов": "Sans soffites",
+      "— редактор маршрутов и остановок общественного транспорта по данным OpenStreetMap.": "— éditeur d'itinéraires et d'arrêts de transports en commun à partir des données OpenStreetMap.",
+      "— ранняя версия: возможны ошибки. Перед загрузкой в OSM проверяйте изменения в окне загрузки.": "— version préliminaire : des erreurs sont possibles. Avant tout envoi vers OSM, vérifiez les modifications dans la fenêtre d'envoi.",
+      "Черновик сохраняется локально в браузере и восстанавливается после перезагрузки или входа через OSM; после успешной загрузки в OSM он очищается.": "Le brouillon est enregistré localement dans le navigateur et restauré après un rechargement ou une connexion via OSM ; il est effacé après un envoi réussi vers OSM.",
+      "Данные © участники OpenStreetMap · подложка © Esri · подписи © OpenFreeMap.": "Données © contributeurs OpenStreetMap · fond de carte © Esri · libellés © OpenFreeMap.",
+      "Refined Public Transport: одна остановка = одна нода, без дублей stop_position/platform. Идея экспериментальная и пока не готова для обычной работы.": "Refined Public Transport : un arrêt = un nœud, sans doublons stop_position/platform. L'idée est expérimentale et n'est pas encore prête pour un usage courant.",
+      "Проект неофициальный и не связан с OpenStreetMap Foundation. Донат — добровольная поддержка разработки и развития функций; редактор остаётся бесплатным и открытым, донат ничего не открывает и не ускоряет.": "Le projet est non officiel et n'est pas affilié à l'OpenStreetMap Foundation. Le don est un soutien volontaire au développement et à l'évolution des fonctionnalités ; l'éditeur reste gratuit et ouvert, le don n'ouvre aucun accès et n'accélère rien.",
+      "Язык интерфейса (официальные языки ООН)": "Langue de l'interface (langues officielles de l'ONU)",
+      "Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform": "Expérimental : Refined Public Transport (PTv3) — un arrêt = un nœud, sans doublons stop_position/platform",
+      "О программе: README, CHANGELOG, статус alpha": "À propos : README, CHANGELOG, statut alpha"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -983,7 +1028,16 @@
       "Без stop_position": "Sin stop_position",
       "Не включать": "No incluir",
       "Софиты:": "Sofitos:",
-      "Без софитов": "Sin sofitos"
+      "Без софитов": "Sin sofitos",
+      "— редактор маршрутов и остановок общественного транспорта по данным OpenStreetMap.": "— editor de rutas y paradas de transporte público basado en datos de OpenStreetMap.",
+      "— ранняя версия: возможны ошибки. Перед загрузкой в OSM проверяйте изменения в окне загрузки.": "— versión temprana: puede haber errores. Antes de subir a OSM, revisa los cambios en la ventana de subida.",
+      "Черновик сохраняется локально в браузере и восстанавливается после перезагрузки или входа через OSM; после успешной загрузки в OSM он очищается.": "El borrador se guarda localmente en el navegador y se restaura tras recargar la página o iniciar sesión con OSM; tras una subida exitosa a OSM, se borra.",
+      "Данные © участники OpenStreetMap · подложка © Esri · подписи © OpenFreeMap.": "Datos © colaboradores de OpenStreetMap · capa base © Esri · rótulos © OpenFreeMap.",
+      "Refined Public Transport: одна остановка = одна нода, без дублей stop_position/platform. Идея экспериментальная и пока не готова для обычной работы.": "Refined Public Transport: una parada = un nodo, sin duplicados de stop_position/platform. La idea es experimental y todavía no está lista para el uso habitual.",
+      "Проект неофициальный и не связан с OpenStreetMap Foundation. Донат — добровольная поддержка разработки и развития функций; редактор остаётся бесплатным и открытым, донат ничего не открывает и не ускоряет.": "El proyecto no es oficial y no está afiliado a OpenStreetMap Foundation. Las donaciones son un apoyo voluntario al desarrollo y la mejora de funciones; el editor permanece gratuito y abierto, donar no desbloquea nada ni acelera nada.",
+      "Язык интерфейса (официальные языки ООН)": "Idioma de la interfaz (idiomas oficiales de la ONU)",
+      "Экспериментально: Refined Public Transport (PTv3) — одна остановка = одна нода, без дублей stop_position/platform": "Experimental: Refined Public Transport (PTv3) — una parada = un nodo, sin duplicados de stop_position/platform",
+      "О программе: README, CHANGELOG, статус alpha": "Acerca de: README, CHANGELOG, estado alpha"
     }
   }
 }
