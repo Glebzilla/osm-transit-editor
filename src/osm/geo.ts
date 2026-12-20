@@ -257,7 +257,7 @@ export function routeMode(relation: OsmRelation): RouteMode | null {
 
 /** Номер маршрута из названия, если тег ref не задан (например, «Автобус №29 …» → «29»). */
 function routeRefFromName(name: string): string {
-  const match = /^\s*(?:автобус|троллейбус|трамвай|электробус|маршрут(?:ное\s+такси)?|bus|trolleybus|tramway|tram|ebus)(?![a-zа-яё])[\s.:-]*(?:№|no\.?\s*|n\s*)?([0-9]+[a-zа-яё]*(?:[-–][0-9a-zа-яё]+)?)/i.exec(name);
+  const match = /^\s*(?:(?:пригородный|скорый|пассажирский)\s+)?(?:автобус|троллейбус|трамвай|электробус|электропоезд|электричка|поезд|паровоз|маршрут(?:ное\s+такси)?|bus|trolleybus|tramway|tram|ebus|train)(?![a-zа-яё])[\s.:-]*(?:№|no\.?\s*|n\s*)?([0-9]+[a-zа-яё]*(?:[-–][0-9a-zа-яё]+)?)/i.exec(name);
   return match ? match[1] : '';
 }
 
@@ -323,6 +323,44 @@ export function routeOsmColors(relation: OsmRelation): string[] {
     if (!out.includes(hex)) out.push(hex);
   }
   return out;
+}
+
+export type RailTrainKind = 'electric-train' | 'train-electric' | 'train-steam';
+
+const ELECTRIFIED_RAIL = new Set(['yes', 'contact_line', 'rail', '4th_rail', 'ground-level_power_supply', 'overhead']);
+
+/** Есть ли на путях маршрута электрификация (contact_line/rail/…); без тега electrified — считаем неэлектрифицированным. */
+function relationRailElectrified(relation: OsmRelation, data: OsmData): boolean {
+  const relValue = (relation.tags.electrified ?? '').trim().toLowerCase();
+  if (ELECTRIFIED_RAIL.has(relValue)) return true;
+  for (const member of relation.members) {
+    if (member.type !== 'way') continue;
+    if ((member.role ?? '').toLowerCase().includes('platform')) continue;
+    const way = data.ways.get(member.ref);
+    if (!way) continue;
+    const value = (way.tags.electrified ?? '').trim().toLowerCase();
+    if (ELECTRIFIED_RAIL.has(value)) return true;
+  }
+  return false;
+}
+
+/**
+ * Автоопределение типа ЖД-состава:
+ * - электричка (5 вагонов, моторвагонный поезд) — пригородные/электрические маршруты;
+ * - поезд (10 вагонов) — если путь электрифицирован, локомотив с двумя дугами, иначе паровоз.
+ */
+export function railTrainKind(group: RouteGroup, data: OsmData): RailTrainKind | null {
+  if (group.mode !== 'rail') return null;
+  const tags = group.relation.tags;
+  const routeTokens = (tags.route ?? '').toLowerCase().split(';').map((part) => part.trim());
+  const text = [tags.name, tags.ref, tags.from, tags.to, tags.operator, tags.network, tags.route]
+    .filter(Boolean).join(' ').toLowerCase();
+  const suburban = routeTokens.some((token) => token === 'subway' || token === 'light_rail' || token === 'monorail')
+    || /suburban|commuter|пригород|электричк|электропоезд|elektrichka|electric[ -]?train|мцд|s-bahn|s bahn/.test(text)
+    || /suburban|commuter/.test((tags.passenger ?? '').toLowerCase())
+    || /suburban|commuter/.test((tags.service ?? '').toLowerCase());
+  if (suburban) return 'electric-train';
+  return relationRailElectrified(group.relation, data) ? 'train-electric' : 'train-steam';
 }
 
 export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {

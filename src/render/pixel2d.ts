@@ -1,6 +1,6 @@
 import type { LonLat, OsmData, OsmRelation } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
-import { routeLines, type RouteGroup } from '../osm/geo';
+import { railTrainKind, routeLines, type RailTrainKind, type RouteGroup } from '../osm/geo';
 import { liveryForGroup } from './livery';
 import type { Map2D } from './map2d';
 
@@ -469,13 +469,35 @@ export class PixelRoutesLayer {
 }
 
 // ── Пиксельные спрайты транспорта (вид сверху: стрелка, номер, софиты, тип) ──
-type TransitSpriteKind = 'bus' | 'ebus' | 'trolleybus' | 'tram' | 'rail';
+type TransitSpriteKind = 'bus' | 'ebus' | 'trolleybus' | 'tram' | 'rail' | 'electric-train' | 'train-electric' | 'train-steam';
+function isTrainSpriteKind(kind: TransitSpriteKind): kind is 'electric-train' | 'train-electric' | 'train-steam' {
+  return kind === 'electric-train' || kind === 'train-electric' || kind === 'train-steam';
+}
 // Длина кузова 54 при ширине 12 — реалистичные пропорции автобуса (~4.5:1), плюс место под софиты спереди.
 const TRANSIT_SPRITE_W = 66;
 const TRANSIT_SPRITE_H = 20;
 /** Спрайты рисуются в 2× разрешении: пиксель-арт остаётся чётким, а номера — читаемыми. */
 const TRANSIT_SPRITE_SCALE = 2;
 const transitSpriteCache = new Map<string, HTMLCanvasElement>();
+// Длинные составы (электричка 5 вагонов, поезд 10): компактные сцепленные вагоны.
+const TRAIN_CAR_LEN = 30;
+const TRAIN_CAR_GAP = 2;
+const TRAIN_MARGIN_LEFT = 3;
+const TRAIN_MARGIN_RIGHT = 8;
+function trainCarCount(kind: 'electric-train' | 'train-electric' | 'train-steam'): number {
+  return kind === 'electric-train' ? 5 : 10;
+}
+function trainSpriteWidth(kind: 'electric-train' | 'train-electric' | 'train-steam'): number {
+  const n = trainCarCount(kind);
+  return TRAIN_MARGIN_LEFT + n * TRAIN_CAR_LEN + (n - 1) * TRAIN_CAR_GAP + TRAIN_MARGIN_RIGHT;
+}
+/** Локальный X центра второго вагона (номер на нём) относительно центра спрайта. */
+function trainNumberLocalX(kind: 'electric-train' | 'train-electric' | 'train-steam'): number {
+  const width = trainSpriteWidth(kind);
+  const car0X = width - TRAIN_MARGIN_RIGHT - TRAIN_CAR_LEN;
+  const car1Center = car0X - (TRAIN_CAR_LEN + TRAIN_CAR_GAP) + TRAIN_CAR_LEN / 2;
+  return car1Center - width / 2;
+}
 
 function parseHexColor(color: string | null | undefined): [number, number, number] | null {
   const raw = String(color ?? '').trim();
@@ -542,24 +564,97 @@ function drawSpriteBulb(ctx: CanvasRenderingContext2D, cx: number, cy: number, c
   ctx.fillStyle = 'rgba(255,255,255,0.82)';
   ctx.fillRect(cx - 1, cy - 1, 1, 1);
 }
+function drawTrainArc(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  for (let a = 90; a <= 270; a += 7) {
+    const rad = (a * Math.PI) / 180;
+    spritePixel(ctx, Math.round(cx + r * Math.cos(rad)), Math.round(cy + r * Math.sin(rad)), 1, 1, color);
+  }
+  spritePixel(ctx, cx, cy - r, Math.max(2, r + 1), 1, color);
+  spritePixel(ctx, cx, cy + r, Math.max(2, r + 1), 1, color);
+}
+
+/** Пиксельный состав: вагоны сцеплены, нос справа; колёс не видно. */
+function drawTrainConsist(
+  ctx: CanvasRenderingContext2D,
+  kind: 'electric-train' | 'train-electric' | 'train-steam',
+  body: string,
+  colorList: string[],
+  width: number,
+): void {
+  const n = trainCarCount(kind);
+  const L = TRAIN_CAR_LEN;
+  const G = TRAIN_CAR_GAP;
+  const car0X = width - TRAIN_MARGIN_RIGHT - L;
+  const baseIconInk = colorLuminance(body) > 0.18 ? '#111827' : '#ffffff';
+  for (let i = 0; i < n; i++) {
+    const x = car0X - i * (L + G);
+    const isFirst = i === 0;
+    const isSecond = i === 1;
+    const loco = kind !== 'electric-train' && isFirst;
+    const steam = kind === 'train-steam' && isFirst;
+    const carBody = steam ? '#343a44' : loco ? shadeHexColor(body, -0.28) : body;
+    const carOutline = shadeHexColor(carBody, -0.45);
+    const roofShade = shadeHexColor(carBody, -0.12);
+    const arcInk = colorLuminance(carBody) > 0.18 ? '#111827' : '#ffffff';
+    // Сцепка между этим вагоном и следующим слева.
+    if (i < n - 1) spritePixel(ctx, x - G, 9, G + 1, 2, '#1f2937');
+    // Кузов со ступенчато скруглёнными углами 30×12.
+    spritePixel(ctx, x + 1, 4, L - 2, 12, carOutline);
+    spritePixel(ctx, x, 5, L, 10, carOutline);
+    spritePixel(ctx, x + 1, 5, L - 2, 10, carBody);
+    spritePixel(ctx, x + 3, 7, L - 6, 6, roofShade);
+    // Обозначение локомотива/паровоза.
+    if (steam) {
+      spritePixel(ctx, x + L - 4, 5, 2, 10, '#d9a441');
+      spritePixel(ctx, x + L - 13, 7, 4, 6, '#111827');
+      spritePixel(ctx, x + L - 12, 8, 2, 4, '#d9a441');
+    } else if (loco) {
+      spritePixel(ctx, x + L - 4, 5, 2, 10, '#ffd45c');
+    }
+    // Дуги токоприёмника: у электрички на каждом вагоне, кроме второго (там номер);
+    // у электрического локомотива — две дуги на первом вагоне.
+    if (kind === 'electric-train') {
+      if (!isSecond) drawTrainArc(ctx, x + L / 2, 10, 4, arcInk);
+    } else if (kind === 'train-electric' && loco) {
+      drawTrainArc(ctx, x + 9, 10, 3, arcInk);
+      drawTrainArc(ctx, x + 21, 10, 3, arcInk);
+    }
+  }
+  // Софиты спереди — на первом вагоне (голова справа).
+  const bulbX = width - 4;
+  if (colorList.length === 1) drawSpriteBulb(ctx, bulbX, 13, colorList[0]);
+  else if (colorList.length >= 2) {
+    drawSpriteBulb(ctx, bulbX, 13, colorList[0]);
+    drawSpriteBulb(ctx, bulbX, 6, colorList[1]);
+  }
+}
+
 function transitSprite(kind: TransitSpriteKind, body: string, bulbs: string[]): HTMLCanvasElement {
   const colorList = bulbs.filter(Boolean).slice(0, 2);
   const key = [kind, body, colorList.join(',')].join('|');
   const cached = transitSpriteCache.get(key);
   if (cached) return cached;
+  const train = isTrainSpriteKind(kind);
+  const logicalW = train ? trainSpriteWidth(kind) : TRANSIT_SPRITE_W;
   const canvas = document.createElement('canvas');
-  canvas.width = TRANSIT_SPRITE_W * TRANSIT_SPRITE_SCALE;
+  canvas.width = logicalW * TRANSIT_SPRITE_SCALE;
   canvas.height = TRANSIT_SPRITE_H * TRANSIT_SPRITE_SCALE;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
   ctx.scale(TRANSIT_SPRITE_SCALE, TRANSIT_SPRITE_SCALE);
+  if (isTrainSpriteKind(kind)) {
+    drawTrainConsist(ctx, kind, body, colorList, logicalW);
+    if (transitSpriteCache.size > 600) transitSpriteCache.clear();
+    transitSpriteCache.set(key, canvas);
+    return canvas;
+  }
   const ink = contrastInkFor(body);
   const outline = shadeHexColor(body, -0.42);
   const iconInk = colorLuminance(body) > 0.18 ? '#111827' : '#ffffff';
 
   // Колёса (тёмные пиксельные выступы сверху и снизу кузова).
   // У трамвая колёс не рисуем — он идёт по рельсам, колёсные пары скрыты кузовом.
-  if (kind !== 'tram') {
+  if (kind !== 'tram' && kind !== 'rail') {
     spritePixel(ctx, 8, 2, 6, 2, '#111827');
     spritePixel(ctx, 42, 2, 6, 2, '#111827');
     spritePixel(ctx, 8, 16, 6, 2, '#111827');
@@ -640,11 +735,13 @@ function drawTransitNumber(
   ref: string,
   body: string,
   scale: number,
+  maxFontSize = 11,
+  maxWidth = 20,
 ): void {
   const text = String(ref ?? '').trim();
   if (!text) return;
-  const maxW = 20 * scale;
-  let fontSize = 11 * scale;
+  const maxW = maxWidth * scale;
+  let fontSize = maxFontSize * scale;
   let width = 0;
   ctx.save();
   ctx.translate(tx, ty);
@@ -732,6 +829,7 @@ interface FleetVehicle2D {
   roof: string;
   ref: string;
   bulbs: string[];
+  railKind: RailTrainKind | null;
 }
 
 export class PixelFleetLayer {
@@ -768,7 +866,9 @@ export class PixelFleetLayer {
         : mode === 'tram' ? 'tram'
           : mode === 'rail' ? 'rail'
             : isElectricBusGroup2D(group) ? 'ebus' : 'bus';
-      const ref = String(group.ref || group.label || '').trim();
+      const railKind = group.mode === 'rail' ? railTrainKind(group, data) : null;
+      // Для ЖД-составов на втором вагоне — только настоящий номер (ref), без длинного названия.
+      const ref = String(group.ref || (railKind ? '' : group.label) || '').trim();
       const bulbs = (group.bulbColors ?? []).filter(Boolean).slice(0, 2);
       for (let i = 0; i < count; i++) {
         const id = group.key + '#' + i;
@@ -787,6 +887,7 @@ export class PixelFleetLayer {
           roof,
           ref,
           bulbs,
+          railKind,
         });
       }
     }
@@ -825,23 +926,28 @@ export class PixelFleetLayer {
     if (!this.visible || this.vehicles.length === 0) return;
     const bearing = map.getBearing();
     const zoom = map.getZoom();
-    const spriteW = clamp((36 + (zoom - 15) * 5) * 1.35, 44, 104);
-    const spriteH = spriteW * (TRANSIT_SPRITE_H / TRANSIT_SPRITE_W);
+    const baseScale = clamp((36 + (zoom - 15) * 5) * 1.35, 44, 104) / TRANSIT_SPRITE_W;
     const prevSmooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
     for (const v of this.vehicles) {
       const pose = pointOnPolyline(v.coords, v.cum, v.distance);
       const pt = map.project([pose.lon, pose.lat]);
-      if (pt.x < -spriteW || pt.y < -spriteW || pt.x > map.getCanvas().clientWidth + spriteW || pt.y > map.getCanvas().clientHeight + spriteW) continue;
       const transit = v.kind === 'bus' || v.kind === 'trolleybus' || v.kind === 'tram' || v.kind === 'rail';
       if (!transit) {
         drawFigurePixel(ctx, pt.x, pt.y, pose.heading, bearing, v.kind, hashString(v.id));
         continue;
       }
-      const spriteKind: TransitSpriteKind = v.kind === 'trolleybus' ? 'trolleybus'
+      const spriteKind: TransitSpriteKind = v.railKind ?? (v.kind === 'trolleybus' ? 'trolleybus'
         : v.kind === 'tram' ? 'tram'
           : v.kind === 'rail' ? 'rail'
-            : isElectricBusGroup2D(v.group) ? 'ebus' : 'bus';
+            : isElectricBusGroup2D(v.group) ? 'ebus' : 'bus');
+      const logicalW = isTrainSpriteKind(spriteKind) ? trainSpriteWidth(spriteKind) : TRANSIT_SPRITE_W;
+      const maxLen = spriteKind === 'electric-train' ? 250 : isTrainSpriteKind(spriteKind) ? 380 : Infinity;
+      const scale = isTrainSpriteKind(spriteKind) ? Math.min(baseScale, maxLen / logicalW) : baseScale;
+      const drawW = logicalW * scale;
+      const drawH = TRANSIT_SPRITE_H * scale;
+      const cull = Math.max(drawW, drawH);
+      if (pt.x < -cull || pt.y < -cull || pt.x > map.getCanvas().clientWidth + cull || pt.y > map.getCanvas().clientHeight + cull) continue;
       const sprite = transitSprite(spriteKind, v.body, v.bulbs);
       const rotRad = ((pose.heading - bearing - 90) * Math.PI) / 180;
       ctx.save();
@@ -849,15 +955,27 @@ export class PixelFleetLayer {
       // Спрайт нарисован «носом» вправо (+X): для курса по часовой от севера поворачиваем на -90°.
       ctx.rotate(rotRad);
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(sprite, -spriteW / 2, -spriteH / 2, spriteW, spriteH);
+      ctx.drawImage(sprite, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.imageSmoothingEnabled = false;
       ctx.restore();
-      const numScale = spriteW / TRANSIT_SPRITE_W;
-      const localX = (43 - TRANSIT_SPRITE_W / 2) * numScale;
+      const numScale = scale;
+      const localX = isTrainSpriteKind(spriteKind)
+        ? trainNumberLocalX(spriteKind) * numScale
+        : (43 - TRANSIT_SPRITE_W / 2) * numScale;
       let textAngle = rotRad;
       if (textAngle > Math.PI / 2) textAngle -= Math.PI;
       else if (textAngle < -Math.PI / 2) textAngle += Math.PI;
-      drawTransitNumber(ctx, pt.x + Math.cos(rotRad) * localX, pt.y + Math.sin(rotRad) * localX, textAngle, v.ref, v.body, numScale);
+      drawTransitNumber(
+        ctx,
+        pt.x + Math.cos(rotRad) * localX,
+        pt.y + Math.sin(rotRad) * localX,
+        textAngle,
+        v.ref,
+        v.body,
+        numScale,
+        isTrainSpriteKind(spriteKind) ? 9.5 : 11,
+        isTrainSpriteKind(spriteKind) ? 20 : 20,
+      );
     }
     ctx.imageSmoothingEnabled = prevSmooth;
   }

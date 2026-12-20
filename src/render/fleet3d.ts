@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
 import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
-import { routeLines, type RouteGroup } from '../osm/geo';
+import { railTrainKind, routeLines, type RailTrainKind, type RouteGroup } from '../osm/geo';
 import { liveryForGroup, type VehicleLivery } from './livery';
 import { createEbusSideMaterial, createEbusSideTexture, createRoofLabelMaterial, createRoofLabelTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y, ROOF_LABEL_HEIGHT, ROOF_LABEL_WIDTH } from './ebus';
 
@@ -42,7 +42,10 @@ const BODY_HALF_LENGTH = 6;
 /** Подъём ступней/колёс фигурки над землёй, м (чтобы не тонули в подложке). */
 const SPRITE_LIFT = 0.25;
 
-export type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail';
+export type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'electric-train' | 'train-electric' | 'train-steam';
+function isTrainKind(kind: VehicleKind): kind is 'electric-train' | 'train-electric' | 'train-steam' {
+  return kind === 'electric-train' || kind === 'train-electric' || kind === 'train-steam';
+}
 type FigureKind =
   | 'bike-road' | 'bike-mtb' | 'bike-city' | 'bike-courier'
   | 'foot-hiker' | 'foot-walker' | 'foot-dog'
@@ -65,7 +68,7 @@ function hashString(value: string): number {
 }
 
 function isFigureKind(kind: VehicleKind): kind is FigureKind {
-  return !(kind === 'bus' || kind === 'trolleybus' || kind === 'tram' || kind === 'rail');
+  return !(kind === 'bus' || kind === 'trolleybus' || kind === 'tram' || kind === 'rail' || isTrainKind(kind));
 }
 
 const BIKE_KINDS: FigureKind[] = ['bike-road', 'bike-city', 'bike-courier'];
@@ -92,10 +95,10 @@ function figureKindFor(group: RouteGroup, index: number): FigureKind {
   return 'foot-walker';
 }
 
-function vehicleKindForGroup(group: RouteGroup, index: number): VehicleKind {
+function vehicleKindForGroup(group: RouteGroup, index: number, railKind?: RailTrainKind | null): VehicleKind {
   if (group.mode === 'tram') return 'tram';
   if (group.mode === 'trolleybus') return 'trolleybus';
-  if (group.mode === 'rail') return 'rail';
+  if (group.mode === 'rail') return railKind ?? 'rail';
   if (group.mode === 'bicycle' || group.mode === 'foot' || group.mode === 'horse' || group.mode === 'ski') {
     return figureKindFor(group, index);
   }
@@ -112,7 +115,7 @@ function isElectricBusGroup(group: RouteGroup): boolean {
 }
 
 function speedForKind(kind: VehicleKind): number {
-  if (kind === 'rail') return SPEED_RAIL;
+  if (kind === 'rail' || isTrainKind(kind)) return SPEED_RAIL;
   if (kind === 'tram') return SPEED_TRAM;
   if (kind.startsWith('bike-')) return SPEED_BICYCLE;
   if (kind.startsWith('foot-')) return SPEED_FOOT;
@@ -191,6 +194,51 @@ function rod(
   return paint(geo, color);
 }
 
+const TRAIN_CAR_LEN_3D = 10;
+const TRAIN_CAR_GAP_3D = 0.8;
+function trainCarCount3D(kind: 'electric-train' | 'train-electric' | 'train-steam'): number {
+  return kind === 'electric-train' ? 5 : 10;
+}
+function trainTotalLength3D(kind: 'electric-train' | 'train-electric' | 'train-steam'): number {
+  const n = trainCarCount3D(kind);
+  return n * TRAIN_CAR_LEN_3D + (n - 1) * TRAIN_CAR_GAP_3D;
+}
+function trainCarCenterZ3D(kind: 'electric-train' | 'train-electric' | 'train-steam', index: number): number {
+  return trainTotalLength3D(kind) / 2 - TRAIN_CAR_LEN_3D / 2 - index * (TRAIN_CAR_LEN_3D + TRAIN_CAR_GAP_3D);
+}
+
+/** 3D-состав из примитивных «кирпичей»: 5 вагонов электрички или 10 вагонов поезда. */
+function buildTrainConsistGeometry(
+  kind: 'electric-train' | 'train-electric' | 'train-steam',
+  bodyColor: string,
+): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
+  const n = trainCarCount3D(kind);
+  const bodyParts: THREE.BufferGeometry[] = [];
+  const detailParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < n; i++) {
+    const z = trainCarCenterZ3D(kind, i);
+    const loco = kind !== 'electric-train' && i === 0;
+    const steam = kind === 'train-steam' && i === 0;
+    const color = steam ? '#2f343c' : loco ? '#b44935' : bodyColor;
+    bodyParts.push(box(2.45, 2.5, TRAIN_CAR_LEN_3D - TRAIN_CAR_GAP_3D, 0, 1.6, z, color));
+    // Примитивные детали: тонкие полосы-токоприёмники / труба паровоза.
+    if (kind === 'electric-train' && i !== 1) {
+      detailParts.push(box(1.3, 0.12, 1.6, 0, 2.92, z, '#515b69'));
+    } else if (kind === 'train-electric' && loco) {
+      detailParts.push(box(1.1, 0.12, 1.2, 0, 2.92, z + 1.9, '#515b69'));
+      detailParts.push(box(1.1, 0.12, 1.2, 0, 2.92, z - 1.9, '#515b69'));
+    } else if (steam) {
+      detailParts.push(box(0.9, 0.8, 0.9, 0, 3.25, z + 2.8, '#d9a441'));
+    }
+  }
+  const body = mergeGeometries(bodyParts, false);
+  for (const part of bodyParts) part.dispose();
+  const details = mergeGeometries(detailParts, false);
+  for (const part of detailParts) part.dispose();
+  if (!body || !details) throw new Error('Fleet3DLayer: не удалось собрать геометрию ' + kind);
+  return { body, details };
+}
+
 /**
  * Собирает модель двумя геометриями с вершинными цветами: кузов и детали (окна,
  * крыша, колёса, рога/токоприёмник). Детали рисуются отдельным материалом поверх
@@ -198,6 +246,9 @@ function rod(
  * z-fighting — чёрные окна/крыша не «моргают» сквозь цветной кузов.
  */
 export function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: string): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
+  if (kind === 'electric-train' || kind === 'train-electric' || kind === 'train-steam') {
+    return buildTrainConsistGeometry(kind, bodyColor);
+  }
   const roofColor: THREE.ColorRepresentation = roofHex ?? new THREE.Color(bodyColor).multiplyScalar(0.78);
   const bodyParts: THREE.BufferGeometry[] = [
     // корпус ~12 × 2.5 × 3 м
@@ -1112,7 +1163,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
   /** Пересобирает модели только если изменились маршруты, их геометрия или цвета из OSM. */
   setData(data: OsmData, groups: RouteGroup[]): void {
     const sigParts: string[] = [];
-    const candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery }[] = [];
+    const candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[] = [];
     for (const group of groups) {
       const lines = routeLines(group.relation, data);
       let lineCount = 0;
@@ -1132,9 +1183,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
         group.relation.tags.network ?? '', group.relation.tags.operator ?? '',
         osmColors.join(','), (group.bulbColors ?? []).join('|'),
         livery.body, livery.roof ?? '', lineCount, points, Math.round(length),
+        group.mode === 'rail' ? railTrainKind(group, data) ?? '' : '',
       ].join(':'));
       if (best && best.length >= MIN_PATH_METERS) {
-        candidates.push({ group, coords: best.coords, length: best.length, livery });
+        const railKind = group.mode === 'rail' ? railTrainKind(group, data) : null;
+        candidates.push({ group, coords: best.coords, length: best.length, livery, railKind });
       }
     }
     const signature = sigParts.join('|');
@@ -1230,7 +1283,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     return best;
   }
 
-  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery }[]): void {
+  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[]): void {
     const now = performance.now();
     // Запоминаем, где были модельки до пересборки: ведомая не должна «прыгать» на старт.
     this.updatePoses(now);
@@ -1247,13 +1300,13 @@ export class Fleet3DLayer implements CustomLayerInterface {
     for (const candidate of candidates) {
       const path = this.buildPath(candidate.coords);
       if (!path) continue;
-      const firstKind = vehicleKindForGroup(candidate.group, 0);
+      const firstKind = vehicleKindForGroup(candidate.group, 0, candidate.railKind);
       const step = countStepForKind(firstKind);
       const maxCount = isFigureKind(firstKind) ? MAX_FIGURES_PER_ROUTE : MAX_VEHICLES_PER_ROUTE;
       const count = Math.max(1, Math.min(maxCount, Math.ceil(path.total / step)));
       for (let k = 0; k < count; k++) {
         const id = candidate.group.key + '#' + k;
-        const kind = vehicleKindForGroup(candidate.group, k);
+        const kind = vehicleKindForGroup(candidate.group, k, candidate.railKind);
         const speed = speedForKind(kind);
         const root = new THREE.Group();
         root.scale.setScalar(path.unit);
@@ -1285,11 +1338,18 @@ export class Fleet3DLayer implements CustomLayerInterface {
           tilt.add(holder);
           const geo = this.geometryFor(kind, candidate.livery);
           holder.add(new THREE.Mesh(geo.body, this.bodyMat), new THREE.Mesh(geo.details, this.detailMat));
-          const roofText = (candidate.group.ref || candidate.group.label || '').trim();
+          if (isTrainKind(kind)) {
+            halfLength = trainTotalLength3D(kind) / 2;
+            ringScale = Math.max(1, Math.min(2.2, halfLength / BODY_HALF_LENGTH));
+          }
+          const roofText = (isTrainKind(kind)
+            ? (candidate.group.ref || '')
+            : (candidate.group.ref || candidate.group.label || '')).trim();
           if (roofText) {
             const roofMesh = new THREE.Mesh(this.roofLabelGeo, this.roofLabelMaterial(roofText));
             roofMesh.rotation.x = Math.PI / 2;
-            roofMesh.position.set(0, 3.02, 0);
+            // Номер — на втором вагоне состава; у обычного транспорта — по центру крыши.
+            roofMesh.position.set(0, 3.02, isTrainKind(kind) ? trainCarCenterZ3D(kind, 1) : 0);
             roofMesh.renderOrder = 10;
             holder.add(roofMesh);
           }
@@ -1306,12 +1366,13 @@ export class Fleet3DLayer implements CustomLayerInterface {
           // слева направо при взгляде в лицо транспорту: наблюдателю слева соответствует
           // локальный +X (при heading=0 это восток, а смотрящий с севера видит восток слева).
           const bulb = (candidate.group.bulbColors ?? []).slice(0, 2);
+          const bulbZ = isTrainKind(kind) ? halfLength + 0.9 : BODY_HALF_LENGTH + 0.9;
           if (bulb.length === 1) {
             // Один цвет — один шарик по центру.
-            holder.add(this.ball(bulb[0], 0));
+            holder.add(this.ball(bulb[0], 0, bulbZ));
           } else if (bulb.length >= 2) {
             // Без тёмной подложки: только цветные шарики, чтобы чёрное не просвечивало.
-            holder.add(this.ball(bulb[0], 0.7), this.ball(bulb[1], -0.7));
+            holder.add(this.ball(bulb[0], 0.7, bulbZ), this.ball(bulb[1], -0.7, bulbZ));
           }
         }
         // Табличка с номером маршрута над транспортом (не над фигурками).
@@ -1322,7 +1383,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
           label.renderOrder = 6;
           // Ширина 3.9 м — примерно 1.56 ширины крыши (2.5 м), высота по пропорции текстуры.
           label.scale.set(3.9, 1.21875, 1);
-          const above = kind === 'trolleybus' || kind === 'tram' || kind === 'rail' ? 6.45 : 3.85;
+          const above = kind === 'trolleybus' || kind === 'tram' || kind === 'rail' || isTrainKind(kind) ? 6.45 : 3.85;
           label.position.set(0, 0, above);
           root.add(label);
         }
@@ -1418,7 +1479,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     return mat;
   }
 
-  private ball(color: string, x: number): THREE.Mesh {
+  private ball(color: string, x: number, z = BODY_HALF_LENGTH + 0.9): THREE.Mesh {
     let mat = this.ballMats.get(color);
     if (!mat) {
       // MeshBasicMaterial не зависит от освещения — шарики яркие и хорошо видны.
@@ -1428,7 +1489,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     const mesh = new THREE.Mesh(this.ballGeo, mat);
     // Центр шарика — перед лобовым стеклом, чтобы оно не перекрывало цвет.
     // Перед лобовым стеклом с запасом: стекло выступает до +6.1, шар начинается с +6.28.
-    mesh.position.set(x, 2.3, BODY_HALF_LENGTH + 0.9);
+    mesh.position.set(x, 2.3, z);
     mesh.scale.setScalar(BALL_RADIUS);
     return mesh;
   }
