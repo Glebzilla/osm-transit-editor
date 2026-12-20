@@ -1414,6 +1414,35 @@ footer {
   color: #c8f0d5;
 }
 .route-order-fix:hover { background: #234635; border-color: #5b9b79; color: #fff; }
+/* Разделённая кнопка «+ Остановка»: авто по умолчанию + меню с ручным режимом */
+.split-btn { position: relative; display: inline-flex; }
+.split-btn > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split-btn .split-caret {
+  width: 22px;
+  padding: 0;
+  border-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  font-size: 10px;
+  line-height: 1;
+}
+.split-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 200px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #141b29;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.split-menu.hidden { display: none; }
+.split-menu button { width: 100%; padding: 6px 8px; font-size: 11px; text-align: left; }
 
 /* Эффект телепорта при переходе на следующий связный кусок маршрута */
 .teleport-flash {

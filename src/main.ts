@@ -10328,6 +10328,12 @@ function addStopTag(): void {
 
 function renderStopEdit(): void {
   renderStopEditFields();
+  const makeStop = document.getElementById('make-stop') as HTMLButtonElement | null;
+  const makeStopMore = document.getElementById('make-stop-more') as HTMLButtonElement | null;
+  if (makeStop && makeStopMore) {
+    makeStopMore.disabled = makeStop.disabled;
+    if (makeStop.disabled) closeMakeStopMenu();
+  }
   renderStopTags();
   renderStopRoutes();
 }
@@ -10618,8 +10624,10 @@ function renderStopEditFields(): void {
     }
     const makeStopButton = document.getElementById('make-stop') as HTMLButtonElement;
     makeStopButton.title = linkedStop
-      ? 'Добавить ещё одну stop_position для платформы «' + platform.name + '»'
-      : 'Поставить stop_position для этой платформы';
+      ? 'Автоматически добавить ещё одну stop_position для платформы «' + platform.name + '» (или выбрать «Вручную» в меню ▾)'
+      : 'Автоматически поставить stop_position для платформы «' + platform.name + '» на линию маршрута или ближайшую дорогу (или выбрать «Вручную» в меню ▾)';
+    const makeStopMore = document.getElementById('make-stop-more') as HTMLButtonElement | null;
+    if (makeStopMore) makeStopMore.title = 'Способ добавления stop_position: автоматически или вручную кликом по карте';
     const canEdit = platform.type === 'node';
     const platformAreas = stopAreaRelationsForPlatform(platform);
     const platformDrafts = stopAreaDraftsForPlatform(platform);
@@ -10985,6 +10993,161 @@ function beginStopForPlatform(): void {
   pendingPlatformForStop = null;
   map.getCanvas().style.cursor = 'crosshair';
   setDriveStatus('Кликните, где поставить остановку для платформы «' + selectedExistingPlatform.name + '» · Esc — отмена');
+}
+
+function closeMakeStopMenu(): void {
+  document.getElementById('make-stop-menu')?.classList.add('hidden');
+  document.getElementById('make-stop-more')?.setAttribute('aria-expanded', 'false');
+}
+
+function toggleMakeStopMenu(): void {
+  const menu = document.getElementById('make-stop-menu');
+  const more = document.getElementById('make-stop-more');
+  if (!menu || !more) return;
+  const open = menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !open);
+  more.setAttribute('aria-expanded', String(open));
+}
+
+/** Создать stop_position для выбранной платформы в указанной точке (общая часть ручного и авто-режима). */
+function createStopPositionForPlatform(
+  target: ExistingPlatformSel,
+  point: LonLat,
+  options: { attachWay?: CreatedStop['attachWay']; mode?: CreatedStop['mode'] } = {},
+): CreatedStop | null {
+  const targetTags = target.type === 'node'
+    ? (liveTagsFor('node', target.id) ?? data.nodes.get(target.id)?.tags ?? {})
+    : (liveTagsFor('way', target.id) ?? data.ways.get(target.id)?.tags ?? {});
+  const fallbackMode = (stopModeForRpt(targetTags) as CreatedStop['mode']) || 'bus';
+  const created: CreatedStop = {
+    tempId: nextTempId--,
+    lon: point[0],
+    lat: point[1],
+    name: target.name,
+    mode: options.mode ?? fallbackMode,
+    ...(options.attachWay ? { attachWay: { ...options.attachWay } } : {}),
+  };
+  createdStops.push(created);
+  const existingArea = stopAreaRelationsForPlatform(target)[0] ?? null;
+  const draftArea = existingArea ? undefined : stopAreaDraftsForPlatform(target)[0];
+  const area: StopAreaDraft | null = existingArea || draftArea ? null : {
+    id: nextAreaId--,
+    name: target.name,
+    stopId: created.tempId,
+    platformType: target.type,
+    platformId: target.id,
+  };
+  if (existingArea) {
+    const list = addedAreaStops.get(existingArea.id) ?? [];
+    list.push(created.tempId);
+    addedAreaStops.set(existingArea.id, list);
+    pushHistory('остановка для платформы «' + target.name + '»', () => {
+      const i = createdStops.indexOf(created);
+      if (i >= 0) createdStops.splice(i, 1);
+      const ids = addedAreaStops.get(existingArea.id);
+      if (ids) {
+        const k = ids.indexOf(created.tempId);
+        if (k >= 0) ids.splice(k, 1);
+        if (ids.length === 0) addedAreaStops.delete(existingArea.id);
+      }
+    });
+  } else if (draftArea) {
+    if (!draftArea.extraStopIds) draftArea.extraStopIds = [];
+    draftArea.extraStopIds.push(created.tempId);
+    pushHistory('остановка для платформы «' + target.name + '»', () => {
+      const i = createdStops.indexOf(created);
+      if (i >= 0) createdStops.splice(i, 1);
+      const k = draftArea.extraStopIds?.indexOf(created.tempId) ?? -1;
+      if (k >= 0) draftArea.extraStopIds!.splice(k, 1);
+    });
+  } else if (area) {
+    newAreas.push(area);
+    pushHistory('остановка для платформы «' + target.name + '»', () => {
+      const i = createdStops.indexOf(created);
+      if (i >= 0) createdStops.splice(i, 1);
+      const j = newAreas.indexOf(area);
+      if (j >= 0) newAreas.splice(j, 1);
+    });
+  }
+  pendingStopForPlatform = null;
+  updateActiveStop(map, null, null);
+  map.getCanvas().style.cursor = '';
+  renderCreatedStops();
+  render();
+  renderStopEdit();
+  renderOutlines();
+  return created;
+}
+
+/**
+ * Автоматически поставить stop_position для выбранной платформы: на линию маршрута(ов),
+ * где она состоит, иначе на ближайшую дорогу/рельсы; при наличии маршрута добавить stop
+ * в отношение маршрута перед платформой.
+ */
+function autoPlaceStopForPlatform(): void {
+  const target = selectedExistingPlatform;
+  if (!target) return;
+  const anchor = livePlatformPoint({ type: target.type, id: target.id }) ?? [target.lon, target.lat] as LonLat;
+  const serving = stopServingGroups(new Set([target.type + ':' + target.id]));
+  let best: { proj: { dist: number; wayId: number; nearest: LonLat }; group: RouteGroup } | null = null;
+  for (const group of serving) {
+    const rel = data.relations.get(group.relation.id);
+    if (!rel || deletedRelations.has(rel.id)) continue;
+    const chain = orientedRelationChain(rel);
+    if (chain.length === 0) continue;
+    const proj = projectPointOnChainDetailed(chain, anchor);
+    if (!proj || proj.dist > ROUTE_STOPS_EDIT_CORRIDOR_M) continue;
+    if (!best || proj.dist < best.proj.dist) best = { proj, group };
+  }
+  let point: LonLat | null = null;
+  let wayId: number | null = null;
+  let mode: CreatedStop['mode'] | undefined;
+  if (best) {
+    point = best.proj.nearest;
+    wayId = best.proj.wayId;
+  } else {
+    const snap = snapToWay(data, anchor[0], anchor[1], 60);
+    if (snap) {
+      point = [snap.lon, snap.lat];
+      wayId = snap.wayId;
+      mode = snap.mode;
+    }
+  }
+  if (!point) {
+    beginStopForPlatform();
+    setDriveStatus('Рядом с платформой не найдена линия маршрута или дорога — кликните место остановки вручную · Esc — отмена');
+    return;
+  }
+  const way = wayId !== null ? data.ways.get(wayId) : undefined;
+  if (!mode && way) {
+    const m = stopModeForRpt(way.tags);
+    if (m === 'bus' || m === 'tram' || m === 'trolleybus' || m === 'rail') mode = m;
+  }
+  const attachWay = wayId !== null ? wayAttachInfo(wayId, point) : undefined;
+  const created = createStopPositionForPlatform(target, point, { attachWay, mode });
+  if (!created) return;
+  let addedRelations = 0;
+  for (const group of serving) {
+    const rel = data.relations.get(group.relation.id);
+    if (!rel || deletedRelations.has(rel.id)) continue;
+    const chain = orientedRelationChain(rel);
+    if (chain.length === 0) continue;
+    const proj = projectPointOnChainDetailed(chain, point);
+    if (!proj || proj.dist > 20) continue;
+    const platformMember = rel.members.find((member) =>
+      member.type === target.type && member.ref === target.id && isPlatformMemberRole(member.role));
+    if (!platformMember) continue;
+    const access = stopAccessFromRole(platformMember.role);
+    const next = rel.members.map((member) => ({ ...member }));
+    const idx = next.findIndex((member) => sameOsmMember(member, platformMember));
+    if (idx < 0) continue;
+    next.splice(idx, 0, { type: 'node', ref: created.tempId, role: roleWithStopAccess('stop', access) });
+    editRouteRelationMembersWithAccess(rel.id, next, 'добавлена остановка «' + target.name + '» (stop_position) в маршрут');
+    addedRelations++;
+  }
+  const where = best ? ' на линии маршрута' : ' на ближайшей дороге';
+  setDriveStatus('Stop_position «' + target.name + '» создана автоматически' + where
+    + (addedRelations > 0 ? ' и добавлена в маршрут' : ''));
 }
 
 function beginPickExistingPlatformForStop(): void {
@@ -21693,7 +21856,29 @@ function bindUi(): void {
       }
     });
   (document.getElementById('make-stop') as HTMLButtonElement)
-    .addEventListener('click', () => beginStopForPlatform());
+    .addEventListener('click', () => { closeMakeStopMenu(); autoPlaceStopForPlatform(); });
+  document.getElementById('make-stop-more')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleMakeStopMenu();
+  });
+  document.getElementById('make-stop-auto')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    closeMakeStopMenu();
+    autoPlaceStopForPlatform();
+  });
+  document.getElementById('make-stop-manual')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    closeMakeStopMenu();
+    beginStopForPlatform();
+  });
+  document.addEventListener('click', (event) => {
+    const menu = document.getElementById('make-stop-menu');
+    if (!menu || menu.classList.contains('hidden')) return;
+    if (!(event.target as Element | null)?.closest('#make-stop-wrap')) closeMakeStopMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeMakeStopMenu();
+  });
   document.getElementById('make-platform-existing')?.addEventListener('click', () => beginPickExistingPlatformForStop());
 
   map.on('move', positionStopActions);
@@ -22313,72 +22498,17 @@ function bindUi(): void {
     if (pendingStopForPlatform) {
       const target = pendingStopForPlatform;
       const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
-      const targetTags = target.type === 'node'
-        ? (liveTagsFor('node', target.id) ?? data.nodes.get(target.id)?.tags ?? {})
-        : (liveTagsFor('way', target.id) ?? data.ways.get(target.id)?.tags ?? {});
+      const point: LonLat = snap ? [snap.lon, snap.lat] : [event.lngLat.lng, event.lngLat.lat];
       // Ручная остановка от платформы тоже привязывается к дороге: при экспорте её узел
       // вставляется в way (а не остаётся отдельной точкой рядом с линией).
-      const attachWay = snap ? wayAttachInfo(snap.wayId, [snap.lon, snap.lat]) : undefined;
-      const created: CreatedStop = {
-        tempId: nextTempId--,
-        lon: snap ? snap.lon : event.lngLat.lng,
-        lat: snap ? snap.lat : event.lngLat.lat,
-        name: target.name,
-        mode: snap?.mode ?? ((stopModeForRpt(targetTags) as CreatedStop['mode']) || 'bus'),
-        ...(attachWay ? { attachWay } : {}),
-      };
-      createdStops.push(created);
-      const existingArea = stopAreaRelationsForPlatform(target)[0] ?? null;
-      const draftArea = existingArea ? undefined : stopAreaDraftsForPlatform(target)[0];
-      const area: StopAreaDraft | null = existingArea || draftArea ? null : {
-        id: nextAreaId--,
-        name: target.name,
-        stopId: created.tempId,
-        platformType: target.type,
-        platformId: target.id,
-      };
-      if (existingArea) {
-        const list = addedAreaStops.get(existingArea.id) ?? [];
-        list.push(created.tempId);
-        addedAreaStops.set(existingArea.id, list);
-        pushHistory('остановка для платформы «' + target.name + '»', () => {
-          const i = createdStops.indexOf(created);
-          if (i >= 0) createdStops.splice(i, 1);
-          const ids = addedAreaStops.get(existingArea.id);
-          if (ids) {
-            const k = ids.indexOf(created.tempId);
-            if (k >= 0) ids.splice(k, 1);
-            if (ids.length === 0) addedAreaStops.delete(existingArea.id);
-          }
-        });
-      } else if (draftArea) {
-        if (!draftArea.extraStopIds) draftArea.extraStopIds = [];
-        draftArea.extraStopIds.push(created.tempId);
-        pushHistory('остановка для платформы «' + target.name + '»', () => {
-          const i = createdStops.indexOf(created);
-          if (i >= 0) createdStops.splice(i, 1);
-          const k = draftArea.extraStopIds?.indexOf(created.tempId) ?? -1;
-          if (k >= 0) draftArea.extraStopIds!.splice(k, 1);
-        });
-      } else if (area) {
-        newAreas.push(area);
-        pushHistory('остановка для платформы «' + target.name + '»', () => {
-          const i = createdStops.indexOf(created);
-          if (i >= 0) createdStops.splice(i, 1);
-          const j = newAreas.indexOf(area);
-          if (j >= 0) newAreas.splice(j, 1);
-        });
+      const attachWay = snap ? wayAttachInfo(snap.wayId, point) : undefined;
+      const existedArea = stopAreaRelationsForPlatform(target)[0] ?? stopAreaDraftsForPlatform(target)[0] ?? null;
+      const created = createStopPositionForPlatform(target, point, { attachWay, mode: snap?.mode });
+      if (created) {
+        setDriveStatus(existedArea
+          ? 'Stop_position «' + target.name + '» добавлена в отношение остановки платформы'
+          : 'Остановка и отношение остановки для платформы «' + target.name + '» добавлены');
       }
-      pendingStopForPlatform = null;
-      updateActiveStop(map, null, null);
-      map.getCanvas().style.cursor = '';
-      renderCreatedStops();
-      render();
-      renderStopEdit();
-      renderOutlines();
-      setDriveStatus(existingArea || draftArea
-        ? 'Stop_position «' + target.name + '» добавлена в отношение остановки платформы'
-        : 'Остановка и отношение остановки для платформы «' + target.name + '» добавлены');
       return;
     }
     if (moveTargetNewPlatform && moveTargetNewPlatform.platform) {

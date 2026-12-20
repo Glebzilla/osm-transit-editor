@@ -145,7 +145,14 @@
         <div class="actions">
           <button id="make-platform">+ Платформа</button>
           <button id="make-platform-existing" title="Привязать существующую платформу рядом с остановкой">Выбрать платформу</button>
-          <button id="make-stop">+ Остановка</button>
+          <span class="split-btn" id="make-stop-wrap">
+            <button id="make-stop" title="Автоматически поставить stop_position для этой платформы">+ Остановка</button>
+            <button id="make-stop-more" type="button" class="split-caret" title="Выбрать способ: автоматически или вручную" aria-haspopup="menu" aria-expanded="false" aria-label="Способ добавления остановки">▾</button>
+            <div id="make-stop-menu" class="split-menu hidden" role="menu">
+              <button type="button" role="menuitem" id="make-stop-auto">Автоматически</button>
+              <button type="button" role="menuitem" id="make-stop-manual">Вручную кликом по карте</button>
+            </div>
+          </span>
           <button id="stop-area" class="primary" title="Создать отношение остановки (stop_area)">отношение</button>
           <button id="stop-area-remove" class="hidden" title="Удалить отношение остановки (stop_area) — уйдёт при экспорте или загрузке">разрушить</button>
         </div>
