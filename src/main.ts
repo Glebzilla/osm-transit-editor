@@ -9,7 +9,7 @@ import stopAccessBothUrl from './assets/stops/stop-access-both.png';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
-import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs } from './osm/api';
+import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
@@ -7556,6 +7556,111 @@ function updateRouteEditHint(reason: string): void {
   }
   if (actions.childElementCount > 0) hint.appendChild(actions);
 }
+const routeHistoryCache = new Map<number, OsmRelationHistoryEntry[]>();
+let routeHistoryRenderedId: number | null = null;
+let routeHistorySeq = 0;
+
+function formatRouteHistoryDate(timestamp: string): string {
+  const d = new Date(timestamp);
+  if (!Number.isFinite(d.getTime())) return timestamp;
+  return String(d.getUTCDate()).padStart(2, '0') + '.' + String(d.getUTCMonth() + 1).padStart(2, '0') + '.' + d.getUTCFullYear();
+}
+
+function renderRouteHistory(id: number, entries: OsmRelationHistoryEntry[] | null, loading = false, error = ''): void {
+  const box = document.getElementById('route-history');
+  if (!box) return;
+  box.textContent = '';
+  box.classList.remove('hidden');
+  routeHistoryRenderedId = id;
+  const head = document.createElement('div');
+  head.className = 'route-history-head';
+  const title = document.createElement('span');
+  title.textContent = 'История изменений';
+  const full = document.createElement('a');
+  full.href = 'https://www.openstreetmap.org/relation/' + id + '/history';
+  full.target = '_blank';
+  full.rel = 'noopener';
+  full.textContent = 'вся история →';
+  head.append(title, full);
+  box.appendChild(head);
+  if (loading) {
+    const row = document.createElement('div');
+    row.className = 'route-history-empty';
+    row.textContent = 'Загружаем историю…';
+    box.appendChild(row);
+    return;
+  }
+  if (error) {
+    const row = document.createElement('div');
+    row.className = 'route-history-empty';
+    row.textContent = 'Не удалось загрузить историю: ' + error;
+    box.appendChild(row);
+    return;
+  }
+  const list = (entries ?? []).filter((entry) => entry.version > 0);
+  if (list.length === 0) {
+    const row = document.createElement('div');
+    row.className = 'route-history-empty';
+    row.textContent = 'Версий пока нет';
+    box.appendChild(row);
+    return;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const entry = list[i];
+    const prev = i > 0 ? list[i - 1] : null;
+    const verb = i === 0
+      ? 'создано'
+      : !entry.visible ? 'удалено' : (prev && !prev.visible ? 'восстановлено' : 'изменено');
+    const row = document.createElement('div');
+    row.className = 'route-history-row';
+    const strong = document.createElement('b');
+    strong.textContent = verb;
+    row.appendChild(strong);
+    row.appendChild(document.createTextNode(' ' + (entry.user || '?') + ' ' + formatRouteHistoryDate(entry.timestamp)));
+    if (entry.changeset > 0) {
+      row.appendChild(document.createTextNode(' · '));
+      const link = document.createElement('a');
+      link.href = 'https://www.openstreetmap.org/changeset/' + entry.changeset;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'правка';
+      link.title = 'Пакет правок #' + entry.changeset;
+      row.appendChild(link);
+    }
+    box.appendChild(row);
+  }
+}
+
+function updateRouteHistory(id: number | null): void {
+  const box = document.getElementById('route-history');
+  if (!box) return;
+  if (id === null || id <= 0) {
+    box.classList.add('hidden');
+    box.textContent = '';
+    routeHistoryRenderedId = null;
+    return;
+  }
+  box.classList.remove('hidden');
+  if (routeHistoryRenderedId === id) return;
+  const cached = routeHistoryCache.get(id);
+  if (cached) {
+    renderRouteHistory(id, cached);
+    return;
+  }
+  renderRouteHistory(id, null, true);
+  const seq = ++routeHistorySeq;
+  void fetchRelationHistory(id).then((entries) => {
+    if (seq !== routeHistorySeq) return;
+    routeHistoryCache.set(id, entries);
+    if (selectedRouteRelationId === id) renderRouteHistory(id, entries);
+  }).catch((error) => {
+    if (seq !== routeHistorySeq) return;
+    if (selectedRouteRelationId === id) {
+      renderRouteHistory(id, null, false, error instanceof Error ? error.message : String(error));
+    }
+  });
+}
+
 function updateRoutePanel(): void {
   syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
@@ -7943,6 +8048,7 @@ function updateRoutePanel(): void {
   syncBoardStopList();
   renderRouteStopsEdit();
   updateMasterDock();
+  updateRouteHistory(selected ? selected.relation.id : null);
 }
 
 /** Данные для 3D-слоя Xmas с учётом только что добавленных объектов. */
@@ -17779,6 +17885,9 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   syncRelationUrl();
   // Сразу убираем локальный черновик из localStorage: иначе после перезагрузки
   // (или в другой вкладке) старые правки могут восстановиться и уйти в OSM повторно.
+  routeHistoryCache.clear();
+  routeHistoryRenderedId = null;
+  routeHistorySeq++;
   savedLocalDraft = null;
   saveLocalDraftNow();
 }

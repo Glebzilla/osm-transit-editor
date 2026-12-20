@@ -2195,6 +2195,13 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
 .member-row .member-role-badge { margin-left: auto; }
 
 /* Название выбранного маршрута в простом режиме (не уезжает со списком) */
+.route-history { margin: 6px 0 2px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: #0d1523; color: var(--muted); font-size: 10.5px; line-height: 1.4; max-height: 140px; overflow: auto; }
+.route-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px; color: var(--text); font-size: 10.5px; font-weight: 600; }
+.route-history-head a, .route-history-row a { color: #8fb8ff; text-decoration: none; font-weight: 400; }
+.route-history-head a:hover, .route-history-row a:hover { text-decoration: underline; }
+.route-history-row { padding: 1px 0; overflow-wrap: anywhere; }
+.route-history-row b { color: var(--text); font-weight: 600; }
+.route-history-empty { color: var(--muted); }
 .route-subtitle { display: none; margin: 2px 0 6px; color: #dbe7ff; font-size: 11px; line-height: 1.35; }
 body:not(.pro-ui) .route-subtitle { display: block; }
 body:not(.pro-ui) .route-subtitle:empty { display: none; }

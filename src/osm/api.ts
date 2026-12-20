@@ -93,6 +93,36 @@ export async function fetchRelationFull(id: number): Promise<OsmData> {
 }
 
 /** Только само отношение (теги и состав), без участников — для мастер-маршрутов и их дочерних маршрутов. */
+export interface OsmRelationHistoryEntry {
+  version: number;
+  changeset: number;
+  timestamp: string;
+  user: string;
+  visible: boolean;
+}
+
+/** История версий отношения из OSM API (для панели «История изменений»). */
+export async function fetchRelationHistory(id: number): Promise<OsmRelationHistoryEntry[]> {
+  const xml = await getXml(API + '/relation/' + id + '/history');
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('OSM XML: ошибка разбора истории отношения');
+  const out: OsmRelationHistoryEntry[] = [];
+  for (const el of Array.from(doc.documentElement.children)) {
+    if (el.tagName !== 'relation') continue;
+    const version = Number(el.getAttribute('version'));
+    if (!Number.isFinite(version)) continue;
+    out.push({
+      version,
+      changeset: Number(el.getAttribute('changeset') ?? 0),
+      timestamp: el.getAttribute('timestamp') ?? '',
+      user: el.getAttribute('user') ?? '',
+      visible: el.getAttribute('visible') !== 'false',
+    });
+  }
+  out.sort((a, b) => a.version - b.version);
+  return out;
+}
+
 export async function fetchRelation(id: number): Promise<OsmData> {
   const url = API + '/relation/' + id;
   return parseOsmXml(await getXml(url));
