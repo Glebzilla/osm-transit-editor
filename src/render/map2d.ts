@@ -1128,6 +1128,25 @@ export class Map2D {
     return bbox;
   }
 
+  /** Мини-вычислитель выражений стиля MapLibre для paint-свойств (get/==/all/case). */
+  private evaluateStyleExpression(expr: unknown, props: Record<string, unknown>): unknown {
+    if (!Array.isArray(expr)) return expr;
+    const op = expr[0];
+    const ev = (value: unknown): unknown => this.evaluateStyleExpression(value, props);
+    if (op === 'get') return props[String(ev(expr[1]))];
+    if (op === '==') return ev(expr[1]) === ev(expr[2]);
+    if (op === '!=') return ev(expr[1]) !== ev(expr[2]);
+    if (op === 'all') return expr.slice(1).every((part) => !!ev(part));
+    if (op === 'any') return expr.slice(1).some((part) => !!ev(part));
+    if (op === 'case') {
+      for (let i = 1; i + 1 < expr.length; i += 2) {
+        if (ev(expr[i])) return ev(expr[i + 1]);
+      }
+      return expr.length % 2 === 0 ? ev(expr[expr.length - 1]) : undefined;
+    }
+    return undefined;
+  }
+
   private draw(now: number): void {
     const ctx = this.ctx;
     const w = this.width; const h = this.height;
@@ -1314,16 +1333,24 @@ export class Map2D {
         }
       }
     }
-    // Сигналы: стоп-линии/зебры (иконки — в экранном слое)
+    // Сигналы: стоп-линии/зебры (иконки — в экранном слое). Цвет берём из paint
+    // слоя, чтобы старые переходы (legacy=1) подсвечивались оранжевым как в 3D.
     if (this.sourceVisibleByLayer('signals-3d-stop-lines') && this.zoom >= 17) {
       const feats = visibleFeatures('signals-3d-stop-lines');
       const hi = this.layerVisible('signals-3d-stop-lines');
+      const layer = this.layers.get('signals-3d-stop-lines');
+      const fillExpr = layer?.paint?.['fill-color'];
+      const opacityRaw = layer?.paint?.['fill-opacity'];
       for (const f of feats) {
         if (!hi) break;
         ctx.beginPath();
         tracePath(featureCoordinates(f.geometry), true);
-        ctx.fillStyle = '#f5f8fb';
+        const resolved = this.evaluateStyleExpression(fillExpr, (f.properties ?? {}) as Record<string, unknown>);
+        ctx.fillStyle = typeof resolved === 'string' && resolved ? resolved : '#f5f8fb';
+        const opacity = typeof opacityRaw === 'number' ? opacityRaw : 0.95;
+        ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
         ctx.fill('evenodd');
+        ctx.globalAlpha = 1;
       }
     }
     // Области остановок (stop_area) и пунктирные кольца черновика
