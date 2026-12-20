@@ -30,6 +30,7 @@ import {
   buildSplitOsm,
   buildSplitPlan,
   cutNeeded,
+  isAreaWay,
   isSplitFailure,
   replaceDraftWays,
   type AffectedRelation,
@@ -16971,6 +16972,8 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
   const requests: SplitRequest[] = [];
   if (next.path.length === 0 || next.ways.length === 0) return requests;
   const addRequest = (wayId: number, point: LonLat, end: SplitRequest['end']): void => {
+    const requestWay = data.ways.get(wayId);
+    if (requestWay && isAreaWay(requestWay)) return;
     if (requests.some((req) => req.wayId === wayId && distanceMeters(req.point, point) < 0.75)) return;
     const cutNode = nearestDraftStopCutNode(point);
     requests.push({ wayId, point, end, ...(cutNode ? { cutNode } : {}) });

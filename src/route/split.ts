@@ -93,7 +93,25 @@ export function isSplitFailure(value: SplitPlan | SplitFailure): value is SplitF
   return typeof (value as SplitFailure).error === 'string';
 }
 
-/** Проекция точки на полилинию way; null, если узлы way не загружены. */
+/**
+ * Площадной way: area=yes, area:highway или замкнутый полигон (landuse/natural/…).
+ * Такие way нельзя разрезать как линию — замкнутая площадь превратится в незамкнутые куски.
+ */
+export function isAreaWay(way: OsmWay): boolean {
+  const tags = way.tags ?? {};
+  const area = (tags.area ?? '').trim().toLowerCase();
+  if (area === 'yes' || area === 'true' || area === '1') return true;
+  if ((tags['area:highway'] ?? '').trim()) return true;
+  const nodes = way.nodes ?? [];
+  const closed = nodes.length >= 4 && nodes[0] === nodes[nodes.length - 1];
+  if (!closed) return false;
+  // Замкнутый highway без area=yes — обычно кольцевая дорога/разворот; её резать можно.
+  if (tags.highway && !tags.landuse && !tags.natural && !tags.leisure && !tags.building && !tags.amenity) return false;
+  const polygonKeys = ['landuse', 'natural', 'leisure', 'building', 'amenity', 'shop', 'tourism', 'historic', 'place', 'man_made', 'water', 'landcover', 'office', 'healthcare', 'military', 'aeroway', 'boundary'];
+  return polygonKeys.some((key) => !!tags[key]);
+}
+
+/** Проекция точки на полилинию way; null, если узлы way не загружены. *//** Проекция точки на полилинию way; null, если узлы way не загружены. */
 export function projectOnWay(way: OsmWay, data: OsmData, point: LonLat): WayProjection | null {
   if (way.nodes.length < 2) return null;
   const nodes: OsmNode[] = [];
@@ -316,8 +334,30 @@ export async function buildSplitPlan(
   data: OsmData,
   loader: RelationLoader,
 ): Promise<SplitPlan | SplitFailure> {
-  const wanted = requests.filter((request) => data.ways.has(request.wayId));
-  if (wanted.length === 0) return { error: 'way для резки не загружен' };
+  // Защита площадных объектов: area=yes/замкнутые полигоны не режем даже если пришёл запрос.
+  const protectedAreaIds = new Set<number>();
+  const wanted = requests.filter((request) => {
+    const way = data.ways.get(request.wayId);
+    if (!way) return false;
+    if (isAreaWay(way)) {
+      protectedAreaIds.add(way.id);
+      return false;
+    }
+    return true;
+  });
+  if (wanted.length === 0) {
+    if (protectedAreaIds.size > 0) {
+      return {
+        data: { nodes: new Map(data.nodes), ways: new Map(data.ways), relations: new Map(data.relations) },
+        relations: [],
+        affected: [],
+        cuts: [],
+        replacements: new Map(),
+        warnings: ['Площадные объекты (area=yes / замкнутые полигоны) не разрезаются: way ' + [...protectedAreaIds].join(', ')],
+      };
+    }
+    return { error: 'way для резки не загружен' };
+  }
 
   const wayIds = [...new Set(wanted.map((request) => request.wayId))];
   const collected = await collectRelations(wayIds, data, loader);
@@ -349,6 +389,9 @@ export async function buildSplitPlan(
   const pieces = new Map<number, OsmWay[]>();
   const cuts: SplitCut[] = [];
   const warnings: string[] = [];
+  if (protectedAreaIds.size > 0) {
+    warnings.push('Площадные объекты (area=yes / замкнутые полигоны) не разрезаются: way ' + [...protectedAreaIds].join(', '));
+  }
   const modified = new Set<number>();
   // Не пересекаемся с отрицательными id, уже созданными в этом сеансе (повторное изменение без перезагрузки).
   let nextNodeId = FIRST_NODE_ID;
