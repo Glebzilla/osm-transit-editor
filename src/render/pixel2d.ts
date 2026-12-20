@@ -468,6 +468,235 @@ export class PixelRoutesLayer {
   }
 }
 
+// ── Пиксельные спрайты транспорта (вид сверху: стрелка, номер, софиты, тип) ──
+type TransitSpriteKind = 'bus' | 'ebus' | 'trolleybus' | 'tram' | 'rail';
+const TRANSIT_SPRITE_W = 46;
+const TRANSIT_SPRITE_H = 20;
+const transitSpriteCache = new Map<string, HTMLCanvasElement>();
+
+function parseHexColor(color: string | null | undefined): [number, number, number] | null {
+  const raw = String(color ?? '').trim();
+  if (!raw) return null;
+  let hex = raw.startsWith('#') ? raw.slice(1) : raw;
+  if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null;
+  return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+}
+function colorLuminance(color: string | null | undefined): number {
+  const rgb = parseHexColor(color);
+  if (!rgb) return 0.2;
+  const lin = rgb.map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+}
+function contrastInkFor(bodyColor: string): string {
+  return colorLuminance(bodyColor) > 0.5 ? '#111827' : '#ffffff';
+}
+function shadeHexColor(color: string, amount: number): string {
+  const rgb = parseHexColor(color);
+  if (!rgb) return amount < 0 ? '#111827' : '#ffffff';
+  const target = amount < 0 ? [17, 24, 39] : [255, 255, 255];
+  const a = Math.min(1, Math.abs(amount));
+  const out = rgb.map((v, i) => Math.round(v * (1 - a) + target[i] * a));
+  return '#' + out.map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+function spritePixel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string): void {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+}
+function spriteLine(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, color: string): void {
+  let x = Math.round(x0); let y = Math.round(y0);
+  const tx = Math.round(x1); const ty = Math.round(y1);
+  const dx = Math.abs(tx - x); const dy = Math.abs(ty - y);
+  const sx = x < tx ? 1 : -1; const sy = y < ty ? 1 : -1;
+  let err = dx - dy;
+  ctx.fillStyle = color;
+  for (let guard = 0; guard < 200; guard++) {
+    ctx.fillRect(x, y, 1, 1);
+    if (x === tx && y === ty) break;
+    const e2 = err * 2;
+    if (e2 > -dy) { err -= dy; x += sx; }
+    if (e2 < dx) { err += dx; y += sy; }
+  }
+}
+function drawSpriteBulb(ctx: CanvasRenderingContext2D, cx: number, cy: number, color: string): void {
+  const rgb = parseHexColor(color) ?? [253, 224, 71];
+  const fill = 'rgb(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ')';
+  ctx.fillStyle = '#111827';
+  for (let y = -3; y <= 3; y++) {
+    for (let x = -3; x <= 3; x++) {
+      if (x * x + y * y <= 10) ctx.fillRect(cx + x, cy + y, 1, 1);
+    }
+  }
+  ctx.fillStyle = fill;
+  for (let y = -2; y <= 2; y++) {
+    for (let x = -2; x <= 2; x++) {
+      if (x * x + y * y <= 5.5) ctx.fillRect(cx + x, cy + y, 1, 1);
+    }
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.82)';
+  ctx.fillRect(cx - 1, cy - 1, 1, 1);
+}
+function transitSprite(kind: TransitSpriteKind, body: string, ref: string, bulbs: string[]): HTMLCanvasElement {
+  const colorList = bulbs.filter(Boolean).slice(0, 2);
+  const key = [kind, body, ref, colorList.join(',')].join('|');
+  const cached = transitSpriteCache.get(key);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = TRANSIT_SPRITE_W;
+  canvas.height = TRANSIT_SPRITE_H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  ctx.imageSmoothingEnabled = false;
+  const ink = contrastInkFor(body);
+  const outline = shadeHexColor(body, -0.42);
+  const iconInk = colorLuminance(body) > 0.18 ? '#111827' : '#ffffff';
+
+  // Колёса (тёмные пиксельные выступы сверху и снизу кузова)
+  spritePixel(ctx, 7, 2, 5, 2, '#111827');
+  spritePixel(ctx, 26, 2, 5, 2, '#111827');
+  spritePixel(ctx, 7, 16, 5, 2, '#111827');
+  spritePixel(ctx, 26, 16, 5, 2, '#111827');
+
+  // Кузов со ступенчатыми (пиксельно скруглёнными) углами
+  spritePixel(ctx, 3, 4, 32, 12, outline);
+  spritePixel(ctx, 2, 5, 34, 10, outline);
+  spritePixel(ctx, 3, 5, 32, 10, body);
+
+  // Белая/тёмная стрелка направления движения (контрастная к цвету кузова)
+  const acx = 9; const acy = 10;
+  spritePixel(ctx, acx - 5, acy - 1, 6, 2, ink);
+  for (let dy = -4; dy <= 4; dy++) {
+    spritePixel(ctx, acx + 1, acy + dy, Math.max(1, 5 - Math.abs(dy)), 1, ink);
+  }
+
+  // Обозначение типа транспорта
+  if (kind === 'trolleybus') {
+    // Две штанги с токосъёмниками (как на рисунке)
+    spritePixel(ctx, 16, 9, 2, 2, '#111827');
+    spritePixel(ctx, 18, 11, 2, 2, '#111827');
+    spriteLine(ctx, 16, 9, 23, 0, iconInk);
+    spriteLine(ctx, 18, 11, 25, 2, iconInk);
+    spritePixel(ctx, 22, 0, 2, 2, iconInk);
+    spritePixel(ctx, 24, 2, 2, 2, iconInk);
+  } else if (kind === 'tram' || kind === 'rail') {
+    // Дуга токоприёмника
+    const cx = 19; const cy = 10; const r = 4;
+    for (let a = 90; a <= 270; a += 7) {
+      const rad = a * Math.PI / 180;
+      spritePixel(ctx, Math.round(cx + r * Math.cos(rad)), Math.round(cy + r * Math.sin(rad)), 1, 1, iconInk);
+    }
+    spritePixel(ctx, cx, cy - r, 5, 1, iconInk);
+    spritePixel(ctx, cx, cy + r, 5, 1, iconInk);
+  } else if (kind === 'ebus') {
+    // Молния электробуса (пиксельная, с тёмной обводкой)
+    const rows: Array<[number, number, number]> = [
+      [3, 20, 20], [4, 19, 20], [5, 18, 19], [6, 17, 19], [7, 16, 18], [8, 15, 23], [9, 14, 22],
+      [10, 18, 21], [11, 18, 20], [12, 18, 19], [13, 17, 18], [14, 17, 17], [15, 16, 16],
+    ];
+    // Тёмная пиксельная обводка молнии
+    for (let y = 2; y <= 16; y++) {
+      let minX = Infinity; let maxX = -Infinity;
+      for (const [ry, x0, x1] of rows) {
+        if (Math.abs(ry - y) <= 1) { minX = Math.min(minX, x0 - 1); maxX = Math.max(maxX, x1 + 1); }
+      }
+      if (Number.isFinite(minX)) spritePixel(ctx, minX, y, maxX - minX + 1, 1, '#111827');
+    }
+    for (const [y, x0, x1] of rows) spritePixel(ctx, x0, y, x1 - x0 + 1, 1, '#ff9a3c');
+    // жёлтый блик по левому краю
+    for (const [y, x0, x1] of rows) {
+      if (x1 - x0 >= 1) spritePixel(ctx, x0, y, 1, 1, '#ffd34d');
+    }
+  }
+
+  // Номер маршрута (контрастный к цвету кузова)
+  const text = String(ref ?? '').trim();
+  if (text) {
+    let fontSize = 10;
+    let width = 0;
+    while (fontSize >= 5) {
+      ctx.font = '800 ' + fontSize + 'px Arial, "Segoe UI", sans-serif';
+      width = ctx.measureText(text).width;
+      if (width <= 14) break;
+      fontSize--;
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = ink;
+    const cx = 30; const cy = 10;
+    if (width > 14) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(14 / Math.max(1, width), 1);
+      ctx.fillText(text, 0, 0.5);
+      ctx.restore();
+    } else {
+      ctx.fillText(text, cx, cy + 0.5);
+    }
+  }
+
+  // Шарики-софиты спереди
+  if (colorList.length === 1) drawSpriteBulb(ctx, 40, 10, colorList[0]);
+  else if (colorList.length >= 2) {
+    drawSpriteBulb(ctx, 40, 6, colorList[0]);
+    drawSpriteBulb(ctx, 40, 13, colorList[1]);
+  }
+
+  if (transitSpriteCache.size > 600) transitSpriteCache.clear();
+  transitSpriteCache.set(key, canvas);
+  return canvas;
+}
+function isElectricBusGroup2D(group: RouteGroup): boolean {
+  if (group.mode !== 'bus') return false;
+  const tags = group.relation.tags;
+  if (tags.electric_bus === 'yes' || tags.bus === 'electric') return true;
+  const text = (tags.name ?? '') + ' ' + (tags.ref ?? '') + ' ' + (tags.from ?? '') + ' ' + (tags.to ?? '');
+  return /электробус/i.test(text);
+}
+function transitKindForBus(rawKind: string): TransitSpriteKind {
+  if (rawKind === 'ebus') return 'ebus';
+  if (rawKind === 'trolleybus') return 'trolleybus';
+  if (rawKind === 'tram') return 'tram';
+  if (rawKind === 'rail') return 'rail';
+  return 'bus';
+}
+function drawFigurePixel(ctx: CanvasRenderingContext2D, x: number, y: number, headingDeg: number, bearingDeg: number, mode: string, seed: number): void {
+  const s = 2;
+  const prevSmooth = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = false;
+  ctx.save();
+  ctx.translate(Math.round(x), Math.round(y));
+  if (mode !== 'foot') ctx.rotate(((headingDeg - bearingDeg) * Math.PI) / 180);
+  const shirt = ['#ff3d81', '#00d9ff', '#7cff3a', '#ffd21f', '#c44dff', '#ff5a36'][seed % 6];
+  if (mode === 'bicycle') {
+    spritePixel(ctx, -4, 0, 3, 3, '#111827');
+    spritePixel(ctx, 2, 0, 3, 3, '#111827');
+    spritePixel(ctx, -2, -1, 5, 1, '#64748b');
+    spritePixel(ctx, -1, -4, 2, 4, shirt);
+    spritePixel(ctx, -1, -6, 2, 2, '#f2c9a5');
+  } else if (mode === 'horse') {
+    spritePixel(ctx, -4, -1, 8, 3, '#8b5a2b');
+    spritePixel(ctx, 2, -3, 3, 2, '#8b5a2b');
+    spritePixel(ctx, -2, -5, 2, 3, shirt);
+    spritePixel(ctx, -2, -7, 2, 2, '#f2c9a5');
+  } else if (mode === 'ski') {
+    spritePixel(ctx, -5, 1, 10, 1, '#f8fafc');
+    spritePixel(ctx, -1, -5, 2, 5, shirt);
+    spritePixel(ctx, -1, -7, 2, 2, '#f2c9a5');
+  } else {
+    // пешеход (сверху/сбоку — маленькая пиксельная фигурка)
+    spritePixel(ctx, -1, 2, 1, 2, '#1e293b');
+    spritePixel(ctx, 1, 2, 1, 2, '#1e293b');
+    spritePixel(ctx, -1, -1, 3, 3, shirt);
+    spritePixel(ctx, -1, -3, 2, 2, '#f2c9a5');
+  }
+  void s;
+  ctx.restore();
+  ctx.imageSmoothingEnabled = prevSmooth;
+}
+
 interface FleetVehicle2D {
   id: string;
   key: string;
@@ -481,8 +710,8 @@ interface FleetVehicle2D {
   kind: string;
   body: string;
   roof: string;
-  routeColor: string;
-  routeColors: string[];
+  ref: string;
+  bulbs: string[];
 }
 
 export class PixelFleetLayer {
@@ -515,20 +744,12 @@ export class PixelFleetLayer {
       const baseSpeed = mode === 'rail' ? 20 : mode === 'tram' ? 15 : 16;
       const livery = liveryForGroup(group, line[Math.floor(line.length / 2)]);
       const roof = livery.roof ?? livery.body;
-      const routeColors = (() => {
-        const tags = group.relation.tags;
-        const cols: string[] = [];
-        for (const key of ['colour', 'colour:route_bulb']) {
-          const raw = (tags[key] ?? '').trim();
-          if (!raw) continue;
-          for (const part of raw.split(/[;|,]/)) {
-            const c = part.trim();
-            if (!c) continue;
-            cols.push(/^#[0-9a-f]{3,8}$/i.test(c) ? c : c);
-          }
-        }
-        return cols;
-      })();
+      const transitKind: TransitSpriteKind = mode === 'trolleybus' ? 'trolleybus'
+        : mode === 'tram' ? 'tram'
+          : mode === 'rail' ? 'rail'
+            : isElectricBusGroup2D(group) ? 'ebus' : 'bus';
+      const ref = String(group.ref || group.label || '').trim();
+      const bulbs = (group.bulbColors ?? []).filter(Boolean).slice(0, 2);
       for (let i = 0; i < count; i++) {
         const id = group.key + '#' + i;
         this.vehicles.push({
@@ -544,8 +765,8 @@ export class PixelFleetLayer {
           kind: mode,
           body: livery.body,
           roof,
-          routeColor: group.color,
-          routeColors,
+          ref,
+          bulbs,
         });
       }
     }
@@ -584,37 +805,28 @@ export class PixelFleetLayer {
     if (!this.visible || this.vehicles.length === 0) return;
     const bearing = map.getBearing();
     const zoom = map.getZoom();
-    const size = clamp(8 + (zoom - 14) * 2.6, 10, 26);
+    const spriteW = clamp(36 + (zoom - 15) * 5, 34, 78);
+    const spriteH = spriteW * (TRANSIT_SPRITE_H / TRANSIT_SPRITE_W);
     const prevSmooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
     for (const v of this.vehicles) {
       const pose = pointOnPolyline(v.coords, v.cum, v.distance);
       const pt = map.project([pose.lon, pose.lat]);
-      if (pt.x < -size * 2 || pt.y < -size * 2 || pt.x > map.getCanvas().clientWidth + size * 2 || pt.y > map.getCanvas().clientHeight + size * 2) continue;
+      if (pt.x < -spriteW || pt.y < -spriteW || pt.x > map.getCanvas().clientWidth + spriteW || pt.y > map.getCanvas().clientHeight + spriteW) continue;
+      const transit = v.kind === 'bus' || v.kind === 'trolleybus' || v.kind === 'tram' || v.kind === 'rail';
+      if (!transit) {
+        drawFigurePixel(ctx, pt.x, pt.y, pose.heading, bearing, v.kind, hashString(v.id));
+        continue;
+      }
+      const spriteKind: TransitSpriteKind = v.kind === 'trolleybus' ? 'trolleybus'
+        : v.kind === 'tram' ? 'tram'
+          : v.kind === 'rail' ? 'rail'
+            : isElectricBusGroup2D(v.group) ? 'ebus' : 'bus';
+      const sprite = transitSprite(spriteKind, v.body, v.ref, v.bulbs);
       ctx.save();
       ctx.translate(Math.round(pt.x), Math.round(pt.y));
       ctx.rotate(((pose.heading - bearing) * Math.PI) / 180);
-      const w = size * 1.9;
-      const h = size * 0.8;
-      // Пиксельная тень/контур
-      ctx.fillStyle = 'rgba(17,24,39,0.55)';
-      ctx.fillRect(Math.round(-w / 2) - 1, Math.round(-h / 2) - 1, Math.round(w) + 2, Math.round(h) + 2);
-      // Кузов
-      ctx.fillStyle = v.body;
-      ctx.fillRect(Math.round(-w / 2), Math.round(-h / 2), Math.round(w), Math.round(h));
-      // Крыша/полоса
-      ctx.fillStyle = v.roof;
-      ctx.fillRect(Math.round(-w / 2) + 2, Math.round(-h / 2) + 2, Math.round(w) - 4, Math.max(2, Math.round(h * 0.34)));
-      // Окна
-      ctx.fillStyle = 'rgba(224,242,254,0.92)';
-      ctx.fillRect(Math.round(-w / 2) + 3, Math.round(-h / 2) + 2, Math.round(w * 0.22), Math.max(2, Math.round(h * 0.5)));
-      ctx.fillRect(Math.round(w / 2) - 5, Math.round(-h / 2) + 2, Math.round(w * 0.22), Math.max(2, Math.round(h * 0.5)));
-      // Цветные «софиты» маршрута спереди
-      const cols = v.routeColors.length > 0 ? v.routeColors : [v.routeColor];
-      for (let i = 0; i < Math.min(2, cols.length); i++) {
-        ctx.fillStyle = cols[i];
-        ctx.fillRect(Math.round(w / 2) - 2, Math.round(-h / 2) + (i === 0 ? 1 : Math.max(2, Math.round(h / 2))), 2, 2);
-      }
+      ctx.drawImage(sprite, -spriteW / 2, -spriteH / 2, spriteW, spriteH);
       ctx.restore();
     }
     ctx.imageSmoothingEnabled = prevSmooth;
@@ -661,57 +873,27 @@ export class PixelBusLayer {
     if (!this.pose) return;
     const p = this.pose;
     const pt = map.project([p.lon, p.lat]);
-    if (pt.x < -60 || pt.y < -60 || pt.x > map.getCanvas().clientWidth + 60 || pt.y > map.getCanvas().clientHeight + 60) return;
+    if (pt.x < -90 || pt.y < -90 || pt.x > map.getCanvas().clientWidth + 90 || pt.y > map.getCanvas().clientHeight + 90) return;
     const zoom = map.getZoom();
-    const size = clamp(8 + (zoom - 14) * 2.4, 10, 24);
+    const bearing = map.getBearing();
     const figure = p.kind === 'bike' || p.kind === 'walker' || p.kind === 'hiker' || p.kind === 'horse' || p.kind === 'skier';
     const prevSmooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
-    ctx.save();
-    ctx.translate(Math.round(pt.x), Math.round(pt.y));
-    if (!figure) {
-      ctx.rotate(((p.heading - map.getBearing()) * Math.PI) / 180);
-      const w = size * 2.2;
-      const h = size * 0.9;
-      ctx.fillStyle = 'rgba(17,24,39,0.62)';
-      ctx.fillRect(Math.round(-w / 2) - 1, Math.round(-h / 2) - 1, Math.round(w) + 2, Math.round(h) + 2);
-      ctx.fillStyle = p.body;
-      ctx.fillRect(Math.round(-w / 2), Math.round(-h / 2), Math.round(w), Math.round(h));
-      ctx.fillStyle = p.roof;
-      ctx.fillRect(Math.round(-w / 2) + 2, Math.round(-h / 2) + 2, Math.round(w) - 4, Math.max(2, Math.round(h * 0.32)));
-      ctx.fillStyle = 'rgba(224,242,254,0.95)';
-      ctx.fillRect(Math.round(-w / 2) + 3, Math.round(-h / 2) + 2, Math.round(w * 0.22), Math.max(2, Math.round(h * 0.52)));
-      ctx.fillRect(Math.round(w / 2) - 5, Math.round(-h / 2) + 2, Math.round(w * 0.22), Math.max(2, Math.round(h * 0.52)));
-      // Цветные софиты
-      const cols = p.colors.length > 0 ? p.colors : ['#fde047'];
-      for (let i = 0; i < Math.min(2, cols.length); i++) {
-        ctx.fillStyle = cols[i];
-        ctx.fillRect(Math.round(w / 2) - 2, Math.round(-h / 2) + (i === 0 ? 1 : Math.max(2, Math.round(h / 2))), 2, 2);
-      }
-      // Крышная надпись/номер
-      if (p.roofLabel) {
-        ctx.fillStyle = '#111827';
-        ctx.fillRect(-Math.min(8, size * 0.4), -2, Math.min(16, size * 0.8), 4);
-      }
+    if (figure) {
+      drawFigurePixel(ctx, pt.x, pt.y, p.heading, bearing, p.kind === 'bike' ? 'bicycle' : p.kind === 'horse' ? 'horse' : p.kind === 'skier' ? 'ski' : 'foot', 3);
     } else {
-      // Пиксельная фигурка (велосипед/пешеход/лыжник и т. п.)
-      const s = Math.max(3, Math.round(size * 0.35));
-      ctx.fillStyle = 'rgba(17,24,39,0.55)';
-      ctx.fillRect(-s * 2, s, s * 4, s);
-      ctx.fillStyle = p.body;
-      ctx.fillRect(-s, -s * 2, s * 2, s * 3);
-      ctx.fillStyle = '#f2c9a5';
-      ctx.fillRect(-s, -s * 3, s * 2, s);
-      if (p.kind === 'bike' || p.kind === 'horse') {
-        ctx.fillStyle = '#111827';
-        ctx.fillRect(-s * 2, 0, s, s);
-        ctx.fillRect(s, 0, s, s);
-      }
+      const spriteW = clamp(44 + (zoom - 15) * 6, 40, 92);
+      const spriteH = spriteW * (TRANSIT_SPRITE_H / TRANSIT_SPRITE_W);
+      const sprite = transitSprite(transitKindForBus(p.kind), p.body, p.roofLabel, p.colors);
+      ctx.save();
+      ctx.translate(Math.round(pt.x), Math.round(pt.y));
+      ctx.rotate(((p.heading - bearing) * Math.PI) / 180);
+      ctx.drawImage(sprite, -spriteW / 2, -spriteH / 2, spriteW, spriteH);
+      ctx.restore();
     }
-    ctx.restore();
     if (p.terminalBreak && !figure) {
-      // Водитель вышел размяться рядом с машиной
-      const dx = 16; const dy = -12;
+      // Водитель вышел размяться рядом с машиной (пиксельная фигурка)
+      const dx = 18; const dy = -14;
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.fillStyle = '#1e293b';
