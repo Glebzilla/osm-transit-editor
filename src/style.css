@@ -1710,7 +1710,7 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .tip-toast {
   position: fixed;
   left: 50%;
-  bottom: 22px;
+  bottom: 58px;
   transform: translateX(-50%);
   z-index: 1200;
   display: flex;
@@ -1729,7 +1729,7 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .tip-body { flex: 1; min-width: 0; font-size: 12px; line-height: 1.4; }
 .tip-body b { display: block; color: #ffd45c; font-family: "Courier New", monospace; font-size: 12px; margin-bottom: 2px; }
 #tip-close { flex: 0 0 auto; padding: 6px 10px; font-size: 11px; border-radius: 7px; border: 1px solid #3f6ab8; background: #1a2c4a; color: #fff; cursor: pointer; }
-@media (max-width: 700px) { .tip-toast { bottom: 12px; padding: 8px 10px; gap: 8px; } .tip-body { font-size: 11px; } }
+@media (max-width: 700px) { .tip-toast { bottom: 52px; padding: 8px 10px; gap: 8px; } .tip-body { font-size: 11px; } }
 body:not(.pro-ui) #panel header h1 { font-family: "Courier New", monospace; color: #ffd45c; text-shadow: 0 0 8px rgba(255, 205, 90, 0.45); }
 body:not(.pro-ui) #info-panel .info-title { color: #ffd45c; font-family: "Courier New", monospace; }
 
@@ -2877,7 +2877,7 @@ html[dir="rtl"] body { direction: rtl; }
   position: absolute;
   z-index: 10;
   left: 344px;
-  bottom: 12px;
+  bottom: 58px;
   width: 290px;
   max-width: calc(100vw - 356px);
   max-height: 42vh;
