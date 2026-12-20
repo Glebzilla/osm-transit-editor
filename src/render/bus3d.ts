@@ -630,6 +630,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     roofColor?: string,
     driverOut = false,
     roofText = '',
+    altitude = 0,
   ): void {
     if (lon === null || lat === null || vehicle === null) {
       this.root.visible = false;
@@ -708,7 +709,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.hikerModel.visible = vehicle === 'hiker';
     this.horseModel.visible = vehicle === 'horse';
     this.skierModel.visible = vehicle === 'skier';
-    this.root.position.set(m.x - this.origin.x, m.y - this.origin.y, 0);
+    this.root.position.set(m.x - this.origin.x, m.y - this.origin.y, altitude * unit);
     this.root.scale.setScalar(unit);
     this.holder.rotation.y = heading * Math.PI / 180;
 
@@ -737,7 +738,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
       // Стартуем сразу с выныривания, а не с ожидания под землёй.
       const leap = subwayLeapState((now - this.subwayStart) / 1000 + 0.42, 0);
       this.modelPivot.rotation.x = leap.pitch;
-      this.root.position.z = leap.height * unit;
+      this.root.position.z = (altitude + leap.height) * unit;
       const top = leap.height + Math.sin(Math.abs(leap.pitch)) * 26.6 + 3;
       if (!leap.visible || top <= 0) this.root.visible = false;
       this.map?.triggerRepaint();

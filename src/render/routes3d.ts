@@ -5,7 +5,8 @@ import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
-import { routeLines, type RouteGroup } from '../osm/geo';
+import { routeLinesDetailed, type RouteGroup } from '../osm/geo';
+import { elevateRouteLine } from './routeElevation';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 const BASE_ALTITUDE = 0.5;
@@ -30,10 +31,16 @@ const WORM_SOLID_WIDTH = 16;
 const WORM_COLOR = '#ffd166';
 
 /** Режет линию на куски с чередующимися цветами (соседние куски делят точку стыка). */
-function splitColoredLine(coords: LonLat[], colors: string[], chunkMeters = COLOR_CHUNK_METERS): { coords: LonLat[]; color: string }[] {
-  const out: { coords: LonLat[]; color: string }[] = [];
+function splitColoredLine(
+  coords: LonLat[],
+  elevations: number[],
+  colors: string[],
+  chunkMeters = COLOR_CHUNK_METERS,
+): { coords: LonLat[]; elevations: number[]; color: string }[] {
+  const out: { coords: LonLat[]; elevations: number[]; color: string }[] = [];
   let idx = 0;
   let current: LonLat[] = [coords[0]];
+  let currentElevations: number[] = [elevations[0] ?? 0];
   let walked = 0;
   for (let i = 1; i < coords.length; i++) {
     const a = coords[i - 1];
@@ -41,22 +48,27 @@ function splitColoredLine(coords: LonLat[], colors: string[], chunkMeters = COLO
     const segLen = distanceMeters(a, b);
     let pos = 0;
     if (segLen <= 0) continue;
+    const ea = elevations[i - 1] ?? 0;
+    const eb = elevations[i] ?? 0;
     while (segLen - pos > 1e-6) {
       const take = Math.min(chunkMeters - walked, segLen - pos);
       const t = (pos + take) / segLen;
       const point: LonLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      const elevation = ea + (eb - ea) * t;
       current.push(point);
+      currentElevations.push(elevation);
       walked += take;
       pos += take;
       if (walked >= chunkMeters - 1e-6) {
-        out.push({ coords: current, color: colors[idx % colors.length] });
+        out.push({ coords: current, elevations: currentElevations, color: colors[idx % colors.length] });
         idx++;
         current = [point];
+        currentElevations = [elevation];
         walked = 0;
       }
     }
   }
-  if (current.length > 1) out.push({ coords: current, color: colors[idx % colors.length] });
+  if (current.length > 1) out.push({ coords: current, elevations: currentElevations, color: colors[idx % colors.length] });
   return out;
 }
 
@@ -361,16 +373,19 @@ export class Routes3DLayer implements CustomLayerInterface {
       this.groupAltitudes.set(group.key, altitude);
       if (altitude > this.maxRouteAltitude) this.maxRouteAltitude = altitude;
       const palette = group.colors && group.colors.length > 0 ? group.colors : [group.color];
-      for (const coords of routeLines(group.relation, data)) {
-        if (coords.length < 2) continue;
+      for (const detailed of routeLinesDetailed(group.relation, data)) {
+        if (detailed.coords.length < 2) continue;
+        // Мосты (layer>0) поднимаем, до/после моста — плавный подъём/спуск.
+        const elevated = elevateRouteLine(detailed.coords, detailed.segmentLevels);
         const chunks = palette.length > 1
-          ? splitColoredLine(coords, palette)
-          : [{ coords, color: palette[0] }];
+          ? splitColoredLine(elevated.coords, elevated.elevations, palette)
+          : [{ coords: elevated.coords, elevations: elevated.elevations, color: palette[0] }];
         for (const chunk of chunks) {
           if (chunk.coords.length < 2) continue;
           const positions: number[] = [];
-          for (const coord of chunk.coords) {
-            const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
+          for (let i = 0; i < chunk.coords.length; i++) {
+            const coord = chunk.coords[i];
+            const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude + (chunk.elevations[i] ?? 0));
             positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
           }
           const geometry = new LineGeometry();

@@ -55,13 +55,34 @@ export function routeInfo(relation: OsmRelation, slot: number): RouteInfo {
   };
 }
 
-export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
-  const lines: LonLat[][] = [];
-  let current: LonLat[] = [];
+/** Уровень OSM layer для 3D-высоты: мост без layer считается layer=1, тоннели/подземные — 0 (не поднимаем). */
+function wayElevationLevel(tags: Record<string, string>): number {
+  const raw = (tags.layer ?? '').trim().replace(',', '.');
+  if (raw !== '' && Number.isFinite(Number(raw))) {
+    const value = Math.round(Number(raw));
+    return value > 0 ? Math.min(3, value) : 0;
+  }
+  const bridge = (tags.bridge ?? '').trim().toLowerCase();
+  if (bridge && bridge !== 'no') return 1;
+  return 0;
+}
+
+export interface RouteLineDetailed {
+  coords: LonLat[];
+  /** Уровень OSM layer для каждого отрезка coords[i] → coords[i+1] (длина = coords.length - 1). */
+  segmentLevels: number[];
+}
+
+/** Линии маршрута вместе с уровнями (мосты layer=1 и т. п.) по каждому отрезку. */
+export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteLineDetailed[] {
+  const lines: RouteLineDetailed[] = [];
+  let currentCoords: LonLat[] = [];
+  let currentLevels: number[] = [];
 
   const flush = () => {
-    if (current.length > 1) lines.push(current);
-    current = [];
+    if (currentCoords.length > 1) lines.push({ coords: currentCoords, segmentLevels: currentLevels });
+    currentCoords = [];
+    currentLevels = [];
   };
 
   const firstStop = relation.members.find((member) =>
@@ -84,8 +105,8 @@ export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
       if (dEnd < dStart) coords = [...coords].reverse();
     }
     firstWay = false;
-    if (current.length > 0) {
-      const last: LonLat = current[current.length - 1];
+    if (currentCoords.length > 0) {
+      const last: LonLat = currentCoords[currentCoords.length - 1];
       const first = coords[0];
       const end = coords[coords.length - 1];
       if (distanceMeters(last, end) < distanceMeters(last, first)) {
@@ -94,10 +115,22 @@ export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
       if (distanceMeters(last, coords[0]) > 2) flush();
     }
 
-    for (const coord of coords) current.push(coord);
+    const level = wayElevationLevel(way.tags);
+    for (const coord of coords) {
+      if (currentCoords.length === 0) {
+        currentCoords.push(coord);
+      } else {
+        currentCoords.push(coord);
+        currentLevels.push(level);
+      }
+    }
   }
   flush();
   return lines;
+}
+
+export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
+  return routeLinesDetailed(relation, data).map((line) => line.coords);
 }
 
 export function routeFeature(relation: OsmRelation, data: OsmData, slot: number): Feature<MultiLineString | LineString> | null {

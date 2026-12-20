@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
 import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
-import { railTrainKind, routeLines, type RailTrainKind, type RouteGroup } from '../osm/geo';
+import { railTrainKind, routeLinesDetailed, type RailTrainKind, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
+import { elevateRouteLine } from './routeElevation';
 import { liveryForGroup, type VehicleLivery } from './livery';
 import { createEbusSideMaterial, createEbusSideTexture, createRoofLabelMaterial, createRoofLabelTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y, ROOF_LABEL_HEIGHT, ROOF_LABEL_WIDTH } from './ebus';
 
@@ -955,6 +956,8 @@ function drawFigureCanvas(kind: FigureKind): HTMLCanvasElement {
 interface FleetPath {
   xs: Float64Array;
   ys: Float64Array;
+  /** Высота над землёй в точках линии, м (мосты layer>0 с плавными рампами). */
+  alts: Float64Array;
   cum: Float64Array;
   total: number;
   /** Сколько единиц Mercator приходится на 1 метр на широте маршрута. */
@@ -1052,19 +1055,20 @@ function pointSegmentDistance(px: number, py: number, ax: number, ay: number, bx
   return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
-function longestLine(lines: LonLat[][]): { coords: LonLat[]; length: number } | null {
-  let best: LonLat[] | null = null;
+function longestLine(lines: RouteLineDetailed[]): { coords: LonLat[]; segmentLevels: number[]; length: number } | null {
+  let best: RouteLineDetailed | null = null;
   let bestLen = 0;
-  for (const coords of lines) {
+  for (const line of lines) {
+    const coords = line.coords;
     if (coords.length < 2) continue;
     let len = 0;
     for (let i = 1; i < coords.length; i++) len += distanceMeters(coords[i - 1], coords[i]);
     if (len > bestLen) {
       bestLen = len;
-      best = coords;
+      best = line;
     }
   }
-  return best ? { coords: best, length: bestLen } : null;
+  return best ? { coords: best.coords, segmentLevels: best.segmentLevels, length: bestLen } : null;
 }
 
 /**
@@ -1197,13 +1201,14 @@ export class Fleet3DLayer implements CustomLayerInterface {
   /** Пересобирает модели только если изменились маршруты, их геометрия или цвета из OSM. */
   setData(data: OsmData, groups: RouteGroup[]): void {
     const sigParts: string[] = [];
-    const candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[] = [];
+    const candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[] = [];
     for (const group of groups) {
-      const lines = routeLines(group.relation, data);
+      const lines = routeLinesDetailed(group.relation, data);
       let lineCount = 0;
       let points = 0;
       let length = 0;
-      for (const coords of lines) {
+      for (const line of lines) {
+        const coords = line.coords;
         if (coords.length < 2) continue;
         lineCount += 1;
         points += coords.length;
@@ -1211,17 +1216,27 @@ export class Fleet3DLayer implements CustomLayerInterface {
       }
       const osmColors = group.osmColors ?? [];
       const best = longestLine(lines);
-      const livery = liveryForGroup(group, best?.coords[0] ?? lines[0]?.[0] ?? null);
+      const livery = liveryForGroup(group, best?.coords[0] ?? lines[0]?.coords[0] ?? null);
+      // Мосты (layer>0): транспорт поднимается на высоту моста с плавными рампами.
+      let elevatedCoords: LonLat[] | null = null;
+      let elevations: number[] | null = null;
+      let elevationKey = '';
+      if (best) {
+        const elevated = elevateRouteLine(best.coords, best.segmentLevels);
+        elevatedCoords = elevated.coords;
+        elevations = elevated.elevations;
+        if (elevated.maxElevation > 0) elevationKey = Math.round(elevated.maxElevation * 10) + ':' + elevated.coords.length;
+      }
       sigParts.push([
         group.relation.id, group.mode, group.key, group.relation.tags.route ?? '',
         group.relation.tags.network ?? '', group.relation.tags.operator ?? '',
         osmColors.join(','), (group.bulbColors ?? []).join('|'),
         livery.body, livery.roof ?? '', lineCount, points, Math.round(length),
-        group.mode === 'rail' ? railTrainKind(group, data) ?? '' : '',
+        group.mode === 'rail' ? railTrainKind(group, data) ?? '' : '', elevationKey,
       ].join(':'));
-      if (best && best.length >= MIN_PATH_METERS) {
+      if (best && best.length >= MIN_PATH_METERS && elevatedCoords && elevations) {
         const railKind = group.mode === 'rail' ? railTrainKind(group, data) : null;
-        candidates.push({ group, coords: best.coords, length: best.length, livery, railKind });
+        candidates.push({ group, coords: elevatedCoords, elevations, length: best.length, livery, railKind });
       }
     }
     const signature = sigParts.join('|');
@@ -1231,22 +1246,24 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  private buildPath(coords: LonLat[]): FleetPath | null {
+  private buildPath(coords: LonLat[], elevations: number[]): FleetPath | null {
     const n = coords.length;
     const xs = new Float64Array(n);
     const ys = new Float64Array(n);
+    const alts = new Float64Array(n);
     const cum = new Float64Array(n);
     let total = 0;
     for (let i = 0; i < n; i++) {
       const m = MercatorCoordinate.fromLngLat(coords[i] as [number, number], 0);
       xs[i] = m.x - this.origin.x;
       ys[i] = m.y - this.origin.y;
+      alts[i] = elevations[i] ?? 0;
       if (i > 0) total += distanceMeters(coords[i - 1], coords[i]);
       cum[i] = total;
     }
     if (total < MIN_PATH_METERS) return null;
     const m0 = MercatorCoordinate.fromLngLat(coords[0] as [number, number], 0);
-    return { xs, ys, cum, total, unit: m0.meterInMercatorCoordinateUnits() };
+    return { xs, ys, alts, cum, total, unit: m0.meterInMercatorCoordinateUnits() };
   }
 
   /** Подсветить ведомую модельку кольцом; null — снять подсветку. */
@@ -1318,7 +1335,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     return best;
   }
 
-  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[]): void {
+  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[]): void {
     const now = performance.now();
     // Запоминаем, где были модельки до пересборки: ведомая не должна «прыгать» на старт.
     this.updatePoses(now);
@@ -1333,7 +1350,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.clearVehicles();
     this.startTime = now;
     for (const candidate of candidates) {
-      const path = this.buildPath(candidate.coords);
+      const path = this.buildPath(candidate.coords, candidate.elevations);
       if (!path) continue;
       const firstKind = vehicleKindForGroup(candidate.group, 0, candidate.railKind);
       const step = countStepForKind(firstKind);
@@ -1576,6 +1593,12 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const dy = path.ys[i] - path.ys[i - 1];
       const gx = path.xs[i - 1] + dx * f;
       const gy = path.ys[i - 1] + dy * f;
+      // Высота моста (layer>0) в текущей точке; рампа уже сглажена в профиле пути.
+      const alt0 = path.alts[i - 1] ?? 0;
+      const alt1 = path.alts[i] ?? 0;
+      const altitude = alt0 + (alt1 - alt0) * f;
+      const grade = seg > 1e-6 ? (alt1 - alt0) / seg : 0;
+      const rampPitch = Math.max(-0.35, Math.min(0.35, -Math.atan(grade)));
       // Метро периодически выпрыгивает из-под земли, летит по дуге и ныряет обратно.
       let height = 0;
       if (vehicle.kind === 'subway') {
@@ -1584,12 +1607,13 @@ export class Fleet3DLayer implements CustomLayerInterface {
         // Видима, только пока хоть нос/хвост состава выступает над землёй.
         const top = height + Math.sin(Math.abs(leap.pitch)) * vehicle.halfLength + 3;
         vehicle.root.visible = leap.visible && top > 0;
-        if (vehicle.pitchGroup) vehicle.pitchGroup.rotation.x = leap.pitch;
+        if (vehicle.pitchGroup) vehicle.pitchGroup.rotation.x = leap.pitch + rampPitch;
         if (vehicle.ring) vehicle.ring.position.z = 0.3 - height;
-      } else if (!vehicle.root.visible) {
-        vehicle.root.visible = true;
+      } else {
+        if (!vehicle.root.visible) vehicle.root.visible = true;
+        if (vehicle.pitchGroup) vehicle.pitchGroup.rotation.x = rampPitch;
       }
-      vehicle.root.position.set(gx, gy, height * path.unit);
+      vehicle.root.position.set(gx, gy, (height + altitude) * path.unit);
       // В Mercator Y растёт на юг, поэтому север — это -dy; курс по часовой от севера.
       const course = Math.atan2(dx, -dy);
       if (!vehicle.sprite) vehicle.holder.rotation.y = course;

@@ -38,7 +38,8 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from './route/split';
-import { groupRoutes, isStopRole, parseOsmBulbColors, routeBounds, routeColor, routeLines, routeMode, routeModeLabel, type RouteGroup, type RouteMode } from './osm/geo';
+import { groupRoutes, isStopRole, parseOsmBulbColors, routeBounds, routeColor, routeLines, routeLinesDetailed, routeMode, routeModeLabel, type RouteGroup, type RouteLineDetailed, type RouteMode } from './osm/geo';
+import { elevateRouteLine } from './render/routeElevation';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
 import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange, type OsmUploadResult, type OsmVersionConflict } from './changeset';
@@ -7980,12 +7981,13 @@ function updateRoutePanel(): void {
       }
       meta.appendChild(row);
     }
-    if (!isTransitGroup(selected)) {
-      // Не-ОТ маршруты (вело, пешие, конные) без остановок: кнопка просмотра как у ОТ.
+    {
+      // Кнопка запуска просмотра для любого маршрута: у ОТ без stop_position
+      // (только платформы) иначе не было ни одной кнопки «поехать».
       const playBtn = document.createElement('button');
       playBtn.type = 'button';
       playBtn.className = 'route-play';
-      playBtn.textContent = '▶ Просмотр отсюда';
+      playBtn.textContent = isTransitGroup(selected) ? '▶ Поехать по маршруту' : '▶ Просмотр отсюда';
       playBtn.title = 'Запустить просмотр маршрута с ближайшей к центру камеры точки';
       playBtn.addEventListener('click', () => void startRouteRun(0, true));
       routeStopsEl.appendChild(playBtn);
@@ -8027,7 +8029,7 @@ function updateRoutePanel(): void {
               if (member) focusExistingMember(member);
             }
           });
-          if (group.stopId !== null) {
+          {
             const stopId = group.stopId;
             const play = document.createElement('button');
             play.className = 'stop-run';
@@ -8035,7 +8037,8 @@ function updateRoutePanel(): void {
             play.title = 'Запустить маршрут от этой остановки';
             play.addEventListener('click', (event) => {
               event.stopPropagation();
-              startRunFromStop(stopId);
+              if (stopId !== null) startRunFromStop(stopId);
+              else if (point) void startRunFromPoint(point);
             });
             row.appendChild(play);
           }
@@ -18871,6 +18874,8 @@ interface RunStop {
 interface RouteRun {
   coords: [number, number][];
   cum: number[];
+  /** Высота мостов (layer>0) в точках маршрута, м (с плавными рампами). */
+  elevations: number[];
   total: number;
   stops: RunStop[];
   distance: number;
@@ -19001,10 +19006,10 @@ function distancePointToLineMeters(point: LonLat, line: LonLat[]): number {
  * прыгая по прямой между концами разных кусков.
  */
 function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | null {
-  const rawLines = routeLines(group.relation, data).filter((line) => line.length >= 2);
+  const rawLines = routeLinesDetailed(group.relation, data).filter((line) => line.coords.length >= 2);
   if (rawLines.length === 0) return null;
   const transit = group.mode === 'bus' || group.mode === 'tram' || group.mode === 'trolleybus' || group.mode === 'rail' || group.mode === 'subway';
-  let ordered: LonLat[][];
+  let ordered: RouteLineDetailed[];
   if (transit) {
     // Общественный транспорт: никаких телепортов между несвязными кусками
     // (иначе после конечной можно «прыгнуть» в начало маршрута из-за короткого
@@ -19013,7 +19018,7 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
     let bestLen = -1;
     for (const line of rawLines) {
       let len = 0;
-      for (let i = 1; i < line.length; i++) len += distanceMeters(line[i - 1], line[i]);
+      for (let i = 1; i < line.coords.length; i++) len += distanceMeters(line.coords[i - 1], line.coords[i]);
       if (len > bestLen) {
         bestLen = len;
         best = line;
@@ -19028,7 +19033,7 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
       if (preferPoint) {
         let bestDist = Infinity;
         for (let index = 0; index < rawLines.length; index++) {
-          const d = distancePointToLineMeters(preferPoint, rawLines[index]);
+          const d = distancePointToLineMeters(preferPoint, rawLines[index].coords);
           if (d < bestDist) {
             bestDist = d;
             startIndex = index;
@@ -19038,7 +19043,7 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
         let bestLen = -1;
         for (let index = 0; index < rawLines.length; index++) {
           let len = 0;
-          for (let i = 1; i < rawLines[index].length; i++) len += distanceMeters(rawLines[index][i - 1], rawLines[index][i]);
+          for (let i = 1; i < rawLines[index].coords.length; i++) len += distanceMeters(rawLines[index].coords[i - 1], rawLines[index].coords[i]);
           if (len > bestLen) {
             bestLen = len;
             startIndex = index;
@@ -19048,19 +19053,22 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
     }
     // Куски идут по порядку, начиная с выбранного; между несвязными кусками —
     // нулевая дистанция-граница (телепорт), без прямой линии-перемычки.
-    ordered = [...rawLines.slice(startIndex), ...rawLines.slice(0, startIndex)];
+    ordered = [...rawLines.slice(startIndex), ...rawLines.slice(startIndex + 1), ...rawLines.slice(0, startIndex)];
   }
   const coords: [number, number][] = [];
   const cum: number[] = [];
   const teleports: number[] = [];
+  const elevations: number[] = [];
   let total = 0;
   for (let li = 0; li < ordered.length; li++) {
-    const line = ordered[li];
+    const elevated = elevateRouteLine(ordered[li].coords, ordered[li].segmentLevels);
+    const line = elevated.coords;
     for (let p = 0; p < line.length; p++) {
-      if (p === 0 && li > 0) teleports.push(total);
+      if (p === 0 && li > 0 && coords.length > 0) teleports.push(total);
       if (p > 0) total += distanceMeters(line[p - 1], line[p]);
       coords.push([line[p][0], line[p][1]]);
       cum.push(total);
+      elevations.push(elevated.elevations[p] ?? 0);
     }
   }
   if (coords.length < 2) return null;
@@ -19084,6 +19092,7 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
   return {
     coords,
     cum,
+    elevations,
     total,
     teleports,
     teleportIndex: 0,
@@ -19123,7 +19132,7 @@ function flashTeleport(): void {
   teleportFlashTimer = window.setTimeout(() => el?.classList.remove('show'), 480);
 }
 
-function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number; heading: number } {
+function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number; heading: number; altitude: number } {
   let i = 1;
   while (i < run.cum.length - 1 && run.cum[i] < distance) i++;
   const segLength = run.cum[i] - run.cum[i - 1] || 1;
@@ -19132,11 +19141,14 @@ function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number
   const b = run.coords[i];
   const lon = a[0] + (b[0] - a[0]) * t;
   const lat = a[1] + (b[1] - a[1]) * t;
+  const altA = run.elevations[i - 1] ?? 0;
+  const altB = run.elevations[i] ?? 0;
+  const altitude = altA + (altB - altA) * t;
   const heading = Math.atan2(
     (b[0] - a[0]) * Math.cos((lat * Math.PI) / 180),
     b[1] - a[1],
   ) * 180 / Math.PI;
-  return { lon, lat, heading: (heading + 360) % 360 };
+  return { lon, lat, heading: (heading + 360) % 360, altitude };
 }
 
 /** Кнопка «ехать» на карте, когда запуск маршрута ждёт на остановке. */
@@ -19560,7 +19572,7 @@ function runFrame(now: number): void {
   } else if (!terminalBreak) {
     run.terminalHideAt = 0;
   }
-  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''));
+  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''), pose.altitude);
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   if (!driving && run.areaReloadAt && now >= run.areaReloadAt) {
     run.areaReloadAt = 0;
@@ -19712,6 +19724,18 @@ async function startRunFromStop(nodeId: number): Promise<void> {
   if (!run) return;
   const stop = run.stops.find((item) => item.nodeId === nodeId);
   void startRouteRun(stop ? stop.distance : 0, false, hint);
+}
+
+/** Запуск маршрута от платформы/точки (если в отношении нет stop_position). */
+async function startRunFromPoint(point: LonLat): Promise<void> {
+  const group = selectedGroup();
+  if (!group) return;
+  await ensureFullRelation(group.key);
+  const fresh = selectedGroup() ?? group;
+  const run = buildRun(fresh, point);
+  if (!run) return;
+  const distance = projectDistance(run.coords, run.cum, point);
+  void startRouteRun(distance, false, point);
 }
 
 function updateRunButtons(): void {

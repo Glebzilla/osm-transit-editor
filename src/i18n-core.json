@@ -328,7 +328,8 @@
     "Данные © участники OpenStreetMap. Подложка и подписи © Esri.",
     "Или задайте вопрос в Telegram-группе:",
     "Telegram-группа",
-    "· или лично автору:"
+    "· или лично автору:",
+    "▶ Поехать по маршруту"
   ],
   "translations": {
     "en": {
@@ -659,7 +660,8 @@
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Feedback and suggestions can be sent through the «Feedback» form or in the «OSM Transit Editor» Telegram group.",
       "Или задайте вопрос в Telegram-группе:": "Or ask a question in the Telegram group:",
       "Telegram-группа": "Telegram group",
-      "· или лично автору:": "· or contact the author directly:"
+      "· или лично автору:": "· or contact the author directly:",
+      "▶ Поехать по маршруту": "▶ Ride the route"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -989,7 +991,8 @@
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 يمكن إرسال الملاحظات والاقتراحات عبر نموذج «الملاحظات» أو في مجموعة تيليجرام «OSM Transit Editor».",
       "Или задайте вопрос в Telegram-группе:": "أو اطرح سؤالك في مجموعة تيليجرام:",
       "Telegram-группа": "مجموعة تيليجرام",
-      "· или лично автору:": "· أو تواصل مع المؤلف مباشرة:"
+      "· или лично автору:": "· أو تواصل مع المؤلف مباشرة:",
+      "▶ Поехать по маршруту": "▶ تجول على الخط"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1319,7 +1322,8 @@
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 反馈和建议可通过「反馈」表单发送，或在「OSM Transit Editor」Telegram 群组中发送。",
       "Или задайте вопрос в Telegram-группе:": "或在 Telegram 群组中提问：",
       "Telegram-группа": "Telegram 群组",
-      "· или лично автору:": "· 或直接联系作者："
+      "· или лично автору:": "· 或直接联系作者：",
+      "▶ Поехать по маршруту": "▶ 沿线行驶"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -1649,7 +1653,8 @@
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Les avis et suggestions peuvent être envoyés via le formulaire « Avis » ou dans le groupe Telegram « OSM Transit Editor ».",
       "Или задайте вопрос в Telegram-группе:": "Ou posez votre question dans le groupe Telegram :",
       "Telegram-группа": "Groupe Telegram",
-      "· или лично автору:": "· ou contactez l'auteur directement :"
+      "· или лично автору:": "· ou contactez l'auteur directement :",
+      "▶ Поехать по маршруту": "▶ Parcourir la ligne"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -1979,7 +1984,8 @@
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Los comentarios y sugerencias se pueden enviar mediante el formulario «Comentarios» o en el grupo de Telegram «OSM Transit Editor».",
       "Или задайте вопрос в Telegram-группе:": "O pregunta en el grupo de Telegram:",
       "Telegram-группа": "Grupo de Telegram",
-      "· или лично автору:": "· o escribe directamente al autor:"
+      "· или лично автору:": "· o escribe directamente al autor:",
+      "▶ Поехать по маршруту": "▶ Recorrer la ruta"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
@@ -2080,7 +2086,8 @@
       "Не найдено: {text}": "Не найдено: {text}",
       "Найдено: {result}": "Найдено: {result}",
       "Ошибка поиска: {error}": "Ошибка поиска: {error}",
-      "· или лично автору:": "· или лично автору:"
+      "· или лично автору:": "· или лично автору:",
+      "▶ Поехать по маршруту": "▶ Поехать по маршруту"
     }
   }
 }
