@@ -92,7 +92,7 @@
       <section class="stops-new" data-modes="stops">
         <label title="Новые остановки и платформы, созданные в локальном черновике, но ещё не загруженные в OSM">Новые остановки и платформы</label>
         <div class="actions">
-          <button id="add-stop" title="Поставить платформу в реальном месте на карте; stop_position создастся автоматически при выборе платформы на маршруте">+ Платформа</button>
+          <button id="add-stop" title="Поставить платформу в реальном месте на карте (клавиша 1); stop_position создастся автоматически при выборе платформы на маршруте">+ Платформа</button>
           <button id="clear-local-edits" type="button" title="Убрать все локальные несохранённые новые остановки/платформы/отношения и черновик (например, если вы уже загрузили их через JOSM)">Очистить всё</button>
         </div>
         <div id="stop-form" class="stop-form platform-form hidden">
@@ -262,6 +262,7 @@
                   <div class="road-seg" data-road-group="direction">
                     <button type="button" data-road-dir="forward">Вперёд →</button>
                     <button type="button" data-road-dir="backward">← Назад</button>
+                    <button type="button" data-road-dir="both" id="road-dir-both">Во все стороны</button>
                   </div>
                 </td>
               </tr>
@@ -467,20 +468,26 @@
     </aside>
     <aside id="route-panel">
       <header>
-        <h2>Маршруты</h2>
+        <div class="side-tabs" role="tablist" aria-label="Списки маршрутов и остановок">
+          <button type="button" id="side-tab-routes" class="side-tab active" role="tab" aria-selected="true" aria-controls="routes-pane" title="Маршруты общественного транспорта">Маршруты</button>
+          <button type="button" id="side-tab-stops" class="side-tab" role="tab" aria-selected="false" aria-controls="stops-pane" title="Остановки и платформы">Остановки</button>
+        </div>
         <div class="head-right">
           <span id="route-count" class="count"></span>
-          <button id="route-filter" class="icon-btn" title="Показывать только видимые маршруты" aria-pressed="true">
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path d="M1.8 2.2h12.4L9.6 7.9v4.8l-3.2 1.5V7.9L1.8 2.2z"
-                    fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-            </svg>
-          </button>
         </div>
       </header>
+      <div id="routes-pane" class="side-pane">
       <div class="route-find">
-        <input id="route-id" placeholder="номер (6, 10а), название или relation id" value="1276545" />
+        <input id="route-id" placeholder="номер (6, 10а), название или relation id" value="1276545" title="Поиск маршрута; клавиша / — фокус в поиск" />
         <button id="load-route">Найти</button>
+      </div>
+      <div class="side-filter-row">
+        <select id="route-filter-mode" title="Фильтр списка маршрутов" aria-label="Фильтр маршрутов">
+          <option value="view">Маршруты в кадре</option>
+          <option value="all">Все загруженные</option>
+          <option value="problems">С проблемами</option>
+          <option value="legacy">Старые (не PTv2)</option>
+        </select>
       </div>
       <div id="route-pins-bar" class="route-pins-bar hidden">
         <span id="route-pins-info"></span>
@@ -515,6 +522,30 @@
             <button id="route-delete" title="Удалить маршрут из OSM (несколько подтверждений; уйдёт при экспорте/загрузке изменений)">Удалить</button>
           </div>
         </div>
+      </section>
+      </div>
+      <section id="stops-pane" class="side-pane hidden" role="tabpanel" aria-labelledby="side-tab-stops">
+        <div class="route-find">
+          <input id="stop-search" placeholder="название, #id или номер маршрута" spellcheck="false" autocomplete="off" title="Поиск остановок по названию (включая name:*), OSM-id (#14506675755) или номеру маршрута" />
+        </div>
+        <div class="side-filter-row">
+          <select id="stop-filter-mode" title="Фильтр остановок" aria-label="Фильтр остановок">
+            <option value="all">Все остановки</option>
+            <option value="view">В кадре</option>
+            <option value="problems">Проблемные</option>
+            <option value="noroutes">Без маршрутов</option>
+          </select>
+          <select id="stop-sort-mode" title="Сортировка остановок" aria-label="Сортировка остановок">
+            <option value="center">Ближе к центру</option>
+            <option value="name">По названию</option>
+          </select>
+        </div>
+        <div id="stop-route-filter-bar" class="stop-route-filter-bar hidden">
+          <span id="stop-route-filter-text"></span>
+          <button type="button" id="stop-route-filter-clear" title="Снять фильтр по маршруту">×</button>
+        </div>
+        <div id="stop-list-count" class="stops-panel-meta"></div>
+        <div id="stop-list" class="stop-list"></div>
       </section>
     </aside>
 

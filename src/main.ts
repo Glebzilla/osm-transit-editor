@@ -1233,8 +1233,21 @@ function syncRelationUrl(): void {
   }
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
 }
-let routeFilterAll = false;
+type SideTab = 'routes' | 'stops';
+type RouteFilterMode = 'view' | 'all' | 'problems' | 'legacy';
+type StopFilterMode = 'all' | 'view' | 'problems' | 'noroutes';
+type StopSortMode = 'center' | 'name';
+let sideTab: SideTab = 'routes';
+let routeFilterMode: RouteFilterMode = 'view';
+try {
+  const saved = localStorage.getItem('otc.routeFilterMode');
+  if (saved === 'view' || saved === 'all' || saved === 'problems' || saved === 'legacy') routeFilterMode = saved;
+} catch { /* ignore */ }
 let routeQuery = '';
+let stopQuery = '';
+let stopFilterMode: StopFilterMode = 'all';
+let stopSortMode: StopSortMode = 'center';
+let stopRouteFilterKey: string | null = null;
 const routeCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 let pendingPlatformForStop: StopCandidate | null = null;
 let pendingStopForPlatform: ExistingPlatformSel | null = null;
@@ -1776,7 +1789,10 @@ function nearestJunctionCandidate(point: [number, number]): { candidate: Junctio
 
 function setMode(mode: UiMode): void {
   const wasFollowing = !!fleetFollow;
+  const prevMode = uiMode;
   uiMode = mode;
+  if (mode === 'stops') sideTab = 'stops';
+  else if (prevMode === 'stops') sideTab = 'routes';
   if (mode === 'view' && selectedRouteKey && !viewPinnedRoutes.has(selectedRouteKey)) {
     viewPinnedRoutes.clear();
     viewPinnedRoutes.add(selectedRouteKey);
@@ -1812,6 +1828,7 @@ function setMode(mode: UiMode): void {
   if (mode !== 'stops') resetRoadNodeEditor();
   // Секции с data-modes="stops" снова показываются при входе в «Остановки»;
   // блок «Выбранная остановка» должен оставаться скрытым, пока ничего не выбрано.
+  updateSideTabsUi();
   renderStopEdit();
   renderDraftMembers();
   applyDetailStyle();
@@ -4020,8 +4037,9 @@ function setRoadNodeKind(kind: string): void {
   const oldCrossingOptions = crossingOptions(node.tags);
   const oldSignals = oldCrossingOptions.signals ? 'yes' : 'no';
   const oldMarkings = oldCrossingOptions.marked ? oldCrossingOptions.markings : 'no';
-  const oldTrafficDirection = (node.tags['traffic_signals:direction'] ?? node.tags.direction ?? '').trim().toLowerCase() === 'backward'
-    ? 'backward' : 'forward';
+  const rawTrafficDirection = (node.tags['traffic_signals:direction'] ?? node.tags.direction ?? '').trim().toLowerCase();
+  const oldTrafficDirection = rawTrafficDirection === 'backward'
+    ? 'backward' : rawTrafficDirection === 'both' ? 'both' : 'forward';
   if (kind === 'stop_position') {
     tags.public_transport = 'stop_position';
     const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(node.id)[0];
@@ -4086,7 +4104,9 @@ function setRoadNodeOption(option: 'direction' | 'calming' | 'marked' | 'signals
       label = 'приподнятый переход';
     }
   } else if (option === 'direction' && (kind === 'give_way' || kind === 'stop' || kind === 'traffic_signals')) {
-    const dirValue = value === 'backward' ? 'backward' : 'forward';
+    const dirValue = kind === 'traffic_signals'
+      ? (value === 'backward' ? 'backward' : value === 'both' ? 'both' : 'forward')
+      : (value === 'backward' ? 'backward' : 'forward');
     if (kind === 'traffic_signals') {
       tags['traffic_signals:direction'] = dirValue;
       delete tags.direction;
@@ -4134,15 +4154,23 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
   if (kind === 'calming' || raised) {
     const calm = tags?.traffic_calming ?? (raised ? 'table' : 'bump');
     if (calm === 'bump' || calm === 'hump') {
-      const w = calm === 'hump' ? 34 : 14;
+      const w = calm === 'hump' ? 34 : 16;
       const x = 80 - w / 2;
       // тень/скосы
-      px(x - 2, 25, w + 4, 34, '#1f2733');
-      px(x, 24, w, 36, '#d9a92f');
-      // чёрно-жёлтые полосы поперёк
-      for (let y = 26; y < 59; y += 8) px(x + 1, y, w - 2, 4, '#1b1f27');
-      px(x + 1, 24, w - 2, 2, '#ffe27a');
-      px(x, 56, w, 4, '#8f6d1f');
+      px(x - 2, 25, w + 4, 34, '#1a1f28');
+      px(x, 24, w, 36, '#2a303a');
+      // шахматная разметка (как на реальном «лежачем полицейском»)
+      const rows = 6;
+      const cols = Math.max(2, Math.round(w / 6));
+      const cw = w / cols;
+      const ch = 36 / rows;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          px(x + c * cw, 24 + r * ch, cw, ch, (r + c) % 2 === 0 ? '#f2f5fa' : '#1b1f27');
+        }
+      }
+      px(x - 1, 24, 1, 36, '#12161d');
+      px(x + w, 24, 1, 36, '#12161d');
     } else {
       // приподнятый стол / приподнятый переход
       px(46, 20, 68, 44, '#1a222f');
@@ -4186,23 +4214,29 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
     px(13, 33, 40, 2, '#ffffff');
   }
 
-  // указатель направления для «уступить»/STOP
+  // указатель направления для «уступить»/STOP/светофора
   if (kind === 'give_way' || kind === 'stop' || kind === 'traffic_signals') {
-    const backward = kind === 'traffic_signals'
-      ? (tags?.['traffic_signals:direction'] ?? tags?.direction) === 'backward'
-      : tags?.direction === 'backward';
-    const ax = backward ? 56 : 12;
-    const dir = backward ? -1 : 1;
-    // стрелка
-    px(ax, 12, 24, 4, '#8fe4ff');
-    if (dir > 0) {
-      px(ax + 20, 8, 4, 12, '#8fe4ff');
-      px(ax + 24, 10, 3, 8, '#8fe4ff');
-      px(ax + 27, 12, 3, 4, '#8fe4ff');
+    const raw = kind === 'traffic_signals'
+      ? String(tags?.['traffic_signals:direction'] ?? tags?.direction ?? '')
+      : String(tags?.direction ?? '');
+    const drawDirArrow = (backward: boolean): void => {
+      const ax = backward ? 56 : 12;
+      px(ax, 12, 24, 4, '#8fe4ff');
+      if (!backward) {
+        px(ax + 20, 8, 4, 12, '#8fe4ff');
+        px(ax + 24, 10, 3, 8, '#8fe4ff');
+        px(ax + 27, 12, 3, 4, '#8fe4ff');
+      } else {
+        px(ax - 4, 8, 4, 12, '#8fe4ff');
+        px(ax - 7, 10, 3, 8, '#8fe4ff');
+        px(ax - 10, 12, 3, 4, '#8fe4ff');
+      }
+    };
+    if (kind === 'traffic_signals' && raw === 'both') {
+      drawDirArrow(false);
+      drawDirArrow(true);
     } else {
-      px(ax - 4, 8, 4, 12, '#8fe4ff');
-      px(ax - 7, 10, 3, 8, '#8fe4ff');
-      px(ax - 10, 12, 3, 4, '#8fe4ff');
+      drawDirArrow(raw === 'backward');
     }
   }
 
@@ -4281,6 +4315,8 @@ function updateRoadNodeUi(): void {
   const active = proUi && uiMode === 'stops' && roadNodeEdit;
   // Старые переходы подсвечиваются оранжевым во всём режиме «Остановки» (Pro), не только при редактировании точек.
   signals3d.setCrossingHighlight(proUi && uiMode === 'stops');
+  // Шахматная разметка лежачих полицейских видна в режиме «Остановки».
+  signals3d.setCalmingVisible(uiMode === 'stops');
   const toggle = document.getElementById('road-edit-toggle') as HTMLButtonElement | null;
   const insertBtn = document.getElementById('road-insert-toggle') as HTMLButtonElement | null;
   if (toggle) {
@@ -4293,9 +4329,9 @@ function updateRoadNodeUi(): void {
     insertBtn.textContent = roadInsertMode ? 'Отменить вставку' : '+ Точка';
     insertBtn.title = active
       ? (roadInsertMode
-        ? 'Отменить вставку точки (N или Esc)'
-        : 'Вставить новую точку в way (N) · затем кликните по дороге')
-      : 'Сначала включите «Редактировать точки»';
+        ? 'Отменить вставку точки (2, N или Esc)'
+        : 'Вставить новую точку в way (2 или N) · затем кликните по дороге')
+      : 'Сначала включите «Редактировать точки» (2)';
   }
   // маркер выбранной точки
   if (roadNodeMarker) {
@@ -4394,7 +4430,12 @@ function updateRoadNodeUi(): void {
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="kind"] button'))) {
     btn.classList.toggle('active', btn.dataset.roadKind === kind);
   }
-  const activeDirection = (node.tags['traffic_signals:direction'] ?? node.tags.direction ?? '').trim().toLowerCase() === 'backward' ? 'backward' : 'forward';
+  const rawActiveDirection = (node.tags['traffic_signals:direction'] ?? node.tags.direction ?? '').trim().toLowerCase();
+  const activeDirection = kind === 'traffic_signals'
+    ? (rawActiveDirection === 'backward' ? 'backward' : rawActiveDirection === 'both' ? 'both' : 'forward')
+    : (rawActiveDirection === 'backward' ? 'backward' : 'forward');
+  const bothDirBtn = document.getElementById('road-dir-both') as HTMLButtonElement | null;
+  if (bothDirBtn) bothDirBtn.classList.toggle('hidden', kind !== 'traffic_signals');
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="direction"] button'))) {
     btn.classList.toggle('active', btn.dataset.roadDir === activeDirection);
   }
@@ -4503,43 +4544,22 @@ function insertRoadNodeAt(hit: RoadSegmentHit): void {
   updateRoadNodeUi();
   setDriveStatus('Точка #' + id + ' вставлена в way #' + hit.wayId);
 }
-function moveRoadNodeTo(id: number, lon: number, lat: number): void {
+/**
+ * Перенести stop_position #id: оторвать от старой линии (не сгибая way), привязать
+ * к ближайшей подходящей дороге (другой или той же) либо оставить вне линии.
+ * Возвращает итоговую точку и way, к которому привязали (null — вне линии).
+ */
+function relocateStopPositionNode(
+  id: number,
+  lon: number,
+  lat: number,
+  historyLabel: string,
+): { attachedWayId: number | null; point: { lon: number; lat: number } } | null {
   const node = data.nodes.get(id);
-  if (!node) return;
+  if (!node) return null;
   const isNew = createdRoadNodes.includes(node);
   const prevPoint = { lon: node.lon, lat: node.lat };
   const prevMoved = movedStops.get(id);
-  const isStopPosition = roadNodeKind(node.tags) === 'stop_position';
-
-  if (!isStopPosition) {
-    const point = { lon, lat };
-    const apply = (): void => {
-      if (isNew) { node.lon = point.lon; node.lat = point.lat; }
-      else setNodeMovedPoint(id, point);
-    };
-    const revert = (): void => {
-      if (isNew) { node.lon = prevPoint.lon; node.lat = prevPoint.lat; }
-      else setNodeMovedPoint(id, prevMoved ?? null);
-    };
-    apply();
-    pushHistory('перенос точки #' + id, () => {
-      revert();
-      refreshGraph(true);
-    }, () => {
-      apply();
-      refreshGraph(true);
-    });
-    // Режим перемещения остаётся включённым: можно кликать по карте и ставить точку дальше.
-    moveTargetRoadNode = id;
-    refreshGraph(true);
-    render();
-    updateRoadNodeUi();
-    setDriveStatus('Точка #' + id + ' на новом месте · кликайте дальше · M или Esc — выключить');
-    return;
-  }
-
-  // stop_position: отрываем от старой линии (не сгибая way) и привязываем к ближайшей
-  // подходящей дороге/рельсам — другой или той же; если рядом дороги нет, оставляем вне линии.
   const oldWays = nodeWaysWithId(id);
   const isEndpointIn = (way: OsmWay): boolean => way.nodes.length > 0 && (way.nodes[0] === id || way.nodes[way.nodes.length - 1] === id);
   const needsReplacement = oldWays.some((way) => isEndpointIn(way));
@@ -4580,8 +4600,6 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
   };
   const beforeWays = snapshotWays();
 
-  // Временный узел-заменитель нужен, чтобы геометрия старой линии не прервалась,
-  // если stop_position была её концом/стыком нескольких way.
   if (replacementNode) data.nodes.set(replacementNode.id, replacementNode);
 
   const nextWayNodes = new Map<number, number[]>();
@@ -4605,10 +4623,7 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
     }
   }
 
-  // Применяем: узел, узел-заменитель (если нужен) и изменённые way.
-  if (replacementNode && !createdRoadNodes.includes(replacementNode)) {
-    createdRoadNodes.push(replacementNode);
-  }
+  if (replacementNode && !createdRoadNodes.includes(replacementNode)) createdRoadNodes.push(replacementNode);
   if (isNew) { node.lon = finalPoint.lon; node.lat = finalPoint.lat; }
   else setNodeMovedPoint(id, finalPoint);
   for (const [wayId, nodes] of nextWayNodes) setWayNodesEdited(wayId, nodes);
@@ -4633,22 +4648,60 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
     else setNodeMovedPoint(id, finalPoint);
     restoreWays(afterWays);
   };
-  pushHistory('перенос stop_position #' + id + (attachedWayId !== null ? ' на way #' + attachedWayId : ' вне линии'), () => {
+  pushHistory(historyLabel, () => {
     applyBefore();
     refreshGraph(true);
   }, () => {
     applyAfter();
     refreshGraph(true);
   });
+  refreshGraph(true);
+  return { attachedWayId, point: finalPoint };
+}
 
-  if (attachedWayId !== null) selectedRoadWayId = attachedWayId;
+function moveRoadNodeTo(id: number, lon: number, lat: number): void {
+  const node = data.nodes.get(id);
+  if (!node) return;
+  const isNew = createdRoadNodes.includes(node);
+  const prevPoint = { lon: node.lon, lat: node.lat };
+  const prevMoved = movedStops.get(id);
+  const isStopPosition = roadNodeKind(node.tags) === 'stop_position';
+
+  if (!isStopPosition) {
+    const point = { lon, lat };
+    const apply = (): void => {
+      if (isNew) { node.lon = point.lon; node.lat = point.lat; }
+      else setNodeMovedPoint(id, point);
+    };
+    const revert = (): void => {
+      if (isNew) { node.lon = prevPoint.lon; node.lat = prevPoint.lat; }
+      else setNodeMovedPoint(id, prevMoved ?? null);
+    };
+    apply();
+    pushHistory('перенос точки #' + id, () => {
+      revert();
+      refreshGraph(true);
+    }, () => {
+      apply();
+      refreshGraph(true);
+    });
+    moveTargetRoadNode = id;
+    refreshGraph(true);
+    render();
+    updateRoadNodeUi();
+    setDriveStatus('Точка #' + id + ' на новом месте · кликайте дальше · M или Esc — выключить');
+    return;
+  }
+
+  const result = relocateStopPositionNode(id, lon, lat, 'перенос stop_position #' + id);
+  if (!result) return;
+  if (result.attachedWayId !== null) selectedRoadWayId = result.attachedWayId;
   else selectedRoadWayId = null;
   moveTargetRoadNode = id;
-  refreshGraph(true);
   render();
   updateRoadNodeUi();
-  setDriveStatus(attachedWayId !== null
-    ? 'Stop_position #' + id + ' перенесена на way #' + attachedWayId + ' · линия не согнута · кликайте дальше · M или Esc — выключить'
+  setDriveStatus(result.attachedWayId !== null
+    ? 'Stop_position #' + id + ' перенесена на way #' + result.attachedWayId + ' · линия не согнута · кликайте дальше · M или Esc — выключить'
     : 'Stop_position #' + id + ' откреплена от линии и стоит отдельно · кликайте ближе к дороге, чтобы привязать · M или Esc — выключить');
 }
 function toggleRoadNodeMoveMode(): void {
@@ -8011,6 +8064,455 @@ function updateRouteHistory(id: number | null): void {
   });
 }
 
+function updateSideTabsUi(): void {
+  const routesTab = document.getElementById('side-tab-routes');
+  const stopsTab = document.getElementById('side-tab-stops');
+  const routesPane = document.getElementById('routes-pane');
+  const stopsPane = document.getElementById('stops-pane');
+  routesTab?.classList.toggle('active', sideTab === 'routes');
+  stopsTab?.classList.toggle('active', sideTab === 'stops');
+  routesTab?.setAttribute('aria-selected', String(sideTab === 'routes'));
+  stopsTab?.setAttribute('aria-selected', String(sideTab === 'stops'));
+  routesPane?.classList.toggle('hidden', sideTab !== 'routes');
+  stopsPane?.classList.toggle('hidden', sideTab !== 'stops');
+}
+
+function setSideTab(tab: SideTab): void {
+  sideTab = tab;
+  updateSideTabsUi();
+  if (tab === 'routes') updateRoutePanel();
+  else updateStopsPanel();
+}
+
+function stopListStopName(stop: StopCandidate): string {
+  if (stop.node.id < 0) {
+    const created = createdStops.find((item) => item.tempId === stop.node.id);
+    return (created?.tags?.name || created?.name || stop.label || 'Остановка').trim();
+  }
+  const tags = editedNodes.get(stop.node.id) ?? data.nodes.get(stop.node.id)?.tags;
+  return (tags?.name || tags?.ref || stop.label || ('Остановка #' + stop.node.id)).trim();
+}
+
+function stopListPlatformName(platform: PlatformCandidate): string {
+  if (platform.ref.type === 'node' && platform.ref.id < 0) {
+    const created = createdPlatforms.find((item) => item.tempId === platform.ref.id);
+    return (created?.tags?.name || created?.name || platform.label || 'Платформа').trim();
+  }
+  const tags = platform.ref.type === 'node'
+    ? (editedNodes.get(platform.ref.id) ?? data.nodes.get(platform.ref.id)?.tags)
+    : (editedWays.get(platform.ref.id) ?? data.ways.get(platform.ref.id)?.tags);
+  return (tags?.name || tags?.ref || platform.label || 'Платформа').trim();
+}
+
+function stopListSourceTags(stop: StopCandidate | null, platform: PlatformCandidate | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (stop) {
+    if (stop.node.id < 0) {
+      const created = createdStops.find((item) => item.tempId === stop.node.id);
+      if (created?.tags) Object.assign(out, created.tags);
+    } else {
+      Object.assign(out, data.nodes.get(stop.node.id)?.tags ?? {}, editedNodes.get(stop.node.id) ?? {});
+    }
+  }
+  if (platform) {
+    if (platform.ref.type === 'node' && platform.ref.id < 0) {
+      const created = createdPlatforms.find((item) => item.tempId === platform.ref.id);
+      if (created?.tags) Object.assign(out, created.tags);
+    } else if (platform.ref.type === 'node') {
+      Object.assign(out, data.nodes.get(platform.ref.id)?.tags ?? {}, editedNodes.get(platform.ref.id) ?? {});
+    } else {
+      Object.assign(out, data.ways.get(platform.ref.id)?.tags ?? {}, editedWays.get(platform.ref.id) ?? {});
+    }
+  }
+  return out;
+}
+
+function stopListAmenities(tags: Record<string, string>): string[] {
+  const icons: string[] = [];
+  if (tags.shelter === 'yes') icons.push('⛱');
+  if (tags.bench === 'yes') icons.push('🪑');
+  if (tags.bin === 'yes') icons.push('🗑');
+  if (tags.lit === 'yes') icons.push('💡');
+  const board = (tags.departures_board ?? '').trim().toLowerCase();
+  if (board && board !== 'no') icons.push('📟');
+  return icons;
+}
+
+function selectStopListGroup(group: {
+  stop: StopCandidate | null;
+  platforms: PlatformCandidate[];
+  lon: number;
+  lat: number;
+}): void {
+  if (uiMode !== 'stops') setMode('stops');
+  const plat = group.platforms[0];
+  if (plat) {
+    if (plat.ref.id < 0) {
+      const created = createdPlatforms.find((item) => item.tempId === plat.ref.id);
+      if (created) selectDraftPlatform(created);
+      else if (group.stop) selectStop(group.stop);
+    } else {
+      const pt = livePlatformPoint(plat.ref) ?? [plat.lon, plat.lat];
+      selectExistingPlatform({
+        id: plat.ref.id,
+        type: plat.ref.type,
+        name: stopListPlatformName(plat),
+        lon: pt[0],
+        lat: pt[1],
+      });
+    }
+  } else if (group.stop) {
+    if (group.stop.node.id < 0) {
+      const created = createdStops.find((item) => item.tempId === group.stop!.node.id);
+      if (created) selectCreated(created);
+      else selectStop(group.stop);
+    } else {
+      selectStop(group.stop);
+    }
+  }
+  map.flyTo({
+    center: [group.lon, group.lat],
+    zoom: Math.max(map.getZoom(), 18),
+    ...(use2D ? {} : { pitch: 55 }),
+    duration: 500,
+  });
+}
+
+function updateStopsPanel(): void {
+  const list = document.getElementById('stop-list') as HTMLDivElement | null;
+  const countEl = document.getElementById('stop-list-count');
+  const headerCount = document.getElementById('route-count');
+  if (!list) return;
+
+  const routeFilterBar = document.getElementById('stop-route-filter-bar');
+  const routeFilterText = document.getElementById('stop-route-filter-text');
+  let routeFilterGroup: RouteGroup | null = null;
+  if (stopRouteFilterKey) {
+    routeFilterGroup = visibleGroups().find((group) => group.key === stopRouteFilterKey)
+      ?? groupRoutes([...data.relations.values()]).find((group) => group.key === stopRouteFilterKey)
+      ?? null;
+    if (!routeFilterGroup) stopRouteFilterKey = null;
+  }
+  if (routeFilterBar && routeFilterText) {
+    routeFilterBar.classList.toggle('hidden', !routeFilterGroup);
+    if (routeFilterGroup) {
+      routeFilterText.textContent = 'Только остановки маршрута ' + routeFilterGroup.label + ' · ' + routeFilterGroup.name;
+    }
+  }
+
+  // Карты stop_area: какие остановки/платформы входят в отношения.
+  const stopAreaIds = new Set<number>();
+  const platformAreaKeys = new Set<string>();
+  const areaStopByPlatform = new Map<string, number>();
+  const addAreaMembers = (members: OsmMember[]): void => {
+    const stopsHere: number[] = [];
+    const platformsHere: string[] = [];
+    for (const member of members) {
+      if (member.type === 'node' && isStopRole(member.role)) stopsHere.push(member.ref);
+      if (isPlatformMemberRole(member.role)) platformsHere.push(member.type + ':' + member.ref);
+    }
+    for (const id of stopsHere) stopAreaIds.add(id);
+    for (const key of platformsHere) {
+      platformAreaKeys.add(key);
+      if (stopsHere.length > 0 && !areaStopByPlatform.has(key)) areaStopByPlatform.set(key, stopsHere[0]);
+    }
+  };
+  for (const relation of data.relations.values()) {
+    if (relation.tags.public_transport !== 'stop_area' || deletedRelations.has(relation.id)) continue;
+    addAreaMembers(relation.members);
+  }
+  for (const area of newAreas) {
+    const members: OsmMember[] = [];
+    members.push({ type: 'node', ref: area.stopId, role: 'stop' });
+    for (const id of area.extraStopIds ?? []) members.push({ type: 'node', ref: id, role: 'stop' });
+    members.push({ type: area.platformType, ref: area.platformId, role: 'platform' });
+    addAreaMembers(members);
+  }
+
+  // Маршруты по членам отношения (один проход по всем транспортным отношениям).
+  const servingByMember = new Map<string, Map<string, RouteGroup>>();
+  for (const group of groupRoutes([...data.relations.values()])) {
+    if (!TRANSIT_MODES.has(group.mode)) continue;
+    for (const member of group.relation.members) {
+      const key = member.type + ':' + member.ref;
+      let map = servingByMember.get(key);
+      if (!map) { map = new Map<string, RouteGroup>(); servingByMember.set(key, map); }
+      map.set(group.key, group);
+    }
+  }
+  const routesForIds = (keys: string[]): RouteGroup[] => {
+    const found = new Map<string, RouteGroup>();
+    for (const key of keys) {
+      const map = servingByMember.get(key);
+      if (!map) continue;
+      for (const [groupKey, group] of map) found.set(groupKey, group);
+    }
+    return [...found.values()].sort((left, right) => routeCollator.compare(left.label || left.name, right.label || right.name));
+  };
+
+  interface TempGroup {
+    stop: StopCandidate | null;
+    platforms: PlatformCandidate[];
+  }
+  const tempGroups: TempGroup[] = [];
+  const groupByStopId = new Map<number, TempGroup>();
+  for (const stop of stopCandidates) {
+    if (deletedStops.has(stop.node.id) || deletedRoadNodes.has(stop.node.id)) continue;
+    const temp: TempGroup = { stop, platforms: [] };
+    tempGroups.push(temp);
+    groupByStopId.set(stop.node.id, temp);
+  }
+  const platformCandidatesActive = platformCandidates.filter((platform) => {
+    if (platform.ref.type === 'node' && (deletedStops.has(platform.ref.id) || deletedRoadNodes.has(platform.ref.id))) return false;
+    return true;
+  });
+  const platformByRef = new Map<string, PlatformCandidate>();
+  for (const platform of platformCandidatesActive) platformByRef.set(platform.ref.type + ':' + platform.ref.id, platform);
+  const attachedPlatformKeys = new Set<string>();
+  const attachPlatform = (group: TempGroup, platform: PlatformCandidate): void => {
+    const key = platform.ref.type + ':' + platform.ref.id;
+    if (attachedPlatformKeys.has(key)) return;
+    attachedPlatformKeys.add(key);
+    group.platforms.push(platform);
+  };
+  // 1) явная привязка stop.platform
+  for (const group of tempGroups) {
+    const ref = group.stop?.platform;
+    if (!ref) continue;
+    const platform = platformByRef.get(ref.type + ':' + ref.id);
+    if (platform) attachPlatform(group, platform);
+  }
+  // 2) через stop_area
+  for (const platform of platformCandidatesActive) {
+    const key = platform.ref.type + ':' + platform.ref.id;
+    if (attachedPlatformKeys.has(key)) continue;
+    const stopId = areaStopByPlatform.get(key);
+    if (stopId !== undefined) {
+      const group = groupByStopId.get(stopId);
+      if (group) attachPlatform(group, platform);
+    }
+  }
+  // 3) по близости (≤35 м) к stop_position
+  const leftoverPlatforms: PlatformCandidate[] = [];
+  for (const platform of platformCandidatesActive) {
+    const key = platform.ref.type + ':' + platform.ref.id;
+    if (attachedPlatformKeys.has(key)) continue;
+    const point = livePlatformPoint(platform.ref) ?? [platform.lon, platform.lat] as LonLat;
+    let bestGroup: TempGroup | null = null;
+    let bestDist = 35;
+    for (const group of tempGroups) {
+      if (!group.stop) continue;
+      const stopPoint = liveNodePoint(group.stop.node.id) ?? [group.stop.lon, group.stop.lat] as LonLat;
+      const d = distanceMeters(point, stopPoint);
+      if (d < bestDist) { bestDist = d; bestGroup = group; }
+    }
+    if (bestGroup) attachPlatform(bestGroup, platform);
+    else leftoverPlatforms.push(platform);
+  }
+  for (const platform of leftoverPlatforms) tempGroups.push({ stop: null, platforms: [platform] });
+
+  interface StopListGroup {
+    key: string;
+    name: string;
+    lon: number;
+    lat: number;
+    stop: StopCandidate | null;
+    platforms: PlatformCandidate[];
+    platformLabels: string[];
+    ids: string[];
+    hasArea: boolean;
+    draft: boolean;
+    problems: string[];
+    problemTitles: string[];
+    routes: RouteGroup[];
+    amenities: string[];
+    searchText: string;
+  }
+
+  const mapBounds = map.getBounds();
+  const center = map.getCenter();
+  const centerPoint: LonLat = [center.lng, center.lat];
+  const groupList: StopListGroup[] = [];
+  for (const temp of tempGroups) {
+    const { stop, platforms } = temp;
+    const stopName = stop ? stopListStopName(stop) : '';
+    const platformLabels = platforms.map((platform) => stopListPlatformName(platform));
+    const name = stopName || platformLabels[0] || 'Остановка';
+    const platformPoint = platforms[0] ? (livePlatformPoint(platforms[0].ref) ?? [platforms[0].lon, platforms[0].lat] as LonLat) : null;
+    const stopPoint = stop ? (liveNodePoint(stop.node.id) ?? [stop.lon, stop.lat] as LonLat) : null;
+    const point = stopPoint ?? platformPoint ?? [center.lng, center.lat] as LonLat;
+    const ids = new Set<string>();
+    if (stop) ids.add('node:' + stop.node.id);
+    for (const platform of platforms) ids.add(platform.ref.type + ':' + platform.ref.id);
+    const idList = [...ids];
+    const hasArea = (stop ? stopAreaIds.has(stop.node.id) : false)
+      || platforms.some((platform) => platformAreaKeys.has(platform.ref.type + ':' + platform.ref.id));
+    const draft = (stop ? stop.node.id < 0 : false) || platforms.some((platform) => platform.ref.id < 0);
+    const routes = routesForIds(idList);
+    const altNames = new Set<string>();
+    const sourceTags = stopListSourceTags(stop, platforms[0] ?? null);
+    for (const [key, value] of Object.entries(sourceTags)) {
+      if ((key === 'name' || key.startsWith('name:')) && value.trim()) altNames.add(value.trim());
+    }
+    for (const label of platformLabels) altNames.add(label);
+    if (stopName) altNames.add(stopName);
+    const problems: string[] = [];
+    const problemTitles: string[] = [];
+    if (!stop && platforms.length > 0) { problems.push('нет stop_position'); problemTitles.push('Платформа без stop_position'); }
+    if (stop && platforms.length === 0) { problems.push('нет платформы'); problemTitles.push('stop_position без платформы'); }
+    if (!hasArea) { problems.push('нет stop_area'); problemTitles.push('Нет отношения stop_area'); }
+    if (routes.length === 0) { problems.push('нет маршрутов'); problemTitles.push('Не входит ни в один загруженный маршрут'); }
+    const amenities = stopListAmenities(sourceTags);
+    const searchParts = [
+      name, ...altNames, ...problems, ...idList,
+      ...routes.flatMap((route) => [route.label, route.ref, route.name]),
+    ];
+    groupList.push({
+      key: stop ? 'stop:' + stop.node.id : 'platform:' + platforms[0].ref.type + ':' + platforms[0].ref.id,
+      name,
+      lon: point[0],
+      lat: point[1],
+      stop,
+      platforms,
+      platformLabels,
+      ids: idList,
+      hasArea,
+      draft,
+      problems,
+      problemTitles,
+      routes,
+      amenities,
+      searchText: searchParts.join(' '),
+    });
+  }
+
+  const queryRaw = stopQuery.trim();
+  const query = routeSearchKey(queryRaw);
+  const queryCompact = routeSearchCompact(queryRaw);
+  const idQuery = /^#?d+$/.test(queryRaw) ? queryRaw.replace(/^#/, '') : '';
+  const inView = (group: StopListGroup): boolean => {
+    const west = mapBounds.getWest();
+    const east = mapBounds.getEast();
+    const south = mapBounds.getSouth();
+    const north = mapBounds.getNorth();
+    return group.lon >= west && group.lon <= east && group.lat >= south && group.lat <= north;
+  };
+  const filtered = groupList.filter((group) => {
+    if (stopRouteFilterKey && !group.routes.some((route) => route.key === stopRouteFilterKey)) return false;
+    if (stopFilterMode === 'view' && !inView(group)) return false;
+    if (stopFilterMode === 'problems' && group.problems.length === 0) return false;
+    if (stopFilterMode === 'noroutes' && group.routes.length > 0) return false;
+    if (!query) return true;
+    if (routeSearchKey(group.searchText).includes(query) || routeSearchCompact(group.searchText).includes(queryCompact)) return true;
+    if (idQuery && group.ids.some((id) => id.endsWith(':' + idQuery))) return true;
+    return false;
+  });
+  filtered.sort((left, right) => {
+    if (stopSortMode === 'name') return routeCollator.compare(left.name, right.name);
+    const dl = distanceMeters(centerPoint, [left.lon, left.lat]);
+    const dr = distanceMeters(centerPoint, [right.lon, right.lat]);
+    if (Math.abs(dl - dr) > 0.01) return dl - dr;
+    return routeCollator.compare(left.name, right.name);
+  });
+
+  if (countEl) {
+    const totalProblems = groupList.filter((group) => group.problems.length > 0).length;
+    countEl.textContent = 'Показано: ' + filtered.length + ' из ' + groupList.length
+      + (totalProblems > 0 ? ' · проблемных: ' + totalProblems : '');
+  }
+  if (headerCount && sideTab === 'stops') headerCount.textContent = String(filtered.length);
+  list.textContent = '';
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'list-item muted';
+    empty.textContent = groupList.length === 0
+      ? 'Загруженных остановок нет'
+      : 'Нет остановок под текущий фильтр';
+    list.appendChild(empty);
+    return;
+  }
+  for (const group of filtered) {
+    const row = document.createElement('div');
+    row.className = 'stop-item' + (group.draft ? ' draft' : '') + (group.problems.length > 0 ? ' problem' : '');
+    row.dataset.key = group.key;
+    const head = document.createElement('div');
+    head.className = 'stop-item-head';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'stop-item-name';
+    nameEl.textContent = group.name;
+    head.appendChild(nameEl);
+    if (group.platforms.length > 0 && group.stop) {
+      const otherLabels = group.platformLabels.filter((label) => label && label !== group.name);
+      if (otherLabels.length > 0) {
+        const extra = document.createElement('span');
+        extra.className = 'stop-item-extra';
+        extra.textContent = 'платф.: ' + otherLabels.join(', ');
+        head.appendChild(extra);
+      }
+    }
+    if (group.draft) {
+      const badge = document.createElement('span');
+      badge.className = 'stop-badge draft';
+      badge.textContent = 'черновик';
+      head.appendChild(badge);
+    }
+    for (const problem of group.problems) {
+      const badge = document.createElement('span');
+      badge.className = 'stop-badge issue';
+      badge.textContent = problem;
+      head.appendChild(badge);
+    }
+    if (group.amenities.length > 0) {
+      const amen = document.createElement('span');
+      amen.className = 'stop-item-amenities';
+      amen.textContent = group.amenities.join(' ');
+      amen.title = 'Обустройство платформы';
+      head.appendChild(amen);
+    }
+    row.appendChild(head);
+    if (group.routes.length > 0) {
+      const routesRow = document.createElement('div');
+      routesRow.className = 'stop-item-routes';
+      for (const route of group.routes) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'stop-route-chip' + (selectedRouteKey === route.key ? ' active' : '');
+        chip.title = 'Выбрать маршрут ' + route.label + ' — ' + route.name;
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.style.setProperty('--dot', route.color);
+        const text = document.createElement('span');
+        text.textContent = route.label;
+        chip.append(dot, text);
+        chip.addEventListener('click', (event) => {
+          event.stopPropagation();
+          selectRoute(route.key, true);
+          void ensureRelationLoaded(route.key);
+          setSideTab('routes');
+        });
+        routesRow.appendChild(chip);
+      }
+      row.appendChild(routesRow);
+    }
+    if (group.problemTitles.length > 0) {
+      row.title = group.problemTitles.join('; ') + ' · кликните, чтобы показать на карте';
+    } else {
+      row.title = 'Показать остановку на карте';
+    }
+    row.addEventListener('click', () => selectStopListGroup(group));
+    list.appendChild(row);
+  }
+}
+
+function routeGroupHasProblems(group: RouteGroup): boolean {
+  const relation = group.relation;
+  if (isOldSchemeTransitRoute(relation)) return true;
+  if (fullRelations.has(relation.id) && routeGapsFor(relation).length > 0) return true;
+  if (routeStopProblemsForList(relation).length > 0) return true;
+  if (!isCircularRouteRelation(relation) && masterParents.has(relation.id) && !isRouteCoveredByMaster(relation.id)) return true;
+  return false;
+}
+
 function updateRoutePanel(): void {
   syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
@@ -8021,9 +8523,9 @@ function updateRoutePanel(): void {
   const selectedInView = selectedRouteKey;
   const query = routeSearchKey(routeQuery.trim());
   const queryCompact = routeSearchCompact(routeQuery);
-  // При поиске ищем по всем загруженным маршрутам ОТ, даже если включён фильтр
-  // «только видимые»: иначе номер маршрута за пределами экрана не находится.
-  const source = query ? transitOpts : (routeFilterAll ? transitOpts : inView);
+  // При поиске ищем по всем загруженным маршрутам ОТ, независимо от фильтра.
+  const inViewKeys = new Set(inView.map((group) => group.key));
+  const source = query ? transitOpts : (routeFilterMode === 'view' ? inView : transitOpts);
   const rankOf = (group: RouteGroup): number => {
     const ref = routeSearchKey(group.ref ?? '');
     const label = routeSearchKey(group.label ?? '');
@@ -8034,11 +8536,15 @@ function updateRoutePanel(): void {
     if (ref.startsWith(query) || label.startsWith(query) || refC.startsWith(queryCompact) || labelC.startsWith(queryCompact)) return 1;
     return 2;
   };
-  const base = source.filter((group) => {
+  let base = source.filter((group) => {
     if (!query) return true;
     return [group.label, group.name, group.ref, group.relation.tags.from, group.relation.tags.to, String(group.relation.id)]
       .some((value) => routeSearchKey(value ?? '').includes(query) || routeSearchCompact(value ?? '').includes(queryCompact));
   });
+  if (!query) {
+    if (routeFilterMode === 'problems') base = base.filter(routeGroupHasProblems);
+    else if (routeFilterMode === 'legacy') base = base.filter((group) => isOldSchemeTransitRoute(group.relation));
+  }
   base.sort((left, right) => {
     if (query) {
       const diff = rankOf(left) - rankOf(right);
@@ -8061,7 +8567,7 @@ function updateRoutePanel(): void {
   }
   const list = document.getElementById('route-list') as HTMLDivElement;
   const count = document.getElementById('route-count') as HTMLSpanElement;
-  count.textContent = String(groups.length);
+  if (sideTab === 'routes') count.textContent = String(groups.length);
   list.textContent = '';
   if (groups.length === 0) {
     const empty = document.createElement('div');
@@ -8121,7 +8627,7 @@ function updateRoutePanel(): void {
     const from = group.relation.tags.from ?? '';
     const to = group.relation.tags.to ?? '';
     const infoText = group.name
-      + (!routeFilterAll && !inView.some((item) => item.key === group.key) ? ' · вне экрана' : '');
+      + (routeFilterMode === 'view' && !inViewKeys.has(group.key) ? ' · вне экрана' : '');
     if (oldScheme) {
       const oldIcon = document.createElement('span');
       oldIcon.className = 'warn-old-scheme';
@@ -8366,8 +8872,26 @@ function updateRoutePanel(): void {
     }
     if (stopGroups.length > 0) {
       const heading = document.createElement('div');
-      heading.className = 'row';
-      heading.textContent = 'Остановки маршрута: ' + stopGroups.length;
+      heading.className = 'row route-stops-heading';
+      const headingText = document.createElement('span');
+      headingText.textContent = 'Остановки маршрута: ' + stopGroups.length;
+      heading.appendChild(headingText);
+      const openListBtn = document.createElement('button');
+      openListBtn.type = 'button';
+      openListBtn.className = 'link-btn';
+      openListBtn.textContent = 'в списке →';
+      openListBtn.title = 'Открыть остановки этого маршрута на вкладке «Остановки»';
+      openListBtn.addEventListener('click', () => {
+        stopRouteFilterKey = selectedRouteKey;
+        stopFilterMode = 'all';
+        stopQuery = '';
+        const filterSel = document.getElementById('stop-filter-mode') as HTMLSelectElement | null;
+        if (filterSel) filterSel.value = 'all';
+        const searchInput = document.getElementById('stop-search') as HTMLInputElement | null;
+        if (searchInput) searchInput.value = '';
+        setSideTab('stops');
+      });
+      heading.appendChild(openListBtn);
       routeStopsEl.appendChild(heading);
       for (const group of stopGroups) {
         const issue = stopGroupIssue(group);
@@ -8386,6 +8910,45 @@ function updateRoutePanel(): void {
             : 'Показать остановку на карте';
           row.addEventListener('click', () => {
             if (driving) return;
+            // Кросс-переход: остановка из списка маршрута открывается на вкладке «Остановки».
+            if (!routeModification && !routeRedraw) {
+              if (group.stopId !== null) {
+                const cand = stopCandidates.find((item) => item.node.id === group.stopId);
+                if (cand) {
+                  if (uiMode !== 'stops') setMode('stops');
+                  selectStop(cand);
+                  setSideTab('stops');
+                  const pt = stopCoords(cand);
+                  map.flyTo({ center: pt, zoom: Math.max(map.getZoom(), 18.5), ...(use2D ? {} : { pitch: 65 }), duration: 600 });
+                  return;
+                }
+              } else {
+                const member = group.platforms[0];
+                if (member) {
+                  const ref = platformRefOfMember(member);
+                  const platCand = platformCandidates.find((item) => item.ref.type === ref.type && item.ref.id === ref.id);
+                  if (platCand) {
+                    if (uiMode !== 'stops') setMode('stops');
+                    if (ref.id < 0) {
+                      const created = createdPlatforms.find((item) => item.tempId === ref.id);
+                      if (created) selectDraftPlatform(created);
+                    } else {
+                      const pt = livePlatformPoint(ref) ?? [platCand.lon, platCand.lat] as LonLat;
+                      selectExistingPlatform({
+                        id: ref.id,
+                        type: ref.type,
+                        name: stopListPlatformName(platCand),
+                        lon: pt[0],
+                        lat: pt[1],
+                      });
+                    }
+                    setSideTab('stops');
+                    map.flyTo({ center: [platCand.lon, platCand.lat], zoom: Math.max(map.getZoom(), 18.5), ...(use2D ? {} : { pitch: 65 }), duration: 600 });
+                    return;
+                  }
+                }
+              }
+            }
             if (group.stopId !== null) {
               const stopPoint = liveNodePoint(group.stopId);
               if (!stopPoint) return;
@@ -8639,12 +9202,14 @@ function render(): void {
       + ' · остановок: ' + stops + ' · маршрутов: ' + transitCount
     : 'На карте маршрутов: ' + transitCount + ' · остановок: ' + stops);
   updateRoutePanel();
+  if (sideTab === 'stops') updateStopsPanel();
   renderDraftMembers();
   if (uiMode === 'stops') renderStopRoutes();
   setRoadVerticesVisible(map, proUi && uiMode === 'stops' && roadNodeEdit);
   // В Pro-режиме «Остановки» старые переходы подсвечиваются оранжевым по всей карте,
   // даже без включённого редактирования точек.
   signals3d.setCrossingHighlight(proUi && uiMode === 'stops');
+  signals3d.setCalmingVisible(uiMode === 'stops');
   updateRoadNodeUi();
   updateExportButton();
   scheduleLocalDraftSave();
@@ -9203,6 +9768,7 @@ const PRO_TIPS = [
   '🚌 Вождение: W — ехать вперёд и пропустить остановку, Space — включить остановку, A — налево, D — направо, S — назад / сбросить, Esc — остановить запись.',
   '🛑 Esc отменяет текущее действие: размещение платформы или остановки, выбор старта, визуальный режим, окно или запись маршрута.',
   '🚏 В «Остановках» клавиша M включает перемещение выбранной остановки/платформы, Esc — выключает.',
+  '⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге (Pro, «Остановки»), M — переместить выбранное, Delete — удалить, / — поиск по активному списку, Esc — отмена.',
   '📍 Pro-редактор точек дорог: M — двигать выбранную вершину, N или Insert — вставить точку, Delete — удалить нетэгированную вершину, Esc — выход.',
   '🏷️ Визуальный редактор тегов остановки/платформы доступен и в простом, и в Pro-режиме; сырые теги — в сворачиваемом блоке «Все теги».',
   '📟 Табло на платформе различается по departures_board: realtime — зелёный экран с LIVE, delay — оранжевый, timetable — светлый с сеткой, no — без табло.',
@@ -22051,6 +22617,56 @@ function bindUi(): void {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeMakeStopMenu();
   });
+  document.addEventListener('keydown', (event) => {
+    const target = event.target as HTMLElement | null;
+    const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+      || target.tagName === 'SELECT' || target.isContentEditable);
+    if (event.key === 'Escape' && target && (target.id === 'stop-search' || target.id === 'route-id')) {
+      if (target.id === 'stop-search') {
+        stopQuery = '';
+        (target as HTMLInputElement).value = '';
+        updateStopsPanel();
+      } else {
+        routeQuery = '';
+        (target as HTMLInputElement).value = '';
+        updateRoutePanel();
+      }
+      event.preventDefault();
+      return;
+    }
+    if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+    const modalOpen = !!document.querySelector('.split-modal:not(.hidden)');
+    if (event.key === '/') {
+      event.preventDefault();
+      const input = document.getElementById(sideTab === 'stops' ? 'stop-search' : 'route-id') as HTMLInputElement | null;
+      input?.focus();
+      input?.select();
+      return;
+    }
+    if (event.key === '1' && !modalOpen && !driving && !routeModification && !routeRedraw) {
+      event.preventDefault();
+      if (uiMode !== 'stops') setMode('stops');
+      setAddStopMode(!addStopMode);
+      return;
+    }
+    if (event.key === '2' && !modalOpen && !driving && !routeModification && !routeRedraw && uiMode === 'stops') {
+      event.preventDefault();
+      if (!proUi) {
+        setDriveStatus('Создание точки на дороге доступно в Pro-режиме');
+        return;
+      }
+      if (!roadNodeEdit) {
+        roadNodeEdit = true;
+        selectedRoadNodeId = null;
+        selectedRoadWayId = null;
+        map.getCanvas().style.cursor = 'crosshair';
+        render();
+        updateRoadNodeUi();
+      }
+      toggleRoadInsertMode();
+      return;
+    }
+  });
   document.getElementById('make-platform-existing')?.addEventListener('click', () => beginPickExistingPlatformForStop());
 
   map.on('move', positionStopActions);
@@ -22105,18 +22721,38 @@ function bindUi(): void {
   document.getElementById('route-delete-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeRouteDeleteModal();
   });
-  const filterButton = document.getElementById('route-filter') as HTMLButtonElement;
-  const applyFilter = (all: boolean): void => {
-    routeFilterAll = all;
-    // подсвечен, когда включён фильтр «только видимые»
-    filterButton.classList.toggle('active', !all);
-    filterButton.setAttribute('aria-pressed', String(!all));
-    filterButton.title = all ? 'Показать только видимые' : 'Показать все загруженные';
-    try { localStorage.setItem('otc.routeFilter', all ? 'all' : 'visible'); } catch { /* ignore */ }
-    updateRoutePanel();
-  };
-  filterButton.addEventListener('click', () => applyFilter(!routeFilterAll));
-  try { applyFilter(localStorage.getItem('otc.routeFilter') === 'all'); } catch { applyFilter(false); }
+  const routeFilterSelect = document.getElementById('route-filter-mode') as HTMLSelectElement | null;
+  if (routeFilterSelect) {
+    routeFilterSelect.value = routeFilterMode;
+    routeFilterSelect.addEventListener('change', () => {
+      const value = routeFilterSelect.value;
+      routeFilterMode = value === 'all' || value === 'problems' || value === 'legacy' ? value : 'view';
+      try { localStorage.setItem('otc.routeFilterMode', routeFilterMode); } catch { /* ignore */ }
+      updateRoutePanel();
+    });
+  }
+  document.getElementById('side-tab-routes')?.addEventListener('click', () => setSideTab('routes'));
+  document.getElementById('side-tab-stops')?.addEventListener('click', () => setSideTab('stops'));
+  const stopSearchInput = document.getElementById('stop-search') as HTMLInputElement | null;
+  stopSearchInput?.addEventListener('input', () => {
+    stopQuery = stopSearchInput.value;
+    updateStopsPanel();
+  });
+  const stopFilterSelect = document.getElementById('stop-filter-mode') as HTMLSelectElement | null;
+  stopFilterSelect?.addEventListener('change', () => {
+    const value = stopFilterSelect.value;
+    stopFilterMode = value === 'view' || value === 'problems' || value === 'noroutes' ? value : 'all';
+    updateStopsPanel();
+  });
+  const stopSortSelect = document.getElementById('stop-sort-mode') as HTMLSelectElement | null;
+  stopSortSelect?.addEventListener('change', () => {
+    stopSortMode = stopSortSelect.value === 'name' ? 'name' : 'center';
+    updateStopsPanel();
+  });
+  document.getElementById('stop-route-filter-clear')?.addEventListener('click', () => {
+    stopRouteFilterKey = null;
+    updateStopsPanel();
+  });
 
   layoutPanels();
   window.addEventListener('resize', layoutPanels);
@@ -22720,10 +23356,26 @@ function bindUi(): void {
     }
     if (moveTarget) {
       const movedId = moveTarget.node.id;
+      const name = moveTarget.label;
+      const movedNode = data.nodes.get(movedId);
+      if (movedId > 0 && movedNode && roadNodeKind(movedNode.tags) === 'stop_position' && nodeWaysWithId(movedId).length > 0) {
+        const result = relocateStopPositionNode(movedId, event.lngLat.lng, event.lngLat.lat, 'перенос «' + name + '»');
+        if (result) {
+          if (selectedStop && selectedStop.node.id === movedId) {
+            updateActiveStop(map, [result.point.lon, result.point.lat], selectedStop.platform ? livePlatformPoint(selectedStop.platform) : null);
+          }
+          render();
+          renderStopEdit();
+          if (sideTab === 'stops') updateStopsPanel();
+          setDriveStatus(result.attachedWayId !== null
+            ? 'Stop_position «' + name + '» перенесена на way #' + result.attachedWayId + ' · линия не согнута · кликайте дальше · M или Esc — выключить'
+            : 'Stop_position «' + name + '» откреплена от линии и стоит отдельно · кликайте ближе к дороге, чтобы привязать · M или Esc — выключить');
+        }
+        return;
+      }
       const prevMove = movedStops.get(movedId);
       const movedPoint = { lon: event.lngLat.lng, lat: event.lngLat.lat };
       setNodeMovedPoint(movedId, movedPoint);
-      const name = moveTarget.label;
       pushHistory('перенос «' + name + '»', () => {
         setNodeMovedPoint(movedId, prevMove ?? null);
       }, () => {
@@ -23554,6 +24206,7 @@ map.on('moveend', () => {
   // Кадры слежения за моделькой сами двигают камеру — это не повод перестраивать панель и грузить область.
   if (followJumping) return;
   updateRoutePanel();
+  if (sideTab === 'stops') updateStopsPanel();
   if (driving) return;
   if (!followEl.checked) return;
   writeBBoxFromMap();

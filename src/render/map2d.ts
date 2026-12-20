@@ -1355,6 +1355,25 @@ export class Map2D {
         }
       }
     }
+    // Шахматная разметка «лежачих полицейских» (traffic_calming) — в режиме «Остановки».
+    if (this.sourceVisibleByLayer('signals-3d-calming') && this.zoom >= 17) {
+      const feats = visibleFeatures('signals-3d-calming');
+      const hi = this.layerVisible('signals-3d-calming');
+      const layer = this.layers.get('signals-3d-calming');
+      const fillExpr = layer?.paint?.['fill-color'];
+      const opacityRaw = layer?.paint?.['fill-opacity'];
+      for (const f of feats) {
+        if (!hi) break;
+        ctx.beginPath();
+        tracePath(featureCoordinates(f.geometry), true);
+        const resolved = this.evaluateStyleExpression(fillExpr, (f.properties ?? {}) as Record<string, unknown>);
+        ctx.fillStyle = typeof resolved === 'string' && resolved ? resolved : '#f5f8fb';
+        const opacity = typeof opacityRaw === 'number' ? opacityRaw : 1;
+        ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
+        ctx.fill('evenodd');
+        ctx.globalAlpha = 1;
+      }
+    }
     // Сигналы: стоп-линии/зебры (иконки — в экранном слое). Цвет берём из paint
     // слоя, чтобы старые переходы (legacy=1) подсвечивались оранжевым как в 3D.
     if (this.sourceVisibleByLayer('signals-3d-stop-lines') && this.zoom >= 17) {

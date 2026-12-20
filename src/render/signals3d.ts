@@ -43,6 +43,11 @@ const ZEBRA_STRIPE_WIDTH = 0.5;
 const ZEBRA_STRIPE_STEP = 1.0;
 /** Разумный лимит зебр: сначала переходы со светофором, затем обычные переходы. */
 const MAX_ZEBRAS = 3000;
+/** Шахматная разметка «лежачего полицейского» (traffic_calming): сторона клетки, м. */
+const CALMING_CELL = 0.65;
+/** Длина разметки вдоль оси дороги по типу неровности, м. */
+const CALMING_LENGTHS: Record<string, number> = { bump: 1.2, hump: 2.4, table: 3.6 };
+const MAX_CALMINGS = 2000;
 
 const KX = 111320 * Math.cos((ORIGIN[1] * Math.PI) / 180);
 const KY = 110540;
@@ -135,6 +140,18 @@ interface Zebra {
   width: number;
   /** Переход размечен старой схемой crossing=* без новых ключей. */
   legacy: boolean;
+}
+
+/** Лежачий полицейский / приподнятая площадка (traffic_calming): шахматная разметка поперёк дороги. */
+interface Calming {
+  x: number;
+  z: number;
+  /** Единичный тангенс way (вдоль него вытянуты клетки). */
+  tx: number;
+  tz: number;
+  /** Ширина проезжей части по классу дороги, м. */
+  width: number;
+  kind: 'bump' | 'hump' | 'table';
 }
 
 export interface SignalsStats {
@@ -577,6 +594,20 @@ function resolveZebra(node: OsmNode, grid: WayGrid): Zebra | null {
   return { x: primary.qx, z: primary.qz, tx: primary.tx, tz: primary.tz, width: primary.way.width, legacy };
 }
 
+/** Шахматная разметка неровности по ближайшему road-way: центр — проекция ноды на ось дороги. */
+function resolveCalming(node: OsmNode, grid: WayGrid): Calming | null {
+  const kind = (node.tags.traffic_calming ?? '').trim().toLowerCase();
+  if (kind !== 'bump' && kind !== 'hump' && kind !== 'table') return null;
+  const [px, pz] = toLocal(node.lon, node.lat);
+  const hits = grid.near(px, pz, SEARCH_RADIUS);
+  if (hits.length === 0) return null;
+  const incident = grid.incidentWays(node.id);
+  const incHits = hittingIncident(hits, incident);
+  const pool = incHits.length > 0 ? incHits : hits;
+  const primary = sortByDistance(pool)[0];
+  return { x: primary.qx, z: primary.qz, tx: primary.tx, tz: primary.tz, width: primary.way.width, kind };
+}
+
 /** Сколько белых полос зебры помещается поперёк дороги (симметрично относительно оси). */
 function zebraStripeCount(width: number): number {
   return Math.max(1, Math.floor((width - ZEBRA_STRIPE_WIDTH) / ZEBRA_STRIPE_STEP + 1e-6) + 1);
@@ -634,7 +665,7 @@ function dedupeNearNodes(nodes: OsmNode[], radius: number): { kept: OsmNode[]; r
   return { kept, removed };
 }
 
-function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[]; stats: SignalsStats } {
+function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[]; calmings: Calming[]; stats: SignalsStats } {
   const roads = buildGrid(data, 'road');
   const rails = buildGrid(data, 'rail');
 
@@ -645,9 +676,14 @@ function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[];
   const stops: OsmNode[] = [];
   const railSignals: OsmNode[] = [];
   const giveWays: OsmNode[] = [];
+  const calmingNodes: OsmNode[] = [];
   for (const node of data.nodes.values()) {
     const tags = node.tags;
     const highway = tags.highway;
+    const calmTag = (tags.traffic_calming ?? '').trim().toLowerCase();
+    if ((calmTag === 'bump' || calmTag === 'hump' || calmTag === 'table') && calmingNodes.length < MAX_CALMINGS) {
+      calmingNodes.push(node);
+    }
     if (highway === 'traffic_signals') {
       // Автомобильный светофор (в т. ч. с дополнительным crossing=traffic_signals) — приоритетный.
       carSignals.push(node);
@@ -700,6 +736,14 @@ function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[];
   let zebraStripes = 0;
   for (const zebra of zebras) zebraStripes += zebraStripeCount(zebra.width);
 
+  // Шахматная разметка «лежачих полицейских» и приподнятых площадок.
+  calmingNodes.sort((a, b) => a.id - b.id);
+  const calmings: Calming[] = [];
+  for (const node of calmingNodes) {
+    const calming = resolveCalming(node, roads);
+    if (calming) calmings.push(calming);
+  }
+
   const stats: SignalsStats = {
     sourceLightNodes: carSignals.length + pedSignals.length,
     sourceStopNodes: stops.length,
@@ -745,10 +789,10 @@ function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[];
     if (fixture.stopLine) stats.stopLines++;
     if (fixture.doubleSided) stats.centered++;
   }
-  return { fixtures, zebras, stats };
+  return { fixtures, zebras, calmings, stats };
 }
 
-function fixtureSignature(fixtures: Fixture[], zebras: Zebra[]): string {
+function fixtureSignature(fixtures: Fixture[], zebras: Zebra[], calmings: Calming[]): string {
   const parts: string[] = [];
   for (const f of fixtures) {
     parts.push([
@@ -767,7 +811,10 @@ function fixtureSignature(fixtures: Fixture[], zebras: Zebra[]): string {
   const zebraParts = zebras.map((z) =>
     [z.x.toFixed(2), z.z.toFixed(2), z.tx.toFixed(3), z.tz.toFixed(3), z.width.toFixed(2), z.legacy ? 'old' : 'new'].join(','),
   );
-  return parts.join('|') + '#' + zebraParts.join('|');
+  const calmingParts = calmings.map((c) =>
+    [c.kind, c.x.toFixed(2), c.z.toFixed(2), c.tx.toFixed(3), c.tz.toFixed(3), c.width.toFixed(2)].join(','),
+  );
+  return parts.join('|') + '#' + zebraParts.join('|') + '#' + calmingParts.join('|');
 }
 
 const EMPTY_COLLECTION: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -984,6 +1031,37 @@ function zebraFeatures(zebras: Zebra[]): Feature[] {
   return features;
 }
 
+/** Шахматная разметка «лежачего полицейского»: клетки поперёк дороги, чередуя светлые и тёмные. */
+function calmingFeatures(calmings: Calming[]): Feature[] {
+  const features: Feature[] = [];
+  for (const c of calmings) {
+    const rx = c.tz;
+    const rz = -c.tx;
+    const length = CALMING_LENGTHS[c.kind] ?? 2.4;
+    const rows = Math.max(2, Math.round(length / CALMING_CELL));
+    const cols = Math.max(2, Math.round(c.width / CALMING_CELL));
+    const cellAlong = length / rows;
+    const cellAcross = c.width / cols;
+    for (let r = 0; r < rows; r++) {
+      const along = (r - (rows - 1) / 2) * cellAlong;
+      for (let k = 0; k < cols; k++) {
+        const lateral = (k - (cols - 1) / 2) * cellAcross;
+        const cx = c.x + c.tx * along + rx * lateral;
+        const cz = c.z + c.tz * along + rz * lateral;
+        features.push({
+          type: 'Feature',
+          geometry: {
+            type: 'Polygon',
+            coordinates: [rectRing(cx, cz, c.tx, c.tz, cellAlong, cellAcross)],
+          },
+          properties: { calm: 1, dark: (r + k) % 2 === 0 ? 1 : 0 },
+        });
+      }
+    }
+  }
+  return features;
+}
+
 /** Ряд белых треугольников «акульи зубы»: вершины смотрят навстречу движению. */
 function toothCount(length: number): number {
   return Math.max(1, Math.floor((length - 0.05) / TOOTH_STEP));
@@ -1021,9 +1099,11 @@ function yieldTeethFeatures(teeth: YieldTeeth): Feature[] {
 function buildCollections(
   fixtures: Fixture[],
   zebras: Zebra[],
-): { points: FeatureCollection; stopLines: FeatureCollection } {
+  calmings: Calming[],
+): { points: FeatureCollection; stopLines: FeatureCollection; calming: FeatureCollection } {
   const points: Feature[] = [];
   const stopLines: Feature[] = [...zebraFeatures(zebras)];
+  const calming: Feature[] = calmingFeatures(calmings);
   for (const f of fixtures) {
     const [lon, lat] = toGeo(f.x, f.z);
     points.push({
@@ -1045,6 +1125,7 @@ function buildCollections(
   return {
     points: { type: 'FeatureCollection', features: points },
     stopLines: { type: 'FeatureCollection', features: stopLines },
+    calming: { type: 'FeatureCollection', features: calming },
   };
 }
 
@@ -1053,16 +1134,21 @@ export class Signals3DLayer {
   readonly id = 'signals-3d';
   readonly iconLayerId = 'signals-3d-icons';
   readonly stopLineLayerId = 'signals-3d-stop-lines';
+  readonly calmingLayerId = 'signals-3d-calming';
   private readonly sourceId = 'signals-3d';
   private readonly stopLineSourceId = 'signals-3d-stop-lines';
+  private readonly calmingSourceId = 'signals-3d-calming';
 
   private map?: MapLibreMap;
   private attached = false;
   private signature: string | null = null;
   private visible = true;
   private crossingHighlight = false;
+  /** Шахматная разметка неровностей показывается только в режиме «Остановки». */
+  private calmingVisible = false;
   private points: FeatureCollection = EMPTY_COLLECTION;
   private stopLines: FeatureCollection = EMPTY_COLLECTION;
+  private calmingData: FeatureCollection = EMPTY_COLLECTION;
   private statsValue: SignalsStats = {
     sourceLightNodes: 0,
     sourceStopNodes: 0,
@@ -1092,7 +1178,23 @@ export class Signals3DLayer {
     if (!map.getSource(this.stopLineSourceId)) {
       map.addSource(this.stopLineSourceId, { type: 'geojson', data: this.stopLines });
     }
+    if (!map.getSource(this.calmingSourceId)) {
+      map.addSource(this.calmingSourceId, { type: 'geojson', data: this.calmingData });
+    }
     const visibility = this.visible ? 'visible' : 'none';
+    if (!map.getLayer(this.calmingLayerId)) {
+      map.addLayer({
+        id: this.calmingLayerId,
+        type: 'fill',
+        source: this.calmingSourceId,
+        minzoom: 17,
+        layout: { visibility: 'none' },
+        paint: {
+          'fill-color': ['case', ['==', ['get', 'dark'], 1], '#1b2028', '#f5f8fb'] as unknown as any,
+          'fill-opacity': 1,
+        },
+      });
+    }
     if (!map.getLayer(this.stopLineLayerId)) {
       map.addLayer({
         id: this.stopLineLayerId,
@@ -1147,6 +1249,8 @@ export class Signals3DLayer {
     if (source) source.setData(this.points);
     const stopSource = this.map.getSource(this.stopLineSourceId) as GeoJSONSource | undefined;
     if (stopSource) stopSource.setData(this.stopLines);
+    const calmingSource = this.map.getSource(this.calmingSourceId) as GeoJSONSource | undefined;
+    if (calmingSource) calmingSource.setData(this.calmingData);
   }
 
   private applyVisibility(): void {
@@ -1155,6 +1259,19 @@ export class Signals3DLayer {
     for (const id of [this.stopLineLayerId, this.iconLayerId]) {
       if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', visibility);
     }
+    if (this.map.getLayer(this.calmingLayerId)) {
+      this.map.setLayoutProperty(
+        this.calmingLayerId,
+        'visibility',
+        this.visible && this.calmingVisible ? 'visible' : 'none',
+      );
+    }
+  }
+
+  setCalmingVisible(visible: boolean): void {
+    if (this.calmingVisible === visible) return;
+    this.calmingVisible = visible;
+    this.applyVisibility();
   }
 
   setCrossingHighlight(highlight: boolean): void {
@@ -1187,14 +1304,15 @@ export class Signals3DLayer {
   }
 
   setData(data: OsmData): void {
-    const { fixtures, zebras, stats } = collectFixtures(data);
+    const { fixtures, zebras, calmings, stats } = collectFixtures(data);
     this.statsValue = stats;
-    const signature = fixtureSignature(fixtures, zebras);
+    const signature = fixtureSignature(fixtures, zebras, calmings);
     if (signature === this.signature) return;
     this.signature = signature;
-    const { points, stopLines } = buildCollections(fixtures, zebras);
+    const { points, stopLines, calming } = buildCollections(fixtures, zebras, calmings);
     this.points = points;
     this.stopLines = stopLines;
+    this.calmingData = calming;
     this.applyData();
   }
 }
