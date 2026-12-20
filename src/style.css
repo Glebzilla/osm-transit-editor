@@ -2106,7 +2106,7 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
   line-height: 1.2;
 }
 .route-item .dot { width: 8px; height: 8px; margin-top: 0; }
-.route-item .ref { font-size: 10px; white-space: nowrap; }
+.route-item .ref { font-size: 10px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .route-item .name { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .route-name-row { display: flex; align-items: center; gap: 1px; min-width: 0; white-space: nowrap; overflow: hidden; }
 .route-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

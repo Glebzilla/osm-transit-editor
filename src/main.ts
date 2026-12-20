@@ -282,7 +282,11 @@ function applyDetailStyle(): void {
   });
 }
 function basemapHintText(mode: BasemapMode): string {
-  if (mode === 'satellite') return 'Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.';
+  if (mode === 'satellite') {
+    return use2D
+      ? 'Данные © участники OpenStreetMap. Подложка и подписи © Esri.'
+      : 'Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.';
+  }
   if (mode === 'vector') return 'Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.';
   return 'Данные и подложка © участники OpenStreetMap (openstreetmap.org/copyright).';
 }
@@ -7651,6 +7655,7 @@ function updateRoutePanel(): void {
     const ref = document.createElement('span');
     ref.className = 'ref';
     ref.textContent = group.label;
+    ref.title = group.label;
     const info = document.createElement('span');
     info.className = 'name';
     const nameRow = document.createElement('div');

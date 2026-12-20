@@ -255,6 +255,12 @@ export function routeMode(relation: OsmRelation): RouteMode | null {
   return null;
 }
 
+/** Номер маршрута из названия, если тег ref не задан (например, «Автобус №29 …» → «29»). */
+function routeRefFromName(name: string): string {
+  const match = /^\s*(?:автобус|троллейбус|трамвай|электробус|маршрут(?:ное\s+такси)?|bus|trolleybus|tramway|tram|ebus)(?![a-zа-яё])[\s.:-]*(?:№|no\.?\s*|n\s*)?([0-9]+[a-zа-яё]*(?:[-–][0-9a-zа-яё]+)?)/i.exec(name);
+  return match ? match[1] : '';
+}
+
 export function routeModeLabel(mode: RouteMode): string {
   switch (mode) {
     case 'tram': return 'Т';
@@ -348,7 +354,7 @@ export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
       osmColors,
       bulbColors,
       slot: groups.size,
-      label: routeModeLabel(mode) + ' ' + (ref || name),
+      label: routeModeLabel(mode) + ' ' + (ref || routeRefFromName(name) || name),
     });
   }
   return [...groups.values()];

@@ -1501,33 +1501,38 @@ export class Map2D {
     const y0 = Math.max(0, Math.floor(minTy) - 1); const y1 = Math.min(n - 1, Math.floor(maxTy) + 1);
     const tileWorld = ws / n;
     const wrap = (x: number): number => ((x % n) + n) % n;
-    for (let ty = y0; ty <= y1; ty++) {
-      for (let tx = x0; tx <= x1; tx++) {
-        const wx = wrap(tx);
-        const dx = ((tx / n) - cMx) * ws;
-        const dy = ((ty / n) - cMy) * ws;
-        const img = this.ensureTile(kind, z, wx, ty);
-        if (img) {
-          ctx.drawImage(img, dx, dy, tileWorld + 0.6, tileWorld + 0.6);
-          continue;
-        }
-        // Родительская плитка как запасной вариант, если текущая не загрузилась
-        if (z > 0) {
-          const pz = z - 1;
-          const pn = Math.pow(2, pz);
-          const pimg = this.ensureTile(kind, pz, wrap(tx >> 1), Math.max(0, Math.min(pn - 1, ty >> 1)));
-          if (pimg) {
-            const sx = (wx % 2) * (pimg.naturalWidth / 2);
-            const sy = (ty % 2) * (pimg.naturalHeight / 2);
-            const sw = pimg.naturalWidth / 2;
-            const sh = pimg.naturalHeight / 2;
-            if (sw > 0 && sh > 0) {
-              ctx.drawImage(pimg, sx, sy, sw, sh, dx, dy, tileWorld + 0.6, tileWorld + 0.6);
+    const drawTileLayer = (layerKind: string): void => {
+      for (let ty = y0; ty <= y1; ty++) {
+        for (let tx = x0; tx <= x1; tx++) {
+          const wx = wrap(tx);
+          const dx = ((tx / n) - cMx) * ws;
+          const dy = ((ty / n) - cMy) * ws;
+          const img = this.ensureTile(layerKind, z, wx, ty);
+          if (img) {
+            ctx.drawImage(img, dx, dy, tileWorld + 0.6, tileWorld + 0.6);
+            continue;
+          }
+          // Родительская плитка как запасной вариант, если текущая не загрузилась
+          if (z > 0) {
+            const pz = z - 1;
+            const pn = Math.pow(2, pz);
+            const pimg = this.ensureTile(layerKind, pz, wrap(tx >> 1), Math.max(0, Math.min(pn - 1, ty >> 1)));
+            if (pimg) {
+              const sx = (wx % 2) * (pimg.naturalWidth / 2);
+              const sy = (ty % 2) * (pimg.naturalHeight / 2);
+              const sw = pimg.naturalWidth / 2;
+              const sh = pimg.naturalHeight / 2;
+              if (sw > 0 && sh > 0) {
+                ctx.drawImage(pimg, sx, sy, sw, sh, dx, dy, tileWorld + 0.6, tileWorld + 0.6);
+              }
             }
           }
         }
       }
-    }
+    };
+    drawTileLayer(kind);
+    // В 2D поверх спутника рисуем прозрачные тайлы подписей Esri (страны, города, населённые пункты).
+    if (this.basemap === 'satellite') drawTileLayer('sat-labels');
   }
 
   private ensureTile(kind: string, z: number, x: number, y: number): HTMLImageElement | null {
@@ -1549,6 +1554,8 @@ export class Map2D {
       };
       if (kind === 'sat') {
         img.src = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + y + '/' + x;
+      } else if (kind === 'sat-labels') {
+        img.src = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/' + z + '/' + y + '/' + x;
       } else {
         img.src = 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png';
       }

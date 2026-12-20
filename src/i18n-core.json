@@ -324,7 +324,8 @@
     "Не найдено: {text}",
     "Найдено: {result}",
     "Ошибка поиска: {error}",
-    "Похоже, маршрут кольцевой — отметить как кольцевой?"
+    "Похоже, маршрут кольцевой — отметить как кольцевой?",
+    "Данные © участники OpenStreetMap. Подложка и подписи © Esri."
   ],
   "translations": {
     "en": {
@@ -651,7 +652,8 @@
       "Не найдено: {text}": "Not found: {text}",
       "Найдено: {result}": "Found: {result}",
       "Ошибка поиска: {error}": "Search error: {error}",
-      "Похоже, маршрут кольцевой — отметить как кольцевой?": "Looks like a circular route — mark it as circular?"
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "Looks like a circular route — mark it as circular?",
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Data © OpenStreetMap contributors. Basemap and labels © Esri."
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -977,7 +979,8 @@
       "Не найдено: {text}": "لم يُعثر على: {text}",
       "Найдено: {result}": "تم العثور على: {result}",
       "Ошибка поиска: {error}": "خطأ في البحث: {error}",
-      "Похоже, маршрут кольцевой — отметить как кольцевой?": "يبدو أن المسار دائري — هل تريد وضع علامة مسار دائري؟"
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "يبدو أن المسار دائري — هل تريد وضع علامة مسار دائري؟",
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "البيانات © مساهمو OpenStreetMap. الخريطة الأساسية والتسميات © Esri."
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1303,7 +1306,8 @@
       "Не найдено: {text}": "未找到：{text}",
       "Найдено: {result}": "已找到：{result}",
       "Ошибка поиска: {error}": "搜索错误：{error}",
-      "Похоже, маршрут кольцевой — отметить как кольцевой?": "看起来是环线——要标记为环线吗？"
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "看起来是环线——要标记为环线吗？",
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "数据 © OpenStreetMap 贡献者。底图与标注 © Esri。"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -1629,7 +1633,8 @@
       "Не найдено: {text}": "Introuvable : {text}",
       "Найдено: {result}": "Trouvé : {result}",
       "Ошибка поиска: {error}": "Erreur de recherche : {error}",
-      "Похоже, маршрут кольцевой — отметить как кольцевой?": "On dirait un itinéraire circulaire — le marquer comme circulaire ?"
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "On dirait un itinéraire circulaire — le marquer comme circulaire ?",
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Données © contributeurs OpenStreetMap. Fond de carte et libellés © Esri."
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -1955,7 +1960,8 @@
       "Не найдено: {text}": "No encontrado: {text}",
       "Найдено: {result}": "Encontrado: {result}",
       "Ошибка поиска: {error}": "Error de búsqueda: {error}",
-      "Похоже, маршрут кольцевой — отметить как кольцевой?": "Parece una ruta circular: ¿marcarla como circular?"
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "Parece una ruta circular: ¿marcarla como circular?",
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Datos © colaboradores de OpenStreetMap. Mapa base y etiquetas © Esri."
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
