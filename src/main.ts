@@ -3636,6 +3636,55 @@ function nodeWaysWithId(id: number): OsmWay[] {
   for (const way of data.ways.values()) if (way.nodes.includes(id)) out.push(way);
   return out;
 }
+
+/** Ближайший подходящий отрезок дороги/рельсов для привязки stop_position (без платформ и площадей). */
+function nearestStopWaySegment(lon: number, lat: number, maxMeters: number): RoadSegmentHit | null {
+  const slowHighways = new Set(['footway', 'path', 'steps', 'pedestrian', 'cycleway', 'corridor', 'bridleway']);
+  let best: (RoadSegmentHit & { score: number }) | null = null;
+  for (const way of data.ways.values()) {
+    if (!way.tags.highway && !way.tags.railway) continue;
+    const highway = way.tags.highway ?? '';
+    if (highway === 'platform' || way.tags.railway === 'platform' || way.tags.public_transport === 'platform') continue;
+    if (isAreaWay(way)) continue;
+    const penalty = slowHighways.has(highway) ? 15 : 0;
+    const nodes = way.nodes;
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const a = liveNodePoint(nodes[i]);
+      const b = liveNodePoint(nodes[i + 1]);
+      if (!a || !b) continue;
+      const p = projectOnSegmentLonLat(lon, lat, a, b);
+      const d = distanceMeters([lon, lat], p);
+      if (d > maxMeters) continue;
+      const score = d + penalty;
+      if (!best || score < best.score) best = { wayId: way.id, index: i, lon: p[0], lat: p[1], distance: d, score };
+    }
+  }
+  return best ? { wayId: best.wayId, index: best.index, lon: best.lon, lat: best.lat, distance: best.distance } : null;
+}
+
+/** Лучший индекс вставки узла в массив вершин way по точке клика. */
+function bestInsertionOnWayNodes(nodes: number[], lon: number, lat: number): { index: number; lon: number; lat: number; distance: number } | null {
+  let best: { index: number; lon: number; lat: number; distance: number } | null = null;
+  for (let i = 0; i < nodes.length - 1; i++) {
+    const a = liveNodePoint(nodes[i]);
+    const b = liveNodePoint(nodes[i + 1]);
+    if (!a || !b) continue;
+    const p = projectOnSegmentLonLat(lon, lat, a, b);
+    const d = distanceMeters([lon, lat], p);
+    if (!best || d < best.distance) best = { index: i, lon: p[0], lat: p[1], distance: d };
+  }
+  return best;
+}
+
+/** Теги для резервного узла геометрии, остающегося на месте остановки при её отрыве от way. */
+function geometryReplacementTags(tags: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = { ...tags };
+  for (const key of ['public_transport', 'bus', 'tram', 'trolleybus', 'train', 'subway', 'ref', 'local_ref']) delete out[key];
+  for (const key of Object.keys(out)) {
+    if (key === 'name' || key.startsWith('name:')) delete out[key];
+  }
+  return out;
+}
 function roadNodeInRelation(id: number): boolean {
   for (const relation of data.relations.values()) {
     if (relation.members.some((member) => member.type === 'node' && member.ref === id)) return true;
@@ -4318,9 +4367,12 @@ function updateRoadNodeUi(): void {
     moveBtn.disabled = false;
     moveBtn.classList.toggle('active', moving);
     moveBtn.textContent = moving ? 'Кликните по карте…' : 'Переместить';
+    const stopMove = roadNodeKind(node.tags) === 'stop_position';
     moveBtn.title = moving
       ? 'Отменить перемещение (M или Esc)'
-      : 'Переместить точку (M) · затем кликните новое место на карте; отмена — M или Esc';
+      : stopMove
+        ? 'Переместить stop_position (M) · кликните по карте: точка оторвётся от текущей линии и привяжется к ближайшей дороге/рельсам (другой или этой же) или останется вне линии; отмена — M или Esc'
+        : 'Переместить точку (M) · затем кликните новое место на карте; отмена — M или Esc';
   }
   if (deleteBtn) {
     deleteBtn.disabled = !!deleteBlock;
@@ -4361,7 +4413,9 @@ function updateRoadNodeUi(): void {
   if (roadTagsTargetId !== node.id) initRoadTagEditor(node);
   if (status) {
     status.textContent = moveTargetRoadNode === node.id
-      ? 'Кликните по карте — точка переедет'
+      ? (roadNodeKind(node.tags) === 'stop_position'
+        ? 'Кликните по карте — stop_position переедет, оторвётся от старой линии и привяжется к ближайшей дороге (или останется вне линии)'
+        : 'Кликните по карте — точка переедет')
       : deleteBlock
         ? 'Удаление запрещено: ' + deleteBlock
         : nodeTagCount > 0
@@ -4455,29 +4509,147 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
   const isNew = createdRoadNodes.includes(node);
   const prevPoint = { lon: node.lon, lat: node.lat };
   const prevMoved = movedStops.get(id);
-  const point = { lon, lat };
-  const apply = (): void => {
-    if (isNew) { node.lon = point.lon; node.lat = point.lat; }
-    else setNodeMovedPoint(id, point);
+  const isStopPosition = roadNodeKind(node.tags) === 'stop_position';
+
+  if (!isStopPosition) {
+    const point = { lon, lat };
+    const apply = (): void => {
+      if (isNew) { node.lon = point.lon; node.lat = point.lat; }
+      else setNodeMovedPoint(id, point);
+    };
+    const revert = (): void => {
+      if (isNew) { node.lon = prevPoint.lon; node.lat = prevPoint.lat; }
+      else setNodeMovedPoint(id, prevMoved ?? null);
+    };
+    apply();
+    pushHistory('перенос точки #' + id, () => {
+      revert();
+      refreshGraph(true);
+    }, () => {
+      apply();
+      refreshGraph(true);
+    });
+    // Режим перемещения остаётся включённым: можно кликать по карте и ставить точку дальше.
+    moveTargetRoadNode = id;
+    refreshGraph(true);
+    render();
+    updateRoadNodeUi();
+    setDriveStatus('Точка #' + id + ' на новом месте · кликайте дальше · M или Esc — выключить');
+    return;
+  }
+
+  // stop_position: отрываем от старой линии (не сгибая way) и привязываем к ближайшей
+  // подходящей дороге/рельсам — другой или той же; если рядом дороги нет, оставляем вне линии.
+  const oldWays = nodeWaysWithId(id);
+  const isEndpointIn = (way: OsmWay): boolean => way.nodes.length > 0 && (way.nodes[0] === id || way.nodes[way.nodes.length - 1] === id);
+  const needsReplacement = oldWays.some((way) => isEndpointIn(way));
+  const replacementId = needsReplacement ? nextRoadNodeId-- : null;
+  const replacementNode: OsmNode | null = replacementId !== null
+    ? { type: 'node', id: replacementId, version: 0, lat: prevPoint.lat, lon: prevPoint.lon, tags: geometryReplacementTags(node.tags) }
+    : null;
+  const hit = nearestStopWaySegment(lon, lat, 40);
+  const targetWayId = hit?.wayId ?? null;
+  const targetWay = targetWayId !== null ? data.ways.get(targetWayId) : undefined;
+  const affectedWayIds = new Set<number>(oldWays.map((way) => way.id));
+  if (targetWayId !== null) affectedWayIds.add(targetWayId);
+  interface WaySnapshot { nodes: number[]; edited?: number[]; original?: number[] }
+  const snapshotWays = (): Map<number, WaySnapshot> => {
+    const snap = new Map<number, WaySnapshot>();
+    for (const wayId of affectedWayIds) {
+      const way = data.ways.get(wayId);
+      if (!way) continue;
+      const edited = editedWayNodes.get(wayId);
+      const original = originalWayNodes.get(wayId);
+      snap.set(wayId, {
+        nodes: way.nodes.slice(),
+        ...(edited ? { edited: edited.slice() } : {}),
+        ...(original ? { original: original.slice() } : {}),
+      });
+    }
+    return snap;
   };
-  const revert = (): void => {
+  const restoreWays = (snap: Map<number, WaySnapshot>): void => {
+    for (const [wayId, state] of snap) {
+      const way = data.ways.get(wayId);
+      if (way) way.nodes = state.nodes.slice();
+      if (state.edited) editedWayNodes.set(wayId, state.edited.slice());
+      else editedWayNodes.delete(wayId);
+      if (state.original) originalWayNodes.set(wayId, state.original.slice());
+      else originalWayNodes.delete(wayId);
+    }
+  };
+  const beforeWays = snapshotWays();
+
+  // Временный узел-заменитель нужен, чтобы геометрия старой линии не прервалась,
+  // если stop_position была её концом/стыком нескольких way.
+  if (replacementNode) data.nodes.set(replacementNode.id, replacementNode);
+
+  const nextWayNodes = new Map<number, number[]>();
+  for (const way of oldWays) {
+    const endpoint = isEndpointIn(way);
+    const next = way.nodes
+      .map((nodeId) => (nodeId === id && endpoint && replacementId !== null ? replacementId : nodeId))
+      .filter((nodeId) => nodeId !== id);
+    nextWayNodes.set(way.id, next);
+  }
+  let finalPoint: { lon: number; lat: number } = { lon, lat };
+  let attachedWayId: number | null = null;
+  if (targetWay && targetWayId !== null) {
+    const base = nextWayNodes.get(targetWayId) ?? targetWay.nodes.filter((nodeId) => nodeId !== id);
+    const insert = bestInsertionOnWayNodes(base, lon, lat);
+    if (insert && insert.distance <= 40) {
+      base.splice(insert.index + 1, 0, id);
+      nextWayNodes.set(targetWayId, base);
+      finalPoint = { lon: insert.lon, lat: insert.lat };
+      attachedWayId = targetWayId;
+    }
+  }
+
+  // Применяем: узел, узел-заменитель (если нужен) и изменённые way.
+  if (replacementNode && !createdRoadNodes.includes(replacementNode)) {
+    createdRoadNodes.push(replacementNode);
+  }
+  if (isNew) { node.lon = finalPoint.lon; node.lat = finalPoint.lat; }
+  else setNodeMovedPoint(id, finalPoint);
+  for (const [wayId, nodes] of nextWayNodes) setWayNodesEdited(wayId, nodes);
+  const afterWays = snapshotWays();
+
+  const applyBefore = (): void => {
+    if (replacementNode) {
+      const idx = createdRoadNodes.indexOf(replacementNode);
+      if (idx >= 0) createdRoadNodes.splice(idx, 1);
+      data.nodes.delete(replacementNode.id);
+    }
     if (isNew) { node.lon = prevPoint.lon; node.lat = prevPoint.lat; }
     else setNodeMovedPoint(id, prevMoved ?? null);
+    restoreWays(beforeWays);
   };
-  apply();
-  pushHistory('перенос точки #' + id, () => {
-    revert();
+  const applyAfter = (): void => {
+    if (replacementNode) {
+      data.nodes.set(replacementNode.id, replacementNode);
+      if (!createdRoadNodes.includes(replacementNode)) createdRoadNodes.push(replacementNode);
+    }
+    if (isNew) { node.lon = finalPoint.lon; node.lat = finalPoint.lat; }
+    else setNodeMovedPoint(id, finalPoint);
+    restoreWays(afterWays);
+  };
+  pushHistory('перенос stop_position #' + id + (attachedWayId !== null ? ' на way #' + attachedWayId : ' вне линии'), () => {
+    applyBefore();
     refreshGraph(true);
   }, () => {
-    apply();
+    applyAfter();
     refreshGraph(true);
   });
-  // Режим перемещения остаётся включённым: можно кликать по карте и ставить точку дальше.
+
+  if (attachedWayId !== null) selectedRoadWayId = attachedWayId;
+  else selectedRoadWayId = null;
   moveTargetRoadNode = id;
   refreshGraph(true);
   render();
   updateRoadNodeUi();
-  setDriveStatus('Точка #' + id + ' на новом месте · кликайте дальше · M или Esc — выключить');
+  setDriveStatus(attachedWayId !== null
+    ? 'Stop_position #' + id + ' перенесена на way #' + attachedWayId + ' · линия не согнута · кликайте дальше · M или Esc — выключить'
+    : 'Stop_position #' + id + ' откреплена от линии и стоит отдельно · кликайте ближе к дороге, чтобы привязать · M или Esc — выключить');
 }
 function toggleRoadNodeMoveMode(): void {
   if (!roadNodeEdit || selectedRoadNodeId === null) return;
