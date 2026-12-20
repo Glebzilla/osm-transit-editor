@@ -541,9 +541,9 @@ function drawSpriteBulb(ctx: CanvasRenderingContext2D, cx: number, cy: number, c
   ctx.fillStyle = 'rgba(255,255,255,0.82)';
   ctx.fillRect(cx - 1, cy - 1, 1, 1);
 }
-function transitSprite(kind: TransitSpriteKind, body: string, ref: string, bulbs: string[]): HTMLCanvasElement {
+function transitSprite(kind: TransitSpriteKind, body: string, bulbs: string[]): HTMLCanvasElement {
   const colorList = bulbs.filter(Boolean).slice(0, 2);
-  const key = [kind, body, ref, colorList.join(',')].join('|');
+  const key = [kind, body, colorList.join(',')].join('|');
   const cached = transitSpriteCache.get(key);
   if (cached) return cached;
   const canvas = document.createElement('canvas');
@@ -613,32 +613,6 @@ function transitSprite(kind: TransitSpriteKind, body: string, ref: string, bulbs
     }
   }
 
-  // Номер маршрута (контрастный к цвету кузова)
-  const text = String(ref ?? '').trim();
-  if (text) {
-    let fontSize = 10;
-    let width = 0;
-    while (fontSize >= 5) {
-      ctx.font = '800 ' + fontSize + 'px Arial, "Segoe UI", sans-serif';
-      width = ctx.measureText(text).width;
-      if (width <= 14) break;
-      fontSize--;
-    }
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = ink;
-    const cx = 30; const cy = 10;
-    if (width > 14) {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(14 / Math.max(1, width), 1);
-      ctx.fillText(text, 0, 0.5);
-      ctx.restore();
-    } else {
-      ctx.fillText(text, cx, cy + 0.5);
-    }
-  }
-
   // Шарики-софиты спереди: один софит — на месте первого (верхнего), место второго пустое
   if (colorList.length === 1) drawSpriteBulb(ctx, 40, 6, colorList[0]);
   else if (colorList.length >= 2) {
@@ -650,6 +624,42 @@ function transitSprite(kind: TransitSpriteKind, body: string, ref: string, bulbs
   transitSpriteCache.set(key, canvas);
   return canvas;
 }
+/** Номер маршрута поверх спрайта: всегда читается слева направо (не вверх ногами). */
+function drawTransitNumber(
+  ctx: CanvasRenderingContext2D,
+  tx: number,
+  ty: number,
+  angleRad: number,
+  ref: string,
+  body: string,
+  scale: number,
+): void {
+  const text = String(ref ?? '').trim();
+  if (!text) return;
+  const maxW = 14 * scale;
+  let fontSize = 10 * scale;
+  let width = 0;
+  ctx.save();
+  ctx.translate(tx, ty);
+  ctx.rotate(angleRad);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  while (fontSize >= 5 * scale) {
+    ctx.font = '800 ' + fontSize.toFixed(2) + 'px Arial, "Segoe UI", sans-serif';
+    width = ctx.measureText(text).width;
+    if (width <= maxW) break;
+    fontSize -= scale;
+  }
+  ctx.fillStyle = contrastInkFor(body);
+  if (width > maxW) {
+    ctx.scale(maxW / Math.max(1, width), 1);
+    ctx.fillText(text, 0, 0.5);
+  } else {
+    ctx.fillText(text, 0, 0.5);
+  }
+  ctx.restore();
+}
+
 function isElectricBusGroup2D(group: RouteGroup): boolean {
   if (group.mode !== 'bus') return false;
   const tags = group.relation.tags;
@@ -825,15 +835,22 @@ export class PixelFleetLayer {
         : v.kind === 'tram' ? 'tram'
           : v.kind === 'rail' ? 'rail'
             : isElectricBusGroup2D(v.group) ? 'ebus' : 'bus';
-      const sprite = transitSprite(spriteKind, v.body, v.ref, v.bulbs);
+      const sprite = transitSprite(spriteKind, v.body, v.bulbs);
+      const rotRad = ((pose.heading - bearing - 90) * Math.PI) / 180;
       ctx.save();
       ctx.translate(Math.round(pt.x), Math.round(pt.y));
       // Спрайт нарисован «носом» вправо (+X): для курса по часовой от севера поворачиваем на -90°.
-      ctx.rotate(((pose.heading - bearing - 90) * Math.PI) / 180);
+      ctx.rotate(rotRad);
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(sprite, -spriteW / 2, -spriteH / 2, spriteW, spriteH);
       ctx.imageSmoothingEnabled = false;
       ctx.restore();
+      const numScale = spriteW / TRANSIT_SPRITE_W;
+      const localX = (30 - TRANSIT_SPRITE_W / 2) * numScale;
+      let textAngle = rotRad;
+      if (textAngle > Math.PI / 2) textAngle -= Math.PI;
+      else if (textAngle < -Math.PI / 2) textAngle += Math.PI;
+      drawTransitNumber(ctx, pt.x + Math.cos(rotRad) * localX, pt.y + Math.sin(rotRad) * localX, textAngle, v.ref, v.body, numScale);
     }
     ctx.imageSmoothingEnabled = prevSmooth;
   }
@@ -890,14 +907,21 @@ export class PixelBusLayer {
     } else {
       const spriteW = clamp(44 + (zoom - 15) * 6, 40, 92);
       const spriteH = spriteW * (TRANSIT_SPRITE_H / TRANSIT_SPRITE_W);
-      const sprite = transitSprite(transitKindForBus(p.kind), p.body, p.roofLabel, p.colors);
+      const sprite = transitSprite(transitKindForBus(p.kind), p.body, p.colors);
+      const rotRad = ((p.heading - bearing - 90) * Math.PI) / 180;
       ctx.save();
       ctx.translate(Math.round(pt.x), Math.round(pt.y));
-      ctx.rotate(((p.heading - bearing - 90) * Math.PI) / 180);
+      ctx.rotate(rotRad);
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(sprite, -spriteW / 2, -spriteH / 2, spriteW, spriteH);
       ctx.imageSmoothingEnabled = false;
       ctx.restore();
+      const numScale = spriteW / TRANSIT_SPRITE_W;
+      const localX = (30 - TRANSIT_SPRITE_W / 2) * numScale;
+      let textAngle = rotRad;
+      if (textAngle > Math.PI / 2) textAngle -= Math.PI;
+      else if (textAngle < -Math.PI / 2) textAngle += Math.PI;
+      drawTransitNumber(ctx, pt.x + Math.cos(rotRad) * localX, pt.y + Math.sin(rotRad) * localX, textAngle, p.roofLabel, p.body, numScale);
     }
     if (p.terminalBreak && !figure) {
       // Водитель вышел размяться рядом с машиной (пиксельная фигурка)
