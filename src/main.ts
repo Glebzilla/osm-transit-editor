@@ -12666,19 +12666,50 @@ function fillFinishAccessButton(btn: HTMLButtonElement, option: { label: string;
   btn.append(img);
 }
 
+/** Одинаковая ширина трёх колонок с дверьми: по самому длинному заголовку текущего языка. */
+function setEqualFinishAccessColumns(table: HTMLTableElement, headerCells: HTMLTableCellElement[], labels: string[]): void {
+  let maxText = 0;
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (ctx && headerCells[0]) {
+    const cs = getComputedStyle(headerCells[0]);
+    ctx.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+    const ls = parseFloat(cs.letterSpacing) || 0;
+    for (const label of labels) {
+      const text = t(label).toLocaleUpperCase();
+      const width = ctx.measureText(text).width + Math.max(0, text.length - 1) * ls;
+      if (width > maxText) maxText = width;
+    }
+  }
+  // 16px — горизонтальные отступы ячейки заголовка, 6px — небольшой запас.
+  const colWidth = Math.ceil(Math.max(76, maxText + 22));
+  table.style.setProperty('--finish-access-col-w', colWidth + 'px');
+}
+
 function renderFinishEditAccessTable(table: HTMLTableElement): void {
   if (finishContext.mode !== 'edit') return;
   const relation = data.relations.get(finishContext.relationId);
   const groups = relation ? finishEditAccessGroups(relation) : [];
+  const accessLabels = ['Только вход', 'Вход и выход', 'Только выход'];
+  const colgroup = document.createElement('colgroup');
+  colgroup.appendChild(document.createElement('col'));
+  for (let i = 0; i < accessLabels.length; i++) {
+    const col = document.createElement('col');
+    col.className = 'finish-access-col';
+    colgroup.appendChild(col);
+  }
+  table.appendChild(colgroup);
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
-  for (const text of ['Остановка', 'Только вход', 'Вход и выход', 'Только выход']) {
+  const headerCells: HTMLTableCellElement[] = [];
+  for (const text of ['Остановка', ...accessLabels]) {
     const th = document.createElement('th');
     th.textContent = text;
     headRow.appendChild(th);
+    headerCells.push(th);
   }
   thead.appendChild(headRow);
   table.appendChild(thead);
+  setEqualFinishAccessColumns(table, headerCells.slice(1), accessLabels);
   const tbody = document.createElement('tbody');
   if (groups.length === 0) {
     const tr = document.createElement('tr');
@@ -12770,15 +12801,27 @@ function renderFinishAccessTable(): void {
     return;
   }
   const groups = finishAccessGroups();
+  const accessLabels = ['Только вход', 'Вход и выход', 'Только выход'];
+  const colgroup = document.createElement('colgroup');
+  colgroup.appendChild(document.createElement('col'));
+  for (let i = 0; i < accessLabels.length; i++) {
+    const col = document.createElement('col');
+    col.className = 'finish-access-col';
+    colgroup.appendChild(col);
+  }
+  table.appendChild(colgroup);
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
-  for (const text of ['Остановка', 'Только вход', 'Вход и выход', 'Только выход']) {
+  const headerCells: HTMLTableCellElement[] = [];
+  for (const text of ['Остановка', ...accessLabels]) {
     const th = document.createElement('th');
     th.textContent = text;
     headRow.appendChild(th);
+    headerCells.push(th);
   }
   thead.appendChild(headRow);
   table.appendChild(thead);
+  setEqualFinishAccessColumns(table, headerCells.slice(1), accessLabels);
   const tbody = document.createElement('tbody');
   if (groups.length === 0) {
     const tr = document.createElement('tr');
