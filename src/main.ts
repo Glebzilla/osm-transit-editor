@@ -3,6 +3,9 @@ import busFaceUrl from './assets/faces/bus.png';
 import ebusFaceUrl from './assets/faces/ebus.png';
 import trolleybusFaceUrl from './assets/faces/trolleybus.png';
 import tramFaceUrl from './assets/faces/tram.png';
+import stopAccessEntryUrl from './assets/stops/stop-access-entry.png';
+import stopAccessExitUrl from './assets/stops/stop-access-exit.png';
+import stopAccessBothUrl from './assets/stops/stop-access-both.png';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
@@ -12645,6 +12648,25 @@ function setFinishEditGroupAccess(group: FinishEditAccessGroup, access?: StopAcc
   renderFinishAccessTable();
 }
 
+const FINISH_ACCESS_OPTIONS: Array<{ value: StopAccess | undefined; label: string; icon: string }> = [
+  { value: 'entry', label: 'Только вход', icon: stopAccessEntryUrl },
+  { value: 'exit', label: 'Только выход', icon: stopAccessExitUrl },
+  { value: undefined, label: 'Вход и выход', icon: stopAccessBothUrl },
+];
+
+/** Кнопка выбора типа остановки: пиктограмма двери + подпись под ней. */
+function fillFinishAccessButton(btn: HTMLButtonElement, option: { label: string; icon: string }): void {
+  const img = document.createElement('img');
+  img.className = 'finish-access-icon';
+  img.src = option.icon;
+  img.alt = '';
+  img.draggable = false;
+  const label = document.createElement('span');
+  label.className = 'finish-access-label';
+  label.textContent = option.label;
+  btn.append(img, label);
+}
+
 function renderFinishEditAccessTable(table: HTMLTableElement): void {
   if (finishContext.mode !== 'edit') return;
   const relation = data.relations.get(finishContext.relationId);
@@ -12668,11 +12690,7 @@ function renderFinishEditAccessTable(table: HTMLTableElement): void {
     tr.appendChild(td);
     tbody.appendChild(tr);
   }
-  const options: Array<{ value: StopAccess | undefined; label: string }> = [
-    { value: 'entry', label: 'Только вход' },
-    { value: 'exit', label: 'Только выход' },
-    { value: undefined, label: 'Вход и выход' },
-  ];
+  const options = FINISH_ACCESS_OPTIONS;
   groups.forEach((group, index) => {
     const tr = document.createElement('tr');
     const nameTd = document.createElement('td');
@@ -12685,7 +12703,7 @@ function renderFinishEditAccessTable(table: HTMLTableElement): void {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'finish-access-btn' + (group.access === option.value ? ' active' : '');
-      btn.textContent = option.label;
+      fillFinishAccessButton(btn, option);
       btn.setAttribute('aria-pressed', String(group.access === option.value));
       btn.addEventListener('click', () => setFinishEditGroupAccess(group, option.value));
       td.appendChild(btn);
@@ -12772,11 +12790,7 @@ function renderFinishAccessTable(): void {
     tr.appendChild(td);
     tbody.appendChild(tr);
   }
-  const options: Array<{ value: StopAccess | undefined; label: string }> = [
-    { value: 'entry', label: 'Только вход' },
-    { value: 'exit', label: 'Только выход' },
-    { value: undefined, label: 'Вход и выход' },
-  ];
+  const options = FINISH_ACCESS_OPTIONS;
   groups.forEach((group, index) => {
     const tr = document.createElement('tr');
     const nameTd = document.createElement('td');
@@ -12789,7 +12803,7 @@ function renderFinishAccessTable(): void {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'finish-access-btn' + (group.access === option.value ? ' active' : '');
-      btn.textContent = option.label;
+      fillFinishAccessButton(btn, option);
       btn.setAttribute('aria-pressed', String(group.access === option.value));
       btn.addEventListener('click', () => setFinishGroupAccess(group, option.value));
       td.appendChild(btn);
