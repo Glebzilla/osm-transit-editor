@@ -12650,21 +12650,20 @@ function setFinishEditGroupAccess(group: FinishEditAccessGroup, access?: StopAcc
 
 const FINISH_ACCESS_OPTIONS: Array<{ value: StopAccess | undefined; label: string; icon: string }> = [
   { value: 'entry', label: 'Только вход', icon: stopAccessEntryUrl },
-  { value: 'exit', label: 'Только выход', icon: stopAccessExitUrl },
   { value: undefined, label: 'Вход и выход', icon: stopAccessBothUrl },
+  { value: 'exit', label: 'Только выход', icon: stopAccessExitUrl },
 ];
 
-/** Кнопка выбора типа остановки: пиктограмма двери + подпись под ней. */
+/** Кнопка выбора типа остановки: только пиктограмма двери (подпись — в заголовке столбца). */
 function fillFinishAccessButton(btn: HTMLButtonElement, option: { label: string; icon: string }): void {
   const img = document.createElement('img');
   img.className = 'finish-access-icon';
   img.src = option.icon;
   img.alt = '';
   img.draggable = false;
-  const label = document.createElement('span');
-  label.className = 'finish-access-label';
-  label.textContent = option.label;
-  btn.append(img, label);
+  btn.title = option.label;
+  btn.setAttribute('aria-label', option.label);
+  btn.append(img);
 }
 
 function renderFinishEditAccessTable(table: HTMLTableElement): void {
@@ -12673,7 +12672,7 @@ function renderFinishEditAccessTable(table: HTMLTableElement): void {
   const groups = relation ? finishEditAccessGroups(relation) : [];
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
-  for (const text of ['Остановка', 'Только вход', 'Только выход', 'Вход и выход']) {
+  for (const text of ['Остановка', 'Только вход', 'Вход и выход', 'Только выход']) {
     const th = document.createElement('th');
     th.textContent = text;
     headRow.appendChild(th);
@@ -12773,7 +12772,7 @@ function renderFinishAccessTable(): void {
   const groups = finishAccessGroups();
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
-  for (const text of ['Остановка', 'Только вход', 'Только выход', 'Вход и выход']) {
+  for (const text of ['Остановка', 'Только вход', 'Вход и выход', 'Только выход']) {
     const th = document.createElement('th');
     th.textContent = text;
     headRow.appendChild(th);
