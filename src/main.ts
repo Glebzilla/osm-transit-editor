@@ -9876,6 +9876,25 @@ window.setInterval(() => {
   updateProTip();
 }, 15000);
 
+const XMAS_KIND_LABELS: Record<string, string> = {
+  tree: '🎄 Ёлка',
+  cone: '🎄 Ёлка-конус',
+  market: '🎪 Новогодняя ярмарка',
+  lighting: '✨ Праздничная подсветка',
+  ice_rink: '⛸️ Каток',
+  crib: '🌟 Вертеп',
+  pyramid: '🎄 Рождественская пирамида',
+  'santas-grotto': '🎅 Грот Санты',
+  'santas-letterbox': '✉️ Почта Деда Мороза',
+  shop: '🛍️ Новогодний магазин',
+  event: '🎪 Новогоднее событие',
+  schwibbogen: '🕯️ Швиббоген',
+};
+function xmasKindLabel(kind: string): string {
+  const raw = XMAS_KIND_LABELS[kind];
+  return raw ? t(raw) : kind;
+}
+
 function renderCreatedXmasList(): void {
   const box = document.getElementById('xmas-created-list');
   if (!box) return;
@@ -9885,12 +9904,12 @@ function renderCreatedXmasList(): void {
     row.className = 'xmas-created-row';
     const label = document.createElement('span');
     const kind = node.tags['xmas:feature'] ?? 'xmas';
-    label.textContent = (node.tags.name ? node.tags.name + ' · ' : '') + kind;
+    label.textContent = (node.tags.name ? node.tags.name + ' · ' : '') + xmasKindLabel(kind);
     row.appendChild(label);
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = '×';
-    remove.title = 'Удалить новый новогодний объект';
+    remove.title = t('Удалить новый новогодний объект');
     remove.addEventListener('click', () => {
       const idx = createdXmas.indexOf(node);
       if (idx < 0) return;
@@ -23994,7 +24013,7 @@ function bindUi(): void {
       });
       renderCreatedXmasList();
       render();
-      setDriveStatus('Новогодний объект добавлен: ' + (name || kind) + ' · кликайте дальше или Esc');
+      setDriveStatus(tFormat('Новогодний объект добавлен: {name} · кликайте дальше или Esc', { name: name || xmasKindLabel(kind) }));
       setStatus('Новый объект xmas:feature=' + kind + ' добавлен в черновик');
       return;
     }
