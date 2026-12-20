@@ -44,6 +44,26 @@ import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 
 initI18n();
 
+// Локальный/тестовый запуск (dev-сервер, localhost, ?test=1) помечаем в заголовке,
+// чтобы не путать вкладку теста с рабочим сайтом GitHub Pages.
+{
+  const host = window.location.hostname;
+  const isTestSite = Boolean(import.meta.env.DEV)
+    || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
+    || new URLSearchParams(window.location.search).has('test');
+  if (isTestSite) {
+    const testTitle = 'OSM Transit Editor — ТЕСТ';
+    document.title = testTitle;
+    const rename = (): void => {
+      for (const el of Array.from(document.querySelectorAll<HTMLElement>('#panel > header h1, #splash h1'))) {
+        if (!el.textContent?.includes('ТЕСТ')) el.textContent = testTitle;
+      }
+    };
+    rename();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', rename, { once: true });
+  }
+}
+
 const KAZAN: BBox = { west: 49.100, south: 55.770, east: 49.110, north: 55.778 };
 const MAX_AUTO_AREA = 0.006;
 const GPX_TRACK_COLORS = ['#ff2bd6', '#00e5ff', '#ffb347', '#7cff3a', '#ff5d5d', '#b388ff', '#ffe14d'];
