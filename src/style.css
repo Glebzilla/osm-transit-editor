@@ -425,6 +425,8 @@ footer {
 
 #route-meta b { color: var(--text); font-weight: 600; }
 #route-meta .row { margin-bottom: 2px; }
+#route-meta a { color: #8fb8ff; text-decoration: none; }
+#route-meta a:hover { text-decoration: underline; }
 
 .route-tooltip {
   position: absolute;

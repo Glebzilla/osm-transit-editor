@@ -7858,6 +7858,20 @@ function updateRoutePanel(): void {
       const b = document.createElement('b');
       b.textContent = key + ': ';
       row.append(b, document.createTextNode(value));
+      if (key === 'Relation' && selected.relation.id > 0) {
+        const addMetaLink = (text: string, href: string, title: string): void => {
+          row.append(document.createTextNode(' · '));
+          const link = document.createElement('a');
+          link.href = href;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = text;
+          link.title = title;
+          row.appendChild(link);
+        };
+        addMetaLink('в OSM', 'https://www.openstreetmap.org/relation/' + selected.relation.id, 'Открыть отношение в OpenStreetMap');
+        addMetaLink('история', 'https://www.openstreetmap.org/relation/' + selected.relation.id + '/history', 'История изменений отношения в OpenStreetMap');
+      }
       meta.appendChild(row);
     }
     if (!isTransitGroup(selected)) {
