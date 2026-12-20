@@ -938,6 +938,10 @@ export class Map2D {
   }
   setRoadVerticesVisible(visible: boolean): void {
     this.roadVerticesVisible = visible;
+    // Слой road-vertices в MapLibre по умолчанию скрыт; в 2D переключаем его видимость,
+    // чтобы queryRenderedFeatures() находил вершины дорог при клике/перемещении.
+    const layer = this.layers.get('road-vertices');
+    if (layer) layer.visibility = visible ? 'visible' : 'none';
     this.requestRender();
   }
 
@@ -1973,7 +1977,7 @@ export class Map2D {
   }
 
   private drawRoadVertices(ctx: CanvasRenderingContext2D): void {
-    if (!this.roadVerticesVisible || this.zoom < 16.5) return;
+    if (!this.roadVerticesVisible || this.zoom < 13) return;
     const feats = this.sources.get('road-vertices')?.data?.features ?? [];
     for (const f of feats) {
       if (!f.geometry || f.geometry.type !== 'Point') continue;
