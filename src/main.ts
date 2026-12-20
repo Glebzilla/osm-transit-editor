@@ -3722,7 +3722,7 @@ function roadNodeDeleteBlockReason(id: number): string {
   const way = ways[0];
   const index = way.nodes.indexOf(id);
   if (index <= 0 || index >= way.nodes.length - 1) return 'точка является концом линии — её удаление разорвёт линию';
-  if (roadNodeInRelation(id)) return 'точка является участником отношения';
+  if (roadNodeInRelation(id)) return 'точка является участником отношения — удалите остановку кнопкой «Удалить» в карточке остановки (режим «Остановки»): она автоматически уберётся из маршрутов, stop_area и линии';
   return '';
 }
 function roadNodeTagEntries(id: number): Array<[string, string]> {
@@ -5020,6 +5020,8 @@ let routeNewStopBoard = '';
 /** Допустимое расстояние от добавляемой остановки до линии маршрута, м. */
 const ROUTE_STOPS_EDIT_CORRIDOR_M = 50;
 const pendingModifiedRouteXmlParts: string[] = [];
+/** Исходный состав/теги существующего маршрута до первой локальной правки — чтобы откатывать no-op изменения. */
+const relationPendingBaseline = new Map<number, { members: OsmMember[]; tags: Record<string, string> }>();
 /** Внешние .osm/.osmChange файлы, импортированные в редактор (готовая очередь правок). */
 const importedOsmParts: string[] = [];
 /** Изменённые в этом сеансе отношения/узлы/way: поздние догрузки из OSM не должны их затирать. */
@@ -10287,6 +10289,15 @@ function stopAreaRelationIdsForStop(stopId: number): number[] {
   }
   return [...ids];
 }
+/** Существующие stop_area-отношения, содержащие stop_position (включая добавленные черновиком). */
+function stopAreaRelationsForStopId(stopId: number): OsmRelation[] {
+  const out: OsmRelation[] = [];
+  for (const relId of stopAreaRelationIdsForStop(stopId)) {
+    const rel = data.relations.get(relId);
+    if (rel && !deletedRelations.has(relId)) out.push(rel);
+  }
+  return out;
+}
 function stopAreaDraftsForStop(stopId: number): StopAreaDraft[] {
   return newAreas.filter((area) => area.stopId === stopId || area.extraStopIds?.includes(stopId));
 }
@@ -11209,6 +11220,9 @@ function renderStopRoutes(): void {
   const ids = new Set<string>();
   if (selectedStop) {
     ids.add('node:' + selectedStop.node.id);
+  } else if (selectedCreated) {
+    // Новая (черновая) stop_position: показываем маршруты, в которые она уже добавлена.
+    ids.add('node:' + selectedCreated.tempId);
   } else if (selectedExistingPlatform) {
     ids.add(selectedExistingPlatform.type + ':' + selectedExistingPlatform.id);
   } else {
@@ -11224,7 +11238,7 @@ function renderStopRoutes(): void {
   if (groups.length > 0) {
     const warning = document.createElement('div');
     warning.className = 'stop-usage-warning';
-    warning.textContent = '⚠ Объект входит в маршрутов: ' + groups.length + ' — правка его тегов или удаление затронет все эти маршруты.';
+    warning.textContent = tFormat('⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).', { count: groups.length });
     block.insertBefore(warning, list);
   }
   list.textContent = '';
@@ -11474,6 +11488,16 @@ function renderStopEditFields(): void {
     const canEdit = platform.type === 'node';
     const platformAreas = stopAreaRelationsForPlatform(platform);
     const platformDrafts = stopAreaDraftsForPlatform(platform);
+    if (linkedStop) {
+      // stop_area может быть привязано к парной stop_position, а не напрямую к платформе —
+      // показываем «разрушить» и даём удалить/очистить такой черновик или отношение с платформы.
+      for (const rel of stopAreaRelationsForStopId(linkedStop.node.id)) {
+        if (!platformAreas.some((item) => item.id === rel.id)) platformAreas.push(rel);
+      }
+      for (const draft of stopAreaDraftsForStop(linkedStop.node.id)) {
+        if (!platformDrafts.includes(draft)) platformDrafts.push(draft);
+      }
+    }
     setRemoveArea(
       platformAreas.length > 0 || platformDrafts.length > 0,
       platformAreas.length === 0 && platformDrafts.length > 0 ? 'удалить черновик' : 'разрушить',
@@ -12176,6 +12200,358 @@ function beginMove(): void {
   renderStopEdit();
 }
 
+/** Есть ли в очереди pending-XML часть отношения relationId. */
+function pendingPartHasRelation(relationId: number): boolean {
+  const re = new RegExp('<relation\\b[^>]*\\bid="' + relationId + '"[^>]*>');
+  return pendingModifiedRouteXmlParts.some((part) => re.test(part));
+}
+function removePendingRoutePart(relationId: number): void {
+  const re = new RegExp('<relation\\b[^>]*\\bid="' + relationId + '"[^>]*>');
+  for (let i = pendingModifiedRouteXmlParts.length - 1; i >= 0; i--) {
+    if (re.test(pendingModifiedRouteXmlParts[i])) pendingModifiedRouteXmlParts.splice(i, 1);
+  }
+}
+function isRouteRelationForCleanup(rel: OsmRelation): boolean {
+  return rel.tags.type === 'route' || rel.tags.type === 'route_master' || routeMode(rel) !== null;
+}
+interface RelationMemberSnapshot {
+  rel: OsmRelation;
+  members: OsmMember[];
+  localBefore: OsmRelation | null;
+  editedBefore: Record<string, string> | undefined;
+  baselineBefore: { members: OsmMember[]; tags: Record<string, string> } | null;
+}
+
+/** Отличаются ли составы только ролями stop/platform (авто-роли при вставке остановки). */
+function autoStopRoleOnlyDiff(a: OsmMember[], b: OsmMember[]): boolean {
+  if (a.length !== b.length) return false;
+  const roleOk = (role: string): boolean => isStopRole(role) || isPlatformMemberRole(role);
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].type !== b[i].type || a[i].ref !== b[i].ref) return false;
+    if (a[i].role === b[i].role) continue;
+    if (!roleOk(a[i].role) || !roleOk(b[i].role)) return false;
+  }
+  return true;
+}
+
+/**
+ * Убрать ссылки на удалённую новую (черновую) stop_position из маршрутов, stop_area-черновиков
+ * и очередей экспорта. Возвращает функцию отката для истории.
+ */
+function detachCreatedStopReferences(tempId: number): { restore: () => void; removedRoutes: number } {
+  const pendingBefore = pendingModifiedRouteXmlParts.slice();
+  const addedBefore = new Map([...addedAreaStops].map(([id, ids]) => [id, ids.slice()] as const));
+  const areasBefore = newAreas.slice();
+  const areaExtraBefore = new Map(newAreas.map((area) => [area, area.extraStopIds ? area.extraStopIds.slice() : undefined] as const));
+  const relIds = new Set<number>();
+  for (const rel of data.relations.values()) {
+    if (rel.members.some((member) => member.type === 'node' && member.ref === tempId)) relIds.add(rel.id);
+  }
+  for (const rel of locallyModifiedRelations.values()) {
+    if (rel.members.some((member) => member.type === 'node' && member.ref === tempId)) relIds.add(rel.id);
+  }
+  const relSnaps: RelationMemberSnapshot[] = [];
+  let removedRoutes = 0;
+  for (const id of relIds) {
+    const rel = data.relations.get(id) ?? locallyModifiedRelations.get(id);
+    if (!rel) continue;
+    relSnaps.push({
+      rel,
+      members: rel.members.map((member) => ({ ...member })),
+      localBefore: locallyModifiedRelations.has(id) ? JSON.parse(JSON.stringify(locallyModifiedRelations.get(id))) as OsmRelation : null,
+      editedBefore: editedRelations.has(id) ? { ...editedRelations.get(id)! } : undefined,
+      baselineBefore: relationPendingBaseline.has(id)
+        ? { members: relationPendingBaseline.get(id)!.members.map((m) => ({ ...m })), tags: { ...relationPendingBaseline.get(id)!.tags } }
+        : null,
+    });
+    rel.members = rel.members.filter((member) => !(member.type === 'node' && member.ref === tempId));
+    if (isRouteRelationForCleanup(rel)) {
+      const base = relationPendingBaseline.get(id);
+      const sameBase = !!base && id > 0 && sameTags(rel.tags, base.tags)
+        && (sameMembers(rel.members, base.members) || autoStopRoleOnlyDiff(rel.members, base.members));
+      if (sameBase && base) {
+        // Вставка новой остановки была единственной правкой маршрута — возвращаем исходный состав
+        // (включая авто-роли), убираем pending-часть, чтобы не отправлять no-op modify в OSM.
+        rel.members = base.members.map((member) => ({ ...member }));
+        removePendingRoutePart(id);
+        locallyModifiedRelations.delete(id);
+        relationPendingBaseline.delete(id);
+        removedRoutes++;
+      } else {
+        locallyModifiedRelations.set(id, rel);
+        updatePendingRouteXmlForRelation(rel);
+        removedRoutes++;
+      }
+    } else if (rel.tags.public_transport === 'stop_area') {
+      locallyModifiedRelations.set(id, rel);
+      editedRelations.set(id, { ...rel.tags });
+    } else {
+      locallyModifiedRelations.set(id, rel);
+      editedRelations.set(id, { ...rel.tags });
+    }
+  }
+  for (const [areaId, ids] of [...addedAreaStops]) {
+    const rest = ids.filter((id) => id !== tempId);
+    if (rest.length === ids.length) continue;
+    if (rest.length > 0) addedAreaStops.set(areaId, rest);
+    else addedAreaStops.delete(areaId);
+  }
+  for (let i = newAreas.length - 1; i >= 0; i--) {
+    const area = newAreas[i];
+    if (area.stopId === tempId) { newAreas.splice(i, 1); continue; }
+    if (area.extraStopIds?.includes(tempId)) area.extraStopIds = area.extraStopIds.filter((id) => id !== tempId);
+  }
+  const restore = (): void => {
+    for (const snap of relSnaps) {
+      const target = data.relations.get(snap.rel.id) ?? snap.rel;
+      target.members = snap.members.map((member) => ({ ...member }));
+      if (snap.rel !== target) snap.rel.members = snap.members.map((member) => ({ ...member }));
+      if (snap.localBefore) locallyModifiedRelations.set(snap.rel.id, JSON.parse(JSON.stringify(snap.localBefore)) as OsmRelation);
+      else locallyModifiedRelations.delete(snap.rel.id);
+      if (snap.editedBefore) editedRelations.set(snap.rel.id, { ...snap.editedBefore });
+      else editedRelations.delete(snap.rel.id);
+      if (snap.baselineBefore) {
+        relationPendingBaseline.set(snap.rel.id, {
+          members: snap.baselineBefore.members.map((member) => ({ ...member })),
+          tags: { ...snap.baselineBefore.tags },
+        });
+      } else {
+        relationPendingBaseline.delete(snap.rel.id);
+      }
+    }
+    pendingModifiedRouteXmlParts.length = 0;
+    pendingModifiedRouteXmlParts.push(...pendingBefore);
+    newAreas.length = 0;
+    for (const area of areasBefore) {
+      const extra = areaExtraBefore.get(area);
+      if (extra) area.extraStopIds = extra.slice(); else delete area.extraStopIds;
+      newAreas.push(area);
+    }
+    addedAreaStops.clear();
+    for (const [id, ids] of addedBefore) addedAreaStops.set(id, ids.slice());
+  };
+  return { restore, removedRoutes };
+}
+
+interface ExistingStopDetachSnapshot {
+  restore: () => void;
+  removedRoutes: number;
+  removedAreas: number;
+  removedWays: number;
+}
+
+/**
+ * Подготовить существующую stop_position к удалению:
+ *  - убрать из всех отношений (маршруты => modify в pending-XML, stop_area и прочие => editedRelations);
+ *  - убрать из way (в середине — удалить nd, на конце/стыке — заменить нетэгированным узлом);
+ *  - почистить черновики stop_area и добавления в существующие stop_area;
+ *  - пометить deletedStops.
+ */
+function detachExistingStopForDeletion(id: number): ExistingStopDetachSnapshot {
+  const node = data.nodes.get(id);
+  const pendingBefore = pendingModifiedRouteXmlParts.slice();
+  const addedBefore = new Map([...addedAreaStops].map(([areaId, ids]) => [areaId, ids.slice()] as const));
+  const areasBefore = newAreas.slice();
+  const areaExtraBefore = new Map(newAreas.map((area) => [area, area.extraStopIds ? area.extraStopIds.slice() : undefined] as const));
+  const deletedBefore = new Set(deletedStops);
+  const movedBefore = movedStops.get(id) ? { ...movedStops.get(id)! } : null;
+  // --- way: отвязать удаляемый узел ---
+  const ways = nodeWaysWithId(id);
+  const waySnaps = ways.map((way) => ({
+    wayId: way.id,
+    nodes: way.nodes.slice(),
+    edited: editedWayNodes.get(way.id)?.slice(),
+    original: originalWayNodes.get(way.id)?.slice(),
+  }));
+  const createdBefore = createdRoadNodes.slice();
+  const replacementNodes: OsmNode[] = [];
+  let removedWays = 0;
+  if (node) {
+    const endpointWays = ways.filter((way) => way.nodes[0] === id || way.nodes[way.nodes.length - 1] === id);
+    let replacement: OsmNode | null = null;
+    if (endpointWays.length > 0) {
+      replacement = {
+        type: 'node',
+        id: nextRoadNodeId--,
+        version: 0,
+        lat: node.lat,
+        lon: node.lon,
+        tags: geometryReplacementTags(node.tags),
+      };
+      data.nodes.set(replacement.id, replacement);
+      createdRoadNodes.push(replacement);
+      replacementNodes.push(replacement);
+    }
+    for (const way of ways) {
+      const isEndpoint = way.nodes[0] === id || way.nodes[way.nodes.length - 1] === id;
+      const next = isEndpoint && replacement
+        ? way.nodes.map((nodeId) => (nodeId === id ? replacement!.id : nodeId))
+        : way.nodes.filter((nodeId) => nodeId !== id);
+      if (next.length === way.nodes.length && !next.includes(id)) continue;
+      setWayNodesEdited(way.id, next);
+      removedWays++;
+    }
+  }
+  // --- отношения ---
+  const relIds = new Set<number>();
+  for (const rel of data.relations.values()) {
+    if (rel.members.some((member) => member.type === 'node' && member.ref === id)) relIds.add(rel.id);
+  }
+  for (const rel of locallyModifiedRelations.values()) {
+    if (rel.members.some((member) => member.type === 'node' && member.ref === id)) relIds.add(rel.id);
+  }
+  const relSnaps: RelationMemberSnapshot[] = [];
+  let removedRoutes = 0;
+  let removedAreas = 0;
+  for (const relId of relIds) {
+    const rel = data.relations.get(relId) ?? locallyModifiedRelations.get(relId);
+    if (!rel) continue;
+    relSnaps.push({
+      rel,
+      members: rel.members.map((member) => ({ ...member })),
+      localBefore: locallyModifiedRelations.has(relId) ? JSON.parse(JSON.stringify(locallyModifiedRelations.get(relId))) as OsmRelation : null,
+      editedBefore: editedRelations.has(relId) ? { ...editedRelations.get(relId)! } : undefined,
+      baselineBefore: relationPendingBaseline.has(relId)
+        ? { members: relationPendingBaseline.get(relId)!.members.map((m) => ({ ...m })), tags: { ...relationPendingBaseline.get(relId)!.tags } }
+        : null,
+    });
+    rel.members = rel.members.filter((member) => !(member.type === 'node' && member.ref === id));
+    if (isRouteRelationForCleanup(rel)) {
+      locallyModifiedRelations.set(relId, rel);
+      updatePendingRouteXmlForRelation(rel);
+      removedRoutes++;
+    } else if (rel.tags.public_transport === 'stop_area') {
+      locallyModifiedRelations.set(relId, rel);
+      editedRelations.set(relId, { ...rel.tags });
+      removedAreas++;
+    } else {
+      locallyModifiedRelations.set(relId, rel);
+      editedRelations.set(relId, { ...rel.tags });
+    }
+  }
+  // --- черновики stop_area ---
+  for (const [areaId, ids] of [...addedAreaStops]) {
+    const rest = ids.filter((stopId) => stopId !== id);
+    if (rest.length === ids.length) continue;
+    if (rest.length > 0) addedAreaStops.set(areaId, rest);
+    else addedAreaStops.delete(areaId);
+  }
+  for (let i = newAreas.length - 1; i >= 0; i--) {
+    const area = newAreas[i];
+    if (area.stopId === id) { newAreas.splice(i, 1); continue; }
+    if (area.extraStopIds?.includes(id)) area.extraStopIds = area.extraStopIds.filter((stopId) => stopId !== id);
+  }
+  deletedStops.add(id);
+  setNodeMovedPoint(id, null);
+  const restore = (): void => {
+    for (const snap of relSnaps) {
+      const target = data.relations.get(snap.rel.id) ?? snap.rel;
+      target.members = snap.members.map((member) => ({ ...member }));
+      if (snap.rel !== target) snap.rel.members = snap.members.map((member) => ({ ...member }));
+      if (snap.localBefore) locallyModifiedRelations.set(snap.rel.id, JSON.parse(JSON.stringify(snap.localBefore)) as OsmRelation);
+      else locallyModifiedRelations.delete(snap.rel.id);
+      if (snap.editedBefore) editedRelations.set(snap.rel.id, { ...snap.editedBefore });
+      else editedRelations.delete(snap.rel.id);
+      if (snap.baselineBefore) {
+        relationPendingBaseline.set(snap.rel.id, {
+          members: snap.baselineBefore.members.map((member) => ({ ...member })),
+          tags: { ...snap.baselineBefore.tags },
+        });
+      } else {
+        relationPendingBaseline.delete(snap.rel.id);
+      }
+    }
+    pendingModifiedRouteXmlParts.length = 0;
+    pendingModifiedRouteXmlParts.push(...pendingBefore);
+    for (const repl of replacementNodes) data.nodes.delete(repl.id);
+    createdRoadNodes.length = 0;
+    createdRoadNodes.push(...createdBefore);
+    for (const snap of waySnaps) {
+      const way = data.ways.get(snap.wayId);
+      if (!way) continue;
+      way.nodes = snap.nodes.slice();
+      if (snap.edited) editedWayNodes.set(snap.wayId, snap.edited.slice()); else editedWayNodes.delete(snap.wayId);
+      if (snap.original) originalWayNodes.set(snap.wayId, snap.original.slice()); else originalWayNodes.delete(snap.wayId);
+    }
+    if (movedBefore) setNodeMovedPoint(id, movedBefore); else setNodeMovedPoint(id, null);
+    newAreas.length = 0;
+    for (const area of areasBefore) {
+      const extra = areaExtraBefore.get(area);
+      if (extra) area.extraStopIds = extra.slice(); else delete area.extraStopIds;
+      newAreas.push(area);
+    }
+    addedAreaStops.clear();
+    for (const [areaId, ids] of addedBefore) addedAreaStops.set(areaId, ids.slice());
+    deletedStops.clear();
+    for (const deletedId of deletedBefore) deletedStops.add(deletedId);
+  };
+  return { restore, removedRoutes, removedAreas, removedWays };
+}
+
+/**
+ * Починить «висячие» ссылки на удалённые черновые узлы (отрицательные id, которых уже нет
+ * среди createdStops/createdPlatforms/createdRoadNodes/createdXmas): убрать из отношений,
+ * черновиков stop_area и pending-XML. Вызывается после восстановления локального черновика
+ * и перед сборкой изменений на экспорт/загрузку.
+ */
+function sanitizeOrphanedDraftReferences(): boolean {
+  const validNodeTemps = new Set<number>();
+  for (const stop of createdStops) {
+    validNodeTemps.add(stop.tempId);
+    if (stop.platform) validNodeTemps.add(stop.platform.tempId);
+  }
+  for (const platform of createdPlatforms) validNodeTemps.add(platform.tempId);
+  for (const node of createdRoadNodes) validNodeTemps.add(node.id);
+  for (const node of createdXmas) validNodeTemps.add(node.id);
+  const invalidTempNode = (ref: number): boolean => ref < 0 && !validNodeTemps.has(ref);
+  let changed = false;
+  for (const rel of data.relations.values()) {
+    if (!rel.members.some((member) => member.type === 'node' && invalidTempNode(member.ref))) continue;
+    rel.members = rel.members.filter((member) => !(member.type === 'node' && invalidTempNode(member.ref)));
+    if (isRouteRelationForCleanup(rel)) {
+      locallyModifiedRelations.set(rel.id, rel);
+      updatePendingRouteXmlForRelation(rel);
+    } else {
+      locallyModifiedRelations.set(rel.id, rel);
+      editedRelations.set(rel.id, { ...rel.tags });
+    }
+    changed = true;
+  }
+  for (let i = newAreas.length - 1; i >= 0; i--) {
+    const area = newAreas[i];
+    const stopGone = area.stopId < 0 && invalidTempNode(area.stopId);
+    const platformGone = area.platformType === 'node' && area.platformId < 0 && invalidTempNode(area.platformId);
+    if (stopGone || platformGone) {
+      newAreas.splice(i, 1);
+      changed = true;
+      continue;
+    }
+    if (area.extraStopIds?.some((stopId) => invalidTempNode(stopId))) {
+      area.extraStopIds = area.extraStopIds.filter((stopId) => !invalidTempNode(stopId));
+      changed = true;
+    }
+  }
+  for (const [areaId, ids] of [...addedAreaStops]) {
+    const rest = ids.filter((stopId) => !invalidTempNode(stopId));
+    if (rest.length === ids.length) continue;
+    if (rest.length > 0) addedAreaStops.set(areaId, rest);
+    else addedAreaStops.delete(areaId);
+    changed = true;
+  }
+  for (let i = 0; i < pendingModifiedRouteXmlParts.length; i++) {
+    const part = pendingModifiedRouteXmlParts[i];
+    const next = part.replace(/^[ \t]*<member type="node" ref="(-\d+)" role="[^"]*"\/>\r?\n/gm, (line, ref) => (
+      invalidTempNode(Number(ref)) ? '' : line
+    ));
+    if (next !== part) {
+      pendingModifiedRouteXmlParts[i] = next;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+const existingStopDetachSnapshots = new Map<number, ExistingStopDetachSnapshot>();
 function toggleDelete(): void {
   if (selectedExistingPlatform) {
     if (selectedExistingPlatform.type !== 'node') {
@@ -12248,36 +12624,85 @@ function toggleDelete(): void {
   }
   if (selectedCreated) {
     const created = selectedCreated;
+    const tempId = created.tempId;
     const index = createdStops.indexOf(created);
     if (index >= 0) createdStops.splice(index, 1);
-    pushHistory('удаление «' + created.name + '»', () => { createdStops.push(created); });
+    // Убираем ссылки на удаляемую черновую остановку из маршрутов, stop_area-черновиков и очередей экспорта.
+    const detached = detachCreatedStopReferences(tempId);
     selectedCreated = null;
-    renderCreatedStops();
-    render();
-    renderStopEdit();
-    setDriveStatus('Новая остановка «' + created.name + '» удалена');
+    const refreshAfterDelete = (): void => {
+      refreshStopCandidates();
+      renderCreatedStops();
+      render();
+      updateRoutePanel();
+      if (sideTab === 'stops') updateStopsPanel();
+      renderStopEdit();
+      renderHistory();
+      updateExportButton();
+      scheduleLocalDraftSave();
+    };
+    pushHistory('удаление «' + created.name + '»', () => {
+      if (!createdStops.includes(created)) createdStops.push(created);
+      detached.restore();
+      refreshAfterDelete();
+    }, () => {
+      const idx = createdStops.indexOf(created);
+      if (idx >= 0) createdStops.splice(idx, 1);
+      detachCreatedStopReferences(tempId);
+      refreshAfterDelete();
+    });
+    refreshAfterDelete();
+    setDriveStatus('Новая остановка «' + created.name + '» удалена'
+      + (detached.removedRoutes > 0 ? ' · убрана из маршрутов: ' + detached.removedRoutes : '')
+      + ' · связанные черновики stop_area очищены');
     return;
   }
   if (!selectedStop) return;
   const id = selectedStop.node.id;
+  const label = selectedStop.label;
   const wasDeleted = deletedStops.has(id);
-  const prevMoved = movedStops.get(id);
   if (wasDeleted) {
-    deletedStops.delete(id);
-  } else {
-    deletedStops.add(id);
-    setNodeMovedPoint(id, null);
-  }
-  pushHistory((wasDeleted ? 'возврат «' : 'удаление «') + selectedStop.label + '»', () => {
-    if (wasDeleted) {
-      deletedStops.add(id);
+    // Возврат остановки: откатываем отвязку от маршрутов/линий, если она есть в текущей сессии.
+    const snap = existingStopDetachSnapshots.get(id);
+    if (snap) {
+      snap.restore();
+      existingStopDetachSnapshots.delete(id);
+      pushHistory('возврат «' + label + '»', () => {
+        existingStopDetachSnapshots.set(id, detachExistingStopForDeletion(id));
+      }, () => {
+        snap.restore();
+        existingStopDetachSnapshots.delete(id);
+      });
+      setDriveStatus('Остановка «' + label + '» возвращена' + (snap.removedRoutes > 0 ? ' · возвращена в маршруты: ' + snap.removedRoutes : ''));
     } else {
       deletedStops.delete(id);
-      if (prevMoved) setNodeMovedPoint(id, prevMoved);
+      pushHistory('возврат «' + label + '»', () => { deletedStops.add(id); }, () => { deletedStops.delete(id); });
+      setDriveStatus('Остановка «' + label + '» возвращена');
     }
-  });
+  } else {
+    const detached = detachExistingStopForDeletion(id);
+    existingStopDetachSnapshots.set(id, detached);
+    const removedParts: string[] = [];
+    if (detached.removedRoutes > 0) removedParts.push('маршрутов: ' + detached.removedRoutes);
+    if (detached.removedAreas > 0) removedParts.push('stop_area: ' + detached.removedAreas);
+    if (detached.removedWays > 0) removedParts.push('линий: ' + detached.removedWays);
+    pushHistory('удаление «' + label + '»', () => {
+      detached.restore();
+      existingStopDetachSnapshots.delete(id);
+    }, () => {
+      existingStopDetachSnapshots.set(id, detachExistingStopForDeletion(id));
+    });
+    setDriveStatus('Остановка «' + label + '» будет удалена при экспорте'
+      + (removedParts.length > 0 ? ' · убрана из ' + removedParts.join(', ') : ''));
+  }
+  refreshStopCandidates();
   render();
+  updateRoutePanel();
+  if (sideTab === 'stops') updateStopsPanel();
   renderStopEdit();
+  renderHistory();
+  updateExportButton();
+  scheduleLocalDraftSave();
 }
 
 /** Актуальное имя остановки/платформы из живых тегов (с учётом только что введённого переименования). */
@@ -12362,9 +12787,16 @@ function createArea(): void {
 function destroySelectedStopArea(): void {
   const relationIds = new Set<number>();
   const drafts: StopAreaDraft[] = [];
+  const stopIds: number[] = [];
   if (selectedExistingPlatform) {
     for (const rel of stopAreaRelationsForPlatform(selectedExistingPlatform)) relationIds.add(rel.id);
     drafts.push(...stopAreaDraftsForPlatform(selectedExistingPlatform));
+    const linked = platformLinkedStop(selectedExistingPlatform);
+    if (linked) {
+      stopIds.push(linked.node.id);
+      for (const relId of stopAreaRelationIdsForStop(linked.node.id)) relationIds.add(relId);
+      drafts.push(...stopAreaDraftsForStop(linked.node.id));
+    }
   }
   const areaSel = selectedArea;
   if (areaSel && Number.isFinite(Number(areaSel.id))) {
@@ -12375,7 +12807,6 @@ function destroySelectedStopArea(): void {
       if (draft) drafts.push(draft);
     }
   }
-  const stopIds: number[] = [];
   if (selectedStop) stopIds.push(selectedStop.node.id);
   if (selectedCreated) stopIds.push(selectedCreated.tempId);
   for (const stopId of stopIds) {
@@ -15139,6 +15570,14 @@ function editRouteRelationMembers(relationId: number, nextMembers: OsmMember[], 
   const relation = data.relations.get(relationId);
   if (!relation) return;
   const prevMembers = relation.members.map((member) => ({ ...member }));
+  if (relationId > 0 && !relationPendingBaseline.has(relationId)
+      && !locallyModifiedRelations.has(relationId)
+      && !pendingModifiedRouteXmlParts.some((part) => new RegExp('<relation\\b[^>]*\\bid="' + relationId + '"[^>]*>').test(part))) {
+    relationPendingBaseline.set(relationId, {
+      members: prevMembers.map((member) => ({ ...member })),
+      tags: { ...relation.tags },
+    });
+  }
   const apply = (members: OsmMember[]): void => {
     const rel = data.relations.get(relationId);
     if (!rel) return;
@@ -18876,6 +19315,17 @@ function updateSplitWarning(): void {
 let exporting = false;
 
 async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): Promise<string | null> {
+  // Страховка: не отправлять в OSM ссылки на несуществующие черновые узлы (бывает после удаления
+  // созданной stop_position, успевшей попасть в маршруты или черновик stop_area).
+  if (sanitizeOrphanedDraftReferences()) {
+    render();
+    updateRoutePanel();
+    if (sideTab === 'stops') updateStopsPanel();
+    renderStopEdit();
+    updateExportButton();
+    renderHistory();
+    scheduleLocalDraftSave();
+  }
   const parts: string[] = [];
   const hasStopChanges = createdStops.length + createdPlatforms.length
     + movedStops.size + deletedStops.size + newAreas.length
@@ -19329,6 +19779,7 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   editedRelations.clear();
   createdAreaTags.clear();
   pendingModifiedRouteXmlParts.length = 0;
+  relationPendingBaseline.clear();
   importedOsmParts.length = 0;
   // Кэш мастеров не сбрасываем целиком (иначе панель маршрутов заново запрашивает всех),
   // а точечно обновляем затронутые маршруты и подменяем известные отношения свежими из data.
@@ -25145,6 +25596,7 @@ function restoreLocalDraftIfNeeded(): void {
     locallyModifiedRelations.clear();
     for (const relation of snap.locallyModifiedRelations ?? []) locallyModifiedRelations.set(relation.id, relation);
     pendingModifiedRouteXmlParts.splice(0, pendingModifiedRouteXmlParts.length, ...(snap.pendingModifiedRouteXmlParts ?? []));
+    relationPendingBaseline.clear();
     importedOsmParts.splice(0, importedOsmParts.length, ...(snap.importedOsmParts ?? []));
     pendingMasterCreates.splice(0, pendingMasterCreates.length, ...(snap.pendingMasterCreates ?? []));
     pendingMasterJoins.clear();
@@ -25230,6 +25682,9 @@ function restoreLocalDraftIfNeeded(): void {
       if (rel.tags.type === 'route' && routeMode(rel) !== null && !routeIds.includes(rel.id)) routeIds.push(rel.id);
     }
     reapplyRoadEdits();
+    // Чиним «висячие» ссылки на удалённые черновые остановки/платформы (например, после удаления
+    // созданной stop_position, успевшей попасть в маршруты или черновик stop_area).
+    sanitizeOrphanedDraftReferences();
     routeTagsViewState = '';
     updateDraftLine(draft?.path ?? []);
     refreshStopCandidates();
