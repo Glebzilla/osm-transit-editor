@@ -421,7 +421,8 @@
     "Копировать ключ",
     "Копировать значение",
     "Копировать key=value",
-    "Скопировано: {text}"
+    "Скопировано: {text}",
+    "Перейти к Taginfo (Geofabrik {country})"
   ],
   "translations": {
     "en": {
@@ -845,7 +846,8 @@
       "Копировать ключ": "Copy key",
       "Копировать значение": "Copy value",
       "Копировать key=value": "Copy key=value",
-      "Скопировано: {text}": "Copied: {text}"
+      "Скопировано: {text}": "Copied: {text}",
+      "Перейти к Taginfo (Geofabrik {country})": "Go to Taginfo (Geofabrik {country})"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1268,7 +1270,8 @@
       "Копировать ключ": "نسخ المفتاح",
       "Копировать значение": "نسخ القيمة",
       "Копировать key=value": "نسخ key=value",
-      "Скопировано: {text}": "تم النسخ: {text}"
+      "Скопировано: {text}": "تم النسخ: {text}",
+      "Перейти к Taginfo (Geofabrik {country})": "الانتقال إلى Taginfo (Geofabrik {country})"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1691,7 +1694,8 @@
       "Копировать ключ": "复制键",
       "Копировать значение": "复制值",
       "Копировать key=value": "复制 key=value",
-      "Скопировано: {text}": "已复制：{text}"
+      "Скопировано: {text}": "已复制：{text}",
+      "Перейти к Taginfo (Geofabrik {country})": "前往 Taginfo（Geofabrik {country}）"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2114,7 +2118,8 @@
       "Копировать ключ": "Copier la clé",
       "Копировать значение": "Copier la valeur",
       "Копировать key=value": "Copier key=value",
-      "Скопировано: {text}": "Copié : {text}"
+      "Скопировано: {text}": "Copié : {text}",
+      "Перейти к Taginfo (Geofabrik {country})": "Aller sur Taginfo (Geofabrik {country})"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -2537,7 +2542,8 @@
       "Копировать ключ": "Copiar clave",
       "Копировать значение": "Copiar valor",
       "Копировать key=value": "Copiar key=value",
-      "Скопировано: {text}": "Copiado: {text}"
+      "Скопировано: {text}": "Copiado: {text}",
+      "Перейти к Taginfo (Geofabrik {country})": "Ir a Taginfo (Geofabrik {country})"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",

@@ -46,6 +46,7 @@ import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOs
 import { initI18n, t, tFormat } from './i18n';
 import { Map2D, Map2DMarker, is2DPreferred, save2DPreference } from './render/map2d';
 import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
+import { geofabrikTaginfoBase } from './taginfo-regions';
 
 initI18n();
 
@@ -21923,7 +21924,7 @@ function restoreModeChips(): void {
   syncModeChips();
 }
 
-/** Ссылки для тега: OSM Wiki (Key:/Tag:), история тега (taghistory.raifer.tech), Taginfo и Taginfo Geofabrik RU. */
+/** Ссылки для тега: OSM Wiki (Key:/Tag:), история тега (taghistory.raifer.tech), Taginfo и региональный Taginfo Geofabrik по стране. */
 function tagInfoLinks(key: string, value: string): Array<{ label: string; url: string }> {
   const k = encodeURIComponent(key);
   const v = encodeURIComponent(value);
@@ -21932,12 +21933,21 @@ function tagInfoLinks(key: string, value: string): Array<{ label: string; url: s
     : 'https://wiki.openstreetmap.org/wiki/Key:' + k;
   const history = 'https://taghistory.raifer.tech/#/' + k + (value ? '/' + v : '');
   const taginfo = (base: string): string => base + (value ? '/tags/' + k + '=' + v : '/keys/' + k);
-  return [
-    { label: 'Посмотреть справку для тега в OSM wiki', url: wiki },
-    { label: 'Перейти к истории использования тега в OSM', url: history },
-    { label: 'Перейти на Taginfo', url: taginfo('https://taginfo.openstreetmap.org') },
-    { label: 'Перейти к Taginfo (Geofabrik RU)', url: taginfo('https://taginfo.geofabrik.de/russia') },
+  const links: Array<{ label: string; url: string }> = [
+    { label: t('Посмотреть справку для тега в OSM wiki'), url: wiki },
+    { label: t('Перейти к истории использования тега в OSM'), url: history },
+    { label: t('Перейти на Taginfo'), url: taginfo('https://taginfo.openstreetmap.org') },
   ];
+  // Региональный Taginfo Geofabrik — по стране текущей области/точки (detectedCountryCode).
+  const cc = (detectedCountryCode ?? '').trim().toLowerCase();
+  const geoBase = geofabrikTaginfoBase(cc);
+  if (geoBase) {
+    links.push({
+      label: tFormat('Перейти к Taginfo (Geofabrik {country})', { country: cc.toUpperCase() }),
+      url: taginfo(geoBase),
+    });
+  }
+  return links;
 }
 
 let tagContextMenuEl: HTMLDivElement | null = null;
@@ -21965,7 +21975,7 @@ function openTagContextMenu(key: string, value: string, clientX: number, clientY
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.setAttribute('role', 'menuitem');
-    a.textContent = t(link.label);
+    a.textContent = link.label;
     a.addEventListener('click', () => closeTagContextMenu());
     menu.appendChild(a);
   }
