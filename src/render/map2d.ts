@@ -1684,14 +1684,29 @@ export class Map2D {
   }
 
   private drawRoadLabels(ctx: CanvasRenderingContext2D): void {
-    if (this.groupVisibility.roads === false || this.zoom < 16.2) return;
+    if (this.groupVisibility.roads === false || this.zoom < 14) return;
     if (!this.sourceVisibleByLayer('roads')) return;
-    const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
-    const overlaps = (x: number, y: number, w: number, h: number): boolean =>
-      placed.some((r) => x < r.x + r.w + 4 && x + w + 4 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y);
+    interface LabelObb { cx: number; cy: number; hw: number; hh: number; ux: number; uy: number; vx: number; vy: number }
+    const placed: LabelObb[] = [];
+    const overlaps = (cx: number, cy: number, hw: number, hh: number, angle: number): boolean => {
+      const ux = Math.cos(angle); const uy = Math.sin(angle);
+      const vx = -uy; const vy = ux;
+      for (const b of placed) {
+        const dx = cx - b.cx; const dy = cy - b.cy;
+        let separated = false;
+        const axes = [[ux, uy], [vx, vy], [b.ux, b.uy], [b.vx, b.vy]] as const;
+        for (const [ax, ay] of axes) {
+          const dist = Math.abs(dx * ax + dy * ay);
+          const r1 = hw * Math.abs(ux * ax + uy * ay) + hh * Math.abs(vx * ax + vy * ay);
+          const r2 = b.hw * Math.abs(b.ux * ax + b.uy * ay) + b.hh * Math.abs(b.vx * ax + b.vy * ay);
+          if (dist > r1 + r2 + 4) { separated = true; break; }
+        }
+        if (!separated) return true;
+      }
+      return false;
+    };
     const feats = this.sources.get('roads')?.data?.features ?? [];
     ctx.save();
-    ctx.font = '600 10.5px Inter, Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     let drawn = 0;
@@ -1700,26 +1715,58 @@ export class Map2D {
       const props = (f.properties ?? {}) as { name?: string; class?: string };
       const name = String(props.name ?? '').trim();
       if (!name) continue;
+      const service = props.class === 'service';
+      if (service && this.zoom < 16) continue;
       const coords = f.geometry.coordinates;
       if (coords.length < 2) continue;
-      const mid = coords[Math.floor(coords.length / 2)];
-      const pt = this.project([mid[0], mid[1]]);
-      if (pt.x < 30 || pt.y < 12 || pt.x > this.width - 30 || pt.y > this.height - 12) continue;
+      // Подпись всегда вдоль линии: берём центральный сегмент и его экранный угол.
+      let segIndex = Math.min(coords.length - 2, Math.floor((coords.length - 1) / 2));
+      let p0 = this.project([coords[segIndex][0], coords[segIndex][1]]);
+      let p1 = this.project([coords[segIndex + 1][0], coords[segIndex + 1][1]]);
+      let segLen = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      // Если центральный сегмент слишком короткий на экране — ищем соседний подлиннее.
+      if (segLen < 2) {
+        let bestLen = segLen;
+        for (let step = 1; step < Math.min(6, coords.length - 1); step++) {
+          for (const idx of [segIndex - step, segIndex + step]) {
+            if (idx < 0 || idx >= coords.length - 1) continue;
+            const a = this.project([coords[idx][0], coords[idx][1]]);
+            const b = this.project([coords[idx + 1][0], coords[idx + 1][1]]);
+            const len = Math.hypot(b.x - a.x, b.y - a.y);
+            if (len > bestLen) { bestLen = len; segIndex = idx; p0 = a; p1 = b; segLen = len; }
+          }
+          if (bestLen >= 2) break;
+        }
+      }
+      if (segLen < 1.5) continue;
+      const mx = (p0.x + p1.x) / 2;
+      const my = (p0.y + p1.y) / 2;
+      if (mx < -40 || my < -30 || mx > this.width + 40 || my > this.height + 30) continue;
+      let angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+      // Текст должен читаться слева направо, не вверх ногами.
+      if (angle > Math.PI / 2) angle -= Math.PI;
+      else if (angle < -Math.PI / 2) angle += Math.PI;
+      const low = service || props.class === 'residential' || props.class === 'living_street' || props.class === 'unclassified';
+      const font = low ? '600 10px Inter, Segoe UI, sans-serif' : '700 10.5px Inter, Segoe UI, sans-serif';
+      ctx.font = font;
       const tw = ctx.measureText(name).width;
-      const x = Math.round(pt.x - tw / 2); const y = Math.round(pt.y - 6);
-      if (overlaps(x, y, tw, 12)) continue;
-      placed.push({ x, y, w: tw, h: 12 });
-      const low = props.class === 'service' || props.class === 'residential' || props.class === 'living_street' || props.class === 'unclassified';
+      if (mx < tw * 0.25 || mx > this.width - tw * 0.25 || my < 12 || my > this.height - 12) continue;
+      const hw = tw / 2 + 2; const hh = 6.5;
+      if (overlaps(mx, my, hw, hh, angle)) continue;
+      const ux = Math.cos(angle); const uy = Math.sin(angle);
+      placed.push({ cx: mx, cy: my, hw, hh, ux, uy, vx: -uy, vy: ux });
       ctx.save();
-      ctx.font = low ? '600 10px Inter, Segoe UI, sans-serif' : '700 10.5px Inter, Segoe UI, sans-serif';
+      ctx.translate(mx, my);
+      ctx.rotate(angle);
+      ctx.font = font;
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(255,255,255,0.94)';
-      ctx.lineWidth = 3.2;
-      ctx.strokeText(name, pt.x, pt.y);
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.lineWidth = 3.3;
+      ctx.strokeText(name, 0, 0.5);
       ctx.fillStyle = '#334155';
-      ctx.fillText(name, pt.x, pt.y);
+      ctx.fillText(name, 0, 0.5);
       ctx.restore();
-      if (++drawn >= 60) break;
+      if (++drawn >= 80) break;
     }
     ctx.restore();
     // Стрелки одностороннего движения
