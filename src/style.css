@@ -3275,3 +3275,56 @@ html[dir="rtl"] body { direction: rtl; }
 .stop-fix-all { display: block; width: 100%; margin-top: 5px; text-align: center; }
 .stop-fix-btn:hover, .stop-fix-all:hover { background: #20345a; border-color: #4f7fe0; color: #fff; }
 .stop-fix-all.hidden { display: none; }
+
+/* Пиксельный стиль кнопок выбора свойств (тип маршрута, параметры точки дороги):
+   визуально отделяет свойства от «технологичных» функциональных клавиш. */
+.road-seg button,
+.road-toggle,
+.wizard-kind,
+.wizard-type-btn,
+.wizard-bulb-count-btn {
+  border: 2px solid #11151c;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #232b3a 0%, #161b25 55%, #10141c 100%);
+  color: #b8c2d6;
+  box-shadow: inset 1px 1px 0 rgba(255,255,255,0.10), inset -1px -1px 0 rgba(0,0,0,0.5), 0 2px 0 #0a0d12;
+  transition: transform 0.05s ease, filter 0.08s ease, background 0.08s ease;
+}
+.road-seg button:hover,
+.road-toggle:hover,
+.wizard-kind:hover,
+.wizard-type-btn:hover,
+.wizard-bulb-count-btn:hover {
+  color: #fff;
+  background: linear-gradient(180deg, #2b374d 0%, #1a2230 55%, #121822 100%);
+  border-color: #11151c;
+}
+.road-seg button.active,
+.wizard-kind.active,
+.wizard-type-btn.active,
+.wizard-bulb-count-btn.active,
+.road-toggle:has(input:checked) {
+  border-color: #11151c;
+  background: linear-gradient(180deg, #3f6ea8 0%, #2c4f7d 55%, #223c60 100%);
+  color: #fff;
+  box-shadow: inset 1px 1px 0 rgba(255,255,255,0.28), inset -1px -1px 0 rgba(0,0,0,0.45), 0 2px 0 #0a0d12;
+}
+.road-seg button:active,
+.road-toggle:active,
+.wizard-kind:active,
+.wizard-type-btn:active,
+.wizard-bulb-count-btn:active {
+  transform: translateY(2px);
+  box-shadow: inset 1px 1px 0 rgba(0,0,0,0.35), inset -1px -1px 0 rgba(255,255,255,0.10), 0 0 0 #0a0d12;
+}
+.wizard-kind b { text-shadow: 1px 1px 0 #11151c; }
+/* Квадратные пиксельные свотчи цвета софитов вместо круглых */
+.wizard-bulb-swatch {
+  border-radius: 3px;
+  border: 2px solid #11151c;
+  box-shadow: inset 1px 1px 0 rgba(255,255,255,0.25), inset -1px -1px 0 rgba(0,0,0,0.35), 0 2px 0 #0a0d12;
+}
+.wizard-bulb-swatch.picked {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px #4f7fe0, inset 1px 1px 0 rgba(255,255,255,0.3), 0 2px 0 #0a0d12;
+}
