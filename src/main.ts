@@ -17563,6 +17563,10 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   updateDriveControls();
   syncPlaybackBar();
   syncRelationUrl();
+  // Сразу убираем локальный черновик из localStorage: иначе после перезагрузки
+  // (или в другой вкладке) старые правки могут восстановиться и уйти в OSM повторно.
+  savedLocalDraft = null;
+  saveLocalDraftNow();
 }
 
 let uploadPendingXml: string | null = null;
