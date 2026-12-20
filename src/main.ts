@@ -17040,44 +17040,6 @@ async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): 
     + movedStops.size + deletedStops.size + newAreas.length
     + editedNodes.size + editedWays.size + editedRelations.size + addedAreaStops.size
     + createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size + deletedRelations.size > 0;
-  if (hasStopChanges) {
-    const areas: StopAreaDraft[] = newAreas.map(stopAreaWithTags);
-    for (const stop of createdStops) {
-      if (stop.platform && stop.areaId) {
-        areas.push({
-          id: stop.areaId,
-          name: stop.name,
-          stopId: stop.tempId,
-          platformType: 'node',
-          platformId: stop.platform.tempId,
-          tags: createdAreaTags.get(stop.areaId) ?? areaTagsFromSources(stop.name, stop.tags, stop.platform.tags),
-        });
-      }
-    }
-    const moved = [...movedStops].map(([id, point]) => ({ id, lat: point.lat, lon: point.lon }));
-    parts.push(buildStopsOsm({
-      created: createdStops,
-      platforms: createdPlatforms.map((platform) => ({
-        tempId: platform.tempId,
-        lon: platform.lon,
-        lat: platform.lat,
-        name: platform.name,
-        mode: platform.mode,
-        tags: platform.tags,
-      })),
-      areas,
-      moved,
-      deleted: [...deletedStops],
-      editedNodes,
-      editedWays,
-      editedRelations,
-      areaAddedStops: addedAreaStops,
-      createdRoadNodes: createdRoadNodes.filter((node) => data.nodes.has(node.id)),
-      deletedRoadNodes: [...deletedRoadNodes],
-      editedWayNodes,
-      deletedRelations: [...deletedRelations],
-    }, data));
-  }
   // Новый маршрут без дорог загружать/экспортировать нельзя: сначала убеждаемся,
   // что все way черновика есть в data (догружаем недостающие из OSM API после перезагрузки).
   if (draft) {
@@ -17114,9 +17076,51 @@ async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): 
       return null;
     }
   }
+  const routeData = split ? split.data : data;
+  // Часть с остановками должна собираться уже по данным после резки: иначе
+  // вставка узла остановки в исходный way (buildStopsOsm) даст полную версию way
+  // без обрезанного хвоста, и mergeOsm (первый дубль побеждает) перекроет
+  // правильный разрезанный way из buildRouteOsm.
+  if (hasStopChanges) {
+    const areas: StopAreaDraft[] = newAreas.map(stopAreaWithTags);
+    for (const stop of createdStops) {
+      if (stop.platform && stop.areaId) {
+        areas.push({
+          id: stop.areaId,
+          name: stop.name,
+          stopId: stop.tempId,
+          platformType: 'node',
+          platformId: stop.platform.tempId,
+          tags: createdAreaTags.get(stop.areaId) ?? areaTagsFromSources(stop.name, stop.tags, stop.platform.tags),
+        });
+      }
+    }
+    const moved = [...movedStops].map(([id, point]) => ({ id, lat: point.lat, lon: point.lon }));
+    parts.push(buildStopsOsm({
+      created: createdStops,
+      platforms: createdPlatforms.map((platform) => ({
+        tempId: platform.tempId,
+        lon: platform.lon,
+        lat: platform.lat,
+        name: platform.name,
+        mode: platform.mode,
+        tags: platform.tags,
+      })),
+      areas,
+      moved,
+      deleted: [...deletedStops],
+      editedNodes,
+      editedWays,
+      editedRelations,
+      areaAddedStops: addedAreaStops,
+      createdRoadNodes: createdRoadNodes.filter((node) => data.nodes.has(node.id)),
+      deletedRoadNodes: [...deletedRoadNodes],
+      editedWayNodes,
+      deletedRelations: [...deletedRelations],
+    }, routeData));
+  }
   if (draft && draft.ways.length > 0) {
     const routeDraft = split ? replaceDraftWays(draft, split) : draft;
-    const routeData = split ? split.data : data;
     let extraWays: number[] | undefined;
     if (split) {
       const used = new Set(routeDraft.ways);
@@ -17133,7 +17137,10 @@ async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): 
       setDriveStatus(msg);
       return null;
     }
-    parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode), extraWays, { refined: rptEnabled }));
+    parts.push(buildRouteOsm(routeDraft, routeData, routeExportMeta(draft.mode), extraWays, {
+      refined: rptEnabled,
+      modifiedWayIds: split ? split.replacements.keys() : undefined,
+    }));
   }
   if (split) {
     const relationXml = buildSplitOsm(split);

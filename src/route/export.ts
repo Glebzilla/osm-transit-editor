@@ -450,9 +450,13 @@ export function buildRouteOsm(
   data: OsmData,
   meta: RouteMeta,
   extraWayIds?: Iterable<number>,
-  options?: { refined?: boolean },
+  options?: { refined?: boolean; modifiedWayIds?: Iterable<number> },
 ): string {
   const refined = !!options?.refined;
+  // Исходные way, урезанные при резке: им обязательно нужен action="modify",
+  // даже если новых (отрицательных) узлов в них нет — иначе изменения геометрии
+  // не попадут в osmChange и улица останется неразрезанной.
+  const modifiedWayIds = new Set<number>(options?.modifiedWayIds ?? []);
   // Если автосозданные остановки привязаны к дороге — вставляем их узлы в копию данных,
   // чтобы way выгрузился с узлом остановки внутри.
   const attachedCreated = draft.stops
@@ -542,7 +546,7 @@ export function buildRouteOsm(
   for (const id of wayIds) {
     const way = data.ways.get(id);
     if (!way) continue;
-    const wayModified = id > 0 && way.nodes.some((nodeId) => nodeId < 0);
+    const wayModified = id > 0 && (way.nodes.some((nodeId) => nodeId < 0) || modifiedWayIds.has(id));
     xml += '  <way id="' + id + '" version="' + way.version + '"' + (wayModified ? ' action="modify"' : '') + '>\n';
     for (const nodeId of way.nodes) xml += '    <nd ref="' + nodeId + '"/>\n';
     xml += tagsXml(way.tags);
