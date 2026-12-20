@@ -103,6 +103,27 @@ const ROTATE_MODE_KEY = 'otc.rotate2d';
 const MIN_ZOOM = 0;
 const MAX_ZOOM = 22;
 const TILE_SIZE = 256;
+/** Проверка, что картинка — серая заглушка Esri «Map data not yet available». */
+function isGreyPlaceholderImage(img: HTMLImageElement): boolean {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 24; c.height = 24;
+    const ctx = c.getContext('2d');
+    if (!ctx) return false;
+    ctx.drawImage(img, 0, 0, 24, 24);
+    const d = ctx.getImageData(0, 0, 24, 24).data;
+    let grey = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i]; const g = d[i + 1]; const b = d[i + 2];
+      const mx = Math.max(r, g, b); const mn = Math.min(r, g, b);
+      if (mx - mn <= 16 && r >= 180 && r <= 235) grey++;
+    }
+    return grey / (24 * 24) >= 0.62;
+  } catch {
+    return false;
+  }
+}
+
 const tileCache = new Map<string, TileEntry>();
 
 export function is2DPreferred(): boolean {
@@ -1512,20 +1533,24 @@ export class Map2D {
             ctx.drawImage(img, dx, dy, tileWorld + 0.6, tileWorld + 0.6);
             continue;
           }
-          // Родительская плитка как запасной вариант, если текущая не загрузилась
-          if (z > 0) {
-            const pz = z - 1;
+          // Esri на больших зумах в части мест отдаёт серую заглушку «Map data not yet available»:
+          // берём ближайшую готовую родительскую плитку (до 4 уровней вверх) и вырезаем нужный кусок.
+          for (let dz = 1; dz <= 4 && z - dz >= 0; dz++) {
+            const pz = z - dz;
             const pn = Math.pow(2, pz);
-            const pimg = this.ensureTile(layerKind, pz, wrap(tx >> 1), Math.max(0, Math.min(pn - 1, ty >> 1)));
-            if (pimg) {
-              const sx = (wx % 2) * (pimg.naturalWidth / 2);
-              const sy = (ty % 2) * (pimg.naturalHeight / 2);
-              const sw = pimg.naturalWidth / 2;
-              const sh = pimg.naturalHeight / 2;
-              if (sw > 0 && sh > 0) {
-                ctx.drawImage(pimg, sx, sy, sw, sh, dx, dy, tileWorld + 0.6, tileWorld + 0.6);
-              }
+            const px = Math.floor(tx / (1 << dz));
+            const py = Math.floor(ty / (1 << dz));
+            const pimg = this.ensureTile(layerKind, pz, wrap(px), Math.max(0, Math.min(pn - 1, py)));
+            if (!pimg) continue;
+            const scale = 1 << dz;
+            const sw = pimg.naturalWidth / scale;
+            const sh = pimg.naturalHeight / scale;
+            const sx = (wx - px * scale) * sw;
+            const sy = (ty - py * scale) * sh;
+            if (sw > 0 && sh > 0) {
+              ctx.drawImage(pimg, sx, sy, sw, sh, dx, dy, tileWorld + 0.6, tileWorld + 0.6);
             }
+            break;
           }
         }
       }
@@ -1545,7 +1570,11 @@ export class Map2D {
       entry = { img, state: 'loading' };
       tileCache.set(key, entry);
       img.onload = () => {
-        if (entry) entry.state = 'ready';
+        if (entry) {
+          // Серую заглушку Esri считаем отсутствием плитки — тогда сработает родительская.
+          const placeholder = kind === 'sat' && isGreyPlaceholderImage(img);
+          entry.state = placeholder ? 'error' : 'ready';
+        }
         this.requestRender();
       };
       img.onerror = () => {

@@ -147,16 +147,21 @@ function esriTile(z: number, x: number, y: number, signal?: AbortSignal): Promis
         if (!res.ok) { reportEsriSpeed(false, 0); return null; }
         const buf = await res.arrayBuffer();
         if (buf.byteLength === 0) { reportEsriSpeed(false, 0); return null; }
-        reportEsriSpeed(true, performance.now() - started);
         // маленькие ответы могут быть заглушкой — проверяем по цвету
         if (buf.byteLength <= 6000) {
           const type = res.headers.get('content-type') || 'image/jpeg';
           const bitmap = await createImageBitmap(new Blob([buf], { type }));
           const placeholder = await looksLikePlaceholder(bitmap);
-          if (!placeholder) return { buf, placeholder: false, bitmap };
+          if (!placeholder) {
+            reportEsriSpeed(true, performance.now() - started);
+            return { buf, placeholder: false, bitmap };
+          }
+          // Заглушка — не медленная связь: не штрафуем спутник за отсутствие снимка на этом зуме.
+          reportEsriSpeed(true, 0);
           bitmap.close();
           return { buf, placeholder: true };
         }
+        reportEsriSpeed(true, performance.now() - started);
         return { buf, placeholder: false };
       } catch (error) {
         // Отмена запроса MapLibre при сдвиге/зуме карты — не плохая связь.
@@ -177,8 +182,8 @@ function esriTile(z: number, x: number, y: number, signal?: AbortSignal): Promis
 async function loadEsriTile(z: number, y: number, x: number, signal?: AbortSignal): Promise<ArrayBuffer> {
   const own = await esriTile(z, x, y, signal);
   if (own && !own.placeholder) return own.buf;
-  // заглушка или ошибка — ищем ближайшего предка со снимком (до 4 уровней вверх)
-  for (let dz = 1; dz <= 4 && z - dz >= 0; dz++) {
+  // заглушка или ошибка — ищем ближайшего предка со снимком (до 6 уровней вверх)
+  for (let dz = 1; dz <= 6 && z - dz >= 0; dz++) {
     const pz = z - dz;
     const px = Math.floor(x / (1 << dz));
     const py = Math.floor(y / (1 << dz));
