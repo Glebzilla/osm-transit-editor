@@ -1404,6 +1404,16 @@ footer {
   color: #fff;
 }
 .route-play:hover { background: #2b4a86; }
+.route-order-fix {
+  width: 100%;
+  margin: 6px 0;
+  padding: 5px 8px;
+  font-size: 10.5px;
+  border-color: #3d6b54;
+  background: #1b3329;
+  color: #c8f0d5;
+}
+.route-order-fix:hover { background: #234635; border-color: #5b9b79; color: #fff; }
 
 /* Эффект телепорта при переходе на следующий связный кусок маршрута */
 .teleport-flash {

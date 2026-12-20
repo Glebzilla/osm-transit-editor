@@ -6046,37 +6046,130 @@ function memberPointForModify(member: OsmMember): LonLat | null {
 type StopGroupForModify = { stop: OsmMember | null; platforms: OsmMember[]; stopId: number | null };
 type StopGroupIssue = 'only-platform' | 'only-stop';
 
-function extractStopGroupsForModify(relation: OsmRelation): StopGroupForModify[] {
-  const groups: StopGroupForModify[] = [];
-  let current: StopGroupForModify | null = null;
+/**
+ * Сгруппировать stop_position и platform по физическим остановкам, независимо от порядка
+ * членов в отношении (платформа может стоять до stop_position) и небольших различий в
+ * названиях: основная привязка — по расстоянию (≤100 м), при отсутствии координат — по имени.
+ */
+function pairStopMembers(members: OsmMember[], lenientMissing: boolean): StopGroupForModify[] {
   const norm = (value: string): string => value.trim().toLowerCase().replace(/ё/g, 'е');
-  for (const member of relation.members) {
+  type StopEntry = {
+    member: OsmMember;
+    index: number;
+    point: LonLat | null;
+    name: string;
+  };
+  type GroupEntry = {
+    stop: OsmMember;
+    stopId: number;
+    order: number;
+    point: LonLat | null;
+    name: string;
+    platforms: OsmMember[];
+  };
+  const stopEntries: StopEntry[] = [];
+  const platformEntries: StopEntry[] = [];
+  members.forEach((member, index) => {
     if (member.type === 'node' && isStopRole(member.role)) {
-      current = { stop: member, platforms: [], stopId: member.ref };
-      groups.push(current);
-      continue;
+      const tags = editedNodes.get(member.ref) ?? data.nodes.get(member.ref)?.tags;
+      stopEntries.push({
+        member,
+        index,
+        point: liveNodePoint(member.ref),
+        name: norm(tags?.name?.trim() || tags?.ref?.trim() || ''),
+      });
+    } else if (isPlatformMemberRole(member.role)) {
+      platformEntries.push({
+        member,
+        index,
+        point: memberPointForModify(member),
+        name: norm(memberDisplayNameForModify(member)),
+      });
     }
-    if (!isPlatformMemberRole(member.role)) continue;
-    let belongs = false;
-    if (current && current.stopId !== null) {
-      const stopName = norm(stopLabelForModify(current.stopId));
-      const platformName = norm(memberDisplayNameForModify(member));
-      if (stopName && platformName) {
-        belongs = stopName === platformName;
+  });
+  const groups: GroupEntry[] = stopEntries.map((entry) => ({
+    stop: entry.member,
+    stopId: entry.member.ref,
+    order: entry.index,
+    point: entry.point,
+    name: entry.name,
+    platforms: [],
+  }));
+  const unmatchedPlatforms: Array<{ member: OsmMember; index: number }> = [];
+  const PAIR_DISTANCE_M = 100;
+  for (const platform of platformEntries) {
+    let bestIndex = -1;
+    let bestScore = Infinity;
+    for (let gi = 0; gi < groups.length; gi++) {
+      const group = groups[gi];
+      const distance = group.point && platform.point ? distanceMeters(group.point, platform.point) : null;
+      const nameEqual = !!group.name && !!platform.name && group.name === platform.name;
+      let belongs = false;
+      if (lenientMissing) {
+        if (distance !== null) belongs = distance <= PAIR_DISTANCE_M;
+        else if (group.name && platform.name) belongs = nameEqual;
+        else belongs = true; // данных для проверки нет — не показываем ложную проблему
+      } else if (distance !== null) {
+        belongs = distance <= PAIR_DISTANCE_M;
       } else {
-        const stopPoint = liveNodePoint(current.stopId);
-        const platformPoint = memberPointForModify(member);
-        belongs = !!(stopPoint && platformPoint && distanceMeters(stopPoint, platformPoint) <= 100);
+        belongs = nameEqual;
       }
+      if (!belongs) continue;
+      const score = (distance === null ? 1000 : distance) - (nameEqual ? 5 : 0);
+      if (score < bestScore) { bestScore = score; bestIndex = gi; }
     }
-    if (belongs && current) {
-      current.platforms.push(member);
-    } else {
-      groups.push({ stop: null, platforms: [member], stopId: null });
-      current = null;
-    }
+    if (bestIndex >= 0) groups[bestIndex].platforms.push(platform.member);
+    else unmatchedPlatforms.push({ member: platform.member, index: platform.index });
   }
-  return groups;
+  const out: Array<{ order: number; group: StopGroupForModify }> = [];
+  for (const group of groups) {
+    out.push({
+      order: group.order,
+      group: { stop: group.stop, platforms: group.platforms, stopId: group.stopId },
+    });
+  }
+  for (const platform of unmatchedPlatforms) {
+    out.push({
+      order: platform.index,
+      group: { stop: null, platforms: [platform.member], stopId: null },
+    });
+  }
+  out.sort((left, right) => left.order - right.order);
+  return out.map((entry) => entry.group);
+}
+
+function extractStopGroupsForModify(relation: OsmRelation): StopGroupForModify[] {
+  return pairStopMembers(relation.members, false);
+}
+
+/**
+ * Вернуть исправленный список членов отношения, если в нём пары stop_position/platform
+ * стоят в нестандартном порядке (платформа раньше stop_position или пары разорваны).
+ * Меняет только порядок членов-остановок/платформ, сохраняя их позиции и роли.
+ */
+function reorderedRelationStopMembers(relation: OsmRelation): OsmMember[] | null {
+  const positions: number[] = [];
+  for (let i = 0; i < relation.members.length; i++) {
+    const member = relation.members[i];
+    const isStopPlatform = (member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role)))
+      || (member.type === 'way' && isPlatformMemberRole(member.role));
+    if (isStopPlatform) positions.push(i);
+  }
+  if (positions.length < 2) return null;
+  const stopMembers = positions.map((index) => relation.members[index]);
+  const groups = pairStopMembers(stopMembers, false);
+  const ordered = groups.flatMap((group) => [
+    ...(group.stop ? [group.stop] : []),
+    ...group.platforms,
+  ]);
+  if (ordered.length !== stopMembers.length) return null;
+  const keyOf = (member: OsmMember): string => member.type + ':' + member.ref + ':' + member.role;
+  if (ordered.every((member, index) => keyOf(member) === keyOf(stopMembers[index]))) return null;
+  const next = relation.members.map((member) => ({ ...member }));
+  ordered.forEach((member, index) => {
+    next[positions[index]] = { ...member };
+  });
+  return next;
 }
 function stopLabelForModify(ref: number): string {
   const created = createdStops.find((item) => item.tempId === ref);
@@ -6100,40 +6193,7 @@ function stopGroupIssueText(issue: StopGroupIssue): string {
  * не показывать ложную проблему.
  */
 function extractStopGroupsForValidation(relation: OsmRelation): StopGroupForModify[] {
-  const groups: StopGroupForModify[] = [];
-  let current: StopGroupForModify | null = null;
-  const norm = (value: string): string => value.trim().toLowerCase().replace(/ё/g, 'е');
-  for (const member of relation.members) {
-    if (member.type === 'node' && isStopRole(member.role)) {
-      current = { stop: member, platforms: [], stopId: member.ref };
-      groups.push(current);
-      continue;
-    }
-    if (!isPlatformMemberRole(member.role)) continue;
-    let belongs = false;
-    if (current && current.stopId !== null) {
-      const stopName = norm(stopLabelForModify(current.stopId));
-      const platformName = norm(memberDisplayNameForModify(member));
-      if (stopName && platformName) {
-        belongs = stopName === platformName;
-      } else {
-        const stopPoint = liveNodePoint(current.stopId);
-        const platformPoint = memberPointForModify(member);
-        if (stopPoint && platformPoint) {
-          belongs = distanceMeters(stopPoint, platformPoint) <= 100;
-        } else {
-          belongs = true;
-        }
-      }
-    }
-    if (belongs && current) {
-      current.platforms.push(member);
-    } else {
-      groups.push({ stop: null, platforms: [member], stopId: null });
-      current = null;
-    }
-  }
-  return groups;
+  return pairStopMembers(relation.members, true);
 }
 function routeStopProblemsForList(relation: OsmRelation): Array<{ group: StopGroupForModify; index: number; issue: StopGroupIssue }> {
   const out: Array<{ group: StopGroupForModify; index: number; issue: StopGroupIssue }> = [];
@@ -8042,6 +8102,28 @@ function updateRoutePanel(): void {
     }
     const stopGroups = extractStopGroupsForModify(selected.relation)
       .filter((group) => group.stop !== null || group.platforms.length > 0);
+    if (isTransitGroup(selected) && selected.relation.id > 0 && !driving && !routeModification && !routeRedraw) {
+      const fixedOrder = reorderedRelationStopMembers(selected.relation);
+      if (fixedOrder) {
+        const fixOrder = document.createElement('button');
+        fixOrder.type = 'button';
+        fixOrder.className = 'route-order-fix';
+        fixOrder.textContent = '🔧 Упорядочить пары stop → platform';
+        fixOrder.title = 'Переставить в отношении stop_position перед своей платформой (стандартный порядок PTv2); роли и way не меняются';
+        fixOrder.addEventListener('click', () => {
+          const current = data.relations.get(selected.relation.id);
+          if (!current) return;
+          const next = reorderedRelationStopMembers(current);
+          if (!next) {
+            setStatus('Порядок остановок уже стандартный');
+            return;
+          }
+          editRouteRelationMembers(current.id, next, 'порядок остановок: stop_position → platform');
+          setStatus('Пары остановок упорядочены: stop_position → platform');
+        });
+        routeStopsEl.appendChild(fixOrder);
+      }
+    }
     if (stopGroups.length > 0) {
       const heading = document.createElement('div');
       heading.className = 'row';
@@ -12774,19 +12856,12 @@ function stopGroupAccess(group: StopGroupForModify): StopAccess | undefined {
   return stopAccessFromRole(primary?.role);
 }
 
-/** Группы остановок в членах отношения: stop_position и следующая за ним платформа. */
+/** Группы остановок в членах отношения: stop_position и его платформа (в любом порядке). */
 function relationStopAccessGroups(members: OsmMember[]): OsmMember[][] {
-  const groups: OsmMember[][] = [];
-  for (const member of members) {
-    if (isStopRole(member.role)) {
-      groups.push([member]);
-    } else if (isPlatformMemberRole(member.role)) {
-      const last = groups[groups.length - 1];
-      if (last && isStopRole(last[0].role)) last.push(member);
-      else groups.push([member]);
-    }
-  }
-  return groups;
+  return pairStopMembers(members, false).map((group) => [
+    ...(group.stop ? [group.stop] : []),
+    ...group.platforms,
+  ]);
 }
 
 function memberAccessGroupKey(group: OsmMember[]): string {
