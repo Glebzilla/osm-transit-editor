@@ -8197,7 +8197,9 @@ function updateStopsPanel(): void {
   const platformAreaKeys = new Set<string>();
   /** Любые члены stop_area (включая участников с пустой ролью) — для проверки «нет stop_area». */
   const areaMemberKeys = new Set<string>();
-  const areaStopByPlatform = new Map<string, number>();
+  const areaStopByPlatform = new Map<string, number[]>();
+  /** stop_position, у которых в stop_area есть участник-платформа (даже если платформа не попала в кандидаты). */
+  const areaPlatformStopIds = new Set<number>();
   const addAreaMembers = (members: OsmMember[]): void => {
     const stopsHere: number[] = [];
     const platformsHere: string[] = [];
@@ -8211,7 +8213,11 @@ function updateStopsPanel(): void {
     for (const id of stopsHere) stopAreaIds.add(id);
     for (const key of platformsHere) {
       platformAreaKeys.add(key);
-      if (stopsHere.length > 0 && !areaStopByPlatform.has(key)) areaStopByPlatform.set(key, stopsHere[0]);
+      if (stopsHere.length > 0) {
+        const list = areaStopByPlatform.get(key) ?? [];
+        for (const id of stopsHere) if (!list.includes(id)) list.push(id);
+        areaStopByPlatform.set(key, list);
+      }
     }
   };
   // Участники stop_area с пустой ролью — ошибка (нужно stop / platform) и повод для автоисправления.
@@ -8220,7 +8226,11 @@ function updateStopsPanel(): void {
   for (const relation of data.relations.values()) {
     if (relation.tags.public_transport !== 'stop_area' || deletedRelations.has(relation.id)) continue;
     let fixableCount = 0;
+    const stopsHere: number[] = [];
+    let hasPlatformMember = false;
     for (const member of relation.members) {
+      if (member.type === 'node' && stopAreaMemberKind(member) === 'stop') stopsHere.push(member.ref);
+      if (stopAreaMemberKind(member) === 'platform') hasPlatformMember = true;
       const issue = stopAreaMemberIssue(member);
       if (!issue) continue;
       if (issue.fixedRole) fixableCount++;
@@ -8229,6 +8239,7 @@ function updateStopsPanel(): void {
       if (!set) { set = new Set(); roleIssueByMember.set(key, set); }
       set.add(relation.id);
     }
+    if (hasPlatformMember) for (const id of stopsHere) areaPlatformStopIds.add(id);
     if (fixableCount > 0) fixableRoleAreas.set(relation.id, fixableCount);
     addAreaMembers(relation.members);
   }
@@ -8282,9 +8293,10 @@ function updateStopsPanel(): void {
   const attachedPlatformKeys = new Set<string>();
   const attachPlatform = (group: TempGroup, platform: PlatformCandidate): void => {
     const key = platform.ref.type + ':' + platform.ref.id;
-    if (attachedPlatformKeys.has(key)) return;
-    attachedPlatformKeys.add(key);
+    // Одна платформа (например, островная в метро) может обслуживать несколько stop_position.
+    if (group.platforms.some((item) => item.ref.type === platform.ref.type && item.ref.id === platform.ref.id)) return;
     group.platforms.push(platform);
+    attachedPlatformKeys.add(key);
   };
   // 1) явная привязка stop.platform
   for (const group of tempGroups) {
@@ -8293,12 +8305,11 @@ function updateStopsPanel(): void {
     const platform = platformByRef.get(ref.type + ':' + ref.id);
     if (platform) attachPlatform(group, platform);
   }
-  // 2) через stop_area
+  // 2) через stop_area — платформа крепится ко всем stop_position этого отношения
   for (const platform of platformCandidatesActive) {
     const key = platform.ref.type + ':' + platform.ref.id;
     if (attachedPlatformKeys.has(key)) continue;
-    const stopId = areaStopByPlatform.get(key);
-    if (stopId !== undefined) {
+    for (const stopId of areaStopByPlatform.get(key) ?? []) {
       const group = groupByStopId.get(stopId);
       if (group) attachPlatform(group, platform);
     }
@@ -8384,7 +8395,10 @@ function updateStopsPanel(): void {
     const problems: string[] = [];
     const problemTitles: string[] = [];
     if (!stop && platforms.length > 0) { problems.push('нет stop_position'); problemTitles.push('Платформа без stop_position'); }
-    if (stop && platforms.length === 0) { problems.push('нет платформы'); problemTitles.push('stop_position без платформы'); }
+    if (stop && platforms.length === 0 && !areaPlatformStopIds.has(stop.node.id)) {
+      problems.push('нет платформы');
+      problemTitles.push('stop_position без платформы');
+    }
     if (!hasArea) { problems.push('нет stop_area'); problemTitles.push('Нет отношения stop_area'); }
     if (sortedRoleIssueIds.length > 0) {
       problems.push('пустые роли stop_area');
@@ -14843,7 +14857,8 @@ function stopAreaMemberIssue(member: OsmMember): { fixedRole: string } | null {
   const kind = stopAreaMemberKind(member);
   if (kind === 'stop') return { fixedRole: 'stop' };
   if (kind === 'platform') return { fixedRole: 'platform' };
-  return { fixedRole: '' };
+  // Участники других типов (станция, вход и т. п.) с пустой ролью — не наша ошибка.
+  return null;
 }
 
 /** Автоисправление: проставить stop / platform участникам stop_area с пустыми ролями (с отменой/повтором). */
