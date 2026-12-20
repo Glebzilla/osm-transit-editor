@@ -8192,13 +8192,18 @@ function updateStopsPanel(): void {
   // Карты stop_area: какие остановки/платформы входят в отношения.
   const stopAreaIds = new Set<number>();
   const platformAreaKeys = new Set<string>();
+  /** Любые члены stop_area (включая участников с пустой ролью) — для проверки «нет stop_area». */
+  const areaMemberKeys = new Set<string>();
   const areaStopByPlatform = new Map<string, number>();
   const addAreaMembers = (members: OsmMember[]): void => {
     const stopsHere: number[] = [];
     const platformsHere: string[] = [];
     for (const member of members) {
-      if (member.type === 'node' && isStopRole(member.role)) stopsHere.push(member.ref);
-      if (isPlatformMemberRole(member.role)) platformsHere.push(member.type + ':' + member.ref);
+      const key = member.type + ':' + member.ref;
+      areaMemberKeys.add(key);
+      const kind = stopAreaMemberKind(member);
+      if (kind === 'stop' && member.type === 'node') stopsHere.push(member.ref);
+      else if (kind === 'platform') platformsHere.push(key);
     }
     for (const id of stopsHere) stopAreaIds.add(id);
     for (const key of platformsHere) {
@@ -8334,8 +8339,13 @@ function updateStopsPanel(): void {
     if (stop) ids.add('node:' + stop.node.id);
     for (const platform of platforms) ids.add(platform.ref.type + ':' + platform.ref.id);
     const idList = [...ids];
-    const hasArea = (stop ? stopAreaIds.has(stop.node.id) : false)
-      || platforms.some((platform) => platformAreaKeys.has(platform.ref.type + ':' + platform.ref.id));
+    const hasArea = (stop
+      ? (stopAreaIds.has(stop.node.id) || areaMemberKeys.has('node:' + stop.node.id))
+      : false)
+      || platforms.some((platform) => {
+        const key = platform.ref.type + ':' + platform.ref.id;
+        return platformAreaKeys.has(key) || areaMemberKeys.has(key);
+      });
     const draft = (stop ? stop.node.id < 0 : false) || platforms.some((platform) => platform.ref.id < 0);
     const routes = routesForIds(idList);
     const altNames = new Set<string>();
@@ -14742,6 +14752,23 @@ function refreshDraftStops(): void {
 
 function isPlatformMemberRole(role: string): boolean {
   return role === 'platform' || role === 'platform_entry_only' || role === 'platform_exit_only';
+}
+/**
+ * Тип члена stop_area: по роли, а если роль пустая/нестандартная — по тегам объекта
+ * (в OSM участники stop_area часто идут без роли: stop_position рядом с платформой).
+ */
+function stopAreaMemberKind(member: OsmMember): 'stop' | 'platform' | null {
+  if (member.type === 'node' && isStopRole(member.role)) return 'stop';
+  if (isPlatformMemberRole(member.role)) return 'platform';
+  const tags = member.type === 'node'
+    ? (editedNodes.get(member.ref) ?? data.nodes.get(member.ref)?.tags)
+    : (editedWays.get(member.ref) ?? data.ways.get(member.ref)?.tags);
+  if (!tags) return null;
+  if (member.type === 'node' && tags.public_transport === 'stop_position') return 'stop';
+  if (tags.public_transport === 'platform'
+    || tags.railway === 'platform' || tags.highway === 'platform'
+    || tags.highway === 'bus_stop' || tags.railway === 'tram_stop') return 'platform';
+  return null;
 }
 function existingMemberRoleLabel(role: string): string {
   const base = isPlatformMemberRole(role) ? 'платформа' : 'остановка';
