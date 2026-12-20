@@ -1226,8 +1226,9 @@ export class Map2D {
     const footVisible = this.groupVisibility.foot === true;
     const addressesVisible = this.groupVisibility.addresses !== false;
     const stopsVisible = this.groupVisibility.stops !== false;
-    // Пешеходные / велодорожки
-    if (footVisible && this.sourceVisibleByLayer('pedestrian')) {
+    // Пешеходные / велодорожки (чип «Тропы и вело»): слой pedestrian в MapLibre по
+    // умолчанию скрыт, поэтому в 2D ориентируемся на видимость группы foot.
+    if (footVisible) {
       const feats = visibleFeatures('pedestrian');
       for (const level of [-2, -1, 0, 1, 2]) {
         for (const f of feats) {
