@@ -5798,14 +5798,82 @@ function bearingBetween(a: LonLat, b: LonLat): number {
   return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
 }
 
+/** Собрать цепочку way в порядке членов отношения; первый way при необходимости развернуть. */
+function buildRelationWayChain(wayIds: number[], reverseFirstWay: boolean): RouteWayChainEntry[] {
+  const out: RouteWayChainEntry[] = [];
+  let prevEnd: LonLat | null = null;
+  let total = 0;
+  let firstKept = false;
+  for (const id of wayIds) {
+    const way = data.ways.get(id);
+    if (!way) continue;
+    let coords = wayCoords(way, data);
+    if (coords.length < 2) continue;
+    if (!firstKept) {
+      if (reverseFirstWay) coords = [...coords].reverse();
+      firstKept = true;
+    } else if (prevEnd) {
+      const dStart = distanceMeters(prevEnd, coords[0]);
+      const dEnd = distanceMeters(prevEnd, coords[coords.length - 1]);
+      if (dEnd < dStart) coords = [...coords].reverse();
+    }
+    let len = 0;
+    for (let i = 1; i < coords.length; i++) len += distanceMeters(coords[i - 1], coords[i]);
+    out.push({ id, coords, start: total, end: total + len });
+    total += len;
+    prevEnd = coords[coords.length - 1];
+  }
+  return out;
+}
+
+/** Оценка направления цепочки: непрерывность way и монотонность остановок вдоль неё. */
+function relationWayChainScore(entries: RouteWayChainEntry[], stopPoints: LonLat[]): number {
+  let score = 0;
+  for (let i = 1; i < entries.length; i++) {
+    const prevCoords = entries[i - 1].coords;
+    const nextCoords = entries[i].coords;
+    const gap = distanceMeters(prevCoords[prevCoords.length - 1], nextCoords[0]);
+    score -= Math.min(1000, gap);
+  }
+  let prevDist: number | null = null;
+  for (const point of stopPoints) {
+    const projected = projectPointOnChain(entries, point);
+    if (!projected) { prevDist = null; continue; }
+    if (prevDist !== null) {
+      const diff = projected.distance - prevDist;
+      if (diff >= -5) score += 100;
+      else score -= 100 + Math.min(1000, -diff);
+    }
+    prevDist = projected.distance;
+  }
+  if (stopPoints.length > 0) {
+    const firstProj = projectPointOnChain(entries, stopPoints[0]);
+    if (firstProj) score -= Math.min(200, firstProj.distance);
+  }
+  return score;
+}
+
 /** Цепочка way существующего маршрута в порядке движения (от первой остановки к последней). */
 function orientedRelationChain(relation: OsmRelation): RouteWayChainEntry[] {
   const wayIds = relation.members
     .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
     .map((member) => member.ref);
-  const firstStopId = extractStopGroupsForModify(relation).find((group) => group.stopId !== null)?.stopId ?? null;
-  const firstPoint = firstStopId !== null ? liveNodePoint(firstStopId) : null;
-  return orientedRouteWaysFromIds(wayIds, data, firstPoint ?? undefined);
+  const groups = extractStopGroupsForModify(relation);
+  const stopPoints = groups
+    .map((group) => (group.stopId !== null ? liveNodePoint(group.stopId) : null))
+    .filter((point): point is LonLat => !!point);
+  const firstPoint = stopPoints[0] ?? null;
+  const forward = buildRelationWayChain(wayIds, false);
+  const reversed = buildRelationWayChain(wayIds, true);
+  if (forward.length === 0) return reversed;
+  if (reversed.length === 0) return forward;
+  const scoreForward = relationWayChainScore(forward, stopPoints);
+  const scoreReversed = relationWayChainScore(reversed, stopPoints);
+  if (Math.abs(scoreForward - scoreReversed) < 1e-6) {
+    // Неоднозначно (например, одна остановка) — старое поведение по первой остановке.
+    return orientedRouteWaysFromIds(wayIds, data, firstPoint ?? undefined);
+  }
+  return scoreReversed > scoreForward ? reversed : forward;
 }
 
 /** Точка и направление движения по цепочке маршрута на расстоянии dist от её начала. */
