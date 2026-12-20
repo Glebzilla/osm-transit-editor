@@ -4407,7 +4407,7 @@ function updateRoadNodeUi(): void {
     moveBtn.title = moving
       ? 'Отменить перемещение (M или Esc)'
       : stopMove
-        ? 'Переместить stop_position (M) · кликните по карте: точка оторвётся от текущей линии и привяжется к ближайшей дороге/рельсам (другой или этой же) или останется вне линии; отмена — M или Esc'
+        ? 'Переместить stop_position (M) как обычную вершину way · кликните новое место на карте, линия изогнётся (чтобы открепить stop_position от линии, выключите «Редактировать точки» и перемещайте из карточки остановки); отмена — M или Esc'
         : 'Переместить точку (M) · затем кликните новое место на карте; отмена — M или Esc';
   }
   if (deleteBtn) {
@@ -4455,7 +4455,7 @@ function updateRoadNodeUi(): void {
   if (status) {
     status.textContent = moveTargetRoadNode === node.id
       ? (roadNodeKind(node.tags) === 'stop_position'
-        ? 'Кликните по карте — stop_position переедет, оторвётся от старой линии и привяжется к ближайшей дороге (или останется вне линии)'
+        ? 'Кликните по карте — stop_position переедет как вершина way, линия изогнётся'
         : 'Кликните по карте — точка переедет')
       : deleteBlock
         ? 'Удаление запрещено: ' + deleteBlock
@@ -4666,43 +4666,32 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
   const prevPoint = { lon: node.lon, lat: node.lat };
   const prevMoved = movedStops.get(id);
   const isStopPosition = roadNodeKind(node.tags) === 'stop_position';
-
-  if (!isStopPosition) {
-    const point = { lon, lat };
-    const apply = (): void => {
-      if (isNew) { node.lon = point.lon; node.lat = point.lat; }
-      else setNodeMovedPoint(id, point);
-    };
-    const revert = (): void => {
-      if (isNew) { node.lon = prevPoint.lon; node.lat = prevPoint.lat; }
-      else setNodeMovedPoint(id, prevMoved ?? null);
-    };
-    apply();
-    pushHistory('перенос точки #' + id, () => {
-      revert();
-      refreshGraph(true);
-    }, () => {
-      apply();
-      refreshGraph(true);
-    });
-    moveTargetRoadNode = id;
+  // В режиме «Редактировать точки» stop_position двигается как обычная вершина way:
+  // линия изгибается, отрыва от дороги нет.
+  const point = { lon, lat };
+  const apply = (): void => {
+    if (isNew) { node.lon = point.lon; node.lat = point.lat; }
+    else setNodeMovedPoint(id, point);
+  };
+  const revert = (): void => {
+    if (isNew) { node.lon = prevPoint.lon; node.lat = prevPoint.lat; }
+    else setNodeMovedPoint(id, prevMoved ?? null);
+  };
+  apply();
+  pushHistory('перенос точки #' + id, () => {
+    revert();
     refreshGraph(true);
-    render();
-    updateRoadNodeUi();
-    setDriveStatus('Точка #' + id + ' на новом месте · кликайте дальше · M или Esc — выключить');
-    return;
-  }
-
-  const result = relocateStopPositionNode(id, lon, lat, 'перенос stop_position #' + id);
-  if (!result) return;
-  if (result.attachedWayId !== null) selectedRoadWayId = result.attachedWayId;
-  else selectedRoadWayId = null;
+  }, () => {
+    apply();
+    refreshGraph(true);
+  });
   moveTargetRoadNode = id;
+  refreshGraph(true);
   render();
   updateRoadNodeUi();
-  setDriveStatus(result.attachedWayId !== null
-    ? 'Stop_position #' + id + ' перенесена на way #' + result.attachedWayId + ' · линия не согнута · кликайте дальше · M или Esc — выключить'
-    : 'Stop_position #' + id + ' откреплена от линии и стоит отдельно · кликайте ближе к дороге, чтобы привязать · M или Esc — выключить');
+  setDriveStatus(isStopPosition
+    ? 'Stop_position #' + id + ' на новом месте (как вершина way, линия изогнута) · кликайте дальше · M или Esc — выключить'
+    : 'Точка #' + id + ' на новом месте · кликайте дальше · M или Esc — выключить');
 }
 function toggleRoadNodeMoveMode(): void {
   if (!roadNodeEdit || selectedRoadNodeId === null) return;
@@ -12058,13 +12047,18 @@ function beginMove(): void {
   const stopToMove = selectedStop;
   moveTarget = stopToMove;
   map.getCanvas().style.cursor = 'crosshair';
-  // Если нода остановки — вершина way, перенос изогнёт дорогу: предупреждаем.
+  // Нода остановки — вершина way: с включённым «Редактировать точки» перенос изогнёт дорогу,
+  // без него stop_position оторвётся от линии и привяжется к ближайшей дороге.
   const hostWays = [...data.ways.values()].filter((way) => way.nodes.includes(stopToMove.node.id));
-  setDriveStatus(hostWays.length > 0
-    ? '⚠ «' + selectedStop.label + '» — вершина way '
-      + hostWays.map((way) => way.tags.name || ('#' + way.id)).join(', ')
-      + ': дорога изогнётся · кликните новое место'
-    : 'Кликните новое место для «' + selectedStop.label + '»');
+  const isStopPos = roadNodeKind(stopToMove.node.tags) === 'stop_position';
+  const hostNames = hostWays.map((way) => way.tags.name || ('#' + way.id)).join(', ');
+  setDriveStatus(hostWays.length === 0
+    ? 'Кликните новое место для «' + selectedStop.label + '»'
+    : isStopPos && !roadNodeEdit
+      ? '«' + selectedStop.label + '» — stop_position на way ' + hostNames
+        + ': оторвётся от линии и привяжется к ближайшей дороге/рельсам (или останется вне линии) · кликните новое место'
+      : '⚠ «' + selectedStop.label + '» — вершина way ' + hostNames
+        + ': дорога изогнётся · кликните новое место');
   renderStopEdit();
 }
 
@@ -23358,7 +23352,9 @@ function bindUi(): void {
       const movedId = moveTarget.node.id;
       const name = moveTarget.label;
       const movedNode = data.nodes.get(movedId);
-      if (movedId > 0 && movedNode && roadNodeKind(movedNode.tags) === 'stop_position' && nodeWaysWithId(movedId).length > 0) {
+      // Без режима «Редактировать точки» stop_position отрывается от линии и привязывается к ближайшей дороге;
+      // с включённым режимом — дальше обычный перенос вершины way (ниже), линия изгибается.
+      if (!roadNodeEdit && movedId > 0 && movedNode && roadNodeKind(movedNode.tags) === 'stop_position' && nodeWaysWithId(movedId).length > 0) {
         const result = relocateStopPositionNode(movedId, event.lngLat.lng, event.lngLat.lat, 'перенос «' + name + '»');
         if (result) {
           if (selectedStop && selectedStop.node.id === movedId) {
@@ -23383,7 +23379,11 @@ function bindUi(): void {
       });
       render();
       renderStopEdit();
-      setDriveStatus('Остановка «' + name + '» на новом месте · кликайте дальше · M или Esc — выключить');
+      const movedWays = movedNode && roadNodeKind(movedNode.tags) === 'stop_position' ? nodeWaysWithId(movedId) : [];
+      if (sideTab === 'stops') updateStopsPanel();
+      setDriveStatus(movedWays.length > 0
+        ? 'Stop_position «' + name + '» перенесена как вершина way #' + movedWays[0].id + ' (линия изогнута) · кликайте дальше · M или Esc — выключить'
+        : 'Остановка «' + name + '» на новом месте · кликайте дальше · M или Esc — выключить');
       return;
     }
     if (platformTarget) {
