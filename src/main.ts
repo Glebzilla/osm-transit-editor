@@ -23651,6 +23651,10 @@ function bindUi(): void {
     updateStopsPanel();
   });
 
+  // При смене языка перестраиваем 3D-подписи новогодних объектов (они рисуются на текстурах).
+  window.addEventListener('otc-lang', () => {
+    if (modules3d) xmas3d.setData(xmasPreviewData());
+  });
   layoutPanels();
   window.addEventListener('resize', layoutPanels);
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {

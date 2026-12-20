@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
 import { distanceMeters, type LonLat, type OsmData, type OsmRelation, type OsmWay } from '../osm/types';
+import { getLang, t } from '../i18n';
 
 /**
  * Новогодние украшения из OSM (`xmas:feature`): процедурные ёлки, конусы,
@@ -629,17 +630,17 @@ function makeSki(
 function skiTitle(style: SkiStyle): string {
   switch (style) {
     case 'downhill':
-      return '⛷️ Горнолыжная трасса';
+      return t('⛷️ Горнолыжная трасса');
     case 'skitour':
-      return '🎒 Ски-тур';
+      return t('🎒 Ски-тур');
     case 'snowshoe':
-      return '❄️ Снегоступная тропа';
+      return t('❄️ Снегоступная тропа');
     case 'sled':
-      return '🛷 Санная трасса';
+      return t('🛷 Санная трасса');
     case 'snowmobile':
-      return '🏍️ Снегоходная трасса';
+      return t('🏍️ Снегоходная трасса');
     default:
-      return '🎿 Лыжная трасса';
+      return t('🎿 Лыжная трасса');
   }
 }
 
@@ -655,17 +656,17 @@ function liftTitle(style: LiftStyle): string {
     case 'gondola':
     case 'cable_car':
     case 'goods':
-      return '🚠 Гондола';
+      return t('🚠 Гондола');
     case 'drag_lift':
     case 'platter':
     case 't-bar':
     case 'j-bar':
     case 'rope_tow':
-      return '🎿 Бугельный подъёмник';
+      return t('🎿 Бугельный подъёмник');
     case 'magic_carpet':
-      return '🛞 Траволатор';
+      return t('🛞 Траволатор');
     default:
-      return '🚡 Подъёмник';
+      return t('🚡 Подъёмник');
   }
 }
 
@@ -1139,9 +1140,10 @@ function drawBillboardCanvas(item: XmasItem, meta: FeatureMeta): HTMLCanvasEleme
   ctx.fillStyle = '#ffffff';
   ctx.fillText(meta.emoji, size / 2, 200);
 
-  // Подпись: имя или тип объекта.
-  const title = item.name || meta.label;
-  const subtitle = item.name ? (item.location || meta.label) : item.location;
+  // Подпись: имя или тип объекта (тип переводится на текущий язык интерфейса).
+  const metaLabel = t(meta.label);
+  const title = item.name || metaLabel;
+  const subtitle = item.name ? (item.location || metaLabel) : item.location;
   ctx.fillStyle = '#fff7e0';
   ctx.font = '700 44px "Segoe UI", system-ui, sans-serif';
   const titleMax = size - 104;
@@ -3907,8 +3909,9 @@ export class Xmas3DLayer implements CustomLayerInterface {
 
   setData(data: OsmData): void {
     const { items, rinks, skis, lifts, iceTrails, parks, jumps, signature } = collectXmas(data);
-    if (signature === this.signature) return;
-    this.signature = signature;
+    const localizedSignature = signature + '|lang=' + getLang();
+    if (localizedSignature === this.signature) return;
+    this.signature = localizedSignature;
     this.clearDynamic();
     this.root.clear();
     this.bbRoot.clear();
@@ -3932,7 +3935,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
         lon: item.lon,
         lat: item.lat,
         radius: this.pickRadius(item),
-        title: meta.emoji + ' ' + meta.label,
+        title: meta.emoji + ' ' + t(meta.label),
         name: item.name,
         location: item.location,
       });
@@ -3964,7 +3967,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
         lon: rink.lon,
         lat: rink.lat,
         radius,
-        title: rink.hockey ? (rink.skating ? '🏒⛸️ Хоккейная коробка и каток' : '🏒 Хоккейная коробка') : '⛸️ Каток',
+        title: t(rink.hockey ? (rink.skating ? '🏒⛸️ Хоккейная коробка и каток' : '🏒 Хоккейная коробка') : '⛸️ Каток'),
         name: rink.name,
         location: rink.location,
         rings,
@@ -5529,7 +5532,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
       lon: originLon,
       lat: originLat,
       radius: 10,
-      title: '⛸️ Ледяная дорожка',
+      title: t('⛸️ Ледяная дорожка'),
       name: ice.name,
       location: ice.location,
       lines: ice.paths,
@@ -5666,7 +5669,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
       lon: originLon,
       lat: originLat,
       radius: 12,
-      title: '🛷 Ватрушки/снежный парк',
+      title: t('🛷 Ватрушки/снежный парк'),
       name: park.name,
       location: park.location,
       lines: park.paths,
@@ -5770,7 +5773,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
       lon: originLon,
       lat: originLat,
       radius: 13,
-      title: '⛷️ Трамплин',
+      title: t('⛷️ Трамплин'),
       name: jump.name,
       location: jump.location,
       lines: jump.paths,
