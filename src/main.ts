@@ -18346,6 +18346,29 @@ async function importOsmFile(file: File): Promise<void> {
   }
 }
 
+/** Старые id целевых маршрутов (созданных/изменённых пользователем) в отправляемом пакете. */
+function uploadTargetRouteOldIds(xml: string): number[] {
+  const candidates = new Set<number>();
+  for (const part of pendingModifiedRouteXmlParts) {
+    const owner = pendingXmlPartOwnerId(part);
+    if (owner !== null) candidates.add(owner);
+  }
+  if (draft && draft.ways.length > 0) candidates.add(-1);
+  if (routeModification) candidates.add(routeModification.relationId);
+  if (routeRedraw) candidates.add(routeRedraw.relationId);
+  if (routeStopsEdit) candidates.add(routeStopsEdit.relationId);
+  for (const id of disabledRoutes) candidates.add(id);
+  const blocks = new Map<number, string[]>();
+  for (const match of xml.matchAll(/<relation\b[^>]*\bid="(-?\d+)"[^>]*>([\s\S]*?)<\/relation>/g)) {
+    const id = Number(match[1]);
+    if (!Number.isFinite(id)) continue;
+    const list = blocks.get(id) ?? [];
+    list.push(match[2]);
+    blocks.set(id, list);
+  }
+  return [...candidates].filter((id) => (blocks.get(id) ?? []).some((body) => /<tag\s+k="type"\s+v="route"\s*\/>/.test(body)));
+}
+
 async function confirmUpload(): Promise<void> {
   const token = getOsmToken();
   if (!token) {
@@ -18399,6 +18422,8 @@ async function confirmUpload(): Promise<void> {
     }
     if (!result) throw new Error('Загрузка не выполнена');
     uploadPendingXml = null;
+    // Запоминаем целевые маршруты до сброса черновика и очередей.
+    const targetOldRouteIds = uploadTargetRouteOldIds(sentXml);
     let syncOk = true;
     let syncError = '';
     try {
@@ -18409,16 +18434,31 @@ async function confirmUpload(): Promise<void> {
       syncError = error instanceof Error ? error.message : String(error);
       console.error('upload sync failed', error);
     }
+    const diffEntries = parseOsmDiffResult(result.diffResult);
+    const targetRouteIds: number[] = [];
+    for (const oldId of targetOldRouteIds) {
+      const newId = diffEntries.get('relation:' + oldId)?.newId ?? oldId;
+      if (newId > 0 && !targetRouteIds.includes(newId)) targetRouteIds.push(newId);
+    }
     const statusEl = document.getElementById('upload-status');
     if (statusEl) {
       statusEl.className = 'feedback-status ok';
       statusEl.textContent = 'Загружено! Пакет правок #' + result.changesetId + ': ';
-      const link = document.createElement('a');
-      link.href = result.url;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.textContent = 'открыть в OSM';
-      statusEl.appendChild(link);
+      const links: Array<{ text: string; href: string }> = [{ text: 'открыть правку', href: result.url }];
+      for (const id of targetRouteIds) {
+        const ref = data.relations.get(id)?.tags.ref?.trim();
+        links.push({ text: ref ? 'маршрут ' + ref : 'маршрут', href: 'https://www.openstreetmap.org/relation/' + id });
+      }
+      links.push({ text: 'ревертер', href: 'https://revert.monicz.dev/?changesets=' + result.changesetId });
+      links.forEach((item, index) => {
+        if (index > 0) statusEl.appendChild(document.createTextNode(' · '));
+        const link = document.createElement('a');
+        link.href = item.href;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = item.text;
+        statusEl.appendChild(link);
+      });
       const hint = document.createElement('div');
       hint.textContent = syncOk
         ? 'Данные в приложении обновлены (новые id подставлены автоматически) — перезагрузка не нужна, можно продолжать.'
