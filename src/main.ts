@@ -6552,6 +6552,7 @@ function buildCopyTags(relation: OsmRelation, props: RoutePropEdits | undefined)
         route: tags.route,
         operator: '',
         network: '',
+        tags: { roundtrip: tags.roundtrip ?? '' },
       }, routeNameLanguage());
     }
   }
@@ -16414,6 +16415,7 @@ function routeTagDefaultName(): string {
     route: routeTagValue('route') || 'bus',
     operator: '',
     network: '',
+    tags: { roundtrip: routeTagValue('roundtrip') },
   }, routeNameLanguage());
 }
 
@@ -20368,6 +20370,7 @@ function bindUi(): void {
   (document.getElementById('finish-roundtrip-toggle') as HTMLInputElement | null)?.addEventListener('change', (event) => {
     const checked = (event.target as HTMLInputElement).checked;
     setRouteTagValue('roundtrip', checked ? 'yes' : '');
+    refreshRouteTagPlaceholders();
     renderFinishTags();
     updateFinishHeader();
     scheduleLocalDraftSave();

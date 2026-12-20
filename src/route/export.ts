@@ -27,43 +27,45 @@ interface RouteNameWords {
   tram: string;
   trolleybus: string;
   colon: string;
+  /** Пометка кольцевого маршрута в автоназвании, например «кольцевой» / «circular». */
+  circular: string;
 }
 
 /** Слова автоназвания маршрута по языкам (OSM-названия в стране). */
 const ROUTE_NAME_WORDS: Record<string, RouteNameWords> = {
-  ru: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', colon: ': ' },
-  uk: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', colon: ': ' },
-  be: { bus: 'Аўтобус', tram: 'Трамвай', trolleybus: 'Тралейбус', colon: ': ' },
-  en: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', colon: ': ' },
-  fr: { bus: 'Bus', tram: 'Tramway', trolleybus: 'Trolleybus', colon: ' : ' },
-  de: { bus: 'Bus', tram: 'Straßenbahn', trolleybus: 'Trolleybus', colon: ': ' },
-  es: { bus: 'Autobús', tram: 'Tranvía', trolleybus: 'Trolebús', colon: ': ' },
-  it: { bus: 'Autobus', tram: 'Tram', trolleybus: 'Filobus', colon: ': ' },
-  pt: { bus: 'Autocarro', tram: 'Elétrico', trolleybus: 'Trólei', colon: ': ' },
-  nl: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', colon: ': ' },
-  pl: { bus: 'Autobus', tram: 'Tramwaj', trolleybus: 'Trolejbus', colon: ': ' },
-  cs: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ' },
-  sk: { bus: 'Autobus', tram: 'Električka', trolleybus: 'Trolejbus', colon: ': ' },
-  tr: { bus: 'Otobüs', tram: 'Tramvay', trolleybus: 'Troleybüs', colon: ': ' },
-  ro: { bus: 'Autobuz', tram: 'Tramvai', trolleybus: 'Troleibuz', colon: ': ' },
-  hu: { bus: 'Autóbusz', tram: 'Villamos', trolleybus: 'Trolibusz', colon: ': ' },
-  bg: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', colon: ': ' },
-  el: { bus: 'Λεωφορείο', tram: 'Τραμ', trolleybus: 'Τρόλεϊ', colon: ': ' },
-  sv: { bus: 'Buss', tram: 'Spårvagn', trolleybus: 'Trådbuss', colon: ': ' },
-  no: { bus: 'Buss', tram: 'Trikk', trolleybus: 'Trolleybuss', colon: ': ' },
-  da: { bus: 'Bus', tram: 'Sporvogn', trolleybus: 'Trolleybus', colon: ': ' },
-  fi: { bus: 'Bussi', tram: 'Raitiovaunu', trolleybus: 'Johdinauto', colon: ': ' },
-  et: { bus: 'Buss', tram: 'Tramm', trolleybus: 'Troll', colon: ': ' },
-  lv: { bus: 'Autobuss', tram: 'Tramvajs', trolleybus: 'Trolejbuss', colon: ': ' },
-  lt: { bus: 'Autobusas', tram: 'Tramvajus', trolleybus: 'Troleibusas', colon: ': ' },
-  hr: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ' },
-  sr: { bus: 'Аутобус', tram: 'Трамвај', trolleybus: 'Тролејбус', colon: ': ' },
-  sl: { bus: 'Avtobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ' },
-  he: { bus: 'אוטובוס', tram: 'חשמלית', trolleybus: 'טרוליבוס', colon: ': ' },
-  ar: { bus: 'حافلة', tram: 'ترام', trolleybus: 'ترولي باص', colon: ': ' },
-  zh: { bus: '公交车', tram: '有轨电车', trolleybus: '无轨电车', colon: ': ' },
-  ja: { bus: 'バス', tram: '路面電車', trolleybus: 'トロリーバス', colon: ': ' },
-  ko: { bus: '버스', tram: '트램', trolleybus: '트롤리버스', colon: ': ' },
+  ru: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', colon: ': ', circular: 'кольцевой' },
+  uk: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', colon: ': ', circular: 'кільцевий' },
+  be: { bus: 'Аўтобус', tram: 'Трамвай', trolleybus: 'Тралейбус', colon: ': ', circular: 'кальцавы' },
+  en: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', colon: ': ', circular: 'circular' },
+  fr: { bus: 'Bus', tram: 'Tramway', trolleybus: 'Trolleybus', colon: ' : ', circular: 'circulaire' },
+  de: { bus: 'Bus', tram: 'Straßenbahn', trolleybus: 'Trolleybus', colon: ': ', circular: 'Ringlinie' },
+  es: { bus: 'Autobús', tram: 'Tranvía', trolleybus: 'Trolebús', colon: ': ', circular: 'circular' },
+  it: { bus: 'Autobus', tram: 'Tram', trolleybus: 'Filobus', colon: ': ', circular: 'circolare' },
+  pt: { bus: 'Autocarro', tram: 'Elétrico', trolleybus: 'Trólei', colon: ': ', circular: 'circular' },
+  nl: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', colon: ': ', circular: 'cirkellijn' },
+  pl: { bus: 'Autobus', tram: 'Tramwaj', trolleybus: 'Trolejbus', colon: ': ', circular: 'okrężny' },
+  cs: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ', circular: 'okružní' },
+  sk: { bus: 'Autobus', tram: 'Električka', trolleybus: 'Trolejbus', colon: ': ', circular: 'okružná' },
+  tr: { bus: 'Otobüs', tram: 'Tramvay', trolleybus: 'Troleybüs', colon: ': ', circular: 'dairesel' },
+  ro: { bus: 'Autobuz', tram: 'Tramvai', trolleybus: 'Troleibuz', colon: ': ', circular: 'circular' },
+  hu: { bus: 'Autóbusz', tram: 'Villamos', trolleybus: 'Trolibusz', colon: ': ', circular: 'körjárat' },
+  bg: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', colon: ': ', circular: 'кръгов' },
+  el: { bus: 'Λεωφορείο', tram: 'Τραμ', trolleybus: 'Τρόλεϊ', colon: ': ', circular: 'κυκλικό' },
+  sv: { bus: 'Buss', tram: 'Spårvagn', trolleybus: 'Trådbuss', colon: ': ', circular: 'cirkulär' },
+  no: { bus: 'Buss', tram: 'Trikk', trolleybus: 'Trolleybuss', colon: ': ', circular: 'ringlinje' },
+  da: { bus: 'Bus', tram: 'Sporvogn', trolleybus: 'Trolleybus', colon: ': ', circular: 'ringlinje' },
+  fi: { bus: 'Bussi', tram: 'Raitiovaunu', trolleybus: 'Johdinauto', colon: ': ', circular: 'rengaslinja' },
+  et: { bus: 'Buss', tram: 'Tramm', trolleybus: 'Troll', colon: ': ', circular: 'ringliin' },
+  lv: { bus: 'Autobuss', tram: 'Tramvajs', trolleybus: 'Trolejbuss', colon: ': ', circular: 'apļveida' },
+  lt: { bus: 'Autobusas', tram: 'Tramvajus', trolleybus: 'Troleibusas', colon: ': ', circular: 'žiedinis' },
+  hr: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ', circular: 'kružni' },
+  sr: { bus: 'Аутобус', tram: 'Трамвај', trolleybus: 'Тролејбус', colon: ': ', circular: 'кружни' },
+  sl: { bus: 'Avtobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ', circular: 'krožni' },
+  he: { bus: 'אוטובוס', tram: 'חשמלית', trolleybus: 'טרוליבוס', colon: ': ', circular: 'מעגלי' },
+  ar: { bus: 'حافلة', tram: 'ترام', trolleybus: 'ترولي باص', colon: ': ', circular: 'دائري' },
+  zh: { bus: '公交车', tram: '有轨电车', trolleybus: '无轨电车', colon: ': ', circular: '环线' },
+  ja: { bus: 'バス', tram: '路面電車', trolleybus: 'トロリーバス', colon: ': ', circular: '循環' },
+  ko: { bus: '버스', tram: '트램', trolleybus: '트롤리버스', colon: ': ', circular: '순환' },
 };
 
 /** Страна (ISO 3166-1 alpha-2) → язык автоназвания маршрута. */
@@ -97,9 +99,17 @@ export function defaultRouteName(meta: RouteMeta, language?: string): string {
   const lang = language && ROUTE_NAME_WORDS[language] ? language : 'ru';
   const words = ROUTE_NAME_WORDS[lang];
   const kind = meta.route === 'tram' ? words.tram : meta.route === 'trolleybus' ? words.trolleybus : words.bus;
-  return kind
-    + (meta.ref ? ' ' + meta.ref : '')
-    + (meta.from || meta.to ? words.colon + meta.from + ' → ' + meta.to : '');
+  const rt = (meta.tags?.roundtrip ?? '').trim().toLowerCase();
+  const circular = rt === 'yes' || rt === 'true' || rt === '1';
+  const head = kind + (meta.ref ? ' ' + meta.ref : '');
+  const place = meta.from || meta.to ? words.colon + meta.from + ' → ' + meta.to : '';
+  if (circular) {
+    const mark = '(' + words.circular + ')';
+    // У кольцевого маршрута from и to часто совпадают — не дублируем одну остановку.
+    if (meta.from && meta.to && meta.from === meta.to) return head + words.colon + meta.from + ' ' + mark;
+    return head + place + (place ? ' ' : '') + mark;
+  }
+  return head + place;
 }
 
 /** Роль члена отношения: stop / platform плюс «_только вход/выход». */
