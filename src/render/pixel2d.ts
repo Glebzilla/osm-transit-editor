@@ -639,8 +639,8 @@ function transitSprite(kind: TransitSpriteKind, body: string, ref: string, bulbs
     }
   }
 
-  // Шарики-софиты спереди
-  if (colorList.length === 1) drawSpriteBulb(ctx, 40, 10, colorList[0]);
+  // Шарики-софиты спереди: один софит — на месте первого (верхнего), место второго пустое
+  if (colorList.length === 1) drawSpriteBulb(ctx, 40, 6, colorList[0]);
   else if (colorList.length >= 2) {
     drawSpriteBulb(ctx, 40, 6, colorList[0]);
     drawSpriteBulb(ctx, 40, 13, colorList[1]);
