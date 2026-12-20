@@ -25,7 +25,7 @@ import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './ro
 import { gpxTrackBounds, parseGpxTrack, type GpxTrack } from './route/gpx';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
-import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteDraftMembers, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, routeNameLanguageForCountry, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteDraftMembers, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, routeNameLanguageForCountry, groupedRouteStopsForAccess, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -5365,26 +5365,30 @@ async function applyFullRouteRedraw(): Promise<void> {
       ? plan.data
       : { nodes: new Map(oldData.nodes), ways: new Map(oldData.ways), relations: new Map(oldData.relations) };
     const routeDraft = plan ? replaceDraftWays(draft, plan) : draft;
+    const redrawTags: Record<string, string> = isCopy ? buildCopyTags(relation, redraw.props) : { ...relation.tags };
+    if (!isCopy) applyRoutePropEdits(redrawTags, relation, redraw.props);
+    if (rptEnabled) delete redrawTags['public_transport:version'];
+    else redrawTags['public_transport:version'] = '2';
+    const redrawCircularGuess = isCircularTags(redrawTags) || isCircularRouteRelation(relation) || draftLikeCircularRoute(routeDraft);
+    normalizeDraftStopAccess(routeDraft, redrawCircularGuess);
     const createdInRoute = routeDraft.stops
       .map((member) => member.created ?? createdStops.find((item) => item.tempId === member.stopId))
       .filter((item): item is CreatedStop => !!item && !!item.attachWay);
     if (createdInRoute.length > 0) attachCreatedStopsToWays(workData, createdInRoute);
-    const members = buildRouteDraftMembers(routeDraft, workData, rptEnabled);
+    let members = buildRouteDraftMembers(routeDraft, workData, rptEnabled);
     const newWayIds = new Set(members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).map((member) => member.ref));
     if (newWayIds.size === 0) throw new Error('В новом маршруте нет дорог — проедьте его заново');
     const oldWayIds = new Set(relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).map((member) => member.ref));
     const oldStopCount = relation.members.filter((member) => member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role))).length;
     const newStopCount = members.filter((member) => member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role))).length;
-    const tags: Record<string, string> = isCopy ? buildCopyTags(relation, redraw.props) : { ...relation.tags };
-    if (!isCopy) applyRoutePropEdits(tags, relation, redraw.props);
-    if (rptEnabled) delete tags['public_transport:version'];
-    else tags['public_transport:version'] = '2';
+    const tags = redrawTags;
     const stopMembersFinal = members.filter((member) => member.type === 'node' && isStopRole(member.role));
     const firstLabel = stopMembersFinal.length ? stopLabelForModify(stopMembersFinal[0].ref) : '';
     const lastLabel = stopMembersFinal.length ? stopLabelForModify(stopMembersFinal[stopMembersFinal.length - 1].ref) : '';
     if (firstLabel) tags.from = firstLabel;
     if (lastLabel) tags.to = lastLabel;
     tags.name = routeTagsNameAfterModify(tags.name ?? '', tags.from ?? '', tags.to ?? '');
+    members = normalizeRelationStopAccess(relation, members, { circular: isCircularTags(tags) });
     const newRelation: OsmRelation = isCopy
       ? { ...relation, id: nextTempCopyRelationId(), version: 0, members, tags }
       : { ...relation, members, tags };
@@ -6353,8 +6357,9 @@ function resolvePlatformGroupWithStop(relationId: number, group: StopGroupForMod
   const platformLabel = memberDisplayNameForModify(platformMember) || platformRefLabelForVisual(platformRef);
   const stopLabel = stopLabelForModify(stopId);
   ensureStopAreaForResolvedPair(stopId, platformRef, stopLabel || platformLabel);
-  const next = addMemberNearGroup(relation, group, { type: 'node', ref: stopId, role: 'stop' }, 'before-platform');
-  editRouteRelationMembers(relationId, next, 'платформа «' + platformLabel + '» соединена со stop_position #' + stopId);
+  const access = stopGroupAccess(group);
+  const next = addMemberNearGroup(relation, group, { type: 'node', ref: stopId, role: roleWithStopAccess('stop', access) }, 'before-platform');
+  editRouteRelationMembersWithAccess(relationId, next, 'платформа «' + platformLabel + '» соединена со stop_position #' + stopId);
   if (platformRef.type === 'node') {
     const created = createdPlatforms.find((item) => item.tempId === platformRef.id);
     if (created) created.stopId = stopId;
@@ -6371,8 +6376,9 @@ function resolveStopGroupWithPlatform(relationId: number, group: StopGroupForMod
   const stopLabel = stopLabelForModify(stopId);
   const platformLabel = platformRefLabelForVisual(platformRef);
   ensureStopAreaForResolvedPair(stopId, platformRef, stopLabel);
-  const next = addMemberNearGroup(relation, group, { type: platformRef.type, ref: platformRef.id, role: 'platform' }, 'after-stop');
-  editRouteRelationMembers(relationId, next, 'stop_position #' + stopId + ' «' + stopLabel + '» соединён с платформой «' + platformLabel + '»');
+  const access = stopGroupAccess(group);
+  const next = addMemberNearGroup(relation, group, { type: platformRef.type, ref: platformRef.id, role: roleWithStopAccess('platform', access) }, 'after-stop');
+  editRouteRelationMembersWithAccess(relationId, next, 'stop_position #' + stopId + ' «' + stopLabel + '» соединён с платформой «' + platformLabel + '»');
   if (platformRef.type === 'node') {
     const created = createdPlatforms.find((item) => item.tempId === platformRef.id);
     if (created) created.stopId = stopId;
@@ -6416,8 +6422,9 @@ function autoCreateStopForPlatformGroup(relationId: number, group: StopGroupForM
     const created = createdPlatforms.find((item) => item.tempId === platformRef.id);
     if (created) created.stopId = record.created.tempId;
   }
-  const next = addMemberNearGroup(relation, group, { type: 'node', ref: record.created.tempId, role: 'stop' }, 'before-platform');
-  editRouteRelationMembers(relationId, next, 'создан stop_position для платформы «' + label + '»');
+  const access = stopGroupAccess(group);
+  const next = addMemberNearGroup(relation, group, { type: 'node', ref: record.created.tempId, role: roleWithStopAccess('stop', access) }, 'before-platform');
+  editRouteRelationMembersWithAccess(relationId, next, 'создан stop_position для платформы «' + label + '»');
   const msg = 'Для платформы «' + label + '» создан stop_position #' + record.created.tempId
     + ' на линии маршрута и добавлен в отношение'
     + (record.areaId !== undefined || record.existingAreaId !== undefined ? ' (stop_area обновлён)' : '');
@@ -6696,12 +6703,15 @@ async function applyRouteCopyDirect(): Promise<void> {
     ways: new Map(oldData.ways),
     relations: new Map(oldData.relations),
   };
+  const copyTags = buildCopyTags(relation, ctx.props);
+  const copyCircular = isCircularTags(copyTags);
+  const copyMembers = normalizeRelationStopAccess(relation, relation.members, { circular: copyCircular });
   const newRelation: OsmRelation = {
     ...relation,
     id: nextTempCopyRelationId(),
     version: 0,
-    members: relation.members.map((member) => ({ ...member })),
-    tags: buildCopyTags(relation, ctx.props),
+    members: copyMembers,
+    tags: copyTags,
   };
   queuePendingRouteXml(buildRouteModificationOsm(newRelation, workData, oldData, []), newRelation.id);
   fullRelations.add(newRelation.id);
@@ -7076,7 +7086,7 @@ async function applyRouteModification(): Promise<void> {
       if (groups[gi].stopId !== null) skipIds.add(groups[gi].stopId!);
       for (const platform of groups[gi].platforms) skipIds.add(platform.ref);
     }
-    const members: OsmMember[] = [];
+    let members: OsmMember[] = [];
     const pushGroup = (group: { stop: OsmMember | null; platforms: OsmMember[] }): void => {
       if (group.stop) members.push({ ...group.stop });
       for (const platform of group.platforms) members.push({ ...platform });
@@ -7127,6 +7137,17 @@ async function applyRouteModification(): Promise<void> {
     if (firstLabel) tags.from = firstLabel;
     if (lastLabel) tags.to = lastLabel;
     tags.name = routeTagsNameAfterModify(tags.name ?? '', tags.from ?? '', tags.to ?? '');
+    // Некольцевой маршрут: первая остановка — только вход, последняя — только выход;
+    // бывший конец маршрута в месте продления остаётся в центре и получает «вход и выход».
+    const finalCircular = isCircularTags(tags);
+    const resetAccessKeys = new Set<string>();
+    const oldAccessGroups = relationStopAccessGroups(relation.members);
+    if (extension === 'end' && oldAccessGroups.length > 0) {
+      resetAccessKeys.add(memberAccessGroupKey(oldAccessGroups[oldAccessGroups.length - 1]));
+    } else if (extension === 'start' && oldAccessGroups.length > 0) {
+      resetAccessKeys.add(memberAccessGroupKey(oldAccessGroups[0]));
+    }
+    members = normalizeRelationStopAccess(relation, members, { circular: finalCircular, resetGroupKeys: resetAccessKeys });
     const newRelation: OsmRelation = isCopy
       ? { ...relation, id: nextTempCopyRelationId(), version: 0, members, tags }
       : { ...relation, members, tags };
@@ -7320,7 +7341,7 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
       : chainEntries.filter((entry) => entry.end <= trimProj.distance + 1.0);
     if (keptEntries.length === 0) throw new Error('После обрезки не осталось линии маршрута');
     const keptWayIds = keptEntries.map((entry) => entry.id);
-    const members: OsmMember[] = [];
+    let members: OsmMember[] = [];
     const pushGroup = (groupItem: { stop: OsmMember | null; platforms: OsmMember[] }): void => {
       if (groupItem.stop) members.push({ ...groupItem.stop });
       for (const platform of groupItem.platforms) members.push({ ...platform });
@@ -7341,6 +7362,8 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
     if (firstLabel) tags.from = firstLabel;
     if (lastLabel) tags.to = lastLabel;
     tags.name = routeTagsNameAfterModify(tags.name ?? '', tags.from ?? '', tags.to ?? '');
+    // После обрезки новый конец/начало получает только выход/вход.
+    members = normalizeRelationStopAccess(relation, members, { circular: isCircularTags(tags) });
     const newRelation: OsmRelation = copyInfo
       ? { ...relation, id: nextTempCopyRelationId(), version: 0, members, tags }
       : { ...relation, members, tags };
@@ -12665,16 +12688,20 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
   if (focusTarget) focusTarget.focus();
 }
 
-/** Похож ли черновик на кольцевой: совпадают начало/конец пути или первая и последняя остановки. */
-function isDraftCircularRoute(): boolean {
-  if (!draft) return false;
-  const stops = draft.stops.filter((member) => (member.role ?? 'stop') !== 'platform');
-  if (stops.length >= 2) {
-    const first = stops[0];
-    const last = stops[stops.length - 1];
-    if (first.stopId === last.stopId) return true;
+/** Кольцевой ли черновик по геометрии: совпадают начало/конец пути или первая и последняя остановки. */
+function draftLikeCircularRoute(next: RouteDraft | null): boolean {
+  if (!next) return false;
+  const groups = groupedRouteStopsForAccess(next.stops);
+  if (groups.length >= 2) {
+    const first = groups[0][0];
+    const lastGroup = groups[groups.length - 1];
+    const last = lastGroup[0];
+    if (first.stopId === last.stopId && (first.role ?? 'stop') === (last.role ?? 'stop')) return true;
     const pointOf = (member: RouteStop): LonLat | null => {
       if (member.created) return [member.created.lon, member.created.lat];
+      if ((member.role ?? 'stop') === 'platform') {
+        return livePlatformPoint(member.platform ?? { type: 'node', id: member.stopId });
+      }
       const created = createdStops.find((item) => item.tempId === member.stopId);
       if (created) return [created.lon, created.lat];
       const node = data.nodes.get(member.stopId);
@@ -12684,16 +12711,176 @@ function isDraftCircularRoute(): boolean {
     const b = pointOf(last);
     if (a && b && distanceMeters(a, b) <= 25) return true;
   }
-  if (draft.path.length >= 3) {
-    const a = draft.path[0];
-    const b = draft.path[draft.path.length - 1];
+  if (next.path.length >= 3) {
+    const a = next.path[0];
+    const b = next.path[next.path.length - 1];
     if (distanceMeters(a, b) <= 25) {
       let total = 0;
-      for (let i = 1; i < draft.path.length; i++) total += distanceMeters(draft.path[i - 1], draft.path[i]);
+      for (let i = 1; i < next.path.length; i++) total += distanceMeters(next.path[i - 1], next.path[i]);
       if (total >= 80) return true;
     }
   }
   return false;
+}
+
+/** Похож ли черновик на кольцевой (для подсказки roundtrip=yes). */
+function isDraftCircularRoute(): boolean {
+  return draftLikeCircularRoute(draft);
+}
+
+// ── Авто-роли входа/выхода (первая остановка — только вход, последняя — только выход) ──
+
+function accessRoleSuffix(access?: StopAccess): string {
+  return access === 'entry' ? '_entry_only' : access === 'exit' ? '_exit_only' : '';
+}
+
+function roleWithStopAccess(role: string, access?: StopAccess): string {
+  const base = isPlatformMemberRole(role) ? 'platform' : 'stop';
+  return base + accessRoleSuffix(access);
+}
+
+function stopAccessFromRole(role: string | undefined): StopAccess | undefined {
+  return finishAccessFromRole(role ?? '');
+}
+
+function stopGroupAccess(group: StopGroupForModify): StopAccess | undefined {
+  const primary = group.stop ?? group.platforms[0];
+  return stopAccessFromRole(primary?.role);
+}
+
+/** Группы остановок в членах отношения: stop_position и следующая за ним платформа. */
+function relationStopAccessGroups(members: OsmMember[]): OsmMember[][] {
+  const groups: OsmMember[][] = [];
+  for (const member of members) {
+    if (isStopRole(member.role)) {
+      groups.push([member]);
+    } else if (isPlatformMemberRole(member.role)) {
+      const last = groups[groups.length - 1];
+      if (last && isStopRole(last[0].role)) last.push(member);
+      else groups.push([member]);
+    }
+  }
+  return groups;
+}
+
+function memberAccessGroupKey(group: OsmMember[]): string {
+  const stop = group.find((member) => isStopRole(member.role));
+  if (stop) return 'stop:' + stop.type + ':' + stop.ref;
+  return 'platform:' + group.map((member) => member.type + ':' + member.ref).sort().join(',');
+}
+
+/** Кольцевой ли маршрут по тегам: roundtrip=yes или совпадающие from/to. */
+function isCircularTags(tags: Record<string, string>): boolean {
+  const rt = (tags.roundtrip ?? '').trim().toLowerCase();
+  if (rt === 'yes' || rt === 'true' || rt === '1') return true;
+  const norm = (value: string): string => value.trim().toLowerCase().replace(/ё/g, 'е');
+  const from = norm(tags.from ?? '');
+  const to = norm(tags.to ?? '');
+  return !!from && from === to;
+}
+
+/** Кольцевой ли текущий черновик с учётом тега roundtrip=yes, режима перерисовки и геометрии. */
+function isDraftAccessCircular(next: RouteDraft, override?: boolean): boolean {
+  if (override !== undefined) return override;
+  if (isRoundtripTags({ roundtrip: routeTagValue('roundtrip') })) return true;
+  if (routeRedraw) {
+    if (routeRedraw.props?.roundtrip) return true;
+    const rel = data.relations.get(routeRedraw.relationId);
+    if (rel && isCircularRouteRelation(rel)) return true;
+  }
+  return draftLikeCircularRoute(next);
+}
+
+/** Группы остановок черновика для авто-ролей: stop+platform вместе. */
+function draftAccessGroups(stops: RouteStop[]): RouteStop[][] {
+  return groupedRouteStopsForAccess(stops);
+}
+
+/**
+ * Авто-роли для некольцевого черновика: первая группа — только вход, последняя —
+ * только выход; у промежуточных снимаем только ранее выставленные автоматически роли.
+ * Для кольцевого маршрута авто-роли снимаются (не назначаются).
+ */
+function normalizeDraftStopAccess(next: RouteDraft, overrideCircular?: boolean): boolean {
+  const groups = draftAccessGroups(next.stops);
+  const circular = isDraftAccessCircular(next, overrideCircular);
+  let changed = false;
+  if (circular) {
+    for (const member of next.stops) {
+      if (member.accessAuto) {
+        if (member.access !== undefined) { member.access = undefined; changed = true; }
+        member.accessAuto = false;
+      }
+    }
+    return changed;
+  }
+  if (groups.length === 0) return false;
+  if (groups.length === 1) {
+    for (const member of groups[0]) {
+      if (member.accessAuto && member.access !== undefined) {
+        member.access = undefined;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  groups.forEach((group, index) => {
+    const isFirst = index === 0;
+    const isLast = index === groups.length - 1;
+    if (isFirst || isLast) {
+      const target: StopAccess = isFirst ? 'entry' : 'exit';
+      for (const member of group) {
+        if (member.access !== target || member.accessAuto !== true) {
+          member.access = target;
+          member.accessAuto = true;
+          changed = true;
+        }
+      }
+      return;
+    }
+    for (const member of group) {
+      if (member.accessAuto && member.access !== undefined) {
+        member.access = undefined;
+        changed = true;
+      }
+    }
+  });
+  return changed;
+}
+
+function normalizeCurrentDraftAccess(overrideCircular?: boolean): boolean {
+  if (!draft) return false;
+  const changed = normalizeDraftStopAccess(draft, overrideCircular);
+  if (drive) drive.syncStopAccess(draft.stops);
+  return changed;
+}
+
+/**
+ * Авто-роли входа/выхода в членах отношения для некольцевого маршрута:
+ * первая группа — только вход, последняя — только выход; группы из resetGroupKeys
+ * (бывшие концы при продлении/добавлении остановки на конце) получают «вход и выход».
+ */
+function normalizeRelationStopAccess(
+  relation: OsmRelation,
+  members: OsmMember[],
+  options: { circular: boolean; resetGroupKeys?: Set<string> },
+): OsmMember[] {
+  const next = members.map((member) => ({ ...member }));
+  if (options.circular) return next;
+  const groups = relationStopAccessGroups(next);
+  if (groups.length === 0) return next;
+  groups.forEach((group, index) => {
+    const isFirst = index === 0;
+    const isLast = index === groups.length - 1;
+    let access: StopAccess | undefined;
+    if (groups.length >= 2 && isFirst) access = 'entry';
+    else if (groups.length >= 2 && isLast) access = 'exit';
+    else if (groups.length === 1) access = undefined;
+    else if (options.resetGroupKeys?.has(memberAccessGroupKey(group))) access = undefined;
+    else return;
+    for (const member of group) member.role = roleWithStopAccess(member.role, access);
+  });
+  return next;
 }
 
 function updateFinishRoundtripSuggestion(): void {
@@ -12970,19 +13157,8 @@ function renderFinishEditAccessTable(table: HTMLTableElement): void {
 }
 /** Группы остановок черновика (stop_position + его платформа) для таблицы вход/выход. */
 function finishAccessGroups(): FinishAccessGroup[] {
-  const groups: Array<{ members: RouteStop[] }> = [];
   if (!draft) return [];
-  for (const member of draft.stops) {
-    const isPlatform = (member.role ?? 'stop') === 'platform';
-    if (isPlatform) {
-      const last = groups[groups.length - 1];
-      if (last && last.members.some((item) => (item.role ?? 'stop') !== 'platform')) {
-        last.members.push(member);
-        continue;
-      }
-    }
-    groups.push({ members: [member] });
-  }
+  const groups = groupedRouteStopsForAccess(draft.stops).map((members) => ({ members }));
   const norm = (value: string): string => value.trim().toLowerCase().replace(/ё/g, 'е');
   return groups.map(({ members }) => {
     const stopMember = members.find((item) => (item.role ?? 'stop') !== 'platform') ?? null;
@@ -13006,6 +13182,7 @@ function setFinishGroupAccess(group: FinishAccessGroup, access?: StopAccess): vo
   const apply = (value: StopAccess | undefined, restore?: Array<StopAccess | undefined>): void => {
     group.members.forEach((member, index) => {
       member.access = restore ? restore[index] : value;
+      member.accessAuto = false;
     });
     refreshAfterDraftStops();
     renderFinishAccessTable();
@@ -13211,6 +13388,7 @@ function openFinishModal(): void {
   finishContext = { mode: 'new' };
   editFinishTagRows = [];
   finishStep = 1;
+  normalizeCurrentDraftAccess();
   updateFinishPreviewLayout();
   updateFinishHeader();
   renderFinishAccessTable();
@@ -13678,6 +13856,31 @@ function editRouteRelationMembers(relationId: number, nextMembers: OsmMember[], 
   pushHistory(historyLabel, () => apply(prevMembers), () => apply(nextMembers));
 }
 
+/**
+ * Изменить состав отношения с авто-ролями входа/выхода для некольцевого маршрута.
+ * resetOldEndpoints: бывшие первая/последняя остановки, оставшиеся в середине
+ * (добавили остановку до/после), получают «вход и выход».
+ */
+function editRouteRelationMembersWithAccess(
+  relationId: number,
+  nextMembers: OsmMember[],
+  historyLabel: string,
+  options?: { resetOldEndpoints?: boolean },
+): void {
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  const circular = isCircularRouteRelation(relation);
+  let resetGroupKeys: Set<string> | undefined;
+  if (options?.resetOldEndpoints && !circular) {
+    const groups = relationStopAccessGroups(relation.members);
+    resetGroupKeys = new Set<string>();
+    if (groups[0]) resetGroupKeys.add(memberAccessGroupKey(groups[0]));
+    if (groups.length > 1) resetGroupKeys.add(memberAccessGroupKey(groups[groups.length - 1]));
+  }
+  const normalized = normalizeRelationStopAccess(relation, nextMembers, { circular, resetGroupKeys });
+  editRouteRelationMembers(relationId, normalized, historyLabel);
+}
+
 function sameOsmMember(a: OsmMember, b: OsmMember): boolean {
   return a.type === b.type && a.ref === b.ref && a.role === b.role;
 }
@@ -13958,7 +14161,7 @@ function renderRouteStopsEdit(): void {
         .map((member) => ({ ...member }));
       if (next.length === currentRelation.members.length) return;
       const name = target.stopId !== null ? stopLabelForModify(target.stopId) : stopGroupPlainText(group);
-      editRouteRelationMembers(currentRelation.id, next, 'убрана остановка «' + name + '» из маршрута');
+      editRouteRelationMembersWithAccess(currentRelation.id, next, 'убрана остановка «' + name + '» из маршрута');
       const msg = 'Остановка «' + name + '» убрана из маршрута — объект в OSM остался, геометрия не менялась';
       setDriveStatus(msg);
       setStatus(msg);
@@ -14200,7 +14403,7 @@ function toggleVisualRouteStop(lon: number, lat: number): void {
     const label = group.stopId !== null
       ? stopLabelForModify(group.stopId)
       : (group.platforms[0] ? memberDisplayNameForModify(group.platforms[0]) : pick.label);
-    editRouteRelationMembers(relation.id, next, 'убрана остановка «' + label + '» из маршрута');
+    editRouteRelationMembersWithAccess(relation.id, next, 'убрана остановка «' + label + '» из маршрута');
     const msg = 'Остановка «' + label + '» убрана из маршрута — объект в OSM остался, геометрия не менялась';
     setDriveStatus(msg);
     setStatus(msg);
@@ -14246,9 +14449,11 @@ function toggleVisualRouteStop(lon: number, lat: number): void {
   const hasPlatform = !!pick.platformRef && relation.members.some((member) =>
     member.type === pick.platformRef!.type && isPlatformMemberRole(member.role) && member.ref === pick.platformRef!.id);
   const additions: OsmMember[] = [];
-  if (stopId !== null && !hasStop) additions.push({ type: 'node', ref: stopId, role: 'stop' });
+  const existingGroup = groupIndex >= 0 ? groups[groupIndex] : null;
+  const existingAccess = existingGroup ? stopGroupAccess(existingGroup) : undefined;
+  if (stopId !== null && !hasStop) additions.push({ type: 'node', ref: stopId, role: roleWithStopAccess('stop', existingAccess) });
   if (pick.platformRef && !hasPlatform) {
-    additions.push({ type: pick.platformRef.type, ref: pick.platformRef.id, role: 'platform' });
+    additions.push({ type: pick.platformRef.type, ref: pick.platformRef.id, role: roleWithStopAccess('platform', existingAccess) });
   }
   if (additions.length === 0) {
     setDriveStatus('Остановка «' + pick.label + '» уже в маршруте');
@@ -14263,7 +14468,7 @@ function toggleVisualRouteStop(lon: number, lat: number): void {
     setStatus(reason, 'error');
     return;
   }
-  editRouteRelationMembers(relation.id, inserted.next, 'добавлена остановка «' + pick.label + '» в маршрут');
+  editRouteRelationMembersWithAccess(relation.id, inserted.next, 'добавлена остановка «' + pick.label + '» в маршрут', { resetOldEndpoints: true });
   const updated = data.relations.get(relation.id) ?? relation;
   const newGroups = extractStopGroupsForModify(updated).filter((group) => group.stop !== null || group.platforms.length > 0);
   const newIndex = newGroups.findIndex((group) =>
@@ -14432,9 +14637,10 @@ function confirmRouteNewStopModal(): void {
         platforms: [],
         stopId,
       };
-    const next = addMemberNearGroup(relation, currentGroup, { type: 'node', ref: platformRef.id, role: 'platform' }, 'after-stop');
+    const access = stopGroupAccess(currentGroup);
+    const next = addMemberNearGroup(relation, currentGroup, { type: 'node', ref: platformRef.id, role: roleWithStopAccess('platform', access) }, 'after-stop');
     renderCreatedStops();
-    editRouteRelationMembers(relation.id, next, 'создана платформа «' + name + '» для stop_position #' + stopId);
+    editRouteRelationMembersWithAccess(relation.id, next, 'создана платформа «' + name + '» для stop_position #' + stopId);
     routeNewStopDraft = null;
     routeNewStopBoard = '';
     routeStopsNewStopName = '';
@@ -14483,7 +14689,7 @@ function confirmRouteNewStopModal(): void {
     return;
   }
   renderCreatedStops();
-  editRouteRelationMembers(relation.id, inserted.next, 'добавлена новая платформа «' + name + '» в маршрут');
+  editRouteRelationMembersWithAccess(relation.id, inserted.next, 'добавлена новая платформа «' + name + '» в маршрут', { resetOldEndpoints: true });
   const updated = data.relations.get(relation.id) ?? relation;
   const newGroups = extractStopGroupsForModify(updated).filter((group) => group.stop !== null || group.platforms.length > 0);
   const newIndex = newGroups.findIndex((group) => group.stopId === record.created.tempId);
@@ -14605,7 +14811,7 @@ function renderExistingRouteMembers(box: HTMLElement, group: RouteGroup): void {
         if (!current) return;
         const next = current.members.filter((item) => item !== member).map((item) => ({ ...item }));
         const roleWord = isPlatformMemberRole(member.role) ? 'платформа' : 'остановка';
-        editRouteRelationMembers(relation.id, next, 'убрана ' + roleWord + ' «' + existingMemberLabel(member) + '» из маршрута');
+        editRouteRelationMembersWithAccess(relation.id, next, 'убрана ' + roleWord + ' «' + existingMemberLabel(member) + '» из маршрута');
       });
       row.append(num, label, role, remove);
     } else {
@@ -14802,6 +15008,7 @@ function insertMemberAt(index: number, member: RouteStop): void {
   }
   if (!draft) return;
   draft.stops.splice(Math.max(0, Math.min(index, draft.stops.length)), 0, { ...member });
+  normalizeCurrentDraftAccess();
   refreshAfterDraftStops();
 }
 
@@ -14813,6 +15020,7 @@ function removeMemberAt(index: number): void {
   }
   if (!draft || index < 0 || index >= draft.stops.length) return;
   draft.stops.splice(index, 1);
+  normalizeCurrentDraftAccess();
   refreshAfterDraftStops();
 }
 
@@ -15065,6 +15273,7 @@ function moveMemberAt(from: number, to: number): void {
     if (!list || to < 0 || to >= list.length || from < 0 || from >= list.length || from === to) return;
     const [item] = list.splice(from, 1);
     list.splice(to, 0, item);
+    normalizeCurrentDraftAccess();
     refreshAfterDraftStops();
     return;
   }
@@ -15094,6 +15303,7 @@ function applyMemberAccess(index: number, access?: StopAccess): void {
     return;
   }
   member.access = access;
+  member.accessAuto = false;
   refreshAfterDraftStops();
 }
 
@@ -16450,6 +16660,12 @@ async function startDrive(): Promise<void> {
       ensureRoads: (node) => ensureNodeRoads(node),
       onDraft: (next) => {
         const prevDraft = draft;
+        // Новый маршрут и полная перерисовка: авто-роли первой/последней остановки.
+        // При изменении существующего маршрута черновик содержит только новый участок.
+        if (!routeModification) {
+          normalizeDraftStopAccess(next);
+          if (drive) drive.syncStopAccess(next.stops);
+        }
         const stopsChanged = !prevDraft || !draftStopsSame(prevDraft.stops, next.stops);
         draft = next;
         updateDraftLine(next.path);
@@ -20609,6 +20825,13 @@ function bindUi(): void {
   });
   (document.getElementById('wizard-roundtrip') as HTMLInputElement | null)?.addEventListener('change', (event) => {
     wizardRoundtrip = (event.target as HTMLInputElement).checked;
+    setRouteTagValue('roundtrip', wizardRoundtrip ? 'yes' : '');
+    if (draft && !routeModification && normalizeCurrentDraftAccess()) {
+      refreshDraftStops();
+      renderDraftMembers();
+      updateRoutePanel();
+      scheduleLocalDraftSave();
+    }
   });
   (document.getElementById('wizard-ref') as HTMLInputElement | null)?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
@@ -20735,6 +20958,13 @@ function bindUi(): void {
   (document.getElementById('finish-roundtrip-toggle') as HTMLInputElement | null)?.addEventListener('change', (event) => {
     const checked = (event.target as HTMLInputElement).checked;
     setRouteTagValue('roundtrip', checked ? 'yes' : '');
+    if (!routeModification && draft) {
+      normalizeCurrentDraftAccess(checked ? true : undefined);
+      refreshAfterDraftStops();
+      renderFinishAccessTable();
+      renderFinishMembers();
+      updateFinishHeader();
+    }
     refreshRouteTagPlaceholders();
     renderFinishTags();
     updateFinishHeader();

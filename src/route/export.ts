@@ -225,6 +225,14 @@ function groupRouteStops(stops: RouteStop[]): { pairs: StopPairGroup[]; leftover
   return { pairs, leftovers };
 }
 
+/** Группы «остановка + её платформа» в порядке PTv2 (для авто-ролей входа/выхода). */
+export function groupedRouteStopsForAccess(stops: RouteStop[]): RouteStop[][] {
+  const { pairs, leftovers } = groupRouteStops(stops);
+  const groups: RouteStop[][] = pairs.map((pair) => (pair.platform ? [pair.stop, pair.platform] : [pair.stop]));
+  for (const leftover of leftovers) groups.push([leftover]);
+  return groups;
+}
+
 /** PTv2-порядок: stop → platform, пары идут по порядку остановок. */
 export function orderRouteStops(stops: RouteStop[]): RouteStop[] {
   const { pairs, leftovers } = groupRouteStops(stops);

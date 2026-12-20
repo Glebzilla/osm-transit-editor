@@ -34,6 +34,8 @@ export interface RouteStop {
   stopId: number;
   role?: StopRole;
   access?: StopAccess;
+  /** Роль входа/выхода выставлена автоматически (первая/последняя остановка), а не вручную. */
+  accessAuto?: boolean;
   platform?: PlatformRef;
   label: string;
   created?: CreatedStop;
@@ -899,7 +901,18 @@ export class DriveController {
     const member = this.draft.stops[index];
     if (!member) return;
     member.access = access;
+    member.accessAuto = false;
     this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Синхронизировать авто-роли входа/выхода из нормализованного снимка обратно в черновик. */
+  syncStopAccess(stops: RouteStop[]): void {
+    this.draft.stops.forEach((member, index) => {
+      const source = stops[index];
+      if (!source) return;
+      member.access = source.access;
+      member.accessAuto = source.accessAuto;
+    });
   }
 
   /** Space на остановке: включить или вернуть ближайший объект у остановки. */
