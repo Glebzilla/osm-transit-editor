@@ -211,6 +211,8 @@
         </datalist>
       </section>
 
+      <div id="deleted-stop-alert" class="deleted-stop-alert hidden" role="alert" data-modes="stops"></div>
+
       <section id="road-node-edit" class="road-node-edit pro-only" data-modes="stops">
         <label>Точки дорог</label>
         <div class="actions">
@@ -226,6 +228,7 @@
           </div>
           <div id="road-legacy-hint" class="road-legacy-hint hidden">
             <div>Переход размечен по устаревшей схеме <code>crossing=*</code>. В ней нельзя одновременно указать светофор и разметку — новая схема использует <code>crossing:signals</code> + <code>crossing:markings</code>.</div>
+            <div class="road-legacy-links">Подробнее: <a href="https://wiki.openstreetmap.org/wiki/Proposal:Crossing:markings" target="_blank" rel="noopener noreferrer" title="Proposal:Crossing:markings — предложение по crossing:markings">Proposal:Crossing:markings</a> · <a href="https://wiki.openstreetmap.org/wiki/Proposal:Highway_crossing_cleanup" target="_blank" rel="noopener noreferrer" title="Proposal:Highway crossing cleanup — предложение по crossing:signals (утверждено)">Proposal:Highway crossing cleanup</a></div>
             <button type="button" id="road-migrate-crossing">Перевести на новую схему</button>
           </div>
           <canvas id="road-node-art" class="road-node-art" width="160" height="80" aria-label="Пиксельная иллюстрация выбранного типа точки"></canvas>

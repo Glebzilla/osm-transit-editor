@@ -9285,6 +9285,7 @@ function render(): void {
     : 'На карте маршрутов: ' + transitCount + ' · остановок: ' + stops);
   updateRoutePanel();
   if (sideTab === 'stops') updateStopsPanel();
+  updateDeletedStopAlertsUi();
   renderDraftMembers();
   if (uiMode === 'stops') renderStopRoutes();
   setRoadVerticesVisible(map, proUi && uiMode === 'stops' && roadNodeEdit);
@@ -12340,6 +12341,76 @@ interface ExistingStopDetachSnapshot {
   removedWays: number;
 }
 
+interface DeletedStopRouteAlert {
+  stopId: number;
+  name: string;
+  routes: Array<{ label: string; name: string }>;
+}
+const deletedStopRouteAlerts = new Map<number, DeletedStopRouteAlert>();
+
+/** Показать/обновить красную тревогу о удалённых stop_position, убранных из маршрутов. */
+function updateDeletedStopAlertsUi(): void {
+  const box = document.getElementById('deleted-stop-alert');
+  if (!box) return;
+  const alerts = [...deletedStopRouteAlerts.values()];
+  box.classList.toggle('hidden', alerts.length === 0);
+  box.textContent = '';
+  if (alerts.length === 0) return;
+  const head = document.createElement('b');
+  head.textContent = '⚠ Маршруты остались без остановки';
+  box.appendChild(head);
+  for (const alert of alerts) {
+    const line = document.createElement('div');
+    const labels = alert.routes.slice(0, 8).map((route) => route.label).join(', ')
+      + (alert.routes.length > 8 ? '…' : '');
+    line.textContent = 'Остановка «' + alert.name + '» помечена на удаление и убрана из маршрутов: '
+      + alert.routes.length + ' (' + labels + '). Пока новую stop_position не добавили в эти маршруты, они без остановки. '
+      + 'Вернуть: нажмите «Удалить» ещё раз в карточке остановки или Ctrl+Z до перезагрузки.';
+    box.appendChild(line);
+  }
+}
+
+function askStopDeleteConfirm(
+  label: string,
+  groups: RouteGroup[],
+  areas: number,
+  ways: number,
+): Promise<boolean> {
+  const modal = document.getElementById('split-modal') as HTMLDivElement | null;
+  const title = document.getElementById('split-modal-title');
+  const text = document.getElementById('split-modal-text') as HTMLParagraphElement | null;
+  const list = document.getElementById('split-modal-list') as HTMLDivElement | null;
+  const okBtn = document.getElementById('split-modal-ok') as HTMLButtonElement | null;
+  if (!modal || !text || !list) return Promise.resolve(true);
+  if (title) title.textContent = 'Удалить stop_position из маршрутов?';
+  if (okBtn) okBtn.textContent = 'Удалить из маршрутов';
+  const bits: string[] = ['Остановка «' + label + '»'];
+  if (groups.length > 0) bits.push('входит в маршрутов: ' + groups.length);
+  if (areas > 0) bits.push('stop_area: ' + areas);
+  if (ways > 0) bits.push('линий дорог: ' + ways);
+  text.textContent = '⚠ ' + bits.join(' · ') + '. При удалении точка будет убрана из этих маршрутов, '
+    + 'отношений stop_area и линии дороги — маршруты временно останутся без этой остановки. '
+    + 'Добавьте новую stop_position в эти маршруты или отмените удаление (Ctrl+Z).';
+  list.textContent = '';
+  for (const group of groups) {
+    const row = document.createElement('div');
+    row.className = 'split-row';
+    const b = document.createElement('b');
+    b.textContent = group.label;
+    row.append(b, document.createTextNode(' ' + group.name + ' · #' + group.relation.id));
+    list.appendChild(row);
+  }
+  if (groups.length === 0) {
+    const row = document.createElement('div');
+    row.className = 'split-row muted';
+    row.textContent = 'Маршрутов с этой точкой среди загруженных нет — будут затронуты только stop_area/линия дороги.';
+    list.appendChild(row);
+  }
+  modal.classList.remove('hidden');
+  okBtn?.focus();
+  return new Promise((resolve) => { splitModalResolve = resolve; });
+}
+
 /**
  * Подготовить существующую stop_position к удалению:
  *  - убрать из всех отношений (маршруты => modify в pending-XML, stop_area и прочие => editedRelations);
@@ -12347,8 +12418,10 @@ interface ExistingStopDetachSnapshot {
  *  - почистить черновики stop_area и добавления в существующие stop_area;
  *  - пометить deletedStops.
  */
-function detachExistingStopForDeletion(id: number): ExistingStopDetachSnapshot {
+function detachExistingStopForDeletion(id: number, label = ''): ExistingStopDetachSnapshot {
   const node = data.nodes.get(id);
+  const affectedGroups = stopServingGroups(new Set(['node:' + id]));
+  const displayName = (label || node?.tags.name || ('#' + id)).trim();
   const pendingBefore = pendingModifiedRouteXmlParts.slice();
   const addedBefore = new Map([...addedAreaStops].map(([areaId, ids]) => [areaId, ids.slice()] as const));
   const areasBefore = newAreas.slice();
@@ -12443,6 +12516,15 @@ function detachExistingStopForDeletion(id: number): ExistingStopDetachSnapshot {
   }
   deletedStops.add(id);
   setNodeMovedPoint(id, null);
+  if (affectedGroups.length > 0) {
+    deletedStopRouteAlerts.set(id, {
+      stopId: id,
+      name: displayName,
+      routes: affectedGroups.map((group) => ({ label: group.label, name: group.name })),
+    });
+  } else {
+    deletedStopRouteAlerts.delete(id);
+  }
   const restore = (): void => {
     for (const snap of relSnaps) {
       const target = data.relations.get(snap.rel.id) ?? snap.rel;
@@ -12484,6 +12566,11 @@ function detachExistingStopForDeletion(id: number): ExistingStopDetachSnapshot {
     for (const [areaId, ids] of addedBefore) addedAreaStops.set(areaId, ids.slice());
     deletedStops.clear();
     for (const deletedId of deletedBefore) deletedStops.add(deletedId);
+    if (deletedBefore.has(id)) {
+      // Возврат к состоянию «было удалено» (redo): тревога не восстанавливается автоматически.
+    } else {
+      deletedStopRouteAlerts.delete(id);
+    }
   };
   return { restore, removedRoutes, removedAreas, removedWays };
 }
@@ -12552,7 +12639,7 @@ function sanitizeOrphanedDraftReferences(): boolean {
 }
 
 const existingStopDetachSnapshots = new Map<number, ExistingStopDetachSnapshot>();
-function toggleDelete(): void {
+async function toggleDelete(): Promise<void> {
   if (selectedExistingPlatform) {
     if (selectedExistingPlatform.type !== 'node') {
       setDriveStatus('Платформу-линию пока нельзя удалить');
@@ -12667,6 +12754,7 @@ function toggleDelete(): void {
     if (snap) {
       snap.restore();
       existingStopDetachSnapshots.delete(id);
+      deletedStopRouteAlerts.delete(id);
       pushHistory('возврат «' + label + '»', () => {
         existingStopDetachSnapshots.set(id, detachExistingStopForDeletion(id));
       }, () => {
@@ -12676,11 +12764,27 @@ function toggleDelete(): void {
       setDriveStatus('Остановка «' + label + '» возвращена' + (snap.removedRoutes > 0 ? ' · возвращена в маршруты: ' + snap.removedRoutes : ''));
     } else {
       deletedStops.delete(id);
+      deletedStopRouteAlerts.delete(id);
       pushHistory('возврат «' + label + '»', () => { deletedStops.add(id); }, () => { deletedStops.delete(id); });
       setDriveStatus('Остановка «' + label + '» возвращена');
     }
   } else {
-    const detached = detachExistingStopForDeletion(id);
+    const previewGroups = stopServingGroups(new Set(['node:' + id]));
+    let previewAreas = 0;
+    for (const rel of data.relations.values()) {
+      if (rel.tags.public_transport === 'stop_area' && !deletedRelations.has(rel.id)
+          && rel.members.some((member) => member.type === 'node' && member.ref === id)) previewAreas++;
+    }
+    const previewWays = nodeWaysWithId(id).length;
+    if (previewGroups.length > 0 || previewAreas > 0 || previewWays > 0) {
+      const ok = await askStopDeleteConfirm(label, previewGroups, previewAreas, previewWays);
+      if (!ok) {
+        setDriveStatus('Удаление остановки «' + label + '» отменено');
+        return;
+      }
+      if (!selectedStop || selectedStop.node.id !== id) return;
+    }
+    const detached = detachExistingStopForDeletion(id, label);
     existingStopDetachSnapshots.set(id, detached);
     const removedParts: string[] = [];
     if (detached.removedRoutes > 0) removedParts.push('маршрутов: ' + detached.removedRoutes);
@@ -12689,8 +12793,10 @@ function toggleDelete(): void {
     pushHistory('удаление «' + label + '»', () => {
       detached.restore();
       existingStopDetachSnapshots.delete(id);
+      updateDeletedStopAlertsUi();
     }, () => {
-      existingStopDetachSnapshots.set(id, detachExistingStopForDeletion(id));
+      existingStopDetachSnapshots.set(id, detachExistingStopForDeletion(id, label));
+      updateDeletedStopAlertsUi();
     });
     setDriveStatus('Остановка «' + label + '» будет удалена при экспорте'
       + (removedParts.length > 0 ? ' · убрана из ' + removedParts.join(', ') : ''));
@@ -12700,6 +12806,7 @@ function toggleDelete(): void {
   updateRoutePanel();
   if (sideTab === 'stops') updateStopsPanel();
   renderStopEdit();
+  updateDeletedStopAlertsUi();
   renderHistory();
   updateExportButton();
   scheduleLocalDraftSave();
@@ -19237,6 +19344,10 @@ function askSplitConfirm(plan: SplitPlan): Promise<boolean> {
   const text = document.getElementById('split-modal-text') as HTMLParagraphElement | null;
   const list = document.getElementById('split-modal-list') as HTMLDivElement | null;
   if (!modal || !text || !list) return Promise.resolve(true);
+  const title = document.getElementById('split-modal-title');
+  if (title) title.textContent = 'Разрезать way при экспорте';
+  const okBtn = document.getElementById('split-modal-ok') as HTMLButtonElement | null;
+  if (okBtn) okBtn.textContent = 'Продолжить';
   const wayList = [...new Set(plan.cuts.map((cut) => cut.originalWayId))].join(', ');
   text.textContent = 'Маршрут использует только часть way ' + wayList + '. '
     + 'Чтобы маршрут был связным, при экспорте way будет разрезан (теги сохранятся), '
@@ -19772,6 +19883,7 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   nodeOriginalCoords.clear();
   movedStops.clear();
   deletedStops.clear();
+  deletedStopRouteAlerts.clear();
   newAreas.length = 0;
   addedAreaStops.clear();
   editedNodes.clear();
@@ -25026,6 +25138,7 @@ interface LocalDraftV1 {
   deletedRelations: number[];
   movedStops: Array<[number, { lon: number; lat: number }]>;
   deletedStops: number[];
+  deletedStopRouteAlerts?: Array<[number, { name: string; routes: Array<{ label: string; name: string }> }]>;
   newAreas: StopAreaDraft[];
   addedAreaStops: Array<[number, number[]]>;
   editedNodes: Array<[number, Record<string, string>]>;
@@ -25102,6 +25215,10 @@ function buildLocalDraftSnapshot(): LocalDraftV1 | null {
     deletedRelations: [...deletedRelations],
     movedStops: [...movedStops.entries()].map(([id, point]) => [id, { lon: point.lon, lat: point.lat }]),
     deletedStops: [...deletedStops],
+    deletedStopRouteAlerts: [...deletedStopRouteAlerts.entries()].map(([alertId, alert]) => [alertId, {
+      name: alert.name,
+      routes: alert.routes.map((route) => ({ ...route })),
+    }]),
     newAreas: newAreas.map((item) => JSON.parse(JSON.stringify(item)) as StopAreaDraft),
     addedAreaStops: [...addedAreaStops.entries()].map(([id, ids]) => [id, ids.slice()]),
     editedNodes: [...editedNodes.entries()].map(([id, tags]) => [id, { ...tags }]),
@@ -25568,6 +25685,12 @@ function restoreLocalDraftIfNeeded(): void {
     for (const [id, point] of snap.movedStops ?? []) movedStops.set(id, { lon: point.lon, lat: point.lat });
     deletedStops.clear();
     for (const id of snap.deletedStops ?? []) deletedStops.add(id);
+    deletedStopRouteAlerts.clear();
+    for (const [alertId, alert] of snap.deletedStopRouteAlerts ?? []) {
+      if (deletedStops.has(alertId)) {
+        deletedStopRouteAlerts.set(alertId, { stopId: alertId, name: alert.name, routes: alert.routes.map((route) => ({ ...route })) });
+      }
+    }
     newAreas.splice(0, newAreas.length, ...(snap.newAreas ?? []));
     addedAreaStops.clear();
     for (const [id, ids] of snap.addedAreaStops ?? []) addedAreaStops.set(id, ids.slice());

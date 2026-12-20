@@ -423,7 +423,8 @@
     "Копировать key=value",
     "Скопировано: {text}",
     "Перейти к Taginfo (Geofabrik {country})",
-    "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой)."
+    "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).",
+    "Подробнее:"
   ],
   "translations": {
     "en": {
@@ -849,7 +850,8 @@
       "Копировать key=value": "Copy key=value",
       "Скопировано: {text}": "Copied: {text}",
       "Перейти к Taginfo (Geofabrik {country})": "Go to Taginfo (Geofabrik {country})",
-      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ Object is part of {count} route(s) — tag edits affect those routes, and on deletion it will be automatically removed from them (undoable)."
+      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ Object is part of {count} route(s) — tag edits affect those routes, and on deletion it will be automatically removed from them (undoable).",
+      "Подробнее:": "More details:"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1274,7 +1276,8 @@
       "Копировать key=value": "نسخ key=value",
       "Скопировано: {text}": "تم النسخ: {text}",
       "Перейти к Taginfo (Geofabrik {country})": "الانتقال إلى Taginfo (Geofabrik {country})",
-      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ الكائن جزء من {count} خط — تعديل الوسوم يؤثر عليها، وعند الحذف سيُزال منها تلقائيًا (يمكن التراجع)."
+      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ الكائن جزء من {count} خط — تعديل الوسوم يؤثر عليها، وعند الحذف سيُزال منها تلقائيًا (يمكن التراجع).",
+      "Подробнее:": "تفاصيل أكثر:"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1699,7 +1702,8 @@
       "Копировать key=value": "复制 key=value",
       "Скопировано: {text}": "已复制：{text}",
       "Перейти к Taginfo (Geofabrik {country})": "前往 Taginfo（Geofabrik {country}）",
-      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ 对象属于 {count} 条线路——修改标签会影响这些线路，删除时会自动从这些线路中移除（可撤销）。"
+      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ 对象属于 {count} 条线路——修改标签会影响这些线路，删除时会自动从这些线路中移除（可撤销）。",
+      "Подробнее:": "详情："
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2124,7 +2128,8 @@
       "Копировать key=value": "Copier key=value",
       "Скопировано: {text}": "Copié : {text}",
       "Перейти к Taginfo (Geofabrik {country})": "Aller sur Taginfo (Geofabrik {country})",
-      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ L'objet fait partie de {count} itinéraire(s) — la modification des tags les affecte, et lors de la suppression il en sera automatiquement retiré (annulable)."
+      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ L'objet fait partie de {count} itinéraire(s) — la modification des tags les affecte, et lors de la suppression il en sera automatiquement retiré (annulable).",
+      "Подробнее:": "Plus d'infos :"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -2549,7 +2554,8 @@
       "Копировать key=value": "Copiar key=value",
       "Скопировано: {text}": "Copiado: {text}",
       "Перейти к Taginfo (Geofabrik {country})": "Ir a Taginfo (Geofabrik {country})",
-      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ El objeto forma parte de {count} ruta(s): editar las etiquetas las afecta y, al eliminarlo, se quitará automáticamente de ellas (se puede deshacer)."
+      "⚠ Объект входит в маршрутов: {count} — правка тегов затронет маршруты, а при удалении он будет автоматически убран из них (с отменой).": "⚠ El objeto forma parte de {count} ruta(s): editar las etiquetas las afecta y, al eliminarlo, se quitará automáticamente de ellas (se puede deshacer).",
+      "Подробнее:": "Más información:"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",

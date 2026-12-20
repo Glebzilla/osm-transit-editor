@@ -3370,3 +3370,22 @@ html[dir="rtl"] body { direction: rtl; }
 }
 .tag-context-menu-item:hover { background: #23385f; color: #fff; }
 .tag-context-menu-sep { height: 1px; margin: 4px 2px; background: #262c38; }
+
+/* Тревога: stop_position помечена на удаление и убрана из маршрутов */
+.deleted-stop-alert {
+  margin-top: 10px;
+  padding: 8px 9px;
+  border: 2px solid #b84a3a;
+  border-radius: 6px;
+  background: #3a1a16;
+  color: #ffd9cf;
+  font-size: 11px;
+  line-height: 1.45;
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.08), 0 2px 0 #1c0d0b;
+}
+.deleted-stop-alert.hidden { display: none; }
+.deleted-stop-alert b { color: #fff; }
+
+.road-legacy-links { margin-top: 4px; font-size: 10px; line-height: 1.4; }
+.road-legacy-links a { color: #9fc2ff; text-decoration: underline; }
+.road-legacy-links a:hover { color: #fff; }
