@@ -4407,8 +4407,8 @@ function updateRoadNodeUi(): void {
     moveBtn.title = moving
       ? 'Отменить перемещение (M или Esc)'
       : stopMove
-        ? 'Переместить stop_position (M) как обычную вершину way · кликните новое место на карте, линия изогнётся (чтобы открепить stop_position от линии, выключите «Редактировать точки» и перемещайте из карточки остановки); отмена — M или Esc'
-        : 'Переместить точку (M) · затем кликните новое место на карте; отмена — M или Esc';
+        ? t('Переместить stop_position (M) как обычную вершину way · кликните новое место на карте, линия изогнётся (чтобы открепить stop_position от линии, выключите «Редактировать точки» и перемещайте из карточки остановки); отмена — M или Esc')
+        : t('Переместить точку (M) · затем кликните новое место на карте; отмена — M или Esc');
   }
   if (deleteBtn) {
     deleteBtn.disabled = !!deleteBlock;
@@ -4455,8 +4455,8 @@ function updateRoadNodeUi(): void {
   if (status) {
     status.textContent = moveTargetRoadNode === node.id
       ? (roadNodeKind(node.tags) === 'stop_position'
-        ? 'Кликните по карте — stop_position переедет как вершина way, линия изогнётся'
-        : 'Кликните по карте — точка переедет')
+        ? t('Кликните по карте — stop_position переедет как вершина way, линия изогнётся')
+        : t('Кликните по карте — точка переедет'))
       : deleteBlock
         ? 'Удаление запрещено: ' + deleteBlock
         : nodeTagCount > 0
@@ -4690,8 +4690,8 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
   render();
   updateRoadNodeUi();
   setDriveStatus(isStopPosition
-    ? 'Stop_position #' + id + ' на новом месте (как вершина way, линия изогнута) · кликайте дальше · M или Esc — выключить'
-    : 'Точка #' + id + ' на новом месте · кликайте дальше · M или Esc — выключить');
+    ? tFormat('Stop_position #{id} на новом месте (как вершина way, линия изогнута) · кликайте дальше · M или Esc — выключить', { id })
+    : tFormat('Точка #{id} на новом месте · кликайте дальше · M или Esc — выключить', { id }));
 }
 function toggleRoadNodeMoveMode(): void {
   if (!roadNodeEdit || selectedRoadNodeId === null) return;
@@ -8185,7 +8185,10 @@ function updateStopsPanel(): void {
   if (routeFilterBar && routeFilterText) {
     routeFilterBar.classList.toggle('hidden', !routeFilterGroup);
     if (routeFilterGroup) {
-      routeFilterText.textContent = 'Только остановки маршрута ' + routeFilterGroup.label + ' · ' + routeFilterGroup.name;
+      routeFilterText.textContent = tFormat('Только остановки маршрута {route} · {name}', {
+        route: routeFilterGroup.label,
+        name: routeFilterGroup.name,
+      });
     }
   }
 
@@ -8211,8 +8214,22 @@ function updateStopsPanel(): void {
       if (stopsHere.length > 0 && !areaStopByPlatform.has(key)) areaStopByPlatform.set(key, stopsHere[0]);
     }
   };
+  // Участники stop_area с пустой ролью — ошибка (нужно stop / platform) и повод для автоисправления.
+  const roleIssueByMember = new Map<string, Set<number>>();
+  const fixableRoleAreas = new Map<number, number>();
   for (const relation of data.relations.values()) {
     if (relation.tags.public_transport !== 'stop_area' || deletedRelations.has(relation.id)) continue;
+    let fixableCount = 0;
+    for (const member of relation.members) {
+      const issue = stopAreaMemberIssue(member);
+      if (!issue) continue;
+      if (issue.fixedRole) fixableCount++;
+      const key = member.type + ':' + member.ref;
+      let set = roleIssueByMember.get(key);
+      if (!set) { set = new Set(); roleIssueByMember.set(key, set); }
+      set.add(relation.id);
+    }
+    if (fixableCount > 0) fixableRoleAreas.set(relation.id, fixableCount);
     addAreaMembers(relation.members);
   }
   for (const area of newAreas) {
@@ -8318,6 +8335,8 @@ function updateStopsPanel(): void {
     draft: boolean;
     problems: string[];
     problemTitles: string[];
+    /** stop_area, где автоисправление проставит stop / platform участникам с пустыми ролями. */
+    roleFixIds: number[];
     routes: RouteGroup[];
     amenities: string[];
     searchText: string;
@@ -8346,6 +8365,13 @@ function updateStopsPanel(): void {
         const key = platform.ref.type + ':' + platform.ref.id;
         return platformAreaKeys.has(key) || areaMemberKeys.has(key);
       });
+    const roleIssueIds = new Set<number>();
+    for (const key of idList) {
+      const rels = roleIssueByMember.get(key);
+      if (rels) for (const relId of rels) roleIssueIds.add(relId);
+    }
+    const sortedRoleIssueIds = [...roleIssueIds].sort((left, right) => left - right);
+    const roleFixIds = sortedRoleIssueIds.filter((relId) => fixableRoleAreas.has(relId));
     const draft = (stop ? stop.node.id < 0 : false) || platforms.some((platform) => platform.ref.id < 0);
     const routes = routesForIds(idList);
     const altNames = new Set<string>();
@@ -8360,6 +8386,10 @@ function updateStopsPanel(): void {
     if (!stop && platforms.length > 0) { problems.push('нет stop_position'); problemTitles.push('Платформа без stop_position'); }
     if (stop && platforms.length === 0) { problems.push('нет платформы'); problemTitles.push('stop_position без платформы'); }
     if (!hasArea) { problems.push('нет stop_area'); problemTitles.push('Нет отношения stop_area'); }
+    if (sortedRoleIssueIds.length > 0) {
+      problems.push('пустые роли stop_area');
+      problemTitles.push('В stop_area у участников пустые роли — нужно stop / platform; нажмите «🔧 Исправить роли»');
+    }
     if (routes.length === 0) { problems.push('нет маршрутов'); problemTitles.push('Не входит ни в один загруженный маршрут'); }
     const amenities = stopListAmenities(sourceTags);
     const searchParts = [
@@ -8379,6 +8409,7 @@ function updateStopsPanel(): void {
       draft,
       problems,
       problemTitles,
+      roleFixIds,
       routes,
       amenities,
       searchText: searchParts.join(' '),
@@ -8416,8 +8447,27 @@ function updateStopsPanel(): void {
 
   if (countEl) {
     const totalProblems = groupList.filter((group) => group.problems.length > 0).length;
-    countEl.textContent = 'Показано: ' + filtered.length + ' из ' + groupList.length
-      + (totalProblems > 0 ? ' · проблемных: ' + totalProblems : '');
+    countEl.textContent = tFormat('Показано: {shown} из {total}', {
+      shown: filtered.length,
+      total: groupList.length,
+    }) + (totalProblems > 0 ? tFormat(' · проблемных: {count}', { count: totalProblems }) : '');
+  }
+  {
+    const fixAllBtn = document.getElementById('stop-roles-fix-all') as HTMLButtonElement | null;
+    if (fixAllBtn) {
+      const allFixableIds = [...fixableRoleAreas.keys()].sort((left, right) => left - right);
+      const totalFixable = [...fixableRoleAreas.values()].reduce((sum, count) => sum + count, 0);
+      fixAllBtn.classList.toggle('hidden', allFixableIds.length === 0);
+      if (allFixableIds.length > 0) {
+        fixAllBtn.textContent = tFormat('🔧 Исправить пустые роли в stop_area ({count})', { count: totalFixable });
+        fixAllBtn.title = tFormat('Проставить роли stop / platform участникам отношений {ids}', {
+          ids: allFixableIds.map((id) => '#' + id).join(', '),
+        });
+        fixAllBtn.onclick = () => fixStopAreaMemberRoles(allFixableIds);
+      } else {
+        fixAllBtn.onclick = null;
+      }
+    }
   }
   if (headerCount && sideTab === 'stops') headerCount.textContent = String(filtered.length);
   list.textContent = '';
@@ -8445,7 +8495,7 @@ function updateStopsPanel(): void {
       if (otherLabels.length > 0) {
         const extra = document.createElement('span');
         extra.className = 'stop-item-extra';
-        extra.textContent = 'платф.: ' + otherLabels.join(', ');
+        extra.textContent = tFormat('платф.: {names}', { names: otherLabels.join(', ') });
         head.appendChild(extra);
       }
     }
@@ -8476,7 +8526,7 @@ function updateStopsPanel(): void {
         const chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'stop-route-chip' + (selectedRouteKey === route.key ? ' active' : '');
-        chip.title = 'Выбрать маршрут ' + route.label + ' — ' + route.name;
+        chip.title = tFormat('Выбрать маршрут {route} — {name}', { route: route.label, name: route.name });
         const dot = document.createElement('span');
         dot.className = 'dot';
         dot.style.setProperty('--dot', route.color);
@@ -8493,10 +8543,24 @@ function updateStopsPanel(): void {
       }
       row.appendChild(routesRow);
     }
+    if (group.roleFixIds.length > 0) {
+      const fixBtn = document.createElement('button');
+      fixBtn.type = 'button';
+      fixBtn.className = 'stop-fix-btn';
+      fixBtn.textContent = t('🔧 Исправить роли');
+      fixBtn.title = tFormat('Проставить роли stop / platform участникам stop_area {ids}', {
+        ids: group.roleFixIds.map((id) => '#' + id).join(', '),
+      });
+      fixBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        fixStopAreaMemberRoles(group.roleFixIds);
+      });
+      row.appendChild(fixBtn);
+    }
     if (group.problemTitles.length > 0) {
-      row.title = group.problemTitles.join('; ') + ' · кликните, чтобы показать на карте';
+      row.title = group.problemTitles.map((title) => t(title)).join('; ') + t(' · кликните, чтобы показать на карте');
     } else {
-      row.title = 'Показать остановку на карте';
+      row.title = t('Показать остановку на карте');
     }
     row.addEventListener('click', () => selectStopListGroup(group));
     list.appendChild(row);
@@ -8626,7 +8690,7 @@ function updateRoutePanel(): void {
     const from = group.relation.tags.from ?? '';
     const to = group.relation.tags.to ?? '';
     const infoText = group.name
-      + (routeFilterMode === 'view' && !inViewKeys.has(group.key) ? ' · вне экрана' : '');
+      + (routeFilterMode === 'view' && !inViewKeys.has(group.key) ? t(' · вне экрана') : '');
     if (oldScheme) {
       const oldIcon = document.createElement('span');
       oldIcon.className = 'warn-old-scheme';
@@ -8873,13 +8937,13 @@ function updateRoutePanel(): void {
       const heading = document.createElement('div');
       heading.className = 'row route-stops-heading';
       const headingText = document.createElement('span');
-      headingText.textContent = 'Остановки маршрута: ' + stopGroups.length;
+      headingText.textContent = tFormat('Остановки маршрута: {count}', { count: stopGroups.length });
       heading.appendChild(headingText);
       const openListBtn = document.createElement('button');
       openListBtn.type = 'button';
       openListBtn.className = 'link-btn';
-      openListBtn.textContent = 'в списке →';
-      openListBtn.title = 'Открыть остановки этого маршрута на вкладке «Остановки»';
+      openListBtn.textContent = t('в списке →');
+      openListBtn.title = t('Открыть остановки этого маршрута на вкладке «Остановки»');
       openListBtn.addEventListener('click', () => {
         stopRouteFilterKey = selectedRouteKey;
         stopFilterMode = 'all';
@@ -12063,12 +12127,10 @@ function beginMove(): void {
   const isStopPos = roadNodeKind(stopToMove.node.tags) === 'stop_position';
   const hostNames = hostWays.map((way) => way.tags.name || ('#' + way.id)).join(', ');
   setDriveStatus(hostWays.length === 0
-    ? 'Кликните новое место для «' + selectedStop.label + '»'
+    ? tFormat('Кликните новое место для «{name}»', { name: selectedStop.label })
     : isStopPos && !roadNodeEdit
-      ? '«' + selectedStop.label + '» — stop_position на way ' + hostNames
-        + ': оторвётся от линии и привяжется к ближайшей дороге/рельсам (или останется вне линии) · кликните новое место'
-      : '⚠ «' + selectedStop.label + '» — вершина way ' + hostNames
-        + ': дорога изогнётся · кликните новое место');
+      ? tFormat('«{name}» — stop_position на way {ways}: оторвётся от линии и привяжется к ближайшей дороге/рельсам (или останется вне линии) · кликните новое место', { name: selectedStop.label, ways: hostNames })
+      : tFormat('⚠ «{name}» — вершина way {ways}: дорога изогнётся · кликните новое место', { name: selectedStop.label, ways: hostNames }));
   renderStopEdit();
 }
 
@@ -14769,6 +14831,109 @@ function stopAreaMemberKind(member: OsmMember): 'stop' | 'platform' | null {
     || tags.railway === 'platform' || tags.highway === 'platform'
     || tags.highway === 'bus_stop' || tags.railway === 'tram_stop') return 'platform';
   return null;
+}
+/**
+ * Ошибка роли участника stop_area: пустая роль (или роль, отсутствующая у объекта,
+ * который по тегам — stop_position / платформа). Возвращает роль для автоисправления
+ * ('' — роль нужно проставить вручную, тип объекта не распознан).
+ */
+function stopAreaMemberIssue(member: OsmMember): { fixedRole: string } | null {
+  if ((member.type === 'node' && isStopRole(member.role)) || isPlatformMemberRole(member.role)) return null;
+  if (member.role.trim() !== '') return null;
+  const kind = stopAreaMemberKind(member);
+  if (kind === 'stop') return { fixedRole: 'stop' };
+  if (kind === 'platform') return { fixedRole: 'platform' };
+  return { fixedRole: '' };
+}
+
+/** Автоисправление: проставить stop / platform участникам stop_area с пустыми ролями (с отменой/повтором). */
+function fixStopAreaMemberRoles(relationIds: number[]): void {
+  const ids = relationIds.filter((id) => {
+    const rel = data.relations.get(id);
+    return !!rel && rel.tags.public_transport === 'stop_area' && !deletedRelations.has(id);
+  });
+  if (ids.length === 0) return;
+  interface RoleFixSnapshot {
+    id: number;
+    members: OsmMember[];
+    localBefore: OsmRelation | null;
+    editedBefore: Record<string, string> | undefined;
+  }
+  const snapshots: RoleFixSnapshot[] = ids.map((id) => {
+    const rel = data.relations.get(id)!;
+    return {
+      id,
+      members: rel.members.map((member) => ({ ...member })),
+      localBefore: locallyModifiedRelations.has(id)
+        ? JSON.parse(JSON.stringify(locallyModifiedRelations.get(id))) as OsmRelation
+        : null,
+      editedBefore: editedRelations.has(id) ? { ...editedRelations.get(id)! } : undefined,
+    };
+  });
+  const nextById = new Map<number, OsmMember[]>();
+  let totalFixed = 0;
+  for (const snap of snapshots) {
+    let changed = 0;
+    const next = snap.members.map((member) => {
+      const issue = stopAreaMemberIssue(member);
+      if (issue && issue.fixedRole) {
+        changed++;
+        return { ...member, role: issue.fixedRole };
+      }
+      return { ...member };
+    });
+    nextById.set(snap.id, next);
+    totalFixed += changed;
+  }
+  if (totalFixed === 0) {
+    setDriveStatus(t('В выбранных stop_area нечего исправлять автоматически — у участников не распознан тип объекта'));
+    return;
+  }
+  const applyMembers = (map: Map<number, OsmMember[]>): void => {
+    for (const [id, members] of map) {
+      const rel = data.relations.get(id);
+      if (!rel) continue;
+      rel.members = members.map((member) => ({ ...member }));
+      locallyModifiedRelations.set(id, rel);
+      editedRelations.set(id, { ...rel.tags });
+    }
+  };
+  const restoreSnapshots = (list: RoleFixSnapshot[]): void => {
+    for (const snap of list) {
+      const rel = data.relations.get(snap.id);
+      if (!rel) continue;
+      rel.members = snap.members.map((member) => ({ ...member }));
+      if (snap.localBefore) locallyModifiedRelations.set(snap.id, JSON.parse(JSON.stringify(snap.localBefore)) as OsmRelation);
+      else locallyModifiedRelations.delete(snap.id);
+      if (snap.editedBefore) editedRelations.set(snap.id, { ...snap.editedBefore });
+      else editedRelations.delete(snap.id);
+    }
+  };
+  const refreshAfterFix = (): void => {
+    render();
+    updateRoutePanel();
+    if (sideTab === 'stops') updateStopsPanel();
+    renderStopEdit();
+    updateExportButton();
+    renderHistory();
+    scheduleLocalDraftSave();
+  };
+  applyMembers(nextById);
+  refreshAfterFix();
+  const label = 'роли в stop_area ' + ids.map((id) => '#' + id).join(', ');
+  pushHistory(label, () => {
+    restoreSnapshots(snapshots);
+    refreshAfterFix();
+  }, () => {
+    applyMembers(nextById);
+    refreshAfterFix();
+  });
+  const fixedText = ids.map((id) => '#' + id).join(', ');
+  setDriveStatus(tFormat('Роли в stop_area {ids} исправлены: {count} участн. (stop / platform) · правка войдёт в экспорт', {
+    ids: fixedText,
+    count: totalFixed,
+  }));
+  setStatus(tFormat('Роли в stop_area исправлены: {count} участн.', { count: totalFixed }));
 }
 function existingMemberRoleLabel(role: string): string {
   const base = isPlatformMemberRole(role) ? 'платформа' : 'остановка';
@@ -22673,7 +22838,7 @@ function bindUi(): void {
     if (event.key === '2' && !modalOpen && !driving && !routeModification && !routeRedraw && uiMode === 'stops') {
       event.preventDefault();
       if (!proUi) {
-        setDriveStatus('Создание точки на дороге доступно в Pro-режиме');
+        setDriveStatus(t('Создание точки на дороге доступно в Pro-режиме'));
         return;
       }
       if (!roadNodeEdit) {
@@ -23391,8 +23556,8 @@ function bindUi(): void {
           renderStopEdit();
           if (sideTab === 'stops') updateStopsPanel();
           setDriveStatus(result.attachedWayId !== null
-            ? 'Stop_position «' + name + '» перенесена на way #' + result.attachedWayId + ' · линия не согнута · кликайте дальше · M или Esc — выключить'
-            : 'Stop_position «' + name + '» откреплена от линии и стоит отдельно · кликайте ближе к дороге, чтобы привязать · M или Esc — выключить');
+            ? tFormat('Stop_position «{name}» перенесена на way #{way} · линия не согнута · кликайте дальше · M или Esc — выключить', { name, way: result.attachedWayId })
+            : tFormat('Stop_position «{name}» откреплена от линии и стоит отдельно · кликайте ближе к дороге, чтобы привязать · M или Esc — выключить', { name }));
         }
         return;
       }
@@ -23409,8 +23574,8 @@ function bindUi(): void {
       const movedWays = movedNode && roadNodeKind(movedNode.tags) === 'stop_position' ? nodeWaysWithId(movedId) : [];
       if (sideTab === 'stops') updateStopsPanel();
       setDriveStatus(movedWays.length > 0
-        ? 'Stop_position «' + name + '» перенесена как вершина way #' + movedWays[0].id + ' (линия изогнута) · кликайте дальше · M или Esc — выключить'
-        : 'Остановка «' + name + '» на новом месте · кликайте дальше · M или Esc — выключить');
+        ? tFormat('Stop_position «{name}» перенесена как вершина way #{way} (линия изогнута) · кликайте дальше · M или Esc — выключить', { name, way: movedWays[0].id })
+        : tFormat('Остановка «{name}» на новом месте · кликайте дальше · M или Esc — выключить', { name }));
       return;
     }
     if (platformTarget) {
