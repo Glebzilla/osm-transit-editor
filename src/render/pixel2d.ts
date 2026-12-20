@@ -617,11 +617,14 @@ function transitSprite(kind: TransitSpriteKind, body: string, bulbs: string[]): 
     }
   }
 
-  // Шарики-софиты спереди: один софит — на месте первого (верхнего), место второго пустое
-  if (colorList.length === 1) drawSpriteBulb(ctx, 61, 6, colorList[0]);
+  // Шарики-софиты спереди: порядок цветов — слева направо при взгляде в лицо
+  // транспорту. Спрайт нарисован «носом» вправо, поэтому после поворота по курсу
+  // наблюдателю слева соответствует больший Y (нижняя сторона спрайта, y=13).
+  // Один софит — на месте первого (слева), место второго остаётся пустым.
+  if (colorList.length === 1) drawSpriteBulb(ctx, 61, 13, colorList[0]);
   else if (colorList.length >= 2) {
-    drawSpriteBulb(ctx, 61, 6, colorList[0]);
-    drawSpriteBulb(ctx, 61, 13, colorList[1]);
+    drawSpriteBulb(ctx, 61, 13, colorList[0]);
+    drawSpriteBulb(ctx, 61, 6, colorList[1]);
   }
 
   if (transitSpriteCache.size > 600) transitSpriteCache.clear();
