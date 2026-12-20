@@ -1,4 +1,4 @@
-import type { LonLat, OsmData } from '../osm/types';
+import type { LonLat, OsmData, OsmRelation } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
 import { routeLines, type RouteGroup } from '../osm/geo';
 import { liveryForGroup } from './livery';
@@ -56,6 +56,84 @@ function longestLine(lines: LonLat[][]): LonLat[] | null {
   return best;
 }
 
+/** Страны с левосторонним движением (правило зеркально для 2D-линий маршрутов). */
+const LEFT_HAND_TRAFFIC_COUNTRIES = new Set([
+  'gb', 'uk', 'ie', 'im', 'je', 'gg', 'mt', 'cy', 'au', 'nz', 'jp', 'in', 'pk', 'bd', 'lk', 'np', 'bt',
+  'th', 'id', 'my', 'sg', 'bn', 'hk', 'mo', 'za', 'na', 'bw', 'zw', 'zm', 'mw', 'tz', 'ke', 'ug', 'ls', 'sz', 'mz',
+  'mu', 'sc', 'sr', 'gy', 'jm', 'tt', 'bs', 'bb', 'bz', 'ag', 'dm', 'gd', 'kn', 'lc', 'vc', 'ky', 'bm', 'fk', 'sh',
+  'to', 'ws', 'tv', 'ki', 'nr', 'sb', 'vu', 'pg', 'fj', 'cx', 'cc', 'nf',
+]);
+export function isLeftHandTrafficCountry(code: string | null | undefined): boolean {
+  return LEFT_HAND_TRAFFIC_COUNTRIES.has((code ?? '').trim().toLowerCase());
+}
+
+/** Направления прохождения way в маршруте: 1 — вдоль way.nodes, -1 — против, 2 — встречается в обе стороны. */
+function relationWayDirections(relation: OsmRelation, data: OsmData): Map<number, number> {
+  const dirs = new Map<number, number>();
+  const firstStop = relation.members.find((member) =>
+    member.type === 'node' && (member.role === 'stop' || member.role.startsWith('stop_')));
+  const firstStopNode = firstStop ? data.nodes.get(firstStop.ref) : undefined;
+  const firstAnchor: LonLat | null = firstStopNode ? [firstStopNode.lon, firstStopNode.lat] : null;
+  let firstWay = true;
+  let prevLast: LonLat | null = null;
+  for (const member of relation.members) {
+    if (member.type !== 'way' || member.role === 'platform') continue;
+    const way = data.ways.get(member.ref);
+    if (!way) continue;
+    let coords = wayCoords(way, data);
+    if (coords.length < 2) continue;
+    let reversed = false;
+    if (firstWay && firstAnchor) {
+      if (distanceMeters(firstAnchor, coords[coords.length - 1]) < distanceMeters(firstAnchor, coords[0])) reversed = true;
+    }
+    firstWay = false;
+    if (prevLast) {
+      if (distanceMeters(prevLast, coords[coords.length - 1]) < distanceMeters(prevLast, coords[0])) reversed = !reversed;
+    }
+    if (reversed) coords = [...coords].reverse();
+    prevLast = coords[coords.length - 1];
+    const sign = reversed ? -1 : 1;
+    const existing = dirs.get(way.id);
+    if (existing === undefined) dirs.set(way.id, sign);
+    else if (existing !== sign) dirs.set(way.id, 2);
+  }
+  return dirs;
+}
+
+/** Смещение экранной полилинии на offsetPx вправо от направления движения (отрицательное — влево). */
+function offsetScreenLine(points: Array<{ x: number; y: number }>, offsetPx: number): Array<{ x: number; y: number }> {
+  const n = points.length;
+  if (n < 2 || Math.abs(offsetPx) < 0.01) return points;
+  const normals: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = points[i + 1].x - points[i].x;
+    const dy = points[i + 1].y - points[i].y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) { normals.push({ x: 0, y: 0 }); continue; }
+    // Правая сторона по ходу движения в экранных координатах (ось Y вниз)
+    normals.push({ x: -dy / len, y: dx / len });
+  }
+  const out: Array<{ x: number; y: number }> = new Array(n);
+  for (let i = 0; i < n; i++) {
+    if (i === 0) {
+      out[i] = { x: points[i].x + normals[0].x * offsetPx, y: points[i].y + normals[0].y * offsetPx };
+      continue;
+    }
+    if (i === n - 1) {
+      const last = normals[n - 2];
+      out[i] = { x: points[i].x + last.x * offsetPx, y: points[i].y + last.y * offsetPx };
+      continue;
+    }
+    const a = normals[i - 1]; const b = normals[i];
+    let nx = a.x + b.x; let ny = a.y + b.y;
+    const nl = Math.hypot(nx, ny);
+    if (nl < 1e-6) { nx = a.x; ny = a.y; } else { nx /= nl; ny /= nl; }
+    // Без miter-удлинения на острых углах: иначе на сложных поворотах получаются длинные «шипы».
+    out[i] = { x: points[i].x + nx * offsetPx, y: points[i].y + ny * offsetPx };
+  }
+  return out;
+}
+
 /** Пиксельные (плоские 2D) версии 3D-слоёв. Сохраняют публичный API 3D-слоёв. */
 export class PixelRoutesLayer {
   readonly id = 'routes-3d';
@@ -72,9 +150,78 @@ export class PixelRoutesLayer {
   private gpxTracks: Array<{ segments: LonLat[][]; color?: string }> = [];
   private recordDim = false;
   private draftPath: LonLat[] | null = null;
+  /** Номер полосы (0 — ближе всего к дороге) для каждого маршрута в 2D. */
+  private laneColor = new Map<number, number>();
+  private leftHandTraffic = false;
+  /** Версия раскладки линий — сбрасывает кэш попаданий на линии в main.ts. */
+  laneVersion = 0;
+  private static readonly LANE_BASE_PX = 3.5;
+  private static readonly LANE_STEP_PX = 5.5;
 
   constructor(map: Map2D) { this.map = map; }
   setVisible(on: boolean): void { this.visible = on; this.map.requestRender(); }
+  /** Левостороннее движение в стране: полосы маршрутов зеркально меняют сторону. */
+  setLeftHandTraffic(on: boolean): void {
+    if (this.leftHandTraffic === on) return;
+    this.leftHandTraffic = on;
+    this.laneVersion++;
+    this.map.requestRender();
+  }
+  private laneOffsetPx(relationId: number): number {
+    const color = this.laneColor.get(relationId) ?? 0;
+    const distance = PixelRoutesLayer.LANE_BASE_PX + color * PixelRoutesLayer.LANE_STEP_PX;
+    return this.leftHandTraffic ? -distance : distance;
+  }
+  /**
+   * Раскладка линий по полосам: маршруты одного направления на общих дорогах
+   * получают разные параллельные смещения (справа по ходу в РФ/большинстве стран,
+   * слева — в странах с левосторонним движением). Конфликтующие маршруты
+   * раскрашиваются жадным алгоритмом в разные полосы.
+   */
+  private rebuildLanes(): void {
+    this.laneColor.clear();
+    this.laneVersion++;
+    const data = this.data;
+    if (!data || this.groups.length === 0) return;
+    const sorted = [...this.groups].sort((a, b) =>
+      String(a.label ?? '').localeCompare(String(b.label ?? ''), 'ru', { numeric: true })
+      || String(a.name ?? '').localeCompare(String(b.name ?? ''), 'ru')
+      || a.relation.id - b.relation.id);
+    const entries: Array<{ dirs: Map<number, number>; color: number; id: number }> = [];
+    for (const group of sorted) {
+      const dirs = relationWayDirections(group.relation, data);
+      const forbidden = new Set<number>();
+      for (const prev of entries) {
+        let conflict = false;
+        const small = dirs.size <= prev.dirs.size ? dirs : prev.dirs;
+        const big = small === dirs ? prev.dirs : dirs;
+        for (const [wayId, sign] of small) {
+          const other = big.get(wayId);
+          if (other !== undefined && (other === sign || other === 2 || sign === 2)) {
+            conflict = true;
+            break;
+          }
+        }
+        if (conflict) forbidden.add(prev.color);
+      }
+      let color = 0;
+      while (forbidden.has(color)) color++;
+      entries.push({ dirs, color, id: group.relation.id });
+      this.laneColor.set(group.relation.id, color);
+    }
+  }
+  /** Экранные полилинии маршрута с учётом полос (для поиска маршрута под курсором в main.ts). */
+  projectLines(relation: OsmRelation): Array<Array<{ x: number; y: number }>> {
+    const out: Array<Array<{ x: number; y: number }>> = [];
+    const offset = this.laneOffsetPx(relation.id);
+    const lines = this.lines.get(relation.id) ?? [];
+    for (const line of lines) {
+      if (line.length < 2) continue;
+      const pts = line.map((coord) => this.map.project(coord));
+      out.push(offsetScreenLine(pts, offset));
+    }
+    return out;
+  }
   getGroupAltitude(key: string, fallbackSlot = 0): number {
     const group = this.groups.find((g) => g.key === key);
     const slot = Number.isFinite(group?.slot) ? Number(group?.slot) : fallbackSlot;
@@ -105,6 +252,7 @@ export class PixelRoutesLayer {
     for (const group of groups) {
       this.lines.set(group.relation.id, routeLines(group.relation, data));
     }
+    this.rebuildLanes();
     this.map.requestRender();
   }
   draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
@@ -142,20 +290,22 @@ export class PixelRoutesLayer {
       else if (this.selectedKey && this.dimOthers && !selected) alpha = 0.34;
       else if (this.selectedKey && !selected) alpha = 0.62;
       const width = selected ? 5 : reference ? 3 : 3.4;
+      const offsetPx = this.laneOffsetPx(group.relation.id);
       ctx.save();
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       ctx.globalAlpha = alpha;
-      // Тёмная окантовка для контраста на светлой карте
       for (const line of lines) {
         if (line.length < 2) continue;
+        const basePts = line.map((coord) => map.project(coord));
+        const pts = offsetScreenLine(basePts, offsetPx);
+        if (pts.length < 2) continue;
         ctx.beginPath();
-        for (let i = 0; i < line.length; i++) {
-          const p = map.project(line[i]);
-          if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+        for (let i = 0; i < pts.length; i++) {
+          if (i === 0) ctx.moveTo(pts[i].x, pts[i].y); else ctx.lineTo(pts[i].x, pts[i].y);
         }
-        ctx.strokeStyle = reference ? '#0e7490' : 'rgba(17,24,39,0.72)';
-        ctx.lineWidth = width + 2.4;
+        ctx.strokeStyle = reference ? '#0e7490' : 'rgba(17,24,39,0.78)';
+        ctx.lineWidth = width + 2.2;
         if (reference) ctx.setLineDash([7, 5]); else ctx.setLineDash([]);
         ctx.stroke();
         ctx.strokeStyle = reference ? '#22d3ee' : group.color;
@@ -166,11 +316,14 @@ export class PixelRoutesLayer {
       ctx.restore();
       void bearing;
     };
-    // Сначала обычные маршруты, затем ориентиры (если совпадают — поверх)
-    for (const group of this.groups) {
-      if (this.references.has(group.key)) continue;
-      drawGroupLines(group, group.key === this.selectedKey, false);
+    // Сначала обычные маршруты, выбранный — поверх; затем ориентиры.
+    const normalGroups = this.groups.filter((group) => !this.references.has(group.key));
+    for (const group of normalGroups) {
+      if (group.key === this.selectedKey) continue;
+      drawGroupLines(group, false, false);
     }
+    const selectedGroup = normalGroups.find((group) => group.key === this.selectedKey);
+    if (selectedGroup) drawGroupLines(selectedGroup, true, false);
     for (const group of this.groups) {
       if (!this.references.has(group.key)) continue;
       drawGroupLines(group, group.key === this.selectedKey, true);

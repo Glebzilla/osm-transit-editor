@@ -42,7 +42,7 @@ import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutO
 import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange, type OsmUploadResult, type OsmVersionConflict } from './changeset';
 import { initI18n, t } from './i18n';
 import { Map2D, is2DPreferred, save2DPreference } from './render/map2d';
-import { createPixelLayers } from './render/pixel2d';
+import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 
 setWorkerUrl(workerUrl);
 initI18n();
@@ -137,6 +137,12 @@ const signals3d = new Signals3DLayer();
 const streetSigns3d = (pixelLayers ? pixelLayers.streetSigns : new StreetSigns3DLayer()) as unknown as StreetSigns3DLayer;
 const stopAmenities3d = (pixelLayers ? pixelLayers.amenities : new StopAmenities3DLayer()) as unknown as StopAmenities3DLayer;
 const stopDomes3d = (pixelLayers ? pixelLayers.domes : new StopDomes3DLayer()) as unknown as StopDomes3DLayer;
+// В 2D-режиме полосы маршрутов зеркальны для стран с левосторонним движением.
+if (pixelLayers) {
+  let storedCountry = '';
+  try { storedCountry = (localStorage.getItem('otc.countryCode') ?? '').trim().toLowerCase(); } catch { /* ignore */ }
+  pixelLayers.routes.setLeftHandTraffic(isLeftHandTrafficCountry(storedCountry));
+}
 let activeDomePoints: StopDomePoint[] = [];
 let draftDomePoints: StopDomePoint[] = [];
 let referenceConePoints: StopDomePoint[] = [];
@@ -961,6 +967,7 @@ function setDetectedCountry(code: string | null | undefined): void {
   if (!/^[a-z]{2}$/.test(cc) || cc === detectedCountryCode) return;
   detectedCountryCode = cc;
   try { localStorage.setItem(COUNTRY_KEY, cc); } catch { /* не критично */ }
+  pixelLayers?.routes.setLeftHandTraffic(isLeftHandTrafficCountry(cc));
   refreshRouteTagPlaceholders();
   drawRouteFace();
   const nameBox = document.getElementById('finish-name');
@@ -2225,11 +2232,17 @@ function routeAtCameraKey(): string {
   const c = map.getCenter();
   const canvas = map.getCanvas();
   return c.lng + ',' + c.lat + ',' + map.getZoom() + ',' + map.getBearing() + ',' + map.getPitch()
-    + ',' + canvas.clientWidth + 'x' + canvas.clientHeight;
+    + ',' + canvas.clientWidth + 'x' + canvas.clientHeight
+    + ',' + (pixelLayers ? pixelLayers.routes.laneVersion : 0);
 }
 function cachedProjectedLines(relation: OsmRelation, altitude: number): Array<Array<{ x: number; y: number }>> {
   let projected = routeAtScreenCache.get(relation.id);
   if (projected) return projected;
+  if (pixelLayers) {
+    projected = pixelLayers.routes.projectLines(relation);
+    routeAtScreenCache.set(relation.id, projected);
+    return projected;
+  }
   projected = [];
   for (const line of cachedRouteLines(relation)) {
     const pts: Array<{ x: number; y: number }> = [];
