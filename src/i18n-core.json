@@ -327,7 +327,8 @@
     "Похоже, маршрут кольцевой — отметить как кольцевой?",
     "Данные © участники OpenStreetMap. Подложка и подписи © Esri.",
     "Или задайте вопрос в Telegram-группе:",
-    "Telegram-группа"
+    "Telegram-группа",
+    "· или лично автору:"
   ],
   "translations": {
     "en": {
@@ -657,7 +658,8 @@
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Data © OpenStreetMap contributors. Basemap and labels © Esri.",
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Feedback and suggestions can be sent through the «Feedback» form or in the «OSM Transit Editor» Telegram group.",
       "Или задайте вопрос в Telegram-группе:": "Or ask a question in the Telegram group:",
-      "Telegram-группа": "Telegram group"
+      "Telegram-группа": "Telegram group",
+      "· или лично автору:": "· or contact the author directly:"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -986,7 +988,8 @@
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "البيانات © مساهمو OpenStreetMap. الخريطة الأساسية والتسميات © Esri.",
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 يمكن إرسال الملاحظات والاقتراحات عبر نموذج «الملاحظات» أو في مجموعة تيليجرام «OSM Transit Editor».",
       "Или задайте вопрос в Telegram-группе:": "أو اطرح سؤالك في مجموعة تيليجرام:",
-      "Telegram-группа": "مجموعة تيليجرام"
+      "Telegram-группа": "مجموعة تيليجرام",
+      "· или лично автору:": "· أو تواصل مع المؤلف مباشرة:"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1315,7 +1318,8 @@
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "数据 © OpenStreetMap 贡献者。底图与标注 © Esri。",
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 反馈和建议可通过「反馈」表单发送，或在「OSM Transit Editor」Telegram 群组中发送。",
       "Или задайте вопрос в Telegram-группе:": "或在 Telegram 群组中提问：",
-      "Telegram-группа": "Telegram 群组"
+      "Telegram-группа": "Telegram 群组",
+      "· или лично автору:": "· 或直接联系作者："
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -1644,7 +1648,8 @@
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Données © contributeurs OpenStreetMap. Fond de carte et libellés © Esri.",
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Les avis et suggestions peuvent être envoyés via le formulaire « Avis » ou dans le groupe Telegram « OSM Transit Editor ».",
       "Или задайте вопрос в Telegram-группе:": "Ou posez votre question dans le groupe Telegram :",
-      "Telegram-группа": "Groupe Telegram"
+      "Telegram-группа": "Groupe Telegram",
+      "· или лично автору:": "· ou contactez l'auteur directement :"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -1973,7 +1978,8 @@
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Datos © colaboradores de OpenStreetMap. Mapa base y etiquetas © Esri.",
       "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Los comentarios y sugerencias se pueden enviar mediante el formulario «Comentarios» o en el grupo de Telegram «OSM Transit Editor».",
       "Или задайте вопрос в Telegram-группе:": "O pregunta en el grupo de Telegram:",
-      "Telegram-группа": "Grupo de Telegram"
+      "Telegram-группа": "Grupo de Telegram",
+      "· или лично автору:": "· o escribe directamente al autor:"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
@@ -2046,7 +2052,6 @@
       "🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.": "🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.",
       "🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.": "🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.",
       "🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.": "🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или напрямую в Telegram @Glebzilla_M.": "💬 Отзыв и предложения можно отправить через форму «Отзыв» или напрямую в Telegram @Glebzilla_M.",
       "Остановка на пути": "Остановка на пути",
       "Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.": "Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.",
       "Вы за рулём": "Вы за рулём",
@@ -2074,7 +2079,8 @@
       "Поиск «{text}»…": "Поиск «{text}»…",
       "Не найдено: {text}": "Не найдено: {text}",
       "Найдено: {result}": "Найдено: {result}",
-      "Ошибка поиска: {error}": "Ошибка поиска: {error}"
+      "Ошибка поиска: {error}": "Ошибка поиска: {error}",
+      "· или лично автору:": "· или лично автору:"
     }
   }
 }
