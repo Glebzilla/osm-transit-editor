@@ -18908,8 +18908,6 @@ interface RouteRun {
   teleportHoldUntil?: number;
   /** Когда после старта/телепорта догрузить OSM-область вокруг новой позиции. */
   areaReloadAt?: number;
-  /** Метро проходит под землёй — модель на поверхности не показываем. */
-  underground?: boolean;
 }
 
 /** Тип транспорта по группе маршрута: троллейбус, трамвай, электробус или автобус. */
@@ -18922,7 +18920,8 @@ function vehicleForGroup(group: RouteGroup): VehicleKind {
     if (raw.split(';').some((part) => part.trim() === 'hiking')) return 'hiker';
     return 'walker';
   }
-  if (group.mode === 'tram' || group.mode === 'rail' || group.mode === 'subway') return 'tram';
+  if (group.mode === 'subway') return 'subway';
+  if (group.mode === 'tram' || group.mode === 'rail') return 'tram';
   if (group.mode === 'trolleybus') return 'trolleybus';
   const tags = group.relation.tags;
   const text = (tags.name ?? '') + ' ' + (tags.ref ?? '') + ' ' + (tags.from ?? '') + ' ' + (tags.to ?? '');
@@ -19561,9 +19560,7 @@ function runFrame(now: number): void {
   } else if (!terminalBreak) {
     run.terminalHideAt = 0;
   }
-  if (!run.underground) {
-    bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''));
-  }
+  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''));
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   if (!driving && run.areaReloadAt && now >= run.areaReloadAt) {
     run.areaReloadAt = 0;
@@ -19608,8 +19605,6 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
     return;
   }
   run.vehicle = vehicleForGroup(fresh);
-  run.underground = fresh.mode === 'subway';
-  if (run.underground) bus3d.setBus(null, null, 0, null);
   run.roofLabel = (fresh.ref || fresh.label || '').trim();
   const roundtrip = (fresh.relation.tags.roundtrip ?? '').trim().toLowerCase();
   run.loop = roundtrip === 'yes' || roundtrip === 'true' || roundtrip === '1';

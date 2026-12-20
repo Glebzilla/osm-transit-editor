@@ -852,8 +852,6 @@ export class PixelFleetLayer {
     const prevDistances = new Map(this.vehicles.map((v) => [v.id, v.distance]));
     this.vehicles = [];
     for (const group of groups) {
-      // Метро проходит под землёй — в 2D-режиме «Транспорт» его модели не рисуем.
-      if (group.mode === 'subway') continue;
       const lines = routeLines(group.relation, data);
       const line = longestLine(lines);
       if (!line) continue;
@@ -861,17 +859,20 @@ export class PixelFleetLayer {
       if (total < 30) continue;
       const count = total > 3500 ? 2 : 1;
       const mode = group.mode;
-      const baseSpeed = mode === 'rail' ? 20 : mode === 'tram' ? 15 : 16;
+      const baseSpeed = mode === 'rail' || mode === 'subway' ? 20 : mode === 'tram' ? 15 : 16;
       const livery = liveryForGroup(group, line[Math.floor(line.length / 2)]);
       const roof = livery.roof ?? livery.body;
       const transitKind: TransitSpriteKind = mode === 'trolleybus' ? 'trolleybus'
         : mode === 'tram' ? 'tram'
           : mode === 'rail' ? 'rail'
             : isElectricBusGroup2D(group) ? 'ebus' : 'bus';
-      const railKind = group.mode === 'rail' ? railTrainKind(group, data) : null;
+      // Метро в 2D — бледная (полупрозрачная) версия электрички; в 3D оно выпрыгивает из-под земли.
+      const railKind = group.mode === 'rail' ? railTrainKind(group, data)
+        : group.mode === 'subway' ? 'electric-train' : null;
       // Для ЖД-составов на втором вагоне — только настоящий номер (ref), без длинного названия.
       const ref = String(group.ref || (railKind ? '' : group.label) || '').trim();
       const bulbs = (group.bulbColors ?? []).filter(Boolean).slice(0, 2);
+      const displayBody = group.mode === 'subway' ? shadeHexColor(livery.body, 0.45) : livery.body;
       for (let i = 0; i < count; i++) {
         const id = group.key + '#' + i;
         this.vehicles.push({
@@ -885,7 +886,7 @@ export class PixelFleetLayer {
           distance: prevDistances.get(id) ?? ((i + 0.5) / count) * total,
           speed: baseSpeed,
           kind: mode,
-          body: livery.body,
+          body: displayBody,
           roof,
           ref,
           bulbs,
@@ -934,7 +935,7 @@ export class PixelFleetLayer {
     for (const v of this.vehicles) {
       const pose = pointOnPolyline(v.coords, v.cum, v.distance);
       const pt = map.project([pose.lon, pose.lat]);
-      const transit = v.kind === 'bus' || v.kind === 'trolleybus' || v.kind === 'tram' || v.kind === 'rail';
+      const transit = v.kind === 'bus' || v.kind === 'trolleybus' || v.kind === 'tram' || v.kind === 'rail' || v.kind === 'subway';
       if (!transit) {
         drawFigurePixel(ctx, pt.x, pt.y, pose.heading, bearing, v.kind, hashString(v.id));
         continue;
@@ -952,7 +953,9 @@ export class PixelFleetLayer {
       if (pt.x < -cull || pt.y < -cull || pt.x > map.getCanvas().clientWidth + cull || pt.y > map.getCanvas().clientHeight + cull) continue;
       const sprite = transitSprite(spriteKind, v.body, v.bulbs);
       const rotRad = ((pose.heading - bearing - 90) * Math.PI) / 180;
+      const paleSubway = v.group.mode === 'subway';
       ctx.save();
+      if (paleSubway) ctx.globalAlpha = 0.58;
       ctx.translate(Math.round(pt.x), Math.round(pt.y));
       // Спрайт нарисован «носом» вправо (+X): для курса по часовой от севера поворачиваем на -90°.
       ctx.rotate(rotRad);
@@ -967,6 +970,8 @@ export class PixelFleetLayer {
       let textAngle = rotRad;
       if (textAngle > Math.PI / 2) textAngle -= Math.PI;
       else if (textAngle < -Math.PI / 2) textAngle += Math.PI;
+      if (paleSubway) ctx.save();
+      if (paleSubway) ctx.globalAlpha = 0.58;
       drawTransitNumber(
         ctx,
         pt.x + Math.cos(rotRad) * localX,
@@ -978,6 +983,7 @@ export class PixelFleetLayer {
         isTrainSpriteKind(spriteKind) ? 9.5 : 11,
         isTrainSpriteKind(spriteKind) ? 20 : 20,
       );
+      if (paleSubway) ctx.restore();
     }
     ctx.imageSmoothingEnabled = prevSmooth;
   }

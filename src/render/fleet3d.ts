@@ -42,9 +42,9 @@ const BODY_HALF_LENGTH = 6;
 /** Подъём ступней/колёс фигурки над землёй, м (чтобы не тонули в подложке). */
 const SPRITE_LIFT = 0.25;
 
-export type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'electric-train' | 'train-electric' | 'train-steam';
-function isTrainKind(kind: VehicleKind): kind is 'electric-train' | 'train-electric' | 'train-steam' {
-  return kind === 'electric-train' || kind === 'train-electric' || kind === 'train-steam';
+export type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'subway' | 'electric-train' | 'train-electric' | 'train-steam';
+function isTrainKind(kind: VehicleKind): kind is 'subway' | 'electric-train' | 'train-electric' | 'train-steam' {
+  return kind === 'subway' || kind === 'electric-train' || kind === 'train-electric' || kind === 'train-steam';
 }
 type FigureKind =
   | 'bike-road' | 'bike-mtb' | 'bike-city' | 'bike-courier'
@@ -99,6 +99,7 @@ function vehicleKindForGroup(group: RouteGroup, index: number, railKind?: RailTr
   if (group.mode === 'tram') return 'tram';
   if (group.mode === 'trolleybus') return 'trolleybus';
   if (group.mode === 'rail') return railKind ?? 'rail';
+  if (group.mode === 'subway') return 'subway';
   if (group.mode === 'bicycle' || group.mode === 'foot' || group.mode === 'horse' || group.mode === 'ski') {
     return figureKindFor(group, index);
   }
@@ -196,20 +197,40 @@ function rod(
 
 const TRAIN_CAR_LEN_3D = 10;
 const TRAIN_CAR_GAP_3D = 0.8;
-function trainCarCount3D(kind: 'electric-train' | 'train-electric' | 'train-steam'): number {
-  return kind === 'electric-train' ? 5 : 10;
+function trainCarCount3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-steam'): number {
+  return kind === 'electric-train' || kind === 'subway' ? 5 : 10;
 }
-function trainTotalLength3D(kind: 'electric-train' | 'train-electric' | 'train-steam'): number {
+function trainTotalLength3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-steam'): number {
   const n = trainCarCount3D(kind);
   return n * TRAIN_CAR_LEN_3D + (n - 1) * TRAIN_CAR_GAP_3D;
 }
-function trainCarCenterZ3D(kind: 'electric-train' | 'train-electric' | 'train-steam', index: number): number {
+function trainCarCenterZ3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-steam', index: number): number {
   return trainTotalLength3D(kind) / 2 - TRAIN_CAR_LEN_3D / 2 - index * (TRAIN_CAR_LEN_3D + TRAIN_CAR_GAP_3D);
+}
+
+/** «Прыжок» метро из-под земли: период цикла, длительность полёта и глубина нырка, с/м. */
+const SUBWAY_LEAP_PERIOD = 5.8;
+const SUBWAY_LEAP_DURATION = 3.6;
+const SUBWAY_LEAP_DEPTH = 20;
+const SUBWAY_LEAP_PEAK = 14;
+const SUBWAY_LEAP_MAX_PITCH = 0.72;
+/** Положение метро в цикле «вынырнул — полетел — нырнул»: высота центра и наклон носа (рад). */
+export function subwayLeapState(timeSec: number, phase: number): { visible: boolean; height: number; pitch: number } {
+  let cycle = (timeSec + phase) % SUBWAY_LEAP_PERIOD;
+  if (cycle < 0) cycle += SUBWAY_LEAP_PERIOD;
+  if (cycle >= SUBWAY_LEAP_DURATION) return { visible: false, height: 0, pitch: 0 };
+  const tau = cycle / SUBWAY_LEAP_DURATION;
+  const amp = SUBWAY_LEAP_PEAK + SUBWAY_LEAP_DEPTH;
+  // Парабола: старт и финиш под землёй (центр на -DEPTH), вершина — PEAK над землёй.
+  const height = 4 * amp * tau * (1 - tau) - SUBWAY_LEAP_DEPTH;
+  const vy = (4 * amp * (1 - 2 * tau)) / SUBWAY_LEAP_DURATION;
+  const pitch = -Math.max(-SUBWAY_LEAP_MAX_PITCH, Math.min(SUBWAY_LEAP_MAX_PITCH, Math.atan2(vy, SPEED_RAIL)));
+  return { visible: true, height, pitch };
 }
 
 /** 3D-состав из примитивных «кирпичей»: 5 вагонов электрички или 10 вагонов поезда. */
 function buildTrainConsistGeometry(
-  kind: 'electric-train' | 'train-electric' | 'train-steam',
+  kind: 'subway' | 'electric-train' | 'train-electric' | 'train-steam',
   bodyColor: string,
 ): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
   const n = trainCarCount3D(kind);
@@ -217,11 +238,11 @@ function buildTrainConsistGeometry(
   const detailParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < n; i++) {
     const z = trainCarCenterZ3D(kind, i);
-    const loco = kind !== 'electric-train' && i === 0;
+    const loco = kind !== 'electric-train' && kind !== 'subway' && i === 0;
     const steam = kind === 'train-steam' && i === 0;
     const color = steam ? '#2f343c' : loco ? '#b44935' : bodyColor;
     bodyParts.push(box(2.45, 2.5, TRAIN_CAR_LEN_3D - TRAIN_CAR_GAP_3D, 0, 1.6, z, color));
-    // Примитивные детали: тонкие полосы-токоприёмники / труба паровоза.
+    // Примитивные детали: тонкие полосы-токоприёмники / труба паровоза (у метро деталей нет).
     if (kind === 'electric-train' && i !== 1) {
       detailParts.push(box(1.3, 0.12, 1.6, 0, 2.92, z, '#515b69'));
     } else if (kind === 'train-electric' && loco) {
@@ -233,7 +254,10 @@ function buildTrainConsistGeometry(
   }
   const body = mergeGeometries(bodyParts, false);
   for (const part of bodyParts) part.dispose();
-  const details = mergeGeometries(detailParts, false);
+  // У метро нет деталей — mergeGeometries([]) не принимает пустой массив.
+  const details = detailParts.length > 0
+    ? mergeGeometries(detailParts, false)
+    : mergeGeometries([box(0.01, 0.01, 0.01, 0, 0.5, 0, bodyColor)], false);
   for (const part of detailParts) part.dispose();
   if (!body || !details) throw new Error('Fleet3DLayer: не удалось собрать геометрию ' + kind);
   return { body, details };
@@ -246,7 +270,7 @@ function buildTrainConsistGeometry(
  * z-fighting — чёрные окна/крыша не «моргают» сквозь цветной кузов.
  */
 export function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: string): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
-  if (kind === 'electric-train' || kind === 'train-electric' || kind === 'train-steam') {
+  if (kind === 'electric-train' || kind === 'train-electric' || kind === 'train-steam' || kind === 'subway') {
     return buildTrainConsistGeometry(kind, bodyColor);
   }
   const roofColor: THREE.ColorRepresentation = roofHex ?? new THREE.Color(bodyColor).multiplyScalar(0.78);
@@ -942,6 +966,8 @@ interface FleetVehicle {
   kind: VehicleKind;
   root: THREE.Group;
   holder: THREE.Group;
+  /** Группа модели внутри holder — для наклона носа/хвоста при прыжке метро. */
+  pitchGroup?: THREE.Group;
   /** Плоский спрайт-билборд (только для вело/пеших/конных). */
   sprite?: THREE.Mesh;
   /** Билборд с сокращённым названием маршрута над транспортом. */
@@ -955,6 +981,8 @@ interface FleetVehicle {
   /** Начальное смещение по маршруту, м. */
   offset: number;
   speed: number;
+  /** Сдвиг фазы «прыжка» метро, с. */
+  leapPhase: number;
   /** Текущее положение вдоль линии (м от начала), курс (градусы от севера) и координаты. */
   dist: number;
   heading: number;
@@ -1111,6 +1139,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.map = map;
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
+    // Метро выныривает из-под земли: всё, что ниже уровня земли (z < 0), не рисуем.
+    this.renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)];
     this.active = true;
     this.syncAnimation();
   }
@@ -1165,8 +1195,6 @@ export class Fleet3DLayer implements CustomLayerInterface {
     const sigParts: string[] = [];
     const candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[] = [];
     for (const group of groups) {
-      // Метро проходит под землёй — не рисуем его модели на поверхности.
-      if (group.mode === 'subway') continue;
       const lines = routeLines(group.relation, data);
       let lineCount = 0;
       let points = 0;
@@ -1263,6 +1291,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.updatePoses(performance.now());
     let best: FleetPick | null = null;
     for (const v of this.vehicles) {
+      if (!v.root.visible) continue;
       const center = map.project([v.lon, v.lat]);
       const h = (v.heading * Math.PI) / 180;
       const cosLat = Math.cos((v.lat * Math.PI) / 180);
@@ -1313,6 +1342,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
         const root = new THREE.Group();
         root.scale.setScalar(path.unit);
         let holder: THREE.Group;
+        let pitchGroup: THREE.Group | undefined;
         let sprite: THREE.Mesh | undefined;
         let halfLength = BODY_HALF_LENGTH;
         let ringScale = 1;
@@ -1338,8 +1368,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
           holder = new THREE.Group();
           root.add(tilt);
           tilt.add(holder);
+          const model = new THREE.Group();
+          holder.add(model);
+          pitchGroup = model;
           const geo = this.geometryFor(kind, candidate.livery);
-          holder.add(new THREE.Mesh(geo.body, this.bodyMat), new THREE.Mesh(geo.details, this.detailMat));
+          model.add(new THREE.Mesh(geo.body, this.bodyMat), new THREE.Mesh(geo.details, this.detailMat));
           if (isTrainKind(kind)) {
             halfLength = trainTotalLength3D(kind) / 2;
             ringScale = Math.max(1, Math.min(2.2, halfLength / BODY_HALF_LENGTH));
@@ -1353,7 +1386,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
             // Номер — на втором вагоне состава; у обычного транспорта — по центру крыши.
             roofMesh.position.set(0, 3.02, isTrainKind(kind) ? trainCarCenterZ3D(kind, 1) : 0);
             roofMesh.renderOrder = 10;
-            holder.add(roofMesh);
+            model.add(roofMesh);
           }
           if (isElectricBusGroup(candidate.group)) {
             for (const side of [-1, 1]) {
@@ -1361,7 +1394,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
               decal.position.set(side * EBUS_SIDE_X, EBUS_SIDE_Y, 0);
               decal.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
               decal.renderOrder = 5;
-              holder.add(decal);
+              model.add(decal);
             }
           }
           // Цветные шарики спереди — только у транспорта ОТ. Порядок цветов в теге —
@@ -1371,10 +1404,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
           const bulbZ = isTrainKind(kind) ? halfLength + 0.9 : BODY_HALF_LENGTH + 0.9;
           if (bulb.length === 1) {
             // Один цвет — один шарик по центру.
-            holder.add(this.ball(bulb[0], 0, bulbZ));
+            model.add(this.ball(bulb[0], 0, bulbZ));
           } else if (bulb.length >= 2) {
             // Без тёмной подложки: только цветные шарики, чтобы чёрное не просвечивало.
-            holder.add(this.ball(bulb[0], 0.7, bulbZ), this.ball(bulb[1], -0.7, bulbZ));
+            model.add(this.ball(bulb[0], 0.7, bulbZ), this.ball(bulb[1], -0.7, bulbZ));
           }
         }
         // Табличка с номером маршрута над транспортом (не над фигурками).
@@ -1410,6 +1443,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
           kind,
           root,
           holder,
+          pitchGroup,
           sprite,
           label,
           halfLength,
@@ -1418,6 +1452,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
           path,
           offset,
           speed,
+          leapPhase: ((hashString(id) % 1000) / 1000) * SUBWAY_LEAP_PERIOD,
           dist: offset,
           heading: 0,
           lon: 0,
@@ -1537,7 +1572,20 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const dy = path.ys[i] - path.ys[i - 1];
       const gx = path.xs[i - 1] + dx * f;
       const gy = path.ys[i - 1] + dy * f;
-      vehicle.root.position.set(gx, gy, 0);
+      // Метро периодически выпрыгивает из-под земли, летит по дуге и ныряет обратно.
+      let height = 0;
+      if (vehicle.kind === 'subway') {
+        const leap = subwayLeapState(t, vehicle.leapPhase);
+        height = leap.height;
+        // Видима, только пока хоть нос/хвост состава выступает над землёй.
+        const top = height + Math.sin(Math.abs(leap.pitch)) * vehicle.halfLength + 3;
+        vehicle.root.visible = leap.visible && top > 0;
+        if (vehicle.pitchGroup) vehicle.pitchGroup.rotation.x = leap.pitch;
+        if (vehicle.ring) vehicle.ring.position.z = 0.3 - height;
+      } else if (!vehicle.root.visible) {
+        vehicle.root.visible = true;
+      }
+      vehicle.root.position.set(gx, gy, height * path.unit);
       // В Mercator Y растёт на юг, поэтому север — это -dy; курс по часовой от севера.
       const course = Math.atan2(dx, -dy);
       if (!vehicle.sprite) vehicle.holder.rotation.y = course;

@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
-import { buildVehicleGeometry, type TransitKind } from './fleet3d';
+import { buildVehicleGeometry, subwayLeapState, type TransitKind } from './fleet3d';
 import { createEbusSideMaterial, createEbusSideTexture, createRoofLabelMaterial, createRoofLabelTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y, ROOF_LABEL_HEIGHT, ROOF_LABEL_WIDTH } from './ebus';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 
 /** Тип транспорта: от него зависят «рога», токоприёмник, надпись или 3D-фигурка. */
-export type VehicleKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'ebus' | 'bike' | 'walker' | 'hiker' | 'horse' | 'skier';
+export type VehicleKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'subway' | 'ebus' | 'bike' | 'walker' | 'hiker' | 'horse' | 'skier';
 
 /** Не-ОТ маршрут: в одиночном просмотре рисуем объёмную фигурку из палочек. */
 export function isFigureVehicle(kind: VehicleKind | null | undefined): boolean {
@@ -417,6 +417,10 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private root = new THREE.Group();
   private body = new THREE.Group();
   private holder = new THREE.Group();
+  /** Группа модели внутри holder — для наклона носа/хвоста при прыжке метро. */
+  private modelPivot = new THREE.Group();
+  /** Когда начался показ метро (для фазы прыжка); 0 — не метро. */
+  private subwayStart = 0;
   private label: THREE.Mesh;
   private labelTex: THREE.CanvasTexture;
   private labelUnit = 1;
@@ -470,6 +474,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.body.rotation.x = Math.PI / 2;
     this.root.add(this.body);
     this.body.add(this.holder);
+    this.holder.add(this.modelPivot);
     this.scene.add(this.root);
     // Объёмное освещение для 3D-фигурок (Lambert): верх светлее, низ темнее — виден объём.
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x4a5261, 1.25));
@@ -482,7 +487,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.modelDetails.visible = false;
     this.modelBody.frustumCulled = false;
     this.modelDetails.frustumCulled = false;
-    this.holder.add(this.modelBody, this.modelDetails);
+    this.modelPivot.add(this.modelBody, this.modelDetails);
 
     const driverModel = buildDriverFigure();
     this.driver = driverModel.group;
@@ -522,7 +527,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.roofLabel.position.set(0, 3.02, 0);
     this.roofLabel.renderOrder = 10;
     this.roofLabel.visible = false;
-    this.holder.add(this.roofLabel);
+    this.modelPivot.add(this.roofLabel);
 
     // 3D-фигурки из палочек для вело/пеших/конных маршрутов.
     const bike = buildBikeFigure();
@@ -555,7 +560,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
       orb.scale.setScalar(0.62);
       orb.position.set(0, 2.3, 6.9);
       orb.visible = false;
-      this.holder.add(orb);
+      this.modelPivot.add(orb);
       this.ballOrbs.push(orb);
     }
 
@@ -580,6 +585,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.map = map;
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
+    // Метро выныривает из-под земли: всё ниже уровня земли (z < 0) не рисуем.
+    this.renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)];
   }
 
   onRemove(): void {
@@ -633,19 +640,29 @@ export class BusExtrasLayer implements CustomLayerInterface {
       this.driverPresence = 0;
       this.driver.visible = false;
       this.driverHead.visible = false;
+      this.modelPivot.rotation.x = 0;
+      this.root.position.z = 0;
+      this.subwayStart = 0;
       this.map?.triggerRepaint();
       return;
     }
     const m = MercatorCoordinate.fromLngLat([lon, lat], 0);
     const unit = m.meterInMercatorCoordinateUnits();
     const figure = isFigureVehicle(vehicle);
-    const transport = vehicle === 'bus' || vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail' || vehicle === 'ebus';
+    const transport = vehicle === 'bus' || vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail' || vehicle === 'subway' || vehicle === 'ebus';
     const extras = vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail';
+    if (vehicle !== 'subway') {
+      this.modelPivot.rotation.x = 0;
+      this.root.position.z = 0;
+      this.subwayStart = 0;
+    }
     this.root.visible = transport || figure;
     this.modelBody.visible = transport;
     this.modelDetails.visible = transport;
     for (const mesh of this.sideLettering) mesh.visible = vehicle === 'ebus';
     this.updateRoofLabel(roofText);
+    // У метро состав из 5 вагонов: номер на крыше второго вагона.
+    this.roofLabel.position.set(0, 3.02, vehicle === 'subway' ? 10.8 : 0);
     this.roofLabel.visible = transport && roofText.trim() !== '';
     this.driverBreak = transport && driverOut;
     if (!this.driverBreak) {
@@ -656,8 +673,9 @@ export class BusExtrasLayer implements CustomLayerInterface {
     }
     if (transport) {
       const modelKind: TransitKind = vehicle === 'trolleybus' ? 'trolleybus'
-        : vehicle === 'tram' || vehicle === 'rail' ? (vehicle === 'rail' ? 'rail' : 'tram')
-          : 'bus';
+        : vehicle === 'subway' ? 'subway'
+          : vehicle === 'tram' || vehicle === 'rail' ? (vehicle === 'rail' ? 'rail' : 'tram')
+            : 'bus';
       const color = bodyColor || '#f2c14b';
       const key = modelKind + '|' + color + '|' + (roofColor ?? '');
       let geo = this.modelGeometries.get(key);
@@ -708,9 +726,22 @@ export class BusExtrasLayer implements CustomLayerInterface {
       if (!show) continue;
       const x = xs[i];
       this.ballOrbs[i].position.x = x;
+      // У метро состав из 5 вагонов — софиты на носу первого вагона.
+      this.ballOrbs[i].position.z = vehicle === 'subway' ? 27.5 : 6.9;
       (this.ballOrbs[i].material as THREE.MeshBasicMaterial).color.set(palette[i]);
     }
     this.root.visible = transport || extras || figure || palette.length > 0;
+    if (vehicle === 'subway') {
+      const now = performance.now();
+      if (!this.subwayStart) this.subwayStart = now;
+      // Стартуем сразу с выныривания, а не с ожидания под землёй.
+      const leap = subwayLeapState((now - this.subwayStart) / 1000 + 0.42, 0);
+      this.modelPivot.rotation.x = leap.pitch;
+      this.root.position.z = leap.height * unit;
+      const top = leap.height + Math.sin(Math.abs(leap.pitch)) * 26.6 + 3;
+      if (!leap.visible || top <= 0) this.root.visible = false;
+      this.map?.triggerRepaint();
+    }
     this.map?.triggerRepaint();
   }
 
