@@ -27,12 +27,15 @@ const SPEED_HORSE = 8;
 const SPEED_SKI = 6;
 /** Шаг расстановки моделек по длине маршрута, м: 1 — короткий, 2 — средний, 3 — длинный. */
 const COUNT_STEP = 1500;
+/** Метро: поездов на линии больше и они чаще, чтобы их было видно в обзоре транспорта. */
+const COUNT_STEP_SUBWAY = 600;
 /** Для пеших маршрутов шаг меньше — фигурок на маршруте больше. */
 const COUNT_STEP_FOOT = 250;
 const COUNT_STEP_BICYCLE = 450;
 const COUNT_STEP_HORSE = 600;
 const COUNT_STEP_SKI = 700;
 const MAX_VEHICLES_PER_ROUTE = 3;
+const MAX_SUBWAY_PER_ROUTE = 8;
 /** Для вело/пеших/конных — побольше, чтобы фигурки были видны на маршруте. */
 const MAX_FIGURES_PER_ROUTE = 12;
 const MIN_PATH_METERS = 25;
@@ -127,6 +130,7 @@ function speedForKind(kind: VehicleKind): number {
 
 /** Шаг расстановки фигурок по длине маршрута, м. */
 function countStepForKind(kind: VehicleKind): number {
+  if (kind === 'subway') return COUNT_STEP_SUBWAY;
   if (kind.startsWith('foot-')) return COUNT_STEP_FOOT;
   if (kind.startsWith('bike-')) return COUNT_STEP_BICYCLE;
   if (kind.startsWith('horse-')) return COUNT_STEP_HORSE;
@@ -209,11 +213,11 @@ function trainCarCenterZ3D(kind: 'subway' | 'electric-train' | 'train-electric' 
 }
 
 /** «Прыжок» метро из-под земли: период цикла, длительность полёта и глубина нырка, с/м. */
-const SUBWAY_LEAP_PERIOD = 5.8;
-const SUBWAY_LEAP_DURATION = 3.6;
-const SUBWAY_LEAP_DEPTH = 20;
-const SUBWAY_LEAP_PEAK = 14;
-const SUBWAY_LEAP_MAX_PITCH = 0.72;
+const SUBWAY_LEAP_PERIOD = 5.0;
+const SUBWAY_LEAP_DURATION = 4.0;
+const SUBWAY_LEAP_DEPTH = 12;
+const SUBWAY_LEAP_PEAK = 4;
+const SUBWAY_LEAP_MAX_PITCH = 0.34;
 /** Положение метро в цикле «вынырнул — полетел — нырнул»: высота центра и наклон носа (рад). */
 export function subwayLeapState(timeSec: number, phase: number): { visible: boolean; height: number; pitch: number } {
   let cycle = (timeSec + phase) % SUBWAY_LEAP_PERIOD;
@@ -223,8 +227,8 @@ export function subwayLeapState(timeSec: number, phase: number): { visible: bool
   const amp = SUBWAY_LEAP_PEAK + SUBWAY_LEAP_DEPTH;
   // Парабола: старт и финиш под землёй (центр на -DEPTH), вершина — PEAK над землёй.
   const height = 4 * amp * tau * (1 - tau) - SUBWAY_LEAP_DEPTH;
-  const vy = (4 * amp * (1 - 2 * tau)) / SUBWAY_LEAP_DURATION;
-  const pitch = -Math.max(-SUBWAY_LEAP_MAX_PITCH, Math.min(SUBWAY_LEAP_MAX_PITCH, Math.atan2(vy, SPEED_RAIL)));
+  // Плавный наклон: нос вверх на взлёте, ровно в верхней точке, нос вниз при нырке.
+  const pitch = -SUBWAY_LEAP_MAX_PITCH * Math.tanh((1 - 2 * tau) * 2.5);
   return { visible: true, height, pitch };
 }
 
@@ -1333,7 +1337,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
       if (!path) continue;
       const firstKind = vehicleKindForGroup(candidate.group, 0, candidate.railKind);
       const step = countStepForKind(firstKind);
-      const maxCount = isFigureKind(firstKind) ? MAX_FIGURES_PER_ROUTE : MAX_VEHICLES_PER_ROUTE;
+      const maxCount = isFigureKind(firstKind) ? MAX_FIGURES_PER_ROUTE : firstKind === 'subway' ? MAX_SUBWAY_PER_ROUTE : MAX_VEHICLES_PER_ROUTE;
       const count = Math.max(1, Math.min(maxCount, Math.ceil(path.total / step)));
       for (let k = 0; k < count; k++) {
         const id = candidate.group.key + '#' + k;
