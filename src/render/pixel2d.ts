@@ -470,7 +470,8 @@ export class PixelRoutesLayer {
 
 // ── Пиксельные спрайты транспорта (вид сверху: стрелка, номер, софиты, тип) ──
 type TransitSpriteKind = 'bus' | 'ebus' | 'trolleybus' | 'tram' | 'rail';
-const TRANSIT_SPRITE_W = 46;
+// Длина кузова 54 при ширине 12 — реалистичные пропорции автобуса (~4.5:1), плюс место под софиты спереди.
+const TRANSIT_SPRITE_W = 66;
 const TRANSIT_SPRITE_H = 20;
 /** Спрайты рисуются в 2× разрешении: пиксель-арт остаётся чётким, а номера — читаемыми. */
 const TRANSIT_SPRITE_SCALE = 2;
@@ -557,18 +558,18 @@ function transitSprite(kind: TransitSpriteKind, body: string, bulbs: string[]): 
   const iconInk = colorLuminance(body) > 0.18 ? '#111827' : '#ffffff';
 
   // Колёса (тёмные пиксельные выступы сверху и снизу кузова)
-  spritePixel(ctx, 7, 2, 5, 2, '#111827');
-  spritePixel(ctx, 26, 2, 5, 2, '#111827');
-  spritePixel(ctx, 7, 16, 5, 2, '#111827');
-  spritePixel(ctx, 26, 16, 5, 2, '#111827');
+  spritePixel(ctx, 8, 2, 6, 2, '#111827');
+  spritePixel(ctx, 42, 2, 6, 2, '#111827');
+  spritePixel(ctx, 8, 16, 6, 2, '#111827');
+  spritePixel(ctx, 42, 16, 6, 2, '#111827');
 
-  // Кузов со ступенчатыми (пиксельно скруглёнными) углами
-  spritePixel(ctx, 3, 4, 32, 12, outline);
-  spritePixel(ctx, 2, 5, 34, 10, outline);
-  spritePixel(ctx, 3, 5, 32, 10, body);
+  // Кузов со ступенчатыми (пиксельно скруглёнными) углами: 54×12
+  spritePixel(ctx, 3, 4, 52, 12, outline);
+  spritePixel(ctx, 2, 5, 54, 10, outline);
+  spritePixel(ctx, 3, 5, 52, 10, body);
 
   // Белая/тёмная стрелка направления движения (контрастная к цвету кузова)
-  const acx = 9; const acy = 10;
+  const acx = 11; const acy = 10;
   spritePixel(ctx, acx - 5, acy - 1, 6, 2, ink);
   for (let dy = -4; dy <= 4; dy++) {
     spritePixel(ctx, acx + 1, acy + dy, Math.max(1, 5 - Math.abs(dy)), 1, ink);
@@ -577,15 +578,15 @@ function transitSprite(kind: TransitSpriteKind, body: string, bulbs: string[]): 
   // Обозначение типа транспорта
   if (kind === 'trolleybus') {
     // Две штанги с токосъёмниками (как на рисунке)
-    spritePixel(ctx, 16, 9, 2, 2, '#111827');
-    spritePixel(ctx, 18, 11, 2, 2, '#111827');
-    spriteLine(ctx, 16, 9, 23, 0, iconInk);
-    spriteLine(ctx, 18, 11, 25, 2, iconInk);
-    spritePixel(ctx, 22, 0, 2, 2, iconInk);
-    spritePixel(ctx, 24, 2, 2, 2, iconInk);
+    spritePixel(ctx, 21, 9, 2, 2, '#111827');
+    spritePixel(ctx, 23, 11, 2, 2, '#111827');
+    spriteLine(ctx, 21, 9, 28, 0, iconInk);
+    spriteLine(ctx, 23, 11, 30, 2, iconInk);
+    spritePixel(ctx, 27, 0, 2, 2, iconInk);
+    spritePixel(ctx, 29, 2, 2, 2, iconInk);
   } else if (kind === 'tram' || kind === 'rail') {
     // Дуга токоприёмника
-    const cx = 19; const cy = 10; const r = 4;
+    const cx = 24; const cy = 10; const r = 4;
     for (let a = 90; a <= 270; a += 7) {
       const rad = a * Math.PI / 180;
       spritePixel(ctx, Math.round(cx + r * Math.cos(rad)), Math.round(cy + r * Math.sin(rad)), 1, 1, iconInk);
@@ -595,8 +596,8 @@ function transitSprite(kind: TransitSpriteKind, body: string, bulbs: string[]): 
   } else if (kind === 'ebus') {
     // Молния электробуса (пиксельная, с тёмной обводкой)
     const rows: Array<[number, number, number]> = [
-      [3, 20, 20], [4, 19, 20], [5, 18, 19], [6, 17, 19], [7, 16, 18], [8, 15, 23], [9, 14, 22],
-      [10, 18, 21], [11, 18, 20], [12, 18, 19], [13, 17, 18], [14, 17, 17], [15, 16, 16],
+      [3, 25, 25], [4, 24, 25], [5, 23, 24], [6, 22, 24], [7, 21, 23], [8, 20, 28], [9, 19, 27],
+      [10, 23, 26], [11, 23, 25], [12, 23, 24], [13, 22, 23], [14, 22, 22], [15, 21, 21],
     ];
     // Тёмная пиксельная обводка молнии
     for (let y = 2; y <= 16; y++) {
@@ -614,10 +615,10 @@ function transitSprite(kind: TransitSpriteKind, body: string, bulbs: string[]): 
   }
 
   // Шарики-софиты спереди: один софит — на месте первого (верхнего), место второго пустое
-  if (colorList.length === 1) drawSpriteBulb(ctx, 40, 6, colorList[0]);
+  if (colorList.length === 1) drawSpriteBulb(ctx, 61, 6, colorList[0]);
   else if (colorList.length >= 2) {
-    drawSpriteBulb(ctx, 40, 6, colorList[0]);
-    drawSpriteBulb(ctx, 40, 13, colorList[1]);
+    drawSpriteBulb(ctx, 61, 6, colorList[0]);
+    drawSpriteBulb(ctx, 61, 13, colorList[1]);
   }
 
   if (transitSpriteCache.size > 600) transitSpriteCache.clear();
@@ -636,8 +637,8 @@ function drawTransitNumber(
 ): void {
   const text = String(ref ?? '').trim();
   if (!text) return;
-  const maxW = 14 * scale;
-  let fontSize = 10 * scale;
+  const maxW = 20 * scale;
+  let fontSize = 11 * scale;
   let width = 0;
   ctx.save();
   ctx.translate(tx, ty);
@@ -818,7 +819,7 @@ export class PixelFleetLayer {
     if (!this.visible || this.vehicles.length === 0) return;
     const bearing = map.getBearing();
     const zoom = map.getZoom();
-    const spriteW = clamp(36 + (zoom - 15) * 5, 34, 78);
+    const spriteW = clamp((36 + (zoom - 15) * 5) * 1.35, 44, 104);
     const spriteH = spriteW * (TRANSIT_SPRITE_H / TRANSIT_SPRITE_W);
     const prevSmooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
@@ -846,7 +847,7 @@ export class PixelFleetLayer {
       ctx.imageSmoothingEnabled = false;
       ctx.restore();
       const numScale = spriteW / TRANSIT_SPRITE_W;
-      const localX = (30 - TRANSIT_SPRITE_W / 2) * numScale;
+      const localX = (43 - TRANSIT_SPRITE_W / 2) * numScale;
       let textAngle = rotRad;
       if (textAngle > Math.PI / 2) textAngle -= Math.PI;
       else if (textAngle < -Math.PI / 2) textAngle += Math.PI;
@@ -905,7 +906,7 @@ export class PixelBusLayer {
     if (figure) {
       drawFigurePixel(ctx, pt.x, pt.y, p.heading, bearing, p.kind === 'bike' ? 'bicycle' : p.kind === 'horse' ? 'horse' : p.kind === 'skier' ? 'ski' : 'foot', 3);
     } else {
-      const spriteW = clamp(44 + (zoom - 15) * 6, 40, 92);
+      const spriteW = clamp((44 + (zoom - 15) * 6) * 1.35, 52, 120);
       const spriteH = spriteW * (TRANSIT_SPRITE_H / TRANSIT_SPRITE_W);
       const sprite = transitSprite(transitKindForBus(p.kind), p.body, p.colors);
       const rotRad = ((p.heading - bearing - 90) * Math.PI) / 180;
@@ -917,7 +918,7 @@ export class PixelBusLayer {
       ctx.imageSmoothingEnabled = false;
       ctx.restore();
       const numScale = spriteW / TRANSIT_SPRITE_W;
-      const localX = (30 - TRANSIT_SPRITE_W / 2) * numScale;
+      const localX = (43 - TRANSIT_SPRITE_W / 2) * numScale;
       let textAngle = rotRad;
       if (textAngle > Math.PI / 2) textAngle -= Math.PI;
       else if (textAngle < -Math.PI / 2) textAngle += Math.PI;
