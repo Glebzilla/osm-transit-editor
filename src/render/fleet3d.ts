@@ -1165,6 +1165,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
     const sigParts: string[] = [];
     const candidates: { group: RouteGroup; coords: LonLat[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[] = [];
     for (const group of groups) {
+      // Метро проходит под землёй — не рисуем его модели на поверхности.
+      if (group.mode === 'subway') continue;
       const lines = routeLines(group.relation, data);
       let lineCount = 0;
       let points = 0;

@@ -2019,7 +2019,7 @@ function visibleGroups(): RouteGroup[] {
 }
 
 /** Маршруты ОТ (автобус/трамвай/троллейбус/ЖД) — только они попадают в список маршрутов. */
-const TRANSIT_MODES: ReadonlySet<RouteMode> = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'rail']);
+const TRANSIT_MODES: ReadonlySet<RouteMode> = new Set<RouteMode>(['bus', 'tram', 'trolleybus', 'rail', 'subway']);
 function isTransitGroup(group: RouteGroup): boolean {
   return TRANSIT_MODES.has(group.mode);
 }
@@ -2039,7 +2039,7 @@ function selectedGroup(): RouteGroup | null {
 function kindForGroupLike(group: RouteGroup | null): NewRouteKind {
   if (!group) return newRouteKind ?? 'bus';
   if (group.mode === 'trolleybus') return 'trolleybus';
-  if (group.mode === 'tram' || group.mode === 'rail') return 'tram';
+  if (group.mode === 'tram' || group.mode === 'rail' || group.mode === 'subway') return 'tram';
   const tags = group.relation.tags;
   const text = (tags.name ?? '') + ' ' + (tags.ref ?? '') + ' ' + (tags.from ?? '') + ' ' + (tags.to ?? '');
   if (tags.electric_bus === 'yes' || tags.bus === 'electric' || /электробус/i.test(text)) return 'ebus';
@@ -2061,7 +2061,7 @@ function stopAllowedForKind(stop: StopCandidate, kind: NewRouteKind): boolean {
 function driveModeForSelection(): GraphMode {
   const group = selectedGroup();
   if (newRouteKind) return newRouteKind === 'tram' ? 'rail' : 'road';
-  return group && (group.mode === 'tram' || group.mode === 'rail') ? 'rail' : 'road';
+  return group && (group.mode === 'tram' || group.mode === 'rail' || group.mode === 'subway') ? 'rail' : 'road';
 }
 
 
@@ -2762,6 +2762,7 @@ function masterNameForGroup(group: RouteGroup): string {
   if (group.mode === 'tram') typeName = 'Трамвай';
   else if (group.mode === 'trolleybus') typeName = 'Троллейбус';
   else if (group.mode === 'rail') typeName = 'Поезд';
+  else if (group.mode === 'subway') typeName = 'Метро';
   else if (t.electric_bus === 'yes' || t.bus === 'electric' || /электробус/i.test(t.name ?? '')) typeName = 'Электробус';
   return (typeName + (ref ? ' ' + ref : '')).trim();
 }
@@ -4943,7 +4944,7 @@ async function chooseCopyRoute(): Promise<void> {
   const tokens = bulbTokensFromTags(relation.tags);
   const ref = (relation.tags.ref ?? freshGroup.ref ?? '').trim();
   const kind = routeKindFromTags(relation.tags);
-  if (kind === 'rail') {
+  if (kind === 'rail' || kind === 'subway') {
     const props: RoutePropEdits = {
       kind,
       ref,
@@ -5294,7 +5295,7 @@ function startFullRouteRedraw(): void {
   setStart(null);
   startPoint = null;
   startLabel = 'старт';
-  newRouteKind = finalProps.kind === 'rail' ? 'tram' : finalProps.kind;
+  newRouteKind = finalProps.kind === 'rail' || finalProps.kind === 'subway' ? 'tram' : finalProps.kind;
   resumeDraftDirectly = false;
   selectedRouteKey = group.key;
   if (uiMode !== 'route') setMode('route');
@@ -11533,7 +11534,7 @@ function normalizeWizardBulbs(): void {
 }
 
 // ── Свойства существующего маршрута (окно «Изменение маршрута») ─────────────
-type RoutePropKind = 'bus' | 'ebus' | 'trolleybus' | 'tram' | 'rail';
+type RoutePropKind = 'bus' | 'ebus' | 'trolleybus' | 'tram' | 'rail' | 'subway';
 interface RoutePropEdits {
   kind: RoutePropKind;
   ref: string;
@@ -11548,6 +11549,7 @@ const ROUTE_PROP_KIND_LABELS: Record<RoutePropKind, string> = {
   trolleybus: 'Троллейбус',
   tram: 'Трамвай',
   rail: 'Поезд',
+  subway: 'Метро',
 };
 let modifyPropsRelation: OsmRelation | null = null;
 let modifyPropsKind: RoutePropKind = 'bus';
@@ -11557,7 +11559,8 @@ let modifyPropsBulbs: string[] = [];
 function routeKindFromTags(tags: Record<string, string>): RoutePropKind {
   const route = (tags.route ?? '').trim().toLowerCase();
   if (route === 'trolleybus' || route === 'tram') return route;
-  if (route === 'rail' || route === 'train' || route === 'light_rail' || route === 'subway' || route === 'narrow_gauge') return 'rail';
+  if (route === 'subway') return 'subway';
+  if (route === 'rail' || route === 'train' || route === 'light_rail' || route === 'narrow_gauge') return 'rail';
   if (route === 'bus' || route === '') {
     const eb = (tags.electric_bus ?? '').trim().toLowerCase();
     const text = (tags.name ?? '') + ' ' + (tags.ref ?? '');
@@ -11650,7 +11653,7 @@ function faceOverrideFromProps(relation: OsmRelation, props?: RoutePropEdits): R
     name = ROUTE_PROP_KIND_LABELS[kind] + (ref ? ' ' + ref : '') + name.slice(colon);
   }
   return {
-    kind: kind === 'rail' ? 'tram' : kind,
+    kind: kind === 'rail' || kind === 'subway' ? 'tram' : kind,
     ref,
     showTitle: true,
     from: relation.tags.from ?? '',
@@ -14393,7 +14396,7 @@ function confirmRouteNewStopModal(): void {
   const fallbackName = draftData.forStopLabel || ('Новая платформа ' + (createdPlatforms.length + 1));
   const name = nameInput?.value.trim() || draftData.forStopLabel || routeStopsNewStopName.trim() || fallbackName;
   const relMode = routeMode(relation);
-  const mode: CreatedStop['mode'] = relMode === 'tram' || relMode === 'trolleybus' || relMode === 'rail' ? relMode : 'bus';
+  const mode: CreatedStop['mode'] = relMode === 'subway' ? 'rail' : (relMode === 'tram' || relMode === 'trolleybus' || relMode === 'rail' ? relMode : 'bus');
   const base = rptEnabled ? refinedPlatformTags(name, mode) : defaultPlatformTags(name, mode);
   const altTags = readAltNamesFromRows(document.getElementById('route-new-stop-alts'));
   const tags: Record<string, string> = withAltNames(base, altTags);
@@ -17915,6 +17918,7 @@ function routeKindWord(route: string | undefined, mode?: string): string {
   if (md === 'ebus') return 'электробус';
   if (r === 'tram' || md === 'tram') return 'трамвай';
   if (r === 'trolleybus' || md === 'trolleybus') return 'троллейбус';
+  if (r === 'subway' || md === 'subway') return 'метро';
   if (r === 'train' || r === 'rail' || md === 'train' || md === 'rail') return 'поезд';
   return 'автобус';
 }
@@ -18904,6 +18908,8 @@ interface RouteRun {
   teleportHoldUntil?: number;
   /** Когда после старта/телепорта догрузить OSM-область вокруг новой позиции. */
   areaReloadAt?: number;
+  /** Метро проходит под землёй — модель на поверхности не показываем. */
+  underground?: boolean;
 }
 
 /** Тип транспорта по группе маршрута: троллейбус, трамвай, электробус или автобус. */
@@ -18916,7 +18922,7 @@ function vehicleForGroup(group: RouteGroup): VehicleKind {
     if (raw.split(';').some((part) => part.trim() === 'hiking')) return 'hiker';
     return 'walker';
   }
-  if (group.mode === 'tram' || group.mode === 'rail') return 'tram';
+  if (group.mode === 'tram' || group.mode === 'rail' || group.mode === 'subway') return 'tram';
   if (group.mode === 'trolleybus') return 'trolleybus';
   const tags = group.relation.tags;
   const text = (tags.name ?? '') + ' ' + (tags.ref ?? '') + ' ' + (tags.from ?? '') + ' ' + (tags.to ?? '');
@@ -18998,7 +19004,7 @@ function distancePointToLineMeters(point: LonLat, line: LonLat[]): number {
 function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | null {
   const rawLines = routeLines(group.relation, data).filter((line) => line.length >= 2);
   if (rawLines.length === 0) return null;
-  const transit = group.mode === 'bus' || group.mode === 'tram' || group.mode === 'trolleybus' || group.mode === 'rail';
+  const transit = group.mode === 'bus' || group.mode === 'tram' || group.mode === 'trolleybus' || group.mode === 'rail' || group.mode === 'subway';
   let ordered: LonLat[][];
   if (transit) {
     // Общественный транспорт: никаких телепортов между несвязными кусками
@@ -19555,7 +19561,9 @@ function runFrame(now: number): void {
   } else if (!terminalBreak) {
     run.terminalHideAt = 0;
   }
-  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''));
+  if (!run.underground) {
+    bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''));
+  }
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
   if (!driving && run.areaReloadAt && now >= run.areaReloadAt) {
     run.areaReloadAt = 0;
@@ -19600,6 +19608,8 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
     return;
   }
   run.vehicle = vehicleForGroup(fresh);
+  run.underground = fresh.mode === 'subway';
+  if (run.underground) bus3d.setBus(null, null, 0, null);
   run.roofLabel = (fresh.ref || fresh.label || '').trim();
   const roundtrip = (fresh.relation.tags.roundtrip ?? '').trim().toLowerCase();
   run.loop = roundtrip === 'yes' || roundtrip === 'true' || roundtrip === '1';
@@ -20214,7 +20224,7 @@ function restoreLayerChips(): void {
   }
 }
 
-const CHIP_ROUTE_MODES: ReadonlySet<string> = new Set(['bus', 'tram', 'trolleybus', 'rail', 'bicycle', 'foot', 'horse', 'ski']);
+const CHIP_ROUTE_MODES: ReadonlySet<string> = new Set(['bus', 'tram', 'trolleybus', 'rail', 'subway', 'bicycle', 'foot', 'horse', 'ski']);
 
 function saveModeChips(): void {
   try { localStorage.setItem(MODE_CHIPS_KEY, JSON.stringify([...activeModes])); } catch { /* ignore */ }
@@ -20246,6 +20256,8 @@ function restoreModeChips(): void {
   if (!saved) return;
   activeModes.clear();
   for (const mode of saved) if (CHIP_ROUTE_MODES.has(mode)) activeModes.add(mode as RouteMode);
+  // Совместимость: раньше метро входило в «ЖД»; если ЖД был включён — включаем и «Метро».
+  if (saved.includes('rail')) activeModes.add('subway');
   // Группа «Вело/пешие/конные/лыжи» — единая кнопка: старое частичное состояние
   // приводим к «вся группа включена / вся выключена».
   const anyOutdoor = OUTDOOR_MODES.some((mode) => activeModes.has(mode));

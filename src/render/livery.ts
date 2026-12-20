@@ -260,6 +260,7 @@ function liveryModeFor(group: RouteGroup): LiveryMode | null {
   if (group.mode === 'bus') return 'bus';
   if (group.mode === 'trolleybus') return 'trolleybus';
   if (group.mode === 'tram') return 'tram';
+  if (group.mode === 'subway') return 'subway';
   if (group.mode === 'rail') {
     const raw = (group.relation.tags.route ?? '').toLowerCase();
     const parts = raw.split(';').map((part) => part.trim());

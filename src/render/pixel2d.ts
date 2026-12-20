@@ -852,6 +852,8 @@ export class PixelFleetLayer {
     const prevDistances = new Map(this.vehicles.map((v) => [v.id, v.distance]));
     this.vehicles = [];
     for (const group of groups) {
+      // Метро проходит под землёй — в 2D-режиме «Транспорт» его модели не рисуем.
+      if (group.mode === 'subway') continue;
       const lines = routeLines(group.relation, data);
       const line = longestLine(lines);
       if (!line) continue;

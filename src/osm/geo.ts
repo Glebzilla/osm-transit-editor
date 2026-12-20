@@ -199,7 +199,7 @@ export function isStopRole(role: string): boolean {
   return role === 'stop' || role === 'stop_entry_only' || role === 'stop_exit_only';
 }
 
-export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail' | 'bicycle' | 'foot' | 'horse' | 'ski';
+export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail' | 'subway' | 'bicycle' | 'foot' | 'horse' | 'ski';
 
 export interface RouteGroup {
   key: string;
@@ -223,8 +223,8 @@ function routeTokenMode(token: string): RouteMode | null {
     case 'bus': return 'bus';
     case 'tram': return 'tram';
     case 'trolleybus': return 'trolleybus';
+    case 'subway': return 'subway';
     case 'train':
-    case 'subway':
     case 'light_rail':
     case 'monorail':
     case 'narrow_gauge':
@@ -257,7 +257,7 @@ export function routeMode(relation: OsmRelation): RouteMode | null {
 
 /** Номер маршрута из названия, если тег ref не задан (например, «Автобус №29 …» → «29»). */
 function routeRefFromName(name: string): string {
-  const match = /^\s*(?:(?:пригородный|скорый|пассажирский)\s+)?(?:автобус|троллейбус|трамвай|электробус|электропоезд|электричка|поезд|паровоз|маршрут(?:ное\s+такси)?|bus|trolleybus|tramway|tram|ebus|train)(?![a-zа-яё])[\s.:-]*(?:№|no\.?\s*|n\s*)?([0-9]+[a-zа-яё]*(?:[-–][0-9a-zа-яё]+)?)/i.exec(name);
+  const match = /^\s*(?:(?:пригородный|скорый|пассажирский)\s+)?(?:автобус|троллейбус|трамвай|электробус|электропоезд|электричка|поезд|паровоз|метро|маршрут(?:ное\s+такси)?|bus|trolleybus|tramway|tram|ebus|train|metro|subway)(?![a-zа-яё])[\s.:-]*(?:№|no\.?\s*|n\s*)?([0-9]+[a-zа-яё]*(?:[-–][0-9a-zа-яё]+)?)/i.exec(name);
   return match ? match[1] : '';
 }
 
@@ -266,6 +266,7 @@ export function routeModeLabel(mode: RouteMode): string {
     case 'tram': return 'Т';
     case 'trolleybus': return 'Тб';
     case 'rail': return 'ЖД';
+    case 'subway': return 'М';
     case 'bicycle': return 'В';
     case 'foot': return 'П';
     case 'horse': return 'К';
