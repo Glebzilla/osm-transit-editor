@@ -1,5 +1,4 @@
 import type { Feature, FeatureCollection } from 'geojson';
-import { addProtocol } from 'maplibre-gl';
 import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { OsmData, LonLat } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
@@ -209,9 +208,11 @@ async function loadEsriTile(z: number, y: number, x: number, signal?: AbortSigna
 let esriProtocolReady = false;
 
 /** Регистрирует схему esri-fallback:// для растровых плиток (вызвать до создания карты). */
-export function initEsriImageryProtocol(): void {
+export async function initEsriImageryProtocol(): Promise<void> {
   if (esriProtocolReady) return;
   esriProtocolReady = true;
+  // maplibre-gl загружается лениво только в 3D-режиме (в 2D этот модуль не тянет WebGL-движок).
+  const { addProtocol } = await import('maplibre-gl');
   addProtocol('esri-fallback', async (params, abortController) => {
     const m = /esri-fallback:\/\/tile\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
     if (!m) throw new Error('esri-fallback: bad tile url ' + params.url);

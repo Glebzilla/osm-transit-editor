@@ -18,6 +18,50 @@ export interface Map2DEvent {
   preventDefault?: () => void;
 }
 
+/** Лёгкий DOM-маркер для 2D-режима (совместим с MapLibre Marker по нужным методам). */
+export class Map2DMarker {
+  private map: Map2D;
+  private readonly el: HTMLElement;
+  private point: [number, number] | null = null;
+  private readonly onMove = (): void => this.update();
+
+  constructor(map: Map2D, options: { element: HTMLElement; anchor?: string }) {
+    this.map = map;
+    this.el = options.element;
+  }
+  setLngLat(value: unknown): this {
+    const pair = lngLatTuple(value);
+    if (pair) this.point = [pair[0], pair[1]];
+    this.update();
+    return this;
+  }
+  addTo(_map?: unknown): this {
+    this.el.style.position = 'absolute';
+    this.el.style.left = '0';
+    this.el.style.top = '0';
+    this.el.style.pointerEvents = 'auto';
+    this.el.style.zIndex = '7';
+    this.map.getContainer().appendChild(this.el);
+    this.map.on('move', this.onMove);
+    this.map.on('zoom', this.onMove);
+    this.map.on('resize', this.onMove);
+    this.update();
+    return this;
+  }
+  remove(): this {
+    this.el.remove();
+    this.map.off('move', this.onMove);
+    this.map.off('zoom', this.onMove);
+    this.map.off('resize', this.onMove);
+    return this;
+  }
+  private update(): void {
+    if (!this.point) return;
+    const pt = this.map.project(this.point);
+    this.el.style.transform = 'translate(' + Math.round(pt.x) + 'px,' + Math.round(pt.y) + 'px) translate(-50%,-50%)';
+  }
+}
+
 export interface PixelOverlay {
   readonly order: number;
   draw(ctx: CanvasRenderingContext2D, map: Map2D, now: number): void;
@@ -1496,20 +1540,23 @@ export class Map2D {
     const src = this.sources.get(sourceId);
     const feats = src?.data?.features ?? [];
     if (feats.length === 0) return;
-    const scale = clamp(0.55 + (this.zoom - 17) * 0.24, 0.5, 1.8);
+    // Размер как у символов MapLibre (icon-size 0.42…0.78 от логической высоты иконки),
+    // с небольшим запасом для читаемости на 2D-карте: светофоры, STOP и «Уступите дорогу».
+    const iconSize = clamp(0.42 + (this.zoom - 17) * 0.06, 0.42, 0.9);
     const prevSmooth = ctx.imageSmoothingEnabled;
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
     for (const f of feats) {
       if (!f.geometry || f.geometry.type !== 'Point') continue;
       const c = f.geometry.coordinates;
       const pt = this.project([c[0], c[1]]);
-      if (pt.x < -40 || pt.y < -40 || pt.x > this.width + 40 || pt.y > this.height + 40) continue;
       const iconId = String((f.properties as { icon?: string } | null)?.icon ?? '');
       const img = this.images.get(iconId);
       if (!img) continue;
       const ratio = (img as HTMLCanvasElement & { _pixelRatio?: number })._pixelRatio ?? 1;
-      const baseH = 30 * scale / Math.max(0.5, ratio);
+      const logicalH = img.height / Math.max(0.5, ratio);
+      const baseH = logicalH * iconSize * 1.3;
       const w = baseH * (img.width / Math.max(1, img.height));
+      if (pt.x < -w || pt.y < -baseH || pt.x > this.width + w || pt.y > this.height + baseH) continue;
       ctx.drawImage(img, pt.x - w / 2, pt.y - baseH, w, baseH);
     }
     ctx.imageSmoothingEnabled = prevSmooth;
@@ -1785,11 +1832,12 @@ export class Map2D {
         ctx.strokeStyle = 'rgba(51,65,85,0.78)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(0, -4);
-        ctx.lineTo(0, 4);
-        ctx.moveTo(-3, 1);
-        ctx.lineTo(0, 4);
-        ctx.lineTo(3, 1);
+        // Стрелка указывает ВВЕРХ до поворота на bearing (как иконка MapLibre).
+        ctx.moveTo(0, 4);
+        ctx.lineTo(0, -4);
+        ctx.moveTo(-3, -1);
+        ctx.lineTo(0, -4);
+        ctx.lineTo(3, -1);
         ctx.stroke();
         ctx.restore();
       }

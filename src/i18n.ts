@@ -99,6 +99,13 @@ export function t(ruText: string): string {
   return translated ? lead + translated + trail : ruText;
 }
 
+/** Перевод строки-шаблона с подстановкой {name}. */
+export function tFormat(ruText: string, vars: Record<string, string | number>): string {
+  let out = t(ruText);
+  for (const [key, value] of Object.entries(vars)) out = out.split('{' + key + '}').join(String(value));
+  return out;
+}
+
 export function getLang(): Lang {
   return currentLang;
 }

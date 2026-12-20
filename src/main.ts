@@ -1,24 +1,22 @@
-import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import busFaceUrl from './assets/faces/bus.png';
 import ebusFaceUrl from './assets/faces/ebus.png';
 import trolleybusFaceUrl from './assets/faces/trolleybus.png';
 import tramFaceUrl from './assets/faces/tram.png';
-import { AttributionControl, Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl';
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
-import { Routes3DLayer, GPX_TRACK_COLORS, routeLineAltitude } from './render/routes3d';
-import { Fleet3DLayer, type FleetPick } from './render/fleet3d';
-import { Xmas3DLayer } from './render/xmas3d';
-import { BusExtrasLayer, isFigureVehicle, type VehicleKind } from './render/bus3d';
+import type { Routes3DLayer } from './render/routes3d';
+import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
+import type { Xmas3DLayer } from './render/xmas3d';
+import type { BusExtrasLayer, VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
-import { StreetSigns3DLayer } from './render/streetsigns3d';
-import { StopAmenities3DLayer, type AmenityPlatform } from './render/amenities3d';
-import { StopDomes3DLayer, type StopDomePoint } from './render/stopDomes3d';
+import type { StreetSigns3DLayer } from './render/streetsigns3d';
+import type { StopAmenities3DLayer, AmenityPlatform } from './render/amenities3d';
+import type { StopDomes3DLayer, StopDomePoint } from './render/stopDomes3d';
 import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
 import { gpxTrackBounds, parseGpxTrack, type GpxTrack } from './route/gpx';
@@ -40,17 +38,17 @@ import { groupRoutes, isStopRole, parseOsmBulbColors, routeBounds, routeColor, r
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
 import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange, type OsmUploadResult, type OsmVersionConflict } from './changeset';
-import { initI18n, t } from './i18n';
-import { Map2D, is2DPreferred, save2DPreference } from './render/map2d';
+import { initI18n, t, tFormat } from './i18n';
+import { Map2D, Map2DMarker, is2DPreferred, save2DPreference } from './render/map2d';
 import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 
-setWorkerUrl(workerUrl);
 initI18n();
 
 const KAZAN: BBox = { west: 49.100, south: 55.770, east: 49.110, north: 55.778 };
 const MAX_AUTO_AREA = 0.006;
-
-initEsriImageryProtocol();
+const GPX_TRACK_COLORS = ['#ff2bd6', '#00e5ff', '#ffb347', '#7cff3a', '#ff5d5d', '#b388ff', '#ffe14d'];
+const isFigureVehicle = (kind: VehicleKind | null | undefined): boolean =>
+  kind === 'bike' || kind === 'walker' || kind === 'hiker' || kind === 'horse' || kind === 'skier';
 
 // MapLibre с hash:true сам дописывает #zoom/lat/lon при создании карты — запоминаем,
 // был ли хэш в исходной ссылке, иначе ?rel=ID без хэша считался «с видом из ссылки»
@@ -60,6 +58,40 @@ const hadInitialUrlHash = /^#\d/.test(window.location.hash);
 /** Плоский 2D-режим (лёгкий Canvas 2D для слабых ПК и телефонов). */
 const use2D = is2DPreferred();
 if (use2D) document.body.classList.add('render-2d');
+
+/**
+ * Тяжёлые 3D-модули (MapLibre, Three.js, 3D-слои) загружаются лениво и только
+ * когда сайт открыт в 3D-режиме: плоская 2D-версия не скачивает и не парсит их.
+ */
+interface Modules3D {
+  maplibre: typeof import('maplibre-gl');
+  routes: typeof import('./render/routes3d');
+  fleet: typeof import('./render/fleet3d');
+  xmas: typeof import('./render/xmas3d');
+  bus: typeof import('./render/bus3d');
+  streetSigns: typeof import('./render/streetsigns3d');
+  amenities: typeof import('./render/amenities3d');
+  domes: typeof import('./render/stopDomes3d');
+}
+let modules3d: Modules3D | null = null;
+if (!use2D) {
+  const [maplibre, routes, fleet, xmas, bus, streetSigns, amenities, domes] = await Promise.all([
+    import('maplibre-gl'),
+    import('./render/routes3d'),
+    import('./render/fleet3d'),
+    import('./render/xmas3d'),
+    import('./render/bus3d'),
+    import('./render/streetsigns3d'),
+    import('./render/amenities3d'),
+    import('./render/stopDomes3d'),
+  ]);
+  await import('maplibre-gl/dist/maplibre-gl.css');
+  const workerUrl = (await import('maplibre-gl/dist/maplibre-gl-worker.mjs?url')).default;
+  modules3d = { maplibre, routes, fleet, xmas, bus, streetSigns, amenities, domes };
+  modules3d.maplibre.setWorkerUrl(workerUrl);
+  await initEsriImageryProtocol();
+}
+
 const map = (use2D
   ? new Map2D({
     container: 'map',
@@ -69,7 +101,7 @@ const map = (use2D
     bearing: 0,
     hash: true,
   })
-  : new MapLibreMap({
+  : new modules3d!.maplibre.Map({
     container: 'map',
     style: baseStyle(),
     center: [49.105, 55.774],
@@ -83,8 +115,8 @@ const map = (use2D
 const map2d = use2D ? (map as unknown as Map2D) : null;
 
 if (!use2D) {
-  map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
-  map.addControl(new AttributionControl({ compact: false }), 'bottom-right');
+  map.addControl(new modules3d!.maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right');
+  map.addControl(new modules3d!.maplibre.AttributionControl({ compact: false }), 'bottom-right');
 }
 
 // Кнопка переключения 2D/3D чуть правее левой панели; в 2D — отдельная кнопка поворота карты.
@@ -129,14 +161,14 @@ map.on('dragstart', () => { mapPointerDragging = true; });
 map.on('dragend', () => { mapPointerDragging = false; });
 
 const pixelLayers = map2d ? createPixelLayers(map2d) : null;
-const routes3d = (pixelLayers ? pixelLayers.routes : new Routes3DLayer()) as unknown as Routes3DLayer;
-const fleet3d = (pixelLayers ? pixelLayers.fleet : new Fleet3DLayer()) as unknown as Fleet3DLayer;
-const xmas3d = (pixelLayers ? pixelLayers.xmas : new Xmas3DLayer()) as unknown as Xmas3DLayer;
-const bus3d = (pixelLayers ? pixelLayers.bus : new BusExtrasLayer()) as unknown as BusExtrasLayer;
+const routes3d = (pixelLayers ? pixelLayers.routes : new modules3d!.routes.Routes3DLayer()) as unknown as Routes3DLayer;
+const fleet3d = (pixelLayers ? pixelLayers.fleet : new modules3d!.fleet.Fleet3DLayer()) as unknown as Fleet3DLayer;
+const xmas3d = (pixelLayers ? pixelLayers.xmas : new modules3d!.xmas.Xmas3DLayer()) as unknown as Xmas3DLayer;
+const bus3d = (pixelLayers ? pixelLayers.bus : new modules3d!.bus.BusExtrasLayer()) as unknown as BusExtrasLayer;
 const signals3d = new Signals3DLayer();
-const streetSigns3d = (pixelLayers ? pixelLayers.streetSigns : new StreetSigns3DLayer()) as unknown as StreetSigns3DLayer;
-const stopAmenities3d = (pixelLayers ? pixelLayers.amenities : new StopAmenities3DLayer()) as unknown as StopAmenities3DLayer;
-const stopDomes3d = (pixelLayers ? pixelLayers.domes : new StopDomes3DLayer()) as unknown as StopDomes3DLayer;
+const streetSigns3d = (pixelLayers ? pixelLayers.streetSigns : new modules3d!.streetSigns.StreetSigns3DLayer()) as unknown as StreetSigns3DLayer;
+const stopAmenities3d = (pixelLayers ? pixelLayers.amenities : new modules3d!.amenities.StopAmenities3DLayer()) as unknown as StopAmenities3DLayer;
+const stopDomes3d = (pixelLayers ? pixelLayers.domes : new modules3d!.domes.StopDomes3DLayer()) as unknown as StopDomes3DLayer;
 // В 2D-режиме полосы маршрутов зеркальны для стран с левосторонним движением.
 if (pixelLayers) {
   let storedCountry = '';
@@ -347,8 +379,8 @@ function showTip(id: string, title: string, text: string): void {
   if (!toast) return;
   const titleEl = document.getElementById('tip-title');
   const textEl = document.getElementById('tip-text');
-  if (titleEl) titleEl.textContent = title;
-  if (textEl) textEl.textContent = text;
+  if (titleEl) titleEl.textContent = t(title);
+  if (textEl) textEl.textContent = t(text);
   toast.classList.remove('hidden');
   if (tipTimer !== undefined) window.clearTimeout(tipTimer);
   tipTimer = window.setTimeout(hideTip, 9000);
@@ -1036,7 +1068,12 @@ const editedWayNodes = new Map<number, number[]>();
 const originalWayNodes = new Map<number, number[]>();
 const deletedRoadNodes = new Set<number>();
 const deletedRelations = new Set<number>();
-let roadNodeMarker: Marker | null = null;
+interface MapMarkerLike { setLngLat(value: unknown): MapMarkerLike; addTo(map: unknown): MapMarkerLike; remove(): void; }
+function createMapMarker(options: { element: HTMLElement; anchor?: string }): MapMarkerLike {
+  if (map2d) return new Map2DMarker(map2d, options) as unknown as MapMarkerLike;
+  return new modules3d!.maplibre.Marker(options as never) as unknown as MapMarkerLike;
+}
+let roadNodeMarker: MapMarkerLike | null = null;
 /** Исходные координаты узлов, которые были перенесены (для отмены и повторного применения). */
 const nodeOriginalCoords = new Map<number, { lon: number; lat: number }>();
 interface ExistingPlatformSel { id: number; type: 'node' | 'way'; name: string; lon: number; lat: number }
@@ -1583,11 +1620,11 @@ async function quickJump(): Promise<void> {
     suppressFollowUntil = Date.now() + 1500;
     map.flyTo({ center: [geo.lon, geo.lat], zoom, duration: 900 });
     void resolveCountryForPoint(geo.lat, geo.lon);
-    setMsg('Переход: ' + geo.lat.toFixed(5) + ', ' + geo.lon.toFixed(5));
+    setMsg(tFormat('Переход: {lat}, {lon}', { lat: geo.lat.toFixed(5), lon: geo.lon.toFixed(5) }));
     input.blur();
     return;
   }
-  setMsg('Поиск «' + text + '»…');
+  setMsg(tFormat('Поиск «{text}»…', { text }));
   try {
     const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=ru&q='
       + encodeURIComponent(text);
@@ -1596,7 +1633,7 @@ async function quickJump(): Promise<void> {
     const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[]; address?: Record<string, string> }>;
     const hit = Array.isArray(list) ? list[0] : null;
     if (!hit || !hit.lat || !hit.lon) {
-      setMsg('Не найдено: ' + text, true);
+      setMsg(tFormat('Не найдено: {text}', { text }), true);
       return;
     }
     const lat = Number(hit.lat);
@@ -1620,10 +1657,10 @@ async function quickJump(): Promise<void> {
     } else {
       map.flyTo({ center: [lon, lat], zoom: 14, duration: 900 });
     }
-    setMsg('Найдено: ' + (hit.display_name || text));
+    setMsg(tFormat('Найдено: {result}', { result: hit.display_name || text }));
     input.blur();
   } catch (error) {
-    setMsg('Ошибка поиска: ' + (error instanceof Error ? error.message : String(error)), true);
+    setMsg(tFormat('Ошибка поиска: {error}', { error: error instanceof Error ? error.message : String(error) }), true);
   }
 }
 
@@ -3398,7 +3435,7 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
   }
   return gaps;
 }
-let routeGapMarkers: Marker[] = [];
+let routeGapMarkers: MapMarkerLike[] = [];
 function updateGapMarkers(gaps: RouteGap[]): void {
   for (const marker of routeGapMarkers) marker.remove();
   routeGapMarkers = [];
@@ -3413,7 +3450,7 @@ function updateGapMarkers(gaps: RouteGap[]): void {
       event.stopPropagation();
       map.flyTo({ center: gap.mid, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
     });
-    const marker = new Marker({ element: el, anchor: 'center' })
+    const marker = createMapMarker({ element: el, anchor: 'center' })
       .setLngLat(gap.mid)
       .addTo(map);
     routeGapMarkers.push(marker);
@@ -4095,7 +4132,7 @@ function updateRoadNodeUi(): void {
     const point = liveNodePoint(node.id) ?? [node.lon, node.lat];
     const el = document.createElement('div');
     el.className = 'road-node-marker';
-    roadNodeMarker = new Marker({ element: el, anchor: 'center' }).setLngLat(point).addTo(map);
+    roadNodeMarker = createMapMarker({ element: el, anchor: 'center' }).setLngLat(point).addTo(map);
   }
   const panel = document.getElementById('road-node-panel');
   if (!panel) return;
@@ -8565,7 +8602,7 @@ function updateProTip(): void {
   const el = document.getElementById('pro-tip');
   if (!el) return;
   // Панель подсказок показывается в обоих режимах — и в простом, и в Pro.
-  el.textContent = PRO_TIPS[proTipIndex % PRO_TIPS.length] ?? '';
+  el.textContent = t(PRO_TIPS[proTipIndex % PRO_TIPS.length] ?? '');
 }
 window.setInterval(() => {
   proTipIndex = (proTipIndex + 1) % PRO_TIPS.length;
@@ -11932,12 +11969,12 @@ function setGeoButtonsDisabled(disabled: boolean): void {
 function findMyLocation(): void {
   if (geoBusy) return;
   if (!('geolocation' in navigator)) {
-    setGeolocationStatus('Браузер не поддерживает геолокацию', true);
+    setGeolocationStatus(t('Браузер не поддерживает геолокацию'), true);
     return;
   }
   geoBusy = true;
   setGeoButtonsDisabled(true);
-  setGeolocationStatus('Определяем ваше местоположение…');
+  setGeolocationStatus(t('Определяем ваше местоположение…'));
   try {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -11947,9 +11984,10 @@ function findMyLocation(): void {
         const lon = pos.coords.longitude;
         suppressFollowUntil = Date.now() + 1500;
         map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 16), duration: 900, essential: true });
-        setGeolocationStatus('Вы здесь: ' + lat.toFixed(5) + ', ' + lon.toFixed(5));
-        setStatus('Вы здесь: ' + lat.toFixed(5) + ', ' + lon.toFixed(5));
-        setDriveStatus('Телепорт к вашему местоположению');
+        const hereText = tFormat('Вы здесь: {lat}, {lon}', { lat: lat.toFixed(5), lon: lon.toFixed(5) });
+        setGeolocationStatus(hereText);
+        setStatus(hereText);
+        setDriveStatus(t('Телепорт к вашему местоположению'));
         void resolveCountryForPoint(lat, lon);
         hideWelcome();
       },
@@ -11957,10 +11995,10 @@ function findMyLocation(): void {
         geoBusy = false;
         setGeoButtonsDisabled(false);
         const message = error.code === 1
-          ? 'Доступ к геолокации запрещён — разрешите его в браузере'
+          ? t('Доступ к геолокации запрещён — разрешите его в браузере')
           : error.code === 2
-            ? 'Не удалось определить местоположение'
-            : 'Время ожидания геолокации истекло';
+            ? t('Не удалось определить местоположение')
+            : t('Время ожидания геолокации истекло');
         setGeolocationStatus(message, true);
         setStatus(message, 'error');
       },
@@ -11969,7 +12007,7 @@ function findMyLocation(): void {
   } catch {
     geoBusy = false;
     setGeoButtonsDisabled(false);
-    setGeolocationStatus('Не удалось запросить геолокацию', true);
+    setGeolocationStatus(t('Не удалось запросить геолокацию'), true);
   }
 }
 
@@ -11987,7 +12025,7 @@ async function updateWelcomeLocation(): Promise<void> {
   const center = map.getCenter();
   const lat = center.lat;
   const lon = center.lng;
-  textEl.textContent = 'Определяем город…';
+  textEl.textContent = t('Определяем город…');
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 6000);
@@ -12008,15 +12046,22 @@ async function updateWelcomeLocation(): Promise<void> {
     // Nominatim для Татарстана отдаёт просто «Татарстан» — добавляем «Республика».
     const region = rawRegion === 'Татарстан' ? 'Республика Татарстан' : rawRegion;
     if (city) {
-      textEl.textContent = 'Вы находитесь в городе ' + city + (region && region !== city ? ', ' + region : '')
-        + '. Остаться здесь или перейти в другую локацию?';
+      const hasRegion = !!region && region !== city;
+      textEl.textContent = tFormat(
+        hasRegion
+          ? 'Вы находитесь в городе {city}, {region}. Остаться здесь или перейти в другую локацию?'
+          : 'Вы находитесь в городе {city}. Остаться здесь или перейти в другую локацию?',
+        { city, region },
+      );
     } else {
-      textEl.textContent = 'Вы находитесь в точке ' + lat.toFixed(5) + ', ' + lon.toFixed(5)
-        + '. Остаться здесь или перейти в другую локацию?';
+      textEl.textContent = tFormat('Вы находитесь в точке {lat}, {lon}. Остаться здесь или перейти в другую локацию?', {
+        lat: lat.toFixed(5), lon: lon.toFixed(5),
+      });
     }
   } catch {
-    textEl.textContent = 'Вы находитесь в точке ' + lat.toFixed(5) + ', ' + lon.toFixed(5)
-      + '. Остаться здесь или перейти в другую локацию?';
+    textEl.textContent = tFormat('Вы находитесь в точке {lat}, {lon}. Остаться здесь или перейти в другую локацию?', {
+      lat: lat.toFixed(5), lon: lon.toFixed(5),
+    });
   }
 }
 // Приветствие «Что будем делать?» показываем не на каждом обновлении страницы, а с паузой:
@@ -12069,7 +12114,7 @@ async function welcomeJump(): Promise<void> {
   if (!input || !statusEl) return;
   const text = input.value.trim();
   if (!text) {
-    statusEl.textContent = 'Введите город, адрес или координаты';
+    statusEl.textContent = t('Введите город, адрес или координаты');
     statusEl.classList.add('error');
     return;
   }
@@ -12082,12 +12127,12 @@ async function welcomeJump(): Promise<void> {
     suppressFollowUntil = Date.now() + 1500;
     map.flyTo({ center: [geo.lon, geo.lat], zoom: Math.max(map.getZoom(), 17), duration: 900 });
     void resolveCountryForPoint(geo.lat, geo.lon);
-    setMsg('Переход: ' + geo.lat.toFixed(5) + ', ' + geo.lon.toFixed(5));
+    setMsg(tFormat('Переход: {lat}, {lon}', { lat: geo.lat.toFixed(5), lon: geo.lon.toFixed(5) }));
     if (welcomeJumpStandalone) { hideWelcome(); welcomeJumpStandalone = false; }
     else setWelcomeView('actions');
     return;
   }
-  setMsg('Поиск «' + text + '»…');
+  setMsg(tFormat('Поиск «{text}»…', { text }));
   try {
     const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=ru&q='
       + encodeURIComponent(text);
@@ -12096,7 +12141,7 @@ async function welcomeJump(): Promise<void> {
     const list = await res.json() as Array<{ display_name?: string; lat?: string; lon?: string; boundingbox?: string[]; address?: Record<string, string> }>;
     const hit = Array.isArray(list) ? list[0] : null;
     if (!hit || !hit.lat || !hit.lon) {
-      setMsg('Не найдено: ' + text, true);
+      setMsg(tFormat('Не найдено: {text}', { text }), true);
       return;
     }
     const lat = Number(hit.lat);
@@ -12120,11 +12165,11 @@ async function welcomeJump(): Promise<void> {
     } else {
       map.flyTo({ center: [lon, lat], zoom: 14, duration: 900 });
     }
-    setMsg('Найдено: ' + (hit.display_name || text));
+    setMsg(tFormat('Найдено: {result}', { result: hit.display_name || text }));
     if (welcomeJumpStandalone) { hideWelcome(); welcomeJumpStandalone = false; }
     else setWelcomeView('actions');
   } catch (error) {
-    setMsg('Ошибка поиска: ' + (error instanceof Error ? error.message : String(error)), true);
+    setMsg(tFormat('Ошибка поиска: {error}', { error: error instanceof Error ? error.message : String(error) }), true);
   }
 }
 
