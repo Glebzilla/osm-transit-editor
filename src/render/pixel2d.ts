@@ -100,36 +100,160 @@ function relationWayDirections(relation: OsmRelation, data: OsmData): Map<number
   return dirs;
 }
 
-/** Смещение экранной полилинии на offsetPx вправо от направления движения (отрицательное — влево). */
-function offsetScreenLine(points: Array<{ x: number; y: number }>, offsetPx: number): Array<{ x: number; y: number }> {
-  const n = points.length;
-  if (n < 2 || Math.abs(offsetPx) < 0.01) return points;
-  const normals: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i < n - 1; i++) {
-    const dx = points[i + 1].x - points[i].x;
-    const dy = points[i + 1].y - points[i].y;
-    const len = Math.hypot(dx, dy);
-    if (len < 1e-6) { normals.push({ x: 0, y: 0 }); continue; }
-    // Правая сторона по ходу движения в экранных координатах (ось Y вниз)
-    normals.push({ x: -dy / len, y: dx / len });
+/**
+ * Смещение экранной полилинии на offsetPx вправо от направления движения
+ * (отрицательное — влево). На внутренней стороне крутых поворотов/петель
+ * смещение локально ограничивается радиусом кривизны, чтобы линия не
+ * выворачивалась и не образовывала петли.
+ */
+export function offsetScreenLine(points: Array<{ x: number; y: number }>, offsetPx: number): Array<{ x: number; y: number }> {
+  if (Math.abs(offsetPx) < 0.01 || points.length < 2) return points;
+  // Убираем повторяющиеся подряд точки (стыки way и т. п.)
+  const pts: Array<{ x: number; y: number }> = [];
+  for (const p of points) {
+    const last = pts[pts.length - 1];
+    if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 0.3) pts.push({ x: p.x, y: p.y });
   }
-  const out: Array<{ x: number; y: number }> = new Array(n);
+  if (pts.length < 2) return points;
+  const closed = pts.length >= 3 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) <= 0.6;
+  if (closed) pts.pop();
+  const n = pts.length;
+  if (n < 2) return points;
+  const segCount = closed ? n : n - 1;
+  const dirs: Array<{ x: number; y: number }> = [];
+  const normals: Array<{ x: number; y: number }> = [];
+  const lens: number[] = [];
+  for (let i = 0; i < segCount; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    const dx = b.x - a.x; const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    lens.push(len);
+    if (len < 1e-6) {
+      dirs.push(dirs[dirs.length - 1] ?? { x: 1, y: 0 });
+      normals.push(normals[normals.length - 1] ?? { x: 0, y: 1 });
+    } else {
+      const ux = dx / len; const uy = dy / len;
+      dirs.push({ x: ux, y: uy });
+      // Правая сторона по ходу движения в экранных координатах (ось Y вниз)
+      normals.push({ x: -uy, y: ux });
+    }
+  }
+  const vertexNormal = (i: number): { x: number; y: number; scale: number } => {
+    if (!closed && i === 0) return { x: normals[0].x, y: normals[0].y, scale: 1 };
+    if (!closed && i === n - 1) return { x: normals[segCount - 1].x, y: normals[segCount - 1].y, scale: 1 };
+    const prevIndex = closed ? (i - 1 + segCount) % segCount : i - 1;
+    const nextIndex = closed ? i : i;
+    const a = normals[prevIndex]; const b = normals[nextIndex];
+    const sx = a.x + b.x; const sy = a.y + b.y;
+    const sl = Math.hypot(sx, sy);
+    if (sl < 1e-4) return { x: a.x, y: a.y, scale: 1 };
+    const nx = sx / sl; const ny = sy / sl;
+    // Miter-пересечение соседних смещённых сегментов (с ограничением, чтобы не было длинных «шипов»).
+    const dot = nx * b.x + ny * b.y;
+    const scale = dot > 0.05 ? Math.min(2, 1 / Math.max(0.5, dot)) : 1;
+    return { x: nx, y: ny, scale };
+  };
+  const edgeTurn = (i: number): { prev: number; next: number; cross: number; sinHalf: number; minLen: number } | null => {
+    if (!closed && (i === 0 || i === n - 1)) return null;
+    const prevIndex = closed ? (i - 1 + segCount) % segCount : i - 1;
+    const nextIndex = closed ? i : i;
+    const d1 = dirs[prevIndex]; const d2 = dirs[nextIndex];
+    const dot = clamp(d1.x * d2.x + d1.y * d2.y, -1, 1);
+    const cross = d1.x * d2.y - d1.y * d2.x;
+    const sinHalf = Math.sin(Math.acos(dot) / 2);
+    return { prev: prevIndex, next: nextIndex, cross, sinHalf, minLen: Math.min(lens[prevIndex], lens[nextIndex]) };
+  };
+  // Предел смещения на каждой вершине: на внутренней стороне поворота не больше 0.7 радиуса кривизны.
+  const limits: number[] = new Array(n).fill(Infinity);
   for (let i = 0; i < n; i++) {
-    if (i === 0) {
-      out[i] = { x: points[i].x + normals[0].x * offsetPx, y: points[i].y + normals[0].y * offsetPx };
-      continue;
+    const turn = edgeTurn(i);
+    if (!turn) continue;
+    if (offsetPx * turn.cross > 0.001 && turn.sinHalf > 0.015) {
+      const radius = turn.minLen / (2 * turn.sinHalf);
+      limits[i] = Math.max(0, radius * 0.7);
     }
-    if (i === n - 1) {
-      const last = normals[n - 2];
-      out[i] = { x: points[i].x + last.x * offsetPx, y: points[i].y + last.y * offsetPx };
-      continue;
+  }
+  if (!closed) {
+    // На концах открытой линии берём ограничение соседней вершины, чтобы не было резкого скачка в дугу.
+    limits[0] = Math.min(limits[0], limits[1] ?? Infinity);
+    limits[n - 1] = Math.min(limits[n - 1], limits[n - 2] ?? Infinity);
+  }
+  // Слегка сглаживаем ограничение по соседним вершинам, чтобы линия не ломалась на стыках.
+  const smoothLimits = limits.slice();
+  for (let i = 0; i < n; i++) {
+    if (!Number.isFinite(limits[i])) {
+      if (i > 0 && Number.isFinite(limits[i - 1])) smoothLimits[i] = Math.min(smoothLimits[i], limits[i - 1]);
+      if (i + 1 < n && Number.isFinite(limits[i + 1])) smoothLimits[i] = Math.min(smoothLimits[i], limits[i + 1]);
     }
-    const a = normals[i - 1]; const b = normals[i];
-    let nx = a.x + b.x; let ny = a.y + b.y;
-    const nl = Math.hypot(nx, ny);
-    if (nl < 1e-6) { nx = a.x; ny = a.y; } else { nx /= nl; ny /= nl; }
-    // Без miter-удлинения на острых углах: иначе на сложных поворотах получаются длинные «шипы».
-    out[i] = { x: points[i].x + nx * offsetPx, y: points[i].y + ny * offsetPx };
+  }
+  const out: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < n; i++) {
+    const vn = vertexNormal(i);
+    const magnitude = Math.min(Math.abs(offsetPx), smoothLimits[i]);
+    const localOffset = Math.sign(offsetPx) * magnitude * vn.scale;
+    out.push({ x: pts[i].x + vn.x * localOffset, y: pts[i].y + vn.y * localOffset });
+  }
+  if (closed && out.length > 1) out.push({ x: out[0].x, y: out[0].y });
+  return out;
+}
+
+/** Для линейного маршрута: если кусок линии случайно оказался развёрнут, ориентируем его от первой остановки к последней. */
+function orientRouteLinesFromStops(relation: OsmRelation, data: OsmData, lines: LonLat[][]): LonLat[][] {
+  if (lines.length === 0) return lines;
+  const stopMembers = relation.members.filter((member) =>
+    member.type === 'node' && (member.role === 'stop' || member.role.startsWith('stop_')));
+  if (stopMembers.length < 2) return lines;
+  const firstNode = data.nodes.get(stopMembers[0].ref);
+  const lastNode = data.nodes.get(stopMembers[stopMembers.length - 1].ref);
+  if (!firstNode || !lastNode) return lines;
+  const firstPoint: LonLat = [firstNode.lon, firstNode.lat];
+  const lastPoint: LonLat = [lastNode.lon, lastNode.lat];
+  if (distanceMeters(firstPoint, lastPoint) < 30) return lines;
+  const firstLine = lines[0];
+  const lastLine = lines[lines.length - 1];
+  const start = firstLine[0];
+  const end = lastLine[lastLine.length - 1];
+  const forwardScore = distanceMeters(start, firstPoint) + distanceMeters(end, lastPoint);
+  const backwardScore = distanceMeters(end, firstPoint) + distanceMeters(start, lastPoint);
+  if (backwardScore + 5 < forwardScore) {
+    return [...lines].reverse().map((line) => [...line].reverse());
+  }
+  return lines;
+}
+
+/** Выровнять направление разорванных кусков линии маршрута по общему ходу движения. */
+function orientLinesConsistently(lines: LonLat[][]): LonLat[][] {
+  const out: LonLat[][] = [];
+  let prevEnd: LonLat | null = null;
+  let prevDir: { x: number; y: number } | null = null;
+  for (const raw of lines) {
+    if (!raw || raw.length < 2) continue;
+    let line = raw.map((c) => [c[0], c[1]] as LonLat);
+    if (prevEnd && prevDir) {
+      const startDist = distanceMeters(prevEnd, line[0]);
+      const endDist = distanceMeters(prevEnd, line[line.length - 1]);
+      if (startDist > 2 && endDist > 2) {
+        // Разрыв (не загруженный way / пропуск): не даём куску развернуться на 180°.
+        const latRad = ((prevEnd[1] + line[0][1]) / 2) * Math.PI / 180;
+        const mx = 111320 * Math.cos(latRad); const my = 110540;
+        const vx = (line[line.length - 1][0] - line[0][0]) * mx;
+        const vy = (line[line.length - 1][1] - line[0][1]) * my;
+        const vl = Math.hypot(vx, vy);
+        if (vl > 1e-6 && (vx * prevDir.x + vy * prevDir.y) / vl < -0.2) {
+          line = line.reverse();
+        }
+      }
+    }
+    out.push(line);
+    prevEnd = line[line.length - 1];
+    const latRad = (line[line.length - 1][1] || 0) * Math.PI / 180;
+    const mx = 111320 * Math.cos(latRad); const my = 110540;
+    const ax = line[line.length - 2][0] * mx; const ay = line[line.length - 2][1] * my;
+    const bx = line[line.length - 1][0] * mx; const by = line[line.length - 1][1] * my;
+    const dx = bx - ax; const dy = by - ay;
+    const dl = Math.hypot(dx, dy);
+    if (dl > 0.01) prevDir = { x: dx / dl, y: dy / dl };
   }
   return out;
 }
@@ -250,7 +374,8 @@ export class PixelRoutesLayer {
     this.groups = groups.slice();
     this.lines.clear();
     for (const group of groups) {
-      this.lines.set(group.relation.id, routeLines(group.relation, data));
+      const routed = orientRouteLinesFromStops(group.relation, data, routeLines(group.relation, data));
+      this.lines.set(group.relation.id, orientLinesConsistently(routed));
     }
     this.rebuildLanes();
     this.map.requestRender();
