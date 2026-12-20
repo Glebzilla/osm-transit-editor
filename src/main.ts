@@ -12436,10 +12436,51 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
   if (focusTarget) focusTarget.focus();
 }
 
+/** Похож ли черновик на кольцевой: совпадают начало/конец пути или первая и последняя остановки. */
+function isDraftCircularRoute(): boolean {
+  if (!draft) return false;
+  const stops = draft.stops.filter((member) => (member.role ?? 'stop') !== 'platform');
+  if (stops.length >= 2) {
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    if (first.stopId === last.stopId) return true;
+    const pointOf = (member: RouteStop): LonLat | null => {
+      if (member.created) return [member.created.lon, member.created.lat];
+      const created = createdStops.find((item) => item.tempId === member.stopId);
+      if (created) return [created.lon, created.lat];
+      const node = data.nodes.get(member.stopId);
+      return node ? [node.lon, node.lat] : null;
+    };
+    const a = pointOf(first);
+    const b = pointOf(last);
+    if (a && b && distanceMeters(a, b) <= 25) return true;
+  }
+  if (draft.path.length >= 3) {
+    const a = draft.path[0];
+    const b = draft.path[draft.path.length - 1];
+    if (distanceMeters(a, b) <= 25) {
+      let total = 0;
+      for (let i = 1; i < draft.path.length; i++) total += distanceMeters(draft.path[i - 1], draft.path[i]);
+      if (total >= 80) return true;
+    }
+  }
+  return false;
+}
+
+function updateFinishRoundtripSuggestion(): void {
+  const box = document.getElementById('finish-roundtrip-suggest');
+  const toggle = document.getElementById('finish-roundtrip-toggle') as HTMLInputElement | null;
+  if (!box || !toggle) return;
+  const show = finishContext.mode === 'new' && isDraftCircularRoute();
+  box.classList.toggle('hidden', !show);
+  if (show) toggle.checked = isRoundtripTags({ roundtrip: routeTagValue('roundtrip') });
+}
+
 function renderFinishTags(focusRow?: RouteTagRow): void {
   const list = document.getElementById('finish-tags');
   if (!list) return;
   list.textContent = '';
+  updateFinishRoundtripSuggestion();
   if (finishContext.mode === 'edit') {
     renderFinishEditTags(focusRow);
     return;
@@ -20323,6 +20364,13 @@ function bindUi(): void {
   });
   document.getElementById('finish-prev')?.addEventListener('click', () => {
     if (finishStep > 1) setFinishStep((finishStep - 1) as FinishStep);
+  });
+  (document.getElementById('finish-roundtrip-toggle') as HTMLInputElement | null)?.addEventListener('change', (event) => {
+    const checked = (event.target as HTMLInputElement).checked;
+    setRouteTagValue('roundtrip', checked ? 'yes' : '');
+    renderFinishTags();
+    updateFinishHeader();
+    scheduleLocalDraftSave();
   });
   document.getElementById('finish-next')?.addEventListener('click', () => {
     if (finishStep < 3) {

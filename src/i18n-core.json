@@ -323,7 +323,8 @@
     "Поиск «{text}»…",
     "Не найдено: {text}",
     "Найдено: {result}",
-    "Ошибка поиска: {error}"
+    "Ошибка поиска: {error}",
+    "Похоже, маршрут кольцевой — отметить как кольцевой?"
   ],
   "translations": {
     "en": {
@@ -649,7 +650,8 @@
       "Поиск «{text}»…": "Searching «{text}»…",
       "Не найдено: {text}": "Not found: {text}",
       "Найдено: {result}": "Found: {result}",
-      "Ошибка поиска: {error}": "Search error: {error}"
+      "Ошибка поиска: {error}": "Search error: {error}",
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "Looks like a circular route — mark it as circular?"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -974,7 +976,8 @@
       "Поиск «{text}»…": "البحث عن «{text}»…",
       "Не найдено: {text}": "لم يُعثر على: {text}",
       "Найдено: {result}": "تم العثور على: {result}",
-      "Ошибка поиска: {error}": "خطأ في البحث: {error}"
+      "Ошибка поиска: {error}": "خطأ في البحث: {error}",
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "يبدو أن المسار دائري — هل تريد وضع علامة مسار دائري؟"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1299,7 +1302,8 @@
       "Поиск «{text}»…": "搜索 «{text}»…",
       "Не найдено: {text}": "未找到：{text}",
       "Найдено: {result}": "已找到：{result}",
-      "Ошибка поиска: {error}": "搜索错误：{error}"
+      "Ошибка поиска: {error}": "搜索错误：{error}",
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "看起来是环线——要标记为环线吗？"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -1624,7 +1628,8 @@
       "Поиск «{text}»…": "Recherche de «{text}»…",
       "Не найдено: {text}": "Introuvable : {text}",
       "Найдено: {result}": "Trouvé : {result}",
-      "Ошибка поиска: {error}": "Erreur de recherche : {error}"
+      "Ошибка поиска: {error}": "Erreur de recherche : {error}",
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "On dirait un itinéraire circulaire — le marquer comme circulaire ?"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -1949,7 +1954,8 @@
       "Поиск «{text}»…": "Buscando «{text}»…",
       "Не найдено: {text}": "No encontrado: {text}",
       "Найдено: {result}": "Encontrado: {result}",
-      "Ошибка поиска: {error}": "Error de búsqueda: {error}"
+      "Ошибка поиска: {error}": "Error de búsqueda: {error}",
+      "Похоже, маршрут кольцевой — отметить как кольцевой?": "Parece una ruta circular: ¿marcarla como circular?"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",

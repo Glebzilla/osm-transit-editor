@@ -2630,6 +2630,13 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .pending-deletion-row button { flex: none; padding: 2px 6px; font-size: 10px; }
 
 .wizard-roundtrip { margin-top: 8px; }
+.finish-roundtrip-suggest {
+  display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; padding: 8px 10px;
+  border: 1px solid rgba(255, 212, 92, 0.38); border-radius: 8px;
+  background: rgba(255, 212, 92, 0.09); color: var(--text); font-size: 12px; line-height: 1.35; cursor: pointer;
+}
+.finish-roundtrip-suggest input { width: auto; margin: 0; flex: 0 0 auto; }
+.finish-roundtrip-suggest small { color: var(--muted); font-size: 10px; flex: 0 0 auto; }
 
 /* Недоступная копия у несохранённого изменённого маршрута + окно disused */
 .start-choice:disabled { opacity: 0.55; cursor: not-allowed; filter: grayscale(0.25); }
