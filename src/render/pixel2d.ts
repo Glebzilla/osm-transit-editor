@@ -557,11 +557,14 @@ function transitSprite(kind: TransitSpriteKind, body: string, bulbs: string[]): 
   const outline = shadeHexColor(body, -0.42);
   const iconInk = colorLuminance(body) > 0.18 ? '#111827' : '#ffffff';
 
-  // Колёса (тёмные пиксельные выступы сверху и снизу кузова)
-  spritePixel(ctx, 8, 2, 6, 2, '#111827');
-  spritePixel(ctx, 42, 2, 6, 2, '#111827');
-  spritePixel(ctx, 8, 16, 6, 2, '#111827');
-  spritePixel(ctx, 42, 16, 6, 2, '#111827');
+  // Колёса (тёмные пиксельные выступы сверху и снизу кузова).
+  // У трамвая колёс не рисуем — он идёт по рельсам, колёсные пары скрыты кузовом.
+  if (kind !== 'tram') {
+    spritePixel(ctx, 8, 2, 6, 2, '#111827');
+    spritePixel(ctx, 42, 2, 6, 2, '#111827');
+    spritePixel(ctx, 8, 16, 6, 2, '#111827');
+    spritePixel(ctx, 42, 16, 6, 2, '#111827');
+  }
 
   // Кузов со ступенчатыми (пиксельно скруглёнными) углами: 54×12
   spritePixel(ctx, 3, 4, 52, 12, outline);
@@ -577,13 +580,13 @@ function transitSprite(kind: TransitSpriteKind, body: string, bulbs: string[]): 
 
   // Обозначение типа транспорта
   if (kind === 'trolleybus') {
-    // Две штанги с токосъёмниками (как на рисунке)
-    spritePixel(ctx, 21, 9, 2, 2, '#111827');
-    spritePixel(ctx, 23, 11, 2, 2, '#111827');
-    spriteLine(ctx, 21, 9, 28, 0, iconInk);
-    spriteLine(ctx, 23, 11, 30, 2, iconInk);
-    spritePixel(ctx, 27, 0, 2, 2, iconInk);
-    spritePixel(ctx, 29, 2, 2, 2, iconInk);
+    // Две штанги с токосъёмниками: наклонены назад (к корме слева), а не вперёд.
+    spritePixel(ctx, 28, 9, 2, 2, '#111827');
+    spritePixel(ctx, 26, 11, 2, 2, '#111827');
+    spriteLine(ctx, 30, 9, 23, 0, iconInk);
+    spriteLine(ctx, 28, 11, 21, 2, iconInk);
+    spritePixel(ctx, 22, 0, 2, 2, iconInk);
+    spritePixel(ctx, 20, 2, 2, 2, iconInk);
   } else if (kind === 'tram' || kind === 'rail') {
     // Дуга токоприёмника
     const cx = 24; const cy = 10; const r = 4;
