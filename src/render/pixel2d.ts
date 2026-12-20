@@ -472,6 +472,8 @@ export class PixelRoutesLayer {
 type TransitSpriteKind = 'bus' | 'ebus' | 'trolleybus' | 'tram' | 'rail';
 const TRANSIT_SPRITE_W = 46;
 const TRANSIT_SPRITE_H = 20;
+/** Спрайты рисуются в 2× разрешении: пиксель-арт остаётся чётким, а номера — читаемыми. */
+const TRANSIT_SPRITE_SCALE = 2;
 const transitSpriteCache = new Map<string, HTMLCanvasElement>();
 
 function parseHexColor(color: string | null | undefined): [number, number, number] | null {
@@ -545,11 +547,11 @@ function transitSprite(kind: TransitSpriteKind, body: string, ref: string, bulbs
   const cached = transitSpriteCache.get(key);
   if (cached) return cached;
   const canvas = document.createElement('canvas');
-  canvas.width = TRANSIT_SPRITE_W;
-  canvas.height = TRANSIT_SPRITE_H;
+  canvas.width = TRANSIT_SPRITE_W * TRANSIT_SPRITE_SCALE;
+  canvas.height = TRANSIT_SPRITE_H * TRANSIT_SPRITE_SCALE;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
-  ctx.imageSmoothingEnabled = false;
+  ctx.scale(TRANSIT_SPRITE_SCALE, TRANSIT_SPRITE_SCALE);
   const ink = contrastInkFor(body);
   const outline = shadeHexColor(body, -0.42);
   const iconInk = colorLuminance(body) > 0.18 ? '#111827' : '#ffffff';
@@ -668,7 +670,8 @@ function drawFigurePixel(ctx: CanvasRenderingContext2D, x: number, y: number, he
   ctx.imageSmoothingEnabled = false;
   ctx.save();
   ctx.translate(Math.round(x), Math.round(y));
-  if (mode !== 'foot') ctx.rotate(((headingDeg - bearingDeg) * Math.PI) / 180);
+  if (mode === 'foot') ctx.rotate(((headingDeg - bearingDeg) * Math.PI) / 180);
+  else ctx.rotate(((headingDeg - bearingDeg - 90) * Math.PI) / 180);
   const shirt = ['#ff3d81', '#00d9ff', '#7cff3a', '#ffd21f', '#c44dff', '#ff5a36'][seed % 6];
   if (mode === 'bicycle') {
     spritePixel(ctx, -4, 0, 3, 3, '#111827');
@@ -825,8 +828,11 @@ export class PixelFleetLayer {
       const sprite = transitSprite(spriteKind, v.body, v.ref, v.bulbs);
       ctx.save();
       ctx.translate(Math.round(pt.x), Math.round(pt.y));
-      ctx.rotate(((pose.heading - bearing) * Math.PI) / 180);
+      // Спрайт нарисован «носом» вправо (+X): для курса по часовой от севера поворачиваем на -90°.
+      ctx.rotate(((pose.heading - bearing - 90) * Math.PI) / 180);
+      ctx.imageSmoothingEnabled = true;
       ctx.drawImage(sprite, -spriteW / 2, -spriteH / 2, spriteW, spriteH);
+      ctx.imageSmoothingEnabled = false;
       ctx.restore();
     }
     ctx.imageSmoothingEnabled = prevSmooth;
@@ -887,8 +893,10 @@ export class PixelBusLayer {
       const sprite = transitSprite(transitKindForBus(p.kind), p.body, p.roofLabel, p.colors);
       ctx.save();
       ctx.translate(Math.round(pt.x), Math.round(pt.y));
-      ctx.rotate(((p.heading - bearing) * Math.PI) / 180);
+      ctx.rotate(((p.heading - bearing - 90) * Math.PI) / 180);
+      ctx.imageSmoothingEnabled = true;
       ctx.drawImage(sprite, -spriteW / 2, -spriteH / 2, spriteW, spriteH);
+      ctx.imageSmoothingEnabled = false;
       ctx.restore();
     }
     if (p.terminalBreak && !figure) {
