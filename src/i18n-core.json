@@ -413,7 +413,15 @@
     "✕ Уложена неправильно (incorrect)",
     "◇ Примитивная / случайная (primitive)",
     "✕ Нет (no)",
-    "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет"
+    "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет",
+    "Посмотреть справку для тега в OSM wiki",
+    "Перейти к истории использования тега в OSM",
+    "Перейти на Taginfo",
+    "Перейти к Taginfo (Geofabrik RU)",
+    "Копировать ключ",
+    "Копировать значение",
+    "Копировать key=value",
+    "Скопировано: {text}"
   ],
   "translations": {
     "en": {
@@ -829,7 +837,15 @@
       "✕ Уложена неправильно (incorrect)": "✕ Laid incorrectly (incorrect)",
       "◇ Примитивная / случайная (primitive)": "◇ Primitive / incidental (primitive)",
       "✕ Нет (no)": "✕ None (no)",
-      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "Tactile paving (tactile_paving): yes — present and laid correctly; partial — partly; incorrect — laid incorrectly; contrasted — contrasted; primitive — primitive/incidental; no — none"
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "Tactile paving (tactile_paving): yes — present and laid correctly; partial — partly; incorrect — laid incorrectly; contrasted — contrasted; primitive — primitive/incidental; no — none",
+      "Посмотреть справку для тега в OSM wiki": "View tag help on the OSM wiki",
+      "Перейти к истории использования тега в OSM": "Open OSM tag history",
+      "Перейти на Taginfo": "Go to Taginfo",
+      "Перейти к Taginfo (Geofabrik RU)": "Go to Taginfo (Geofabrik RU)",
+      "Копировать ключ": "Copy key",
+      "Копировать значение": "Copy value",
+      "Копировать key=value": "Copy key=value",
+      "Скопировано: {text}": "Copied: {text}"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1244,7 +1260,15 @@
       "✕ Уложена неправильно (incorrect)": "✕ مرصوف بشكل خاطئ (incorrect)",
       "◇ Примитивная / случайная (primitive)": "◇ بدائي / عابر (primitive)",
       "✕ Нет (no)": "✕ لا يوجد (no)",
-      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "البلاط الحسي (tactile_paving): yes — موجود ومرصوف بشكل صحيح؛ partial — جزئي؛ incorrect — مرصوف بشكل خاطئ؛ contrasted — متباين؛ primitive — بدائي/عابر؛ no — لا يوجد"
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "البلاط الحسي (tactile_paving): yes — موجود ومرصوف بشكل صحيح؛ partial — جزئي؛ incorrect — مرصوف بشكل خاطئ؛ contrasted — متباين؛ primitive — بدائي/عابر؛ no — لا يوجد",
+      "Посмотреть справку для тега в OSM wiki": "عرض مساعدة الوسم في OSM wiki",
+      "Перейти к истории использования тега в OSM": "الانتقال إلى تاريخ استخدام الوسم في OSM",
+      "Перейти на Taginfo": "الانتقال إلى Taginfo",
+      "Перейти к Taginfo (Geofabrik RU)": "الانتقال إلى Taginfo (Geofabrik RU)",
+      "Копировать ключ": "نسخ المفتاح",
+      "Копировать значение": "نسخ القيمة",
+      "Копировать key=value": "نسخ key=value",
+      "Скопировано: {text}": "تم النسخ: {text}"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1659,7 +1683,15 @@
       "✕ Уложена неправильно (incorrect)": "✕ 铺设不正确（incorrect）",
       "◇ Примитивная / случайная (primitive)": "◇ 简易/偶然（primitive）",
       "✕ Нет (no)": "✕ 无（no）",
-      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "盲道（tactile_paving）：yes — 有且铺设正确；partial — 部分；incorrect — 铺设不正确；contrasted — 高对比度；primitive — 简易/偶然；no — 无"
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "盲道（tactile_paving）：yes — 有且铺设正确；partial — 部分；incorrect — 铺设不正确；contrasted — 高对比度；primitive — 简易/偶然；no — 无",
+      "Посмотреть справку для тега в OSM wiki": "在 OSM Wiki 上查看标签说明",
+      "Перейти к истории использования тега в OSM": "查看 OSM 标签使用历史",
+      "Перейти на Taginfo": "前往 Taginfo",
+      "Перейти к Taginfo (Geofabrik RU)": "前往 Taginfo（Geofabrik RU）",
+      "Копировать ключ": "复制键",
+      "Копировать значение": "复制值",
+      "Копировать key=value": "复制 key=value",
+      "Скопировано: {text}": "已复制：{text}"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2074,7 +2106,15 @@
       "✕ Уложена неправильно (incorrect)": "✕ Posé incorrectement (incorrect)",
       "◇ Примитивная / случайная (primitive)": "◇ Primitif / accidentel (primitive)",
       "✕ Нет (no)": "✕ Aucun (no)",
-      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "Revêtement podotactile (tactile_paving) : yes — présent et posé correctement ; partial — partiellement ; incorrect — posé incorrectement ; contrasted — contrasté ; primitive — primitif/accidentel ; no — aucun"
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "Revêtement podotactile (tactile_paving) : yes — présent et posé correctement ; partial — partiellement ; incorrect — posé incorrectement ; contrasted — contrasté ; primitive — primitif/accidentel ; no — aucun",
+      "Посмотреть справку для тега в OSM wiki": "Voir l'aide du tag sur le wiki OSM",
+      "Перейти к истории использования тега в OSM": "Ouvrir l'historique du tag dans OSM",
+      "Перейти на Taginfo": "Aller sur Taginfo",
+      "Перейти к Taginfo (Geofabrik RU)": "Aller sur Taginfo (Geofabrik RU)",
+      "Копировать ключ": "Copier la clé",
+      "Копировать значение": "Copier la valeur",
+      "Копировать key=value": "Copier key=value",
+      "Скопировано: {text}": "Copié : {text}"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -2489,7 +2529,15 @@
       "✕ Уложена неправильно (incorrect)": "✕ Colocado incorrectamente (incorrect)",
       "◇ Примитивная / случайная (primitive)": "◇ Primitivo / accidental (primitive)",
       "✕ Нет (no)": "✕ No hay (no)",
-      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "Pavimento táctil (tactile_paving): yes — presente y colocado correctamente; partial — parcialmente; incorrect — colocado incorrectamente; contrasted — contrastado; primitive — primitivo/accidental; no — no hay"
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "Pavimento táctil (tactile_paving): yes — presente y colocado correctamente; partial — parcialmente; incorrect — colocado incorrectamente; contrasted — contrastado; primitive — primitivo/accidental; no — no hay",
+      "Посмотреть справку для тега в OSM wiki": "Ver la ayuda del etiqueta en la wiki de OSM",
+      "Перейти к истории использования тега в OSM": "Abrir el historial del etiqueta en OSM",
+      "Перейти на Taginfo": "Ir a Taginfo",
+      "Перейти к Taginfo (Geofabrik RU)": "Ir a Taginfo (Geofabrik RU)",
+      "Копировать ключ": "Copiar clave",
+      "Копировать значение": "Copiar valor",
+      "Копировать key=value": "Copiar key=value",
+      "Скопировано: {text}": "Copiado: {text}"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",

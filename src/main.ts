@@ -21923,6 +21923,83 @@ function restoreModeChips(): void {
   syncModeChips();
 }
 
+/** Ссылки для тега: OSM Wiki (Key:/Tag:), история тега (taghistory.raifer.tech), Taginfo и Taginfo Geofabrik RU. */
+function tagInfoLinks(key: string, value: string): Array<{ label: string; url: string }> {
+  const k = encodeURIComponent(key);
+  const v = encodeURIComponent(value);
+  const wiki = value
+    ? 'https://wiki.openstreetmap.org/wiki/Tag:' + k + '=' + v
+    : 'https://wiki.openstreetmap.org/wiki/Key:' + k;
+  const history = 'https://taghistory.raifer.tech/#/' + k + (value ? '/' + v : '');
+  const taginfo = (base: string): string => base + (value ? '/tags/' + k + '=' + v : '/keys/' + k);
+  return [
+    { label: 'Посмотреть справку для тега в OSM wiki', url: wiki },
+    { label: 'Перейти к истории использования тега в OSM', url: history },
+    { label: 'Перейти на Taginfo', url: taginfo('https://taginfo.openstreetmap.org') },
+    { label: 'Перейти к Taginfo (Geofabrik RU)', url: taginfo('https://taginfo.geofabrik.de/russia') },
+  ];
+}
+
+let tagContextMenuEl: HTMLDivElement | null = null;
+function closeTagContextMenu(): void {
+  if (!tagContextMenuEl) return;
+  tagContextMenuEl.remove();
+  tagContextMenuEl = null;
+}
+
+function openTagContextMenu(key: string, value: string, clientX: number, clientY: number): void {
+  closeTagContextMenu();
+  const menu = document.createElement('div');
+  menu.id = 'tag-context-menu';
+  menu.className = 'tag-context-menu';
+  menu.setAttribute('role', 'menu');
+  const head = document.createElement('div');
+  head.className = 'tag-context-menu-head';
+  head.textContent = key + (value ? '=' + value : '');
+  head.title = head.textContent;
+  menu.appendChild(head);
+  for (const link of tagInfoLinks(key, value)) {
+    const a = document.createElement('a');
+    a.className = 'tag-context-menu-item';
+    a.href = link.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.setAttribute('role', 'menuitem');
+    a.textContent = t(link.label);
+    a.addEventListener('click', () => closeTagContextMenu());
+    menu.appendChild(a);
+  }
+  const sep = document.createElement('div');
+  sep.className = 'tag-context-menu-sep';
+  menu.appendChild(sep);
+  const copyItems: Array<[string, string]> = [
+    ['Копировать ключ', key],
+    ['Копировать значение', value],
+    ['Копировать key=value', value ? key + '=' + value : ''],
+  ];
+  for (const [label, text] of copyItems) {
+    if (!text) continue;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tag-context-menu-item';
+    btn.setAttribute('role', 'menuitem');
+    btn.textContent = t(label);
+    btn.addEventListener('click', () => {
+      void navigator.clipboard?.writeText(text).then(
+        () => setDriveStatus(tFormat('Скопировано: {text}', { text })),
+        () => undefined,
+      );
+      closeTagContextMenu();
+    });
+    menu.appendChild(btn);
+  }
+  document.body.appendChild(menu);
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.max(4, Math.min(clientX, window.innerWidth - rect.width - 4)) + 'px';
+  menu.style.top = Math.max(4, Math.min(clientY, window.innerHeight - rect.height - 4)) + 'px';
+  tagContextMenuEl = menu;
+}
+
 function bindUi(): void {
   syncRptToggle();
   syncProToggle();
@@ -23288,6 +23365,26 @@ function bindUi(): void {
   document.addEventListener('pointerdown', (event) => {
     if (!mapMenuEl.contains(event.target as Node)) hideMapMenu();
   });
+  // Контекстное меню тега (правый клик по строке тега в любом списке тегов): OSM Wiki, Tag History, Taginfo.
+  document.addEventListener('contextmenu', (event) => {
+    const target = event.target as Element | null;
+    const row = target?.closest('.tag-row');
+    if (!row) return;
+    const key = (row.querySelector<HTMLInputElement>('.tag-key')?.value ?? '').trim();
+    if (!key) return;
+    const value = (row.querySelector<HTMLInputElement>('.tag-value')?.value ?? '').trim();
+    event.preventDefault();
+    openTagContextMenu(key, value, event.clientX, event.clientY);
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (tagContextMenuEl && !tagContextMenuEl.contains(event.target as Node)) closeTagContextMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeTagContextMenu();
+  });
+  document.addEventListener('scroll', () => closeTagContextMenu(), true);
+  window.addEventListener('resize', () => closeTagContextMenu());
+  window.addEventListener('blur', () => closeTagContextMenu());
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') hideMapMenu();
   });
