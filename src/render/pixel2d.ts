@@ -1183,6 +1183,16 @@ export class PixelXmasLayer {
   }
 }
 
+function tactileKindOf(tags: Record<string, string>): 'yes' | 'contrasted' | 'partial' | 'incorrect' | 'primitive' | null {
+  const raw = (tags.tactile_paving ?? '').trim().toLowerCase();
+  if (!raw || raw === 'no' || raw === 'none' || raw === 'unknown') return null;
+  if (raw === 'partial' || raw === 'half' || raw.includes(';')) return 'partial';
+  if (raw === 'incorrect' || raw === 'wrong' || raw === 'bad' || raw === 'limited') return 'incorrect';
+  if (raw === 'contrasted' || raw === 'contrast') return 'contrasted';
+  if (raw === 'primitive') return 'primitive';
+  return 'yes';
+}
+
 export class PixelAmenitiesLayer {
   readonly id = 'stop-amenities-3d';
   readonly order = 40;
@@ -1199,7 +1209,8 @@ export class PixelAmenitiesLayer {
       return tags.shelter === 'yes' || tags.shelter === 'shelter' || tags.bench === 'yes'
         || tags.bin === 'yes' || tags.waste_basket === 'yes' || tags.lit === 'yes'
         || (!!tags.departures_board && tags.departures_board !== 'no')
-        || (!!tags.departure_board && tags.departure_board !== 'no');
+        || (!!tags.departure_board && tags.departure_board !== 'no')
+        || tactileKindOf(tags) !== null;
     });
     this.map.requestRender();
   }
@@ -1255,6 +1266,26 @@ export class PixelAmenitiesLayer {
         ctx.fillStyle = board === 'realtime' ? '#22c55e' : '#fbbf24';
         ctx.fillRect(x + s * 4, y - s * 4, s, s);
         ctx.fillRect(x + s * 5, y - s * 4, s, s);
+      }
+      // Тактильная плитка — жёлтая полоска с выступами перед остановкой; неправильная — красно-оранжевая, частичная — половина.
+      const tactile = tactileKindOf(tags);
+      if (tactile) {
+        const fullW = s * 10;
+        const stripW = tactile === 'partial' ? Math.max(s * 4, Math.round(fullW / 2)) : fullW;
+        const stripX = tactile === 'partial' ? x - Math.round(fullW / 2) : x - Math.round(stripW / 2);
+        const stripY = y + s * 6;
+        const stripH = Math.max(2, s + 1);
+        ctx.fillStyle = '#11151c';
+        ctx.fillRect(stripX - 1, stripY - 1, stripW + 2, stripH + 2);
+        ctx.fillStyle = tactile === 'incorrect' ? '#ff5a36'
+          : tactile === 'primitive' ? '#d9b23c'
+            : tactile === 'contrasted' ? '#ffe94a' : '#ffd21f';
+        ctx.fillRect(stripX, stripY, stripW, stripH);
+        ctx.fillStyle = tactile === 'incorrect' ? '#ffe94a' : tactile === 'contrasted' ? '#ffffff' : '#fff59a';
+        const step = Math.max(3, Math.round(s * 1.6));
+        for (let sx = stripX + 1; sx + 1 < stripX + stripW; sx += step) {
+          ctx.fillRect(sx, stripY + 1, Math.max(1, s - 1), Math.max(1, stripH - 2));
+        }
       }
       // Детерминированные пиксельные человечки у платформы
       const count = (tags.shelter === 'yes' || tags.shelter === 'shelter') ? 1 + (seed % 2) : (seed % 2);

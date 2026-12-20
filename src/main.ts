@@ -8124,6 +8124,8 @@ function stopListAmenities(tags: Record<string, string>): string[] {
   if (tags.lit === 'yes') icons.push('💡');
   const board = (tags.departures_board ?? '').trim().toLowerCase();
   if (board && board !== 'no') icons.push('📟');
+  const tactile = (tags.tactile_paving ?? '').trim().toLowerCase();
+  if (tactile && tactile !== 'no' && tactile !== 'none') icons.push('🦯');
   return icons;
 }
 
@@ -10712,7 +10714,7 @@ const STOP_TAG_HINTS: Record<string, string> = {
   bench: 'yes/no',
   lit: 'yes/no',
   bin: 'yes/no',
-  tactile_paving: 'yes/no',
+  tactile_paving: 'yes / partial / incorrect',
   wheelchair: 'yes/no',
   covered: 'yes/no',
   indoor: 'yes/no',
@@ -10794,8 +10796,17 @@ const STOP_VISUAL_BOOL_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'bench', label: '🪑 Скамейка' },
   { key: 'bin', label: '🗑 Мусорка' },
   { key: 'lit', label: '💡 Освещение' },
-  { key: 'tactile_paving', label: '🦯 Тактильная плитка' },
   { key: 'wheelchair', label: '♿ Доступно для колясок' },
+];
+/** Значения tactile_paving (OSM Wiki): yes — уложена правильно; incorrect/partial — с ошибками; contrasted/primitive — особые виды. */
+const STOP_TACTILE_VALUES: Array<{ value: string; label: string }> = [
+  { value: '', label: '— не указано —' },
+  { value: 'yes', label: '✓ Есть, уложена правильно (yes)' },
+  { value: 'contrasted', label: '◈ Контрастная (contrasted)' },
+  { value: 'partial', label: '◐ Частично (partial)' },
+  { value: 'incorrect', label: '✕ Уложена неправильно (incorrect)' },
+  { value: 'primitive', label: '◇ Примитивная / случайная (primitive)' },
+  { value: 'no', label: '✕ Нет (no)' },
 ];
 const STOP_VISUAL_MODE_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'bus', label: '🚌 Автобус' },
@@ -11021,6 +11032,22 @@ function renderStopVisualEditor(): void {
       else delete t.departures_board;
     }));
     addRow('Табло', boardSelect);
+
+    const tactileSelect = document.createElement('select');
+    tactileSelect.title = 'Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет';
+    for (const opt of STOP_TACTILE_VALUES) {
+      const option = document.createElement('option');
+      option.value = opt.value;
+      option.textContent = opt.label;
+      tactileSelect.appendChild(option);
+    }
+    const currentTactile = (tags.tactile_paving ?? '').trim().toLowerCase();
+    tactileSelect.value = STOP_TACTILE_VALUES.some((opt) => opt.value === currentTactile) ? currentTactile : '';
+    tactileSelect.addEventListener('change', () => applyStopVisualDiscrete('tactile_paving', (t) => {
+      if (tactileSelect.value) t.tactile_paving = tactileSelect.value;
+      else delete t.tactile_paving;
+    }));
+    addRow('🦯 Тактильная плитка', tactileSelect);
   } else if (kind === 'stop') {
     addRow('Номер (ref)', makeTextInput(tags.ref ?? '', 'номер', 'ref', (t, value) => {
       if (value.trim()) t.ref = value;

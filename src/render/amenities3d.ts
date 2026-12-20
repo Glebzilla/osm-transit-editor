@@ -25,7 +25,20 @@ export interface AmenityPlatform {
   pairedStop?: { lon: number; lat: number };
 }
 
-const AMENITY_KEYS = ['shelter', 'bench', 'bin', 'lit', 'departures_board', 'departure_board'];
+const AMENITY_KEYS = ['shelter', 'bench', 'bin', 'lit', 'departures_board', 'departure_board', 'tactile_paving'];
+
+type TactileKind = 'yes' | 'contrasted' | 'partial' | 'incorrect' | 'primitive';
+
+/** Вид тактильной плитки по tactile_paving (OSM Wiki): правильная, частичная, неправильная и особые виды. */
+export function tactilePavingKind(tags: Record<string, string>): TactileKind | null {
+  const raw = (tags.tactile_paving ?? '').trim().toLowerCase();
+  if (!raw || raw === 'no' || raw === 'none' || raw === 'unknown') return null;
+  if (raw === 'partial' || raw === 'half' || raw.includes(';')) return 'partial';
+  if (raw === 'incorrect' || raw === 'wrong' || raw === 'bad' || raw === 'limited') return 'incorrect';
+  if (raw === 'contrasted' || raw === 'contrast') return 'contrasted';
+  if (raw === 'primitive') return 'primitive';
+  return 'yes';
+}
 
 /** Яркие палитры человечков-палочек перед платформой. */
 const PEOPLE_PALETTES = [
@@ -54,6 +67,7 @@ function hasAmenity(tags: Record<string, string>): boolean {
   if (tags.lit === 'yes') return true;
   if (tags.departures_board && tags.departures_board !== 'no') return true;
   if (tags.departure_board && tags.departure_board !== 'no') return true;
+  if (tactilePavingKind(tags)) return true;
   return false;
 }
 
@@ -525,6 +539,36 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       this.sphere(g, 0.28, 0.78, 3.92, 0, this.glow(0xfff2a8));
       this.sphere(g, 0.55, 0.78, 3.92, 0, this.glow(0xffc94d, 0.22));
       frontZ = Math.max(frontZ, 0.86);
+    }
+
+    // Тактильная плитка — жёлтая полоса с выступами перед платформой (в сторону дороги/парного stop_position).
+    // incorrect — красно-оранжевая (уложена неправильно), partial — половина полосы, contrasted — ярче/белые выступы.
+    const tactile = tactilePavingKind(tags);
+    if (tactile) {
+      const stripZ = Math.max(0.4, frontZ + 0.35);
+      const g = new THREE.Group();
+      g.position.set(0, 0, stripZ);
+      local.add(g);
+      const baseColor = tactile === 'incorrect' ? 0xff5533
+        : tactile === 'primitive' ? 0xd9b23c
+          : tactile === 'contrasted' ? 0xffe94a : 0xffd21f;
+      const studColor = tactile === 'incorrect' ? 0xffe94a
+        : tactile === 'contrasted' ? 0xffffff
+          : tactile === 'primitive' ? 0xe8cf87 : 0xfff59a;
+      const fullLength = 4.6;
+      const stripLength = tactile === 'partial' ? fullLength / 2 : fullLength;
+      const startX = tactile === 'partial' ? -fullLength / 2 + stripLength / 2 : 0;
+      this.box(g, stripLength + 0.12, 0.04, 0.62, startX, 0.035, 0, this.lambert(0x1b2028));
+      this.box(g, stripLength, 0.05, 0.5, startX, 0.045, 0, this.lambert(baseColor));
+      const studMat = this.lambert(studColor);
+      const studs = Math.max(1, Math.floor(stripLength / 0.3));
+      for (let i = 0; i < studs; i++) {
+        const sx = startX - stripLength / 2 + (i + 0.5) * (stripLength / studs);
+        for (const dz of [-0.12, 0.12]) {
+          this.box(g, 0.15, 0.055, 0.15, sx, 0.085, dz, studMat);
+        }
+      }
+      frontZ = Math.max(frontZ, stripZ + 0.35);
     }
 
     // 1–3 человечка-палочки чуть впереди обустройства (локальный +Z — к дороге/парной остановке).

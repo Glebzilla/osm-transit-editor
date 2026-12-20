@@ -405,7 +405,15 @@
     "⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге (Pro, «Остановки»), M — переместить выбранное, Delete — удалить, / — поиск по активному списку, Esc — отмена.",
     "Отменить вставку точки (2, N или Esc)",
     "Вставить новую точку в way (2 или N) · затем кликните по дороге",
-    "Сначала включите «Редактировать точки» (2)"
+    "Сначала включите «Редактировать точки» (2)",
+    "🦯 Тактильная плитка",
+    "✓ Есть, уложена правильно (yes)",
+    "◈ Контрастная (contrasted)",
+    "◐ Частично (partial)",
+    "✕ Уложена неправильно (incorrect)",
+    "◇ Примитивная / случайная (primitive)",
+    "✕ Нет (no)",
+    "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет"
   ],
   "translations": {
     "en": {
@@ -813,7 +821,15 @@
       "⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге (Pro, «Остановки»), M — переместить выбранное, Delete — удалить, / — поиск по активному списку, Esc — отмена.": "⌨ Hotkeys: 1 — new platform, 2 — new road node (Pro, «Stops»), M — move selection, Delete — delete, / — search active list, Esc — cancel.",
       "Отменить вставку точки (2, N или Esc)": "Cancel node insertion (2, N or Esc)",
       "Вставить новую точку в way (2 или N) · затем кликните по дороге": "Insert a new node into way (2 or N) · then click the road",
-      "Сначала включите «Редактировать точки» (2)": "First enable «Edit nodes» (2)"
+      "Сначала включите «Редактировать точки» (2)": "First enable «Edit nodes» (2)",
+      "🦯 Тактильная плитка": "🦯 Tactile paving",
+      "✓ Есть, уложена правильно (yes)": "✓ Present, laid correctly (yes)",
+      "◈ Контрастная (contrasted)": "◈ Contrasted (contrasted)",
+      "◐ Частично (partial)": "◐ Partial (partial)",
+      "✕ Уложена неправильно (incorrect)": "✕ Laid incorrectly (incorrect)",
+      "◇ Примитивная / случайная (primitive)": "◇ Primitive / incidental (primitive)",
+      "✕ Нет (no)": "✕ None (no)",
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "Tactile paving (tactile_paving): yes — present and laid correctly; partial — partly; incorrect — laid incorrectly; contrasted — contrasted; primitive — primitive/incidental; no — none"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1220,7 +1236,15 @@
       "⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге (Pro, «Остановки»), M — переместить выбранное, Delete — удалить, / — поиск по активному списку, Esc — отмена.": "⌨ اختصارات: 1 — رصيف جديد، 2 — نقطة طريق جديدة (Pro، «المواقف»)، M — نقل المحدد، Delete — حذف، / — بحث في القائمة النشطة، Esc — إلغاء.",
       "Отменить вставку точки (2, N или Esc)": "إلغاء إدراج النقطة (2 أو N أو Esc)",
       "Вставить новую точку в way (2 или N) · затем кликните по дороге": "إدراج نقطة جديدة في way (2 أو N) · ثم انقر على الطريق",
-      "Сначала включите «Редактировать точки» (2)": "فعّل أولًا «تحرير النقاط» (2)"
+      "Сначала включите «Редактировать точки» (2)": "فعّل أولًا «تحرير النقاط» (2)",
+      "🦯 Тактильная плитка": "🦯 بلاط حسي",
+      "✓ Есть, уложена правильно (yes)": "✓ موجود ومرصوف بشكل صحيح (yes)",
+      "◈ Контрастная (contrasted)": "◈ متباين (contrasted)",
+      "◐ Частично (partial)": "◐ جزئي (partial)",
+      "✕ Уложена неправильно (incorrect)": "✕ مرصوف بشكل خاطئ (incorrect)",
+      "◇ Примитивная / случайная (primitive)": "◇ بدائي / عابر (primitive)",
+      "✕ Нет (no)": "✕ لا يوجد (no)",
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "البلاط الحسي (tactile_paving): yes — موجود ومرصوف بشكل صحيح؛ partial — جزئي؛ incorrect — مرصوف بشكل خاطئ؛ contrasted — متباين؛ primitive — بدائي/عابر؛ no — لا يوجد"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1627,7 +1651,15 @@
       "⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге (Pro, «Остановки»), M — переместить выбранное, Delete — удалить, / — поиск по активному списку, Esc — отмена.": "⌨ 快捷键：1 — 新站台，2 — 新道路节点（Pro，«站点»），M — 移动所选，Delete — 删除，/ — 搜索当前列表，Esc — 取消。",
       "Отменить вставку точки (2, N или Esc)": "取消插入节点（2、N 或 Esc）",
       "Вставить новую точку в way (2 или N) · затем кликните по дороге": "在 way 中插入新节点（2 或 N）· 然后点击道路",
-      "Сначала включите «Редактировать точки» (2)": "请先启用«编辑节点»（2）"
+      "Сначала включите «Редактировать точки» (2)": "请先启用«编辑节点»（2）",
+      "🦯 Тактильная плитка": "🦯 盲道（触觉铺装）",
+      "✓ Есть, уложена правильно (yes)": "✓ 有，铺设正确（yes）",
+      "◈ Контрастная (contrasted)": "◈ 高对比度（contrasted）",
+      "◐ Частично (partial)": "◐ 部分铺设（partial）",
+      "✕ Уложена неправильно (incorrect)": "✕ 铺设不正确（incorrect）",
+      "◇ Примитивная / случайная (primitive)": "◇ 简易/偶然（primitive）",
+      "✕ Нет (no)": "✕ 无（no）",
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "盲道（tactile_paving）：yes — 有且铺设正确；partial — 部分；incorrect — 铺设不正确；contrasted — 高对比度；primitive — 简易/偶然；no — 无"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2034,7 +2066,15 @@
       "⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге (Pro, «Остановки»), M — переместить выбранное, Delete — удалить, / — поиск по активному списку, Esc — отмена.": "⌨ Raccourcis : 1 — nouveau quai, 2 — nouveau point de route (Pro, « Arrêts »), M — déplacer la sélection, Delete — supprimer, / — rechercher dans la liste active, Échap — annuler.",
       "Отменить вставку точки (2, N или Esc)": "Annuler l'insertion d'un point (2, N ou Échap)",
       "Вставить новую точку в way (2 или N) · затем кликните по дороге": "Insérer un nouveau point dans le way (2 ou N) · puis cliquez sur la route",
-      "Сначала включите «Редактировать точки» (2)": "Activez d'abord « Modifier les points » (2)"
+      "Сначала включите «Редактировать точки» (2)": "Activez d'abord « Modifier les points » (2)",
+      "🦯 Тактильная плитка": "🦯 Revêtement podotactile",
+      "✓ Есть, уложена правильно (yes)": "✓ Présent, posé correctement (yes)",
+      "◈ Контрастная (contrasted)": "◈ Contrasté (contrasted)",
+      "◐ Частично (partial)": "◐ Partiel (partial)",
+      "✕ Уложена неправильно (incorrect)": "✕ Posé incorrectement (incorrect)",
+      "◇ Примитивная / случайная (primitive)": "◇ Primitif / accidentel (primitive)",
+      "✕ Нет (no)": "✕ Aucun (no)",
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "Revêtement podotactile (tactile_paving) : yes — présent et posé correctement ; partial — partiellement ; incorrect — posé incorrectement ; contrasted — contrasté ; primitive — primitif/accidentel ; no — aucun"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -2441,7 +2481,15 @@
       "⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге (Pro, «Остановки»), M — переместить выбранное, Delete — удалить, / — поиск по активному списку, Esc — отмена.": "⌨ Atajos: 1 — nuevo andén, 2 — nuevo nodo de carretera (Pro, «Paradas»), M — mover selección, Delete — eliminar, / — buscar en la lista activa, Esc — cancelar.",
       "Отменить вставку точки (2, N или Esc)": "Cancelar inserción de nodo (2, N o Esc)",
       "Вставить новую точку в way (2 или N) · затем кликните по дороге": "Insertar un nuevo nodo en el way (2 o N) · luego haga clic en la carretera",
-      "Сначала включите «Редактировать точки» (2)": "Primero active «Editar puntos» (2)"
+      "Сначала включите «Редактировать точки» (2)": "Primero active «Editar puntos» (2)",
+      "🦯 Тактильная плитка": "🦯 Pavimento táctil",
+      "✓ Есть, уложена правильно (yes)": "✓ Presente, colocado correctamente (yes)",
+      "◈ Контрастная (contrasted)": "◈ Contrastado (contrasted)",
+      "◐ Частично (partial)": "◐ Parcial (partial)",
+      "✕ Уложена неправильно (incorrect)": "✕ Colocado incorrectamente (incorrect)",
+      "◇ Примитивная / случайная (primitive)": "◇ Primitivo / accidental (primitive)",
+      "✕ Нет (no)": "✕ No hay (no)",
+      "Тактильная плитка (tactile_paving): yes — есть и уложена правильно; partial — частично; incorrect — уложена неправильно; contrasted — контрастная; primitive — примитивная/случайная; no — нет": "Pavimento táctil (tactile_paving): yes — presente y colocado correctamente; partial — parcialmente; incorrect — colocado incorrectamente; contrasted — contrastado; primitive — primitivo/accidental; no — no hay"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
