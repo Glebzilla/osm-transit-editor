@@ -1,0 +1,773 @@
+import type { LonLat, OsmData } from '../osm/types';
+import { distanceMeters, wayCoords } from '../osm/types';
+import { routeLines, type RouteGroup } from '../osm/geo';
+import { liveryForGroup } from './livery';
+import type { Map2D } from './map2d';
+
+function clamp(v: number, min: number, max: number): number { return Math.max(min, Math.min(max, v)); }
+function hexColor(value: number): string {
+  return '#' + (value & 0xffffff).toString(16).padStart(6, '0');
+}
+function hashString(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+function bearingBetween(a: LonLat, b: LonLat): number {
+  const lat = ((a[1] + b[1]) / 2) * Math.PI / 180;
+  const dx = (b[0] - a[0]) * Math.cos(lat);
+  const dy = b[1] - a[1];
+  return ((Math.atan2(dx, dy) * 180 / Math.PI) % 360 + 360) % 360;
+}
+function pointOnPolyline(coords: LonLat[], cum: number[], distance: number): { lon: number; lat: number; heading: number } {
+  if (coords.length === 0) return { lon: 0, lat: 0, heading: 0 };
+  if (coords.length === 1) return { lon: coords[0][0], lat: coords[0][1], heading: 0 };
+  const total = cum[cum.length - 1];
+  const d = total > 0 ? ((distance % total) + total) % total : 0;
+  let lo = 0; let hi = cum.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= d) lo = mid; else hi = mid;
+  }
+  const segLen = Math.max(1e-6, cum[hi] - cum[lo]);
+  const t = clamp((d - cum[lo]) / segLen, 0, 1);
+  const a = coords[lo]; const b = coords[hi];
+  return {
+    lon: a[0] + (b[0] - a[0]) * t,
+    lat: a[1] + (b[1] - a[1]) * t,
+    heading: bearingBetween(a, b),
+  };
+}
+function cumulative(coords: LonLat[]): { cum: number[]; total: number } {
+  const cum = [0];
+  for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + distanceMeters(coords[i - 1], coords[i]));
+  return { cum, total: cum[cum.length - 1] ?? 0 };
+}
+function longestLine(lines: LonLat[][]): LonLat[] | null {
+  let best: LonLat[] | null = null; let bestLen = -1;
+  for (const line of lines) {
+    if (!line || line.length < 2) continue;
+    const { total } = cumulative(line);
+    if (total > bestLen) { bestLen = total; best = line; }
+  }
+  return best;
+}
+
+/** Пиксельные (плоские 2D) версии 3D-слоёв. Сохраняют публичный API 3D-слоёв. */
+export class PixelRoutesLayer {
+  readonly id = 'routes-3d';
+  readonly order = 20;
+  readonly type = 'custom';
+  private map: Map2D;
+  private data: OsmData | null = null;
+  private groups: RouteGroup[] = [];
+  private lines = new Map<number, LonLat[][]>();
+  private visible = true;
+  private selectedKey: string | null = null;
+  private dimOthers = false;
+  private references = new Set<string>();
+  private gpxTracks: Array<{ segments: LonLat[][]; color?: string }> = [];
+  private recordDim = false;
+  private draftPath: LonLat[] | null = null;
+
+  constructor(map: Map2D) { this.map = map; }
+  setVisible(on: boolean): void { this.visible = on; this.map.requestRender(); }
+  getGroupAltitude(key: string, fallbackSlot = 0): number {
+    const group = this.groups.find((g) => g.key === key);
+    const slot = Number.isFinite(group?.slot) ? Number(group?.slot) : fallbackSlot;
+    return Math.min(4, Math.max(0, slot)) * 0.3;
+  }
+  projectPoint(lon: number, lat: number, _altitude: number): { x: number; y: number } | null {
+    return this.map.project([lon, lat]);
+  }
+  setSelected(key: string | null, dimOthers = false): void {
+    this.selectedKey = key; this.dimOthers = dimOthers; this.map.requestRender();
+  }
+  setReferences(keys: string[]): void {
+    this.references = new Set(keys); this.map.requestRender();
+  }
+  setDraftPath(path: LonLat[] | null): void {
+    this.draftPath = path && path.length > 1 ? path : null;
+    this.map.requestRender();
+  }
+  setRecordDim(dim: boolean): void { this.recordDim = dim; this.map.requestRender(); }
+  setGpxTracks(tracks: Array<{ segments: LonLat[][]; color?: string }> | null): void {
+    this.gpxTracks = tracks ?? [];
+    this.map.requestRender();
+  }
+  setData(data: OsmData, groups: RouteGroup[]): void {
+    this.data = data;
+    this.groups = groups.slice();
+    this.lines.clear();
+    for (const group of groups) {
+      this.lines.set(group.relation.id, routeLines(group.relation, data));
+    }
+    this.map.requestRender();
+  }
+  draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
+    if (!this.visible) return;
+    const bearing = map.getBearing();
+    // GPX-треки-ориентиры
+    if (this.gpxTracks.length > 0) {
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      for (const track of this.gpxTracks) {
+        for (const segment of track.segments) {
+          if (segment.length < 2) continue;
+          ctx.beginPath();
+          for (let i = 0; i < segment.length; i++) {
+            const p = map.project(segment[i]);
+            if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+          }
+          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          ctx.lineWidth = 6;
+          ctx.stroke();
+          ctx.strokeStyle = track.color ?? '#ff2bd6';
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    const drawGroupLines = (group: RouteGroup, selected: boolean, reference: boolean): void => {
+      const lines = this.lines.get(group.relation.id) ?? [];
+      if (lines.length === 0) return;
+      let alpha = 1;
+      if (reference) alpha = 0.55;
+      else if (this.recordDim) alpha = 0.22;
+      else if (this.selectedKey && this.dimOthers && !selected) alpha = 0.34;
+      else if (this.selectedKey && !selected) alpha = 0.62;
+      const width = selected ? 5 : reference ? 3 : 3.4;
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = alpha;
+      // Тёмная окантовка для контраста на светлой карте
+      for (const line of lines) {
+        if (line.length < 2) continue;
+        ctx.beginPath();
+        for (let i = 0; i < line.length; i++) {
+          const p = map.project(line[i]);
+          if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+        }
+        ctx.strokeStyle = reference ? '#0e7490' : 'rgba(17,24,39,0.72)';
+        ctx.lineWidth = width + 2.4;
+        if (reference) ctx.setLineDash([7, 5]); else ctx.setLineDash([]);
+        ctx.stroke();
+        ctx.strokeStyle = reference ? '#22d3ee' : group.color;
+        ctx.lineWidth = width;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      void bearing;
+    };
+    // Сначала обычные маршруты, затем ориентиры (если совпадают — поверх)
+    for (const group of this.groups) {
+      if (this.references.has(group.key)) continue;
+      drawGroupLines(group, group.key === this.selectedKey, false);
+    }
+    for (const group of this.groups) {
+      if (!this.references.has(group.key)) continue;
+      drawGroupLines(group, group.key === this.selectedKey, true);
+    }
+    // Черновик (если по какой-то причине не пришёл через source 'draft')
+    if (this.draftPath && this.draftPath.length > 1 && !map.getSource('draft')) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < this.draftPath.length; i++) {
+        const p = map.project(this.draftPath[i]);
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      }
+      ctx.strokeStyle = '#111827'; ctx.lineWidth = 7; ctx.stroke();
+      ctx.strokeStyle = '#ffd400'; ctx.lineWidth = 4; ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+interface FleetVehicle2D {
+  id: string;
+  key: string;
+  index: number;
+  group: RouteGroup;
+  coords: LonLat[];
+  cum: number[];
+  total: number;
+  distance: number;
+  speed: number;
+  kind: string;
+  body: string;
+  roof: string;
+  routeColor: string;
+  routeColors: string[];
+}
+
+export class PixelFleetLayer {
+  readonly id = 'fleet-3d';
+  readonly order = 30;
+  readonly type = 'custom';
+  private map: Map2D;
+  private visible = false;
+  private paused = false;
+  private speedFactor = 0.4;
+  private vehicles: FleetVehicle2D[] = [];
+  private followedId: string | null = null;
+
+  constructor(map: Map2D) { this.map = map; }
+  setVisible(on: boolean): void { this.visible = on; this.map.requestRender(); }
+  setPaused(on: boolean): void { this.paused = on; this.map.requestRender(); }
+  setSpeedFactor(factor: number): void { this.speedFactor = clamp(factor, 0.05, 20); }
+  setFollowed(id: string | null): void { this.followedId = id; this.map.requestRender(); }
+  setData(data: OsmData, groups: RouteGroup[]): void {
+    const prevDistances = new Map(this.vehicles.map((v) => [v.id, v.distance]));
+    this.vehicles = [];
+    for (const group of groups) {
+      const lines = routeLines(group.relation, data);
+      const line = longestLine(lines);
+      if (!line) continue;
+      const { cum, total } = cumulative(line);
+      if (total < 30) continue;
+      const count = total > 3500 ? 2 : 1;
+      const mode = group.mode;
+      const baseSpeed = mode === 'rail' ? 20 : mode === 'tram' ? 15 : 16;
+      const livery = liveryForGroup(group, line[Math.floor(line.length / 2)]);
+      const roof = livery.roof ?? livery.body;
+      const routeColors = (() => {
+        const tags = group.relation.tags;
+        const cols: string[] = [];
+        for (const key of ['colour', 'colour:route_bulb']) {
+          const raw = (tags[key] ?? '').trim();
+          if (!raw) continue;
+          for (const part of raw.split(/[;|,]/)) {
+            const c = part.trim();
+            if (!c) continue;
+            cols.push(/^#[0-9a-f]{3,8}$/i.test(c) ? c : c);
+          }
+        }
+        return cols;
+      })();
+      for (let i = 0; i < count; i++) {
+        const id = group.key + '#' + i;
+        this.vehicles.push({
+          id,
+          key: group.key,
+          index: i,
+          group,
+          coords: line,
+          cum,
+          total,
+          distance: prevDistances.get(id) ?? ((i + 0.5) / count) * total,
+          speed: baseSpeed,
+          kind: mode,
+          body: livery.body,
+          roof,
+          routeColor: group.color,
+          routeColors,
+        });
+      }
+    }
+    this.map.requestRender();
+  }
+  update(dt: number, _now: number): boolean {
+    if (!this.visible || this.paused || this.vehicles.length === 0) return false;
+    for (const v of this.vehicles) {
+      v.distance = (v.distance + v.speed * this.speedFactor * dt) % v.total;
+    }
+    return true;
+  }
+  followState(): { id: string; key: string; index: number; lon: number; lat: number; heading: number; distance: number; total: number } | null {
+    if (!this.followedId) return null;
+    const v = this.vehicles.find((item) => item.id === this.followedId);
+    if (!v) return null;
+    const pose = pointOnPolyline(v.coords, v.cum, v.distance);
+    return { id: v.id, key: v.key, index: v.index, lon: pose.lon, lat: pose.lat, heading: pose.heading, distance: v.distance, total: v.total };
+  }
+  pickVehicle(clientX: number, clientY: number, radiusPx = 24): { id: string; key: string; index: number; distancePx: number } | null {
+    if (!this.visible || this.vehicles.length === 0) return null;
+    const rect = this.map.getCanvas().getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    let best: { id: string; key: string; index: number; distancePx: number } | null = null;
+    for (const v of this.vehicles) {
+      const pose = pointOnPolyline(v.coords, v.cum, v.distance);
+      const pt = this.map.project([pose.lon, pose.lat]);
+      const d = Math.hypot(pt.x - px, pt.y - py);
+      if (d > Math.max(radiusPx, 14)) continue;
+      if (!best || d < best.distancePx) best = { id: v.id, key: v.key, index: v.index, distancePx: d };
+    }
+    return best;
+  }
+  draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
+    if (!this.visible || this.vehicles.length === 0) return;
+    const bearing = map.getBearing();
+    const zoom = map.getZoom();
+    const size = clamp(8 + (zoom - 14) * 2.6, 10, 26);
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    for (const v of this.vehicles) {
+      const pose = pointOnPolyline(v.coords, v.cum, v.distance);
+      const pt = map.project([pose.lon, pose.lat]);
+      if (pt.x < -size * 2 || pt.y < -size * 2 || pt.x > map.getCanvas().clientWidth + size * 2 || pt.y > map.getCanvas().clientHeight + size * 2) continue;
+      ctx.save();
+      ctx.translate(Math.round(pt.x), Math.round(pt.y));
+      ctx.rotate(((pose.heading - bearing) * Math.PI) / 180);
+      const w = size * 1.9;
+      const h = size * 0.8;
+      // Пиксельная тень/контур
+      ctx.fillStyle = 'rgba(17,24,39,0.55)';
+      ctx.fillRect(Math.round(-w / 2) - 1, Math.round(-h / 2) - 1, Math.round(w) + 2, Math.round(h) + 2);
+      // Кузов
+      ctx.fillStyle = v.body;
+      ctx.fillRect(Math.round(-w / 2), Math.round(-h / 2), Math.round(w), Math.round(h));
+      // Крыша/полоса
+      ctx.fillStyle = v.roof;
+      ctx.fillRect(Math.round(-w / 2) + 2, Math.round(-h / 2) + 2, Math.round(w) - 4, Math.max(2, Math.round(h * 0.34)));
+      // Окна
+      ctx.fillStyle = 'rgba(224,242,254,0.92)';
+      ctx.fillRect(Math.round(-w / 2) + 3, Math.round(-h / 2) + 2, Math.round(w * 0.22), Math.max(2, Math.round(h * 0.5)));
+      ctx.fillRect(Math.round(w / 2) - 5, Math.round(-h / 2) + 2, Math.round(w * 0.22), Math.max(2, Math.round(h * 0.5)));
+      // Цветные «софиты» маршрута спереди
+      const cols = v.routeColors.length > 0 ? v.routeColors : [v.routeColor];
+      for (let i = 0; i < Math.min(2, cols.length); i++) {
+        ctx.fillStyle = cols[i];
+        ctx.fillRect(Math.round(w / 2) - 2, Math.round(-h / 2) + (i === 0 ? 1 : Math.max(2, Math.round(h / 2))), 2, 2);
+      }
+      ctx.restore();
+    }
+    ctx.imageSmoothingEnabled = prevSmooth;
+  }
+}
+
+export class PixelBusLayer {
+  readonly id = 'bus-extras-3d';
+  readonly order = 60;
+  readonly type = 'custom';
+  private map: Map2D;
+  private pose: { lon: number; lat: number; heading: number; kind: string; colors: string[]; body: string; roof: string; roofLabel: string; terminalBreak: boolean } | null = null;
+
+  constructor(map: Map2D) { this.map = map; }
+  setBus(
+    lon: number | null,
+    lat: number | null,
+    heading: number,
+    kind: string | null,
+    colors: string[] = [],
+    liveryBody?: string,
+    liveryRoof?: string,
+    terminalBreak = false,
+    roofLabel = '',
+  ): void {
+    if (lon === null || lat === null || !kind) {
+      this.pose = null;
+      this.map.setFollowHeading(null);
+      this.map.requestRender();
+      return;
+    }
+    this.pose = {
+      lon, lat, heading, kind,
+      colors: colors.slice(),
+      body: liveryBody ?? '#2f7fd6',
+      roof: liveryRoof ?? liveryBody ?? '#1e4f8f',
+      roofLabel,
+      terminalBreak,
+    };
+    this.map.setFollowHeading(heading);
+    this.map.requestRender();
+  }
+  draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
+    if (!this.pose) return;
+    const p = this.pose;
+    const pt = map.project([p.lon, p.lat]);
+    if (pt.x < -60 || pt.y < -60 || pt.x > map.getCanvas().clientWidth + 60 || pt.y > map.getCanvas().clientHeight + 60) return;
+    const zoom = map.getZoom();
+    const size = clamp(8 + (zoom - 14) * 2.4, 10, 24);
+    const figure = p.kind === 'bike' || p.kind === 'walker' || p.kind === 'hiker' || p.kind === 'horse' || p.kind === 'skier';
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    ctx.save();
+    ctx.translate(Math.round(pt.x), Math.round(pt.y));
+    if (!figure) {
+      ctx.rotate(((p.heading - map.getBearing()) * Math.PI) / 180);
+      const w = size * 2.2;
+      const h = size * 0.9;
+      ctx.fillStyle = 'rgba(17,24,39,0.62)';
+      ctx.fillRect(Math.round(-w / 2) - 1, Math.round(-h / 2) - 1, Math.round(w) + 2, Math.round(h) + 2);
+      ctx.fillStyle = p.body;
+      ctx.fillRect(Math.round(-w / 2), Math.round(-h / 2), Math.round(w), Math.round(h));
+      ctx.fillStyle = p.roof;
+      ctx.fillRect(Math.round(-w / 2) + 2, Math.round(-h / 2) + 2, Math.round(w) - 4, Math.max(2, Math.round(h * 0.32)));
+      ctx.fillStyle = 'rgba(224,242,254,0.95)';
+      ctx.fillRect(Math.round(-w / 2) + 3, Math.round(-h / 2) + 2, Math.round(w * 0.22), Math.max(2, Math.round(h * 0.52)));
+      ctx.fillRect(Math.round(w / 2) - 5, Math.round(-h / 2) + 2, Math.round(w * 0.22), Math.max(2, Math.round(h * 0.52)));
+      // Цветные софиты
+      const cols = p.colors.length > 0 ? p.colors : ['#fde047'];
+      for (let i = 0; i < Math.min(2, cols.length); i++) {
+        ctx.fillStyle = cols[i];
+        ctx.fillRect(Math.round(w / 2) - 2, Math.round(-h / 2) + (i === 0 ? 1 : Math.max(2, Math.round(h / 2))), 2, 2);
+      }
+      // Крышная надпись/номер
+      if (p.roofLabel) {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(-Math.min(8, size * 0.4), -2, Math.min(16, size * 0.8), 4);
+      }
+    } else {
+      // Пиксельная фигурка (велосипед/пешеход/лыжник и т. п.)
+      const s = Math.max(3, Math.round(size * 0.35));
+      ctx.fillStyle = 'rgba(17,24,39,0.55)';
+      ctx.fillRect(-s * 2, s, s * 4, s);
+      ctx.fillStyle = p.body;
+      ctx.fillRect(-s, -s * 2, s * 2, s * 3);
+      ctx.fillStyle = '#f2c9a5';
+      ctx.fillRect(-s, -s * 3, s * 2, s);
+      if (p.kind === 'bike' || p.kind === 'horse') {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(-s * 2, 0, s, s);
+        ctx.fillRect(s, 0, s, s);
+      }
+    }
+    ctx.restore();
+    if (p.terminalBreak && !figure) {
+      // Водитель вышел размяться рядом с машиной
+      const dx = 16; const dy = -12;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(Math.round(pt.x + dx), Math.round(pt.y + dy + 8), 3, 5);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(Math.round(pt.x + dx), Math.round(pt.y + dy + 4), 3, 4);
+      ctx.fillStyle = '#f2c9a5';
+      ctx.fillRect(Math.round(pt.x + dx), Math.round(pt.y + dy), 3, 3);
+      ctx.restore();
+    }
+    ctx.imageSmoothingEnabled = prevSmooth;
+  }
+}
+
+interface Xmas2DItem {
+  lon: number; lat: number; kind: string; name: string; location: string; icon: string; label: string;
+  seed: number;
+}
+
+export class PixelXmasLayer {
+  readonly id = 'xmas-3d';
+  readonly order = 10;
+  readonly type = 'custom';
+  private map: Map2D;
+  private visible = true;
+  private items: Xmas2DItem[] = [];
+
+  constructor(map: Map2D) { this.map = map; }
+  setVisible(on: boolean): void { this.visible = on; this.map.requestRender(); }
+  setData(data: OsmData): void {
+    const items: Xmas2DItem[] = [];
+    const add = (lon: number, lat: number, kindRaw: string, tags: Record<string, string>): void => {
+      const kind = kindRaw.toLowerCase();
+      const name = tags.name ?? '';
+      const location = tags['addr:street'] ?? tags['addr:place'] ?? '';
+      const meta = kind.includes('tree') ? { icon: '🎄', label: 'Ёлка' }
+        : kind.includes('cone') ? { icon: '🎄', label: 'Ёлка-конус' }
+        : kind.includes('ice') || kind.includes('rink') ? { icon: '⛸️', label: 'Каток' }
+        : kind.includes('market') ? { icon: '🎪', label: 'Новогодняя ярмарка' }
+        : kind.includes('light') ? { icon: '✨', label: 'Праздничная подсветка' }
+        : kind.includes('market') ? { icon: '🎪', label: 'Новогодняя ярмарка' }
+        : { icon: '🎄', label: 'Новогоднее украшение' };
+      items.push({
+        lon, lat, kind, name, location,
+        icon: meta.icon, label: meta.label,
+        seed: hashString(kind + ':' + Math.round(lon * 1e5) + ':' + Math.round(lat * 1e5)),
+      });
+    };
+    for (const node of data.nodes.values()) {
+      const xf = (node.tags['xmas:feature'] ?? '').trim();
+      if (xf) add(node.lon, node.lat, xf, node.tags);
+      else if (node.tags.leisure === 'ice_rink') add(node.lon, node.lat, 'ice_rink', node.tags);
+    }
+    for (const way of data.ways.values()) {
+      const xf = (way.tags['xmas:feature'] ?? '').trim();
+      const isRink = way.tags.leisure === 'ice_rink';
+      if (!xf && !isRink) continue;
+      const coords = wayCoords(way, data);
+      if (coords.length === 0) continue;
+      let lon = 0; let lat = 0;
+      for (const c of coords) { lon += c[0]; lat += c[1]; }
+      add(lon / coords.length, lat / coords.length, xf || 'ice_rink', way.tags);
+    }
+    this.items = items;
+    this.map.requestRender();
+  }
+  pick(lon: number, lat: number): { icon: string; label: string; name: string; location: string } | null {
+    if (!this.visible) return null;
+    const p: LonLat = [lon, lat];
+    let best: Xmas2DItem | null = null; let bestD = 28;
+    for (const item of this.items) {
+      const d = distanceMeters(p, [item.lon, item.lat]);
+      if (d <= bestD) { bestD = d; best = item; }
+    }
+    return best ? { icon: best.icon, label: best.label, name: best.name, location: best.location } : null;
+  }
+  draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
+    if (!this.visible || this.items.length === 0) return;
+    const zoom = map.getZoom();
+    const size = clamp(8 + (zoom - 12) * 2, 8, 34);
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    for (const item of this.items) {
+      const pt = map.project([item.lon, item.lat]);
+      if (pt.x < -size || pt.y < -size || pt.x > map.getCanvas().clientWidth + size || pt.y > map.getCanvas().clientHeight + size) continue;
+      const x = Math.round(pt.x); const y = Math.round(pt.y);
+      const s = Math.max(2, Math.round(size / 4));
+      if (item.kind.includes('ice') || item.kind.includes('rink')) {
+        ctx.fillStyle = 'rgba(17,24,39,0.4)';
+        ctx.fillRect(x - s * 3 - 1, y - s * 2 - 1, s * 6 + 2, s * 4 + 2);
+        ctx.fillStyle = '#bae6fd';
+        ctx.fillRect(x - s * 3, y - s * 2, s * 6, s * 4);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x - s * 3, y - s, s * 6, Math.max(1, s * 0.5));
+      } else if (item.kind.includes('light')) {
+        ctx.fillStyle = '#fde047';
+        for (let i = -2; i <= 2; i++) ctx.fillRect(x + i * s, y - s + ((i + item.seed) & 1) * s, s, s);
+      } else if (item.kind.includes('market')) {
+        ctx.fillStyle = '#7c2d12';
+        ctx.fillRect(x - s * 3, y - s, s * 6, s * 2);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(x - s * 3, y - s * 2, s * 6, s);
+        ctx.fillStyle = '#fde68a';
+        ctx.fillRect(x - s, y, s * 2, s);
+      } else {
+        // Ёлка/украшение: ступенчатая пиксельная крона + ствол
+        ctx.fillStyle = 'rgba(17,24,39,0.35)';
+        ctx.fillRect(x - s * 2, y + s * 2, s * 4, s);
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(x - s / 2, y + s, s, s * 2);
+        const shades = ['#166534', '#15803d', '#22c55e'];
+        for (let row = 0; row < 4; row++) {
+          ctx.fillStyle = shades[row % shades.length];
+          const half = (row + 1);
+          ctx.fillRect(x - half * s, y + s - row * s, half * 2 * s, s);
+        }
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(x - s / 2, y - s * 3, s, s);
+      }
+    }
+    ctx.imageSmoothingEnabled = prevSmooth;
+  }
+}
+
+export class PixelAmenitiesLayer {
+  readonly id = 'stop-amenities-3d';
+  readonly order = 40;
+  readonly type = 'custom';
+  private map: Map2D;
+  private visible = false;
+  private platforms: Array<{ key: string; lon: number; lat: number; tags: Record<string, string> }> = [];
+
+  constructor(map: Map2D) { this.map = map; }
+  setVisible(on: boolean): void { this.visible = on; this.map.requestRender(); }
+  setData(_data: OsmData, platforms: Array<{ key: string; lon: number; lat: number; tags: Record<string, string> }>): void {
+    this.platforms = platforms.filter((p) => {
+      const tags = p.tags;
+      return tags.shelter === 'yes' || tags.shelter === 'shelter' || tags.bench === 'yes'
+        || tags.bin === 'yes' || tags.waste_basket === 'yes' || tags.lit === 'yes'
+        || (!!tags.departures_board && tags.departures_board !== 'no')
+        || (!!tags.departure_board && tags.departure_board !== 'no');
+    });
+    this.map.requestRender();
+  }
+  draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
+    if (!this.visible || this.platforms.length === 0) return;
+    const zoom = map.getZoom();
+    if (zoom < 14.5) return;
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    const peoplePalette = ['#ff3d81', '#00d9ff', '#7cff3a', '#ffd21f', '#c44dff', '#ff5a36'];
+    for (const p of this.platforms) {
+      const pt = map.project([p.lon, p.lat]);
+      if (pt.x < -40 || pt.y < -40 || pt.x > map.getCanvas().clientWidth + 40 || pt.y > map.getCanvas().clientHeight + 40) continue;
+      const x = Math.round(pt.x); const y = Math.round(pt.y);
+      const tags = p.tags;
+      const seed = hashString(p.key);
+      const s = Math.max(2, Math.round(clamp(2 + (zoom - 15) * 0.7, 2, 5)));
+      // Навес
+      if (tags.shelter === 'yes' || tags.shelter === 'shelter') {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(x - s * 4 - 1, y - s * 4 - 1, s * 8 + 2, s * 2 + 2);
+        ctx.fillStyle = '#60a5fa';
+        ctx.fillRect(x - s * 4, y - s * 4, s * 8, s * 2);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(x - s * 4, y - s * 2, s, s * 3);
+        ctx.fillRect(x + s * 3, y - s * 2, s, s * 3);
+      }
+      // Скамейка
+      if (tags.bench === 'yes') {
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(x - s * 3, y + s, s * 6, s);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(x - s * 3, y + s * 2, s, s);
+        ctx.fillRect(x + s * 2, y + s * 2, s, s);
+      }
+      // Мусорка
+      if (tags.bin === 'yes' || tags.waste_basket === 'yes') {
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(x + s * 5, y - s, s * 2, s * 3);
+      }
+      // Освещение
+      if (tags.lit === 'yes') {
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(x - s * 6, y - s * 5, s * 2, s * 2);
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(x - s * 5, y - s * 3, s, s * 4);
+      }
+      // Табло
+      const board = tags.departures_board || tags.departure_board || '';
+      if (board && board !== 'no') {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(x + s * 3, y - s * 5, s * 4, s * 3);
+        ctx.fillStyle = board === 'realtime' ? '#22c55e' : '#fbbf24';
+        ctx.fillRect(x + s * 4, y - s * 4, s, s);
+        ctx.fillRect(x + s * 5, y - s * 4, s, s);
+      }
+      // Детерминированные пиксельные человечки у платформы
+      const count = (tags.shelter === 'yes' || tags.shelter === 'shelter') ? 1 + (seed % 2) : (seed % 2);
+      for (let i = 0; i < count; i++) {
+        const px = x - s * 3 + ((seed >> (i * 3)) & 7) * s;
+        const py = y + s * 3 + ((seed >> (i * 2 + 1)) & 3) * s;
+        const color = peoplePalette[(seed >> (i * 4)) % peoplePalette.length];
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(px, py + s, s, s * 2);
+        ctx.fillStyle = color;
+        ctx.fillRect(px, py - s, s * 2, s * 2);
+        ctx.fillStyle = '#f2c9a5';
+        ctx.fillRect(px, py - s * 2, s * 2, s);
+      }
+    }
+    ctx.imageSmoothingEnabled = prevSmooth;
+  }
+}
+
+export class PixelStreetSignsLayer {
+  readonly id = 'street-signs-3d';
+  readonly order = 35;
+  readonly type = 'custom';
+  private map: Map2D;
+  private visible = false;
+  private signs: Array<{ lon: number; lat: number; name: string }> = [];
+
+  constructor(map: Map2D) { this.map = map; }
+  setVisible(on: boolean): void { this.visible = on; this.map.requestRender(); }
+  setData(data: OsmData): void {
+    const signs: Array<{ lon: number; lat: number; name: string }> = [];
+    const rank: Record<string, number> = { motorway: 0, trunk: 0, primary: 1, secondary: 2, tertiary: 3, residential: 4, unclassified: 5, service: 9 };
+    const seen = new Set<string>();
+    for (const way of data.ways.values()) {
+      const highway = way.tags.highway ?? '';
+      if (!(highway in rank)) continue;
+      const name = (way.tags.name ?? '').trim();
+      if (!name) continue;
+      const coords = wayCoords(way, data);
+      if (coords.length < 2) continue;
+      const mid = coords[Math.floor(coords.length / 2)];
+      const key = name + ':' + Math.round(mid[0] * 2000) + ':' + Math.round(mid[1] * 2000);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      signs.push({ lon: mid[0], lat: mid[1], name });
+      if (signs.length >= 160) break;
+    }
+    this.signs = signs;
+    this.map.requestRender();
+  }
+  draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
+    if (!this.visible || this.signs.length === 0) return;
+    const zoom = map.getZoom();
+    if (zoom < 16.5) return;
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    ctx.font = '600 10px Inter, Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let drawn = 0;
+    for (const sign of this.signs) {
+      const pt = map.project([sign.lon, sign.lat]);
+      if (pt.x < -60 || pt.y < -30 || pt.x > map.getCanvas().clientWidth + 60 || pt.y > map.getCanvas().clientHeight + 30) continue;
+      const tw = ctx.measureText(sign.name).width + 10;
+      const x = Math.round(pt.x - tw / 2);
+      const y = Math.round(pt.y - 22);
+      ctx.fillStyle = '#1e3a8a';
+      ctx.fillRect(x - 1, y - 1, Math.round(tw) + 2, 16);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(x, y, Math.round(tw), 14);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText(sign.name, Math.round(pt.x), y + 7.5);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(Math.round(pt.x) - 1, y + 15, 2, 9);
+      if (++drawn >= 70) break;
+    }
+    ctx.imageSmoothingEnabled = prevSmooth;
+  }
+}
+
+export class PixelStopDomesLayer {
+  readonly id = 'stop-domes-3d';
+  readonly order = 50;
+  readonly type = 'custom';
+  private map: Map2D;
+  private points: Array<{ lon: number; lat: number; color: number; shape?: string; radius?: number; opacity?: number }> = [];
+
+  constructor(map: Map2D) { this.map = map; }
+  setPoints(points: Array<{ lon: number; lat: number; color: number; shape?: string; radius?: number; opacity?: number }>): void {
+    this.points = points;
+    this.map.requestRender();
+  }
+  draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
+    if (this.points.length === 0) return;
+    const zoom = map.getZoom();
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    for (const point of this.points) {
+      const pt = map.project([point.lon, point.lat]);
+      if (pt.x < -20 || pt.y < -20 || pt.x > map.getCanvas().clientWidth + 20 || pt.y > map.getCanvas().clientHeight + 20) continue;
+      const x = Math.round(pt.x); const y = Math.round(pt.y);
+      const r = Math.max(3, Math.round(clamp((point.radius ?? 5) * (zoom >= 18 ? 1 : 0.7), 3, 9)));
+      const color = hexColor(point.color ?? 0xf5f7fb);
+      ctx.globalAlpha = point.opacity ?? 0.45;
+      if (point.shape === 'cone') {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x, y - r);
+        ctx.lineTo(x + r, y + r);
+        ctx.lineTo(x - r, y + r);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = color;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.fillRect(x - Math.max(1, r / 2), y - Math.max(1, r / 2), Math.max(1, r), Math.max(1, r));
+      }
+      ctx.globalAlpha = 1;
+    }
+    ctx.imageSmoothingEnabled = prevSmooth;
+  }
+}
+
+export function createPixelLayers(map: Map2D) {
+  const routes = new PixelRoutesLayer(map);
+  const fleet = new PixelFleetLayer(map);
+  const xmas = new PixelXmasLayer(map);
+  const bus = new PixelBusLayer(map);
+  const streetSigns = new PixelStreetSignsLayer(map);
+  const amenities = new PixelAmenitiesLayer(map);
+  const domes = new PixelStopDomesLayer(map);
+  map.addOverlay(xmas);
+  map.addOverlay(routes);
+  map.addOverlay(fleet);
+  map.addOverlay(streetSigns);
+  map.addOverlay(amenities);
+  map.addOverlay(domes);
+  map.addOverlay(bus);
+  return { routes, fleet, xmas, bus, streetSigns, amenities, domes };
+}

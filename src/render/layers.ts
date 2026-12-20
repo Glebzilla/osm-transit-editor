@@ -1381,6 +1381,10 @@ export function applyMapDetailStyle(
   map: MapLibreMap,
   options: { simple: boolean; stopsMode: boolean; vector: boolean },
 ): void {
+  if ((map as unknown as { is2D?: boolean }).is2D) {
+    (map as unknown as { setDetailStyle(o: { simple: boolean; stopsMode: boolean; vector: boolean }): void }).setDetailStyle(options);
+    return;
+  }
   if (!options.simple) return;
   const setVis = (id: string, visible: boolean): void => {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
@@ -1414,6 +1418,10 @@ export function applyMapDetailStyle(
 
 /** Показать/скрыть узлы дорог для Pro-редактора точек. */
 export function setRoadVerticesVisible(map: MapLibreMap, visible: boolean): void {
+  if ((map as unknown as { is2D?: boolean }).is2D) {
+    (map as unknown as { setRoadVerticesVisible(v: boolean): void }).setRoadVerticesVisible(visible);
+    return;
+  }
   if (map.getLayer('road-vertices')) {
     map.setLayoutProperty('road-vertices', 'visibility', visible ? 'visible' : 'none');
   }
@@ -1421,6 +1429,10 @@ export function setRoadVerticesVisible(map: MapLibreMap, visible: boolean): void
 
 /** Переключить подложку: спутник Esri, растровая карта OSM или векторная из загруженных данных OSM. */
 export function setBasemapMode(map: MapLibreMap, mode: 'satellite' | 'vector' | 'osm'): void {
+  if ((map as unknown as { is2D?: boolean }).is2D) {
+    (map as unknown as { setBasemap(m: 'satellite' | 'vector' | 'osm'): void }).setBasemap(mode);
+    return;
+  }
   const setVis = (id: string, visible: boolean): void => {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
   };
@@ -1887,6 +1899,10 @@ export function updateRouteLabels(map: MapLibreMap, data: OsmData, groups: Route
 }
 
 export function setGroupVisibility(map: MapLibreMap, group: string, visible: boolean): void {
+  if ((map as unknown as { is2D?: boolean }).is2D) {
+    (map as unknown as { setGroupVisibility(g: string, v: boolean): void }).setGroupVisibility(group, visible);
+    return;
+  }
   const ids: Record<string, string[]> = {
     roads: [
       'buildings-fill', 'buildings-line',

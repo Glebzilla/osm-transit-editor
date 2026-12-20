@@ -41,6 +41,8 @@ import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type Feedbac
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
 import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange, type OsmUploadResult, type OsmVersionConflict } from './changeset';
 import { initI18n, t } from './i18n';
+import { Map2D, is2DPreferred, save2DPreference } from './render/map2d';
+import { createPixelLayers } from './render/pixel2d';
 
 setWorkerUrl(workerUrl);
 initI18n();
@@ -55,20 +57,68 @@ initEsriImageryProtocol();
 // и маршрут не приближался.
 const hadInitialUrlHash = /^#\d/.test(window.location.hash);
 
-const map = new MapLibreMap({
-  container: 'map',
-  style: baseStyle(),
-  center: [49.105, 55.774],
-  zoom: 15.2,
-  pitch: 55,
-  bearing: -24,
-  attributionControl: false,
-  // координаты, зум и углы вида в адресе: #zoom/lat/lon/bearing/pitch
-  hash: true,
-});
+/** Плоский 2D-режим (лёгкий Canvas 2D для слабых ПК и телефонов). */
+const use2D = is2DPreferred();
+if (use2D) document.body.classList.add('render-2d');
+const map = (use2D
+  ? new Map2D({
+    container: 'map',
+    center: [49.105, 55.774],
+    zoom: 15.2,
+    pitch: 0,
+    bearing: 0,
+    hash: true,
+  })
+  : new MapLibreMap({
+    container: 'map',
+    style: baseStyle(),
+    center: [49.105, 55.774],
+    zoom: 15.2,
+    pitch: 55,
+    bearing: -24,
+    attributionControl: false,
+    // координаты, зум и углы вида в адресе: #zoom/lat/lon/bearing/pitch
+    hash: true,
+  })) as unknown as MapLibreMap;
+const map2d = use2D ? (map as unknown as Map2D) : null;
 
-map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
-map.addControl(new AttributionControl({ compact: false }), 'bottom-right');
+if (!use2D) {
+  map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
+  map.addControl(new AttributionControl({ compact: false }), 'bottom-right');
+}
+
+// Кнопка переключения 2D/3D чуть правее левой панели; в 2D — отдельная кнопка поворота карты.
+{
+  const mode2dBtn = document.getElementById('mode-2d-toggle') as HTMLButtonElement | null;
+  if (mode2dBtn) {
+    mode2dBtn.textContent = use2D ? '3D' : '2D';
+    mode2dBtn.title = use2D ? t('Переключить на 3D-версию') : t('Переключить на плоскую 2D-версию (для слабых ПК)');
+    mode2dBtn.classList.toggle('active', use2D);
+    mode2dBtn.setAttribute('aria-pressed', String(use2D));
+    mode2dBtn.addEventListener('click', () => {
+      save2DPreference(!use2D);
+      window.location.reload();
+    });
+  }
+  // Кнопка 2D/3D и 2D-контролы всегда чуть правее левой панели (в т.ч. когда она свёрнута).
+  const position2dToggle = (): void => {
+    const panel = document.getElementById('panel');
+    if (!panel) return;
+    if (window.innerWidth <= 700) {
+      document.documentElement.style.removeProperty('--map2d-toggle-left');
+      return;
+    }
+    const right = panel.getBoundingClientRect().right;
+    const left = Math.min(window.innerWidth - 112, Math.max(12, right + 12));
+    document.documentElement.style.setProperty('--map2d-toggle-left', Math.round(left) + 'px');
+  };
+  position2dToggle();
+  window.addEventListener('resize', position2dToggle);
+  if (typeof ResizeObserver !== 'undefined') {
+    const panel = document.getElementById('panel');
+    if (panel) new ResizeObserver(position2dToggle).observe(panel);
+  }
+}
 map.on('error', (event) => {
   console.error('MapLibre error', event && event.error ? event.error : event);
 });
@@ -78,14 +128,15 @@ let mapPointerDragging = false;
 map.on('dragstart', () => { mapPointerDragging = true; });
 map.on('dragend', () => { mapPointerDragging = false; });
 
-const routes3d = new Routes3DLayer();
-const fleet3d = new Fleet3DLayer();
-const xmas3d = new Xmas3DLayer();
-const bus3d = new BusExtrasLayer();
+const pixelLayers = map2d ? createPixelLayers(map2d) : null;
+const routes3d = (pixelLayers ? pixelLayers.routes : new Routes3DLayer()) as unknown as Routes3DLayer;
+const fleet3d = (pixelLayers ? pixelLayers.fleet : new Fleet3DLayer()) as unknown as Fleet3DLayer;
+const xmas3d = (pixelLayers ? pixelLayers.xmas : new Xmas3DLayer()) as unknown as Xmas3DLayer;
+const bus3d = (pixelLayers ? pixelLayers.bus : new BusExtrasLayer()) as unknown as BusExtrasLayer;
 const signals3d = new Signals3DLayer();
-const streetSigns3d = new StreetSigns3DLayer();
-const stopAmenities3d = new StopAmenities3DLayer();
-const stopDomes3d = new StopDomes3DLayer();
+const streetSigns3d = (pixelLayers ? pixelLayers.streetSigns : new StreetSigns3DLayer()) as unknown as StreetSigns3DLayer;
+const stopAmenities3d = (pixelLayers ? pixelLayers.amenities : new StopAmenities3DLayer()) as unknown as StopAmenities3DLayer;
+const stopDomes3d = (pixelLayers ? pixelLayers.domes : new StopDomes3DLayer()) as unknown as StopDomes3DLayer;
 let activeDomePoints: StopDomePoint[] = [];
 let draftDomePoints: StopDomePoint[] = [];
 let referenceConePoints: StopDomePoint[] = [];
