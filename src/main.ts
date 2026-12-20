@@ -8335,6 +8335,17 @@ function scheduleAutoLoad(): void {
 }
 
 
+/** Догрузить OSM-данные вокруг текущего центра карты (после старта/телепорта одиночного просмотра). */
+function loadAreaAroundMapNow(): void {
+  const b = map.getBounds();
+  const bbox: BBox = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+  const area = (bbox.east - bbox.west) * (bbox.north - bbox.south);
+  if (map.getZoom() < 12.5 || area > MAX_AUTO_AREA) return;
+  if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
+  writeBBoxFromMap();
+  void loadArea(bbox, true);
+}
+
 function setDriveStatus(text: string): void {
   driveStatusEl.textContent = text;
 }
@@ -18765,6 +18776,8 @@ interface RouteRun {
   teleports?: number[];
   teleportIndex?: number;
   teleportHoldUntil?: number;
+  /** Когда после старта/телепорта догрузить OSM-область вокруг новой позиции. */
+  areaReloadAt?: number;
 }
 
 /** Тип транспорта по группе маршрута: троллейбус, трамвай, электробус или автобус. */
@@ -19330,6 +19343,7 @@ function runFrame(now: number): void {
       run.atStop = false;
       hideRunGo();
       flashTeleport();
+      run.areaReloadAt = now + 650;
       bus3d.setBus(null, null, 0, null);
       setDriveStatus('⚡ Телепорт на следующий участок…');
       updateRunBoard();
@@ -19417,6 +19431,10 @@ function runFrame(now: number): void {
   }
   bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''));
   if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
+  if (!driving && run.areaReloadAt && now >= run.areaReloadAt) {
+    run.areaReloadAt = 0;
+    loadAreaAroundMapNow();
+  }
   if (!run.paused && !run.manualPaused) prefetchDriveArea([pose.lon, pose.lat], pose.heading);
   updateRunBoard();
   run.raf = requestAnimationFrame(runFrame);
@@ -19473,11 +19491,18 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
   }
   run.distance = Math.max(0, Math.min(run.total, fromDistance));
   resetTeleportCursor(run);
-  if (figureRun && map.getZoom() < 21.4) {
+  const figureZoom = use2D ? 19 : 21.6;
+  if (figureRun && map.getZoom() < figureZoom - 0.2) {
     // Фигурка ~1.8–2.5 м: приближаем камеру, чтобы её было видно.
+    // В 2D не уходим выше z19 — это максимум родных тайлов спутника/OSM (иначе «мыло»).
     const startPose = pointOnRun(run, run.distance);
-    map.jumpTo({ center: [startPose.lon, startPose.lat], zoom: 21.6, pitch: 55 });
+    map.jumpTo({
+      center: [startPose.lon, startPose.lat],
+      zoom: figureZoom,
+      ...(use2D ? {} : { pitch: 55 }),
+    });
   }
+  run.areaReloadAt = performance.now() + 250;
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
   routeRun = run;
