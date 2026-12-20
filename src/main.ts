@@ -1020,9 +1020,12 @@ function cityFromAddress(addr: Record<string, string> | undefined): string {
 }
 function setDetectedCity(city: string | null | undefined): void {
   const value = (city ?? '').trim();
-  if (!value || value === detectedCity) return;
+  if (value === detectedCity) return;
   detectedCity = value;
-  try { localStorage.setItem(CITY_KEY, value); } catch { /* не критично */ }
+  try {
+    if (value) localStorage.setItem(CITY_KEY, value);
+    else localStorage.removeItem(CITY_KEY);
+  } catch { /* не критично */ }
 }
 function routeNameLanguage(): string {
   return routeNameLanguageForCountry(detectedCountryCode);
@@ -1038,19 +1041,41 @@ function setDetectedCountry(code: string | null | undefined): void {
   const nameBox = document.getElementById('finish-name');
   if (nameBox) nameBox.textContent = routeTagValue('name') || routeTagDefaultName();
 }
-async function resolveCountryForPoint(lat: number, lon: number): Promise<void> {
+async function resolveCityForPoint(lat: number, lon: number, timeoutMs = 5000): Promise<string | null> {
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 6000);
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=ru&lat='
       + lat.toFixed(6) + '&lon=' + lon.toFixed(6);
     const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
     window.clearTimeout(timer);
-    if (!res.ok) return;
+    if (!res.ok) return null;
     const data = await res.json() as { address?: Record<string, string> };
     setDetectedCountry(data.address?.country_code);
-    setDetectedCity(cityFromAddress(data.address));
-  } catch { /* не критично */ }
+    const city = cityFromAddress(data.address);
+    setDetectedCity(city);
+    return city || null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveCountryForPoint(lat: number, lon: number): Promise<void> {
+  await resolveCityForPoint(lat, lon, 6000);
+}
+
+let cityLookupLat = Number.NaN;
+let cityLookupLon = Number.NaN;
+let cityLookupAt = 0;
+/** Фоновое обновление города текущего вида (не чаще раза в 15 с и при сдвиге > 10 км). */
+function maybeResolveCityForView(lat: number, lon: number): void {
+  const now = Date.now();
+  const dist = Number.isFinite(cityLookupLat) ? distanceMeters([cityLookupLon, cityLookupLat], [lon, lat]) : Infinity;
+  if (now - cityLookupAt < 15000 || dist < 10000) return;
+  cityLookupLat = lat;
+  cityLookupLon = lon;
+  cityLookupAt = now;
+  void resolveCityForPoint(lat, lon);
 }
 let welcomeJumpStandalone = false;
 let wizardShowTitle = false;
@@ -8311,6 +8336,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     const loaded = await fetchBBox(bbox);
     if (seq !== loadSeq) return;
     data = loaded;
+    maybeResolveCityForView((bbox.south + bbox.north) / 2, (bbox.west + bbox.east) / 2);
     const loadedRelationIds = new Set(loaded.relations.keys());
     // загруженные целиком отношения не должны теряться при смене области
     for (const cached of fullCache.values()) mergeData(data, cached);
@@ -18173,7 +18199,7 @@ function pendingRouteCommentText(): string {
   return '';
 }
 
-function buildAutoUploadComment(): string {
+function buildAutoUploadComment(cityOverride?: string): string {
   const bits: string[] = [];
   const routeText = pendingRouteCommentText();
   if (routeText) bits.push(routeText);
@@ -18224,7 +18250,8 @@ function buildAutoUploadComment(): string {
   if (disabledRoutes.size) otherBits.push('выключено маршрутов: ' + disabledRoutes.size);
   if (otherBits.length) bits.push(otherBits.join(', '));
 
-  const cityPart = detectedCity ? detectedCity + ' — ' : '';
+  const city = cityOverride !== undefined ? cityOverride.trim() : detectedCity;
+  const cityPart = city ? city + ' — ' : '';
   let text = 'OSM Transit Editor: ' + cityPart + (bits.length ? bits.join('; ') : 'правки остановок и маршрутов');
   if (text.length > 240) text = text.slice(0, 237).trimEnd() + '…';
   return text;
@@ -18246,6 +18273,116 @@ function showUploadMessageModal(message: string, withLogin = false): void {
   if (close) close.textContent = 'Закрыть';
   setUploadStatus(message, withLogin ? 'info' : 'error');
   modal.classList.remove('hidden');
+}
+
+/** Точка на изменённом отношении/черновике — для определения города комментария changeset. */
+function relationAnchorPoint(rel: OsmRelation | undefined): LonLat | null {
+  if (!rel) return null;
+  try {
+    const lines = routeLines(rel, data).filter((line) => line.length > 0);
+    let best: LonLat[] | null = null;
+    let bestLen = -1;
+    for (const line of lines) {
+      let len = 0;
+      for (let i = 1; i < line.length; i++) len += distanceMeters(line[i - 1], line[i]);
+      if (len > bestLen) { bestLen = len; best = line; }
+    }
+    if (best && best.length > 0) return best[Math.floor(best.length / 2)];
+  } catch { /* ignore */ }
+  for (const member of rel.members) {
+    if (member.type === 'node') {
+      const p = liveNodePoint(member.ref);
+      if (p) return p;
+    }
+  }
+  return null;
+}
+
+function pendingChangesAnchorPoint(): LonLat | null {
+  const activeId = routeStopsEdit?.relationId ?? routeModification?.relationId ?? routeRedraw?.relationId;
+  if (activeId !== undefined) {
+    const activePoint = relationAnchorPoint(data.relations.get(activeId));
+    if (activePoint) return activePoint;
+  }
+  for (const part of pendingModifiedRouteXmlParts) {
+    const ownerId = pendingXmlPartOwnerId(part);
+    if (ownerId === null) continue;
+    const point = relationAnchorPoint(data.relations.get(ownerId));
+    if (point) return point;
+    for (const match of part.matchAll(/<member type="node" ref="(-?\d+)"/g)) {
+      const p = liveNodePoint(Number(match[1]));
+      if (p) return p;
+    }
+  }
+  if (draft) {
+    if (draft.path.length > 0) return draft.path[Math.floor(draft.path.length / 2)];
+    for (const member of draft.stops) {
+      const point = draftStopMemberPoint(member);
+      if (point) return point;
+    }
+  }
+  if (createdStops.length > 0) return [createdStops[createdStops.length - 1].lon, createdStops[createdStops.length - 1].lat];
+  if (createdPlatforms.length > 0) return [createdPlatforms[createdPlatforms.length - 1].lon, createdPlatforms[createdPlatforms.length - 1].lat];
+  if (movedStops.size > 0) {
+    const moved = [...movedStops.values()][0];
+    return [moved.lon, moved.lat];
+  }
+  for (const id of [...editedNodes.keys(), ...deletedStops, ...[...disabledRoutes]]) {
+    const node = data.nodes.get(id);
+    if (node) return [node.lon, node.lat];
+    const relPoint = relationAnchorPoint(data.relations.get(id));
+    if (relPoint) return relPoint;
+  }
+  for (const rel of locallyModifiedRelations.values()) {
+    const point = relationAnchorPoint(data.relations.get(rel.id) ?? rel);
+    if (point) return point;
+  }
+  for (const wayId of editedWayNodes.keys()) {
+    const way = data.ways.get(wayId);
+    if (!way) continue;
+    for (const nodeId of way.nodes) {
+      const p = liveNodePoint(nodeId);
+      if (p) return p;
+    }
+  }
+  for (const id of editedRelations.keys()) {
+    const point = relationAnchorPoint(data.relations.get(id));
+    if (point) return point;
+  }
+  return null;
+}
+
+/** Запасной офлайн-поиск города по addr:city в уже загруженных данных рядом с точкой. */
+function cityFromLoadedDataNear(point: LonLat): string {
+  let bestCity = '';
+  let bestDist = Infinity;
+  const limit = 20000;
+  const check = (tags: Record<string, string> | undefined, coord: LonLat | null): void => {
+    const city = (tags?.['addr:city'] ?? '').trim();
+    if (!city || !coord) return;
+    const d = distanceMeters(point, coord);
+    if (d < bestDist && d <= limit) { bestDist = d; bestCity = city; }
+  };
+  for (const node of data.nodes.values()) {
+    if (!node.tags['addr:city']) continue;
+    check(node.tags, [node.lon, node.lat]);
+  }
+  for (const way of data.ways.values()) {
+    if (!way.tags['addr:city']) continue;
+    const coords = wayCoords(way, data);
+    if (coords.length === 0) continue;
+    let lon = 0; let lat = 0;
+    for (const c of coords) { lon += c[0]; lat += c[1]; }
+    check(way.tags, [lon / coords.length, lat / coords.length]);
+  }
+  for (const rel of data.relations.values()) {
+    if (!rel.tags['addr:city'] && !rel.tags.name) continue;
+    const pointOfRel = relationAnchorPoint(rel);
+    if (!pointOfRel || distanceMeters(point, pointOfRel) > limit) continue;
+    const city = (rel.tags['addr:city'] ?? '').trim();
+    if (city) check(rel.tags, pointOfRel);
+  }
+  return bestCity;
 }
 
 async function openUploadModal(): Promise<void> {
@@ -18301,9 +18438,21 @@ async function openUploadModal(): Promise<void> {
         extraWarning.classList.add('hidden');
       }
     }
+    // Город для комментария берём по месту реальных правок, а не из старого localStorage.
+    const anchor = pendingChangesAnchorPoint();
+    let uploadCity: string | undefined;
+    if (anchor) {
+      setUploadStatus('Определяем город правок…');
+      const resolved = await resolveCityForPoint(anchor[1], anchor[0], 4000);
+      const city = resolved || cityFromLoadedDataNear(anchor) || '';
+      if (city) setDetectedCity(city);
+      else setDetectedCity('');
+      uploadCity = city;
+      setUploadStatus('');
+    }
     const comment = document.getElementById('upload-comment') as HTMLInputElement | null;
     if (comment) {
-      comment.value = buildAutoUploadComment();
+      comment.value = buildAutoUploadComment(uploadCity);
     }
     const review = document.getElementById('upload-review') as HTMLInputElement | null;
     if (review) review.checked = false;
