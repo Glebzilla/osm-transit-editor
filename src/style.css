@@ -2944,12 +2944,15 @@ html[dir="rtl"] body { direction: rtl; }
 .finish-next { min-width: 240px; }
 @media (max-width: 760px) {
   .finish-card { height: min(760px, 94vh); padding: 12px; }
-  .finish-stops-table thead th { font-size: 9px; padding: 6px 4px; }
+  .finish-stops-table thead th { font-size: 9px; padding: 6px 3px; line-height: 1.25; }
   .finish-stops-table thead th:first-child { width: auto; }
-  .finish-stops-table thead th:not(:first-child) { white-space: normal; overflow-wrap: anywhere; }
-  .finish-stops-table col.finish-access-col { width: min(var(--finish-access-col-w, 90px), 23vw); }
-  .finish-access-btn { font-size: 10px; padding: 3px 2px 4px; }
-  .finish-access-icon { width: 44px; height: 44px; }
+  /* На узком экране колонки сжимаются до равной ширины, а заголовок переносится только по словам (без разрыва слов). */
+  .finish-stops-table thead th:not(:first-child) {
+    white-space: normal; overflow-wrap: normal; word-break: normal; text-wrap: balance;
+  }
+  .finish-stops-table col.finish-access-col { width: min(var(--finish-access-col-w, 90px), calc((100vw - 150px) / 3)); }
+  .finish-access-btn { font-size: 10px; padding: 3px 1px 4px; }
+  .finish-access-icon { width: clamp(34px, 11vw, 44px); height: clamp(34px, 11vw, 44px); }
   .finish-preview-actions { grid-template-columns: 1fr; }
   .finish-next { min-width: 0; flex: 1; }
 }
