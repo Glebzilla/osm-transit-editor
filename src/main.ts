@@ -9,7 +9,7 @@ import stopAccessBothUrl from './assets/stops/stop-access-both.png';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
-import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs } from './osm/api';
+import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
@@ -955,6 +955,10 @@ async function ensureReferenceRouteLoaded(): Promise<void> {
           changed = true;
         }
       } catch (error) {
+        if (isOsmGoneError(error)) {
+          removeReferenceRoute(id);
+          continue;
+        }
         console.warn('reference route load failed #' + id, error);
       }
     }
@@ -2112,6 +2116,65 @@ function mergeKnownRoutesInto(target: OsmData): void {
   rememberKnownRoutes(target);
 }
 
+/** OSM API сообщает, что объект удалён (410 Gone) или отсутствует (404). */
+function isOsmGoneError(error: unknown): boolean {
+  return error instanceof Error && /\bOSM API (404|410)\b/.test(error.message);
+}
+
+/** Убрать маршрут, которого больше нет в OSM, из «блокнотика», локальных данных и списка. */
+function forgetDeletedKnownRoute(id: number): boolean {
+  if (id <= 0) return false;
+  const hadKnown = knownRoutes.delete(id);
+  const hadData = data.relations.delete(id);
+  fullCache.delete(id);
+  fullRelations.delete(id);
+  partialRelations.delete(id);
+  deletedRelations.delete(id);
+  routeIds = routeIds.filter((entry) => entry !== id);
+  if (referenceRouteIds.includes(id)) {
+    referenceRouteIds = referenceRouteIds.filter((entry) => entry !== id);
+  }
+  if (!hadKnown && !hadData) return false;
+  saveKnownRoutesSoon();
+  if (selectedRouteRelationId === id) {
+    selectRoute(null);
+  } else {
+    render();
+    updateRoutePanel();
+    updateMasterDock();
+    updateRunButtons();
+    syncRelationUrl();
+  }
+  return true;
+}
+
+let knownRoutesCheckedThisSession = false;
+let knownRoutesCheckRunning = false;
+/** Фоновая сверка «блокнотика» с OSM: удалённые внешними правками маршруты убираются. */
+async function validateKnownRoutesAgainstOsm(candidateIds: number[]): Promise<void> {
+  if (knownRoutesCheckRunning) return;
+  const ids = [...new Set(candidateIds)].filter((id) => id > 0 && knownRoutes.has(id));
+  if (ids.length === 0) return;
+  knownRoutesCheckRunning = true;
+  try {
+    for (const batch of chunkIdList(ids, 50)) {
+      let found: OsmData;
+      try {
+        found = await fetchRelationsByIds(batch);
+      } catch (error) {
+        console.warn('known routes validation failed', error);
+        return;
+      }
+      const alive = new Set(found.relations.keys());
+      for (const id of batch) {
+        if (knownRoutes.has(id) && !alive.has(id)) forgetDeletedKnownRoute(id);
+      }
+    }
+  } finally {
+    knownRoutesCheckRunning = false;
+  }
+}
+
 
 
 /** Частичная загрузка отношения: метаданные + уже загруженная видимая геометрия + первый/последний way и крайние остановки. */
@@ -2210,6 +2273,10 @@ async function ensurePartialRelationById(id: number, options?: { silent?: boolea
       updateRoutePanel();
       if (!options?.silent) setStatus('Маршрут загружен частично: видимая часть + начало и конец');
     } catch (error) {
+      if (isOsmGoneError(error)) {
+        if (forgetDeletedKnownRoute(id) && !options?.silent) setStatus('Маршрут #' + id + ' удалён в OSM — убран из списка');
+        return;
+      }
       console.warn('partial relation load failed', error);
       if (!options?.silent) setStatus('Не удалось частично загрузить маршрут: ' + (error instanceof Error ? error.message : String(error)), 'error');
     } finally {
@@ -2248,6 +2315,10 @@ async function ensureFullRelationById(id: number): Promise<void> {
       partialRelations.delete(id);
       render();
     } catch (error) {
+      if (isOsmGoneError(error)) {
+        if (forgetDeletedKnownRoute(id)) setStatus('Маршрут #' + id + ' удалён в OSM — убран из списка');
+        return;
+      }
       console.warn('relation load failed', error);
     } finally {
       relationLoads.delete(id);
@@ -8087,9 +8158,15 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     const loaded = await fetchBBox(bbox);
     if (seq !== loadSeq) return;
     data = loaded;
+    const loadedRelationIds = new Set(loaded.relations.keys());
     // загруженные целиком отношения не должны теряться при смене области
     for (const cached of fullCache.values()) mergeData(data, cached);
     mergeKnownRoutesInto(data);
+    if (!knownRoutesCheckedThisSession) {
+      knownRoutesCheckedThisSession = true;
+      const toValidate = [...knownRoutes.keys()].filter((id) => !loadedRelationIds.has(id));
+      if (toValidate.length > 0) void validateKnownRoutesAgainstOsm(toValidate);
+    }
     restoreLocalDraftIfNeeded();
     applyLocalDataModifications(data);
     // Геометрия несохранённых маршрутов (копий) лежит в pending-XML: после каждой загрузки
@@ -8213,6 +8290,11 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
       }
     }
   } catch (error) {
+    if (isOsmGoneError(error)) {
+      if (forgetDeletedKnownRoute(id)) setStatus('Маршрут #' + id + ' удалён в OSM — убран из списка');
+      else setStatus('Маршрут #' + id + ' не найден в OSM', 'error');
+      return;
+    }
     console.error(error);
     setStatus('Ошибка загрузки relation: ' + (error instanceof Error ? error.message : String(error)), 'error');
   }

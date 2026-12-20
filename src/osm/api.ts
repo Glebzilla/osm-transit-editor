@@ -98,6 +98,13 @@ export async function fetchRelation(id: number): Promise<OsmData> {
   return parseOsmXml(await getXml(url));
 }
 
+/** Несколько отношений по id одним запросом; отсутствующие/удалённые просто не попадают в ответ. */
+export async function fetchRelationsByIds(ids: number[]): Promise<OsmData> {
+  if (ids.length === 0) return { nodes: new Map(), ways: new Map(), relations: new Map() };
+  const url = API + '/relations?relations=' + ids.join(',');
+  return parseOsmXml(await getXml(url));
+}
+
 /** Один элемент OSM (node/way/relation) без участников — для актуализации версии при конфликте загрузки. */
 export async function fetchElement(type: 'node' | 'way' | 'relation', id: number): Promise<OsmData> {
   const url = API + '/' + type + '/' + id;
