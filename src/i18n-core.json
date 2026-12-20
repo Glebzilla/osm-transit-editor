@@ -295,7 +295,7 @@
     "🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.",
     "🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.",
     "🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.",
-    "💬 Отзыв и предложения можно отправить через форму «Отзыв» или напрямую в Telegram @Glebzilla_M.",
+    "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».",
     "Остановка на пути",
     "Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.",
     "Вы за рулём",
@@ -325,7 +325,9 @@
     "Найдено: {result}",
     "Ошибка поиска: {error}",
     "Похоже, маршрут кольцевой — отметить как кольцевой?",
-    "Данные © участники OpenStreetMap. Подложка и подписи © Esri."
+    "Данные © участники OpenStreetMap. Подложка и подписи © Esri.",
+    "Или задайте вопрос в Telegram-группе:",
+    "Telegram-группа"
   ],
   "translations": {
     "en": {
@@ -623,7 +625,6 @@
       "🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.": "🧩 stop_area relation: the «relation» button also works from a platform; «dissolve» removes stop_area and can be undone.",
       "🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.": "🔍 The route search on the right understands number, name, relation id, and similar Latin/Cyrillic letters; when searching, it searches all loaded routes.",
       "🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.": "🛠️ If a route becomes «broken» after inserting a stop or splitting a way — open «Edit route» or the visual stop mode; the gap check will point out problematic ways.",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или напрямую в Telegram @Glebzilla_M.": "💬 Feedback and suggestions can be sent through the «Feedback» form or directly to Telegram @Glebzilla_M.",
       "Остановка на пути": "Stop on the route",
       "Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.": "Keyboard: Space — include the selected object and move to the next; W — skip the selected extra object (when everything is selected — drive on); S — undo the last selection (when there is nothing to undo — go back). With the mouse, you can click ✔/✖/↩ on any object.",
       "Вы за рулём": "You're driving",
@@ -653,7 +654,10 @@
       "Найдено: {result}": "Found: {result}",
       "Ошибка поиска: {error}": "Search error: {error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "Looks like a circular route — mark it as circular?",
-      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Data © OpenStreetMap contributors. Basemap and labels © Esri."
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Data © OpenStreetMap contributors. Basemap and labels © Esri.",
+      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Feedback and suggestions can be sent through the «Feedback» form or in the «OSM Transit Editor» Telegram group.",
+      "Или задайте вопрос в Telegram-группе:": "Or ask a question in the Telegram group:",
+      "Telegram-группа": "Telegram group"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -950,7 +954,6 @@
       "🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.": "🧩 علاقة stop_area: زر «العلاقة» يعمل أيضًا من المنصة؛ «تفكيك» يحذف stop_area مع إمكانية التراجع.",
       "🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.": "🔍 يفهم بحث المسار على اليمين الرقم والاسم وrelation id والحروف اللاتينية/السيريلية المتشابهة؛ وعند البحث يبحث في جميع المسارات المحمّلة.",
       "🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.": "🛠️ إذا أصبح المسار «مكسورًا» بعد إدراج موقف أو تقسيم الطريق — افتح «تعديل المسار» أو الوضع المرئي للمواقف؛ فحص الانقطاعات سيحدد الطرقات المشكلة.",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или напрямую в Telegram @Glebzilla_M.": "💬 يمكن إرسال الملاحظات والاقتراحات عبر نموذج «الملاحظات» أو مباشرةً إلى Telegram @Glebzilla_M.",
       "Остановка на пути": "محطة على المسار",
       "Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.": "لوحة المفاتيح: Space — تضمين العنصر المحدد والانتقال إلى التالي؛ W — تخطي العنصر المحدد الزائد (عندما يكون كل شيء محددًا — المتابعة)؛ S — إلغاء آخر اختيار (عندما لا يوجد ما يُلغى — الرجوع للخلف). وبالماوس يمكن النقر على ✔/✖/↩ لأي عنصر.",
       "Вы за рулём": "أنت تقود",
@@ -980,7 +983,10 @@
       "Найдено: {result}": "تم العثور على: {result}",
       "Ошибка поиска: {error}": "خطأ في البحث: {error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "يبدو أن المسار دائري — هل تريد وضع علامة مسار دائري؟",
-      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "البيانات © مساهمو OpenStreetMap. الخريطة الأساسية والتسميات © Esri."
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "البيانات © مساهمو OpenStreetMap. الخريطة الأساسية والتسميات © Esri.",
+      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 يمكن إرسال الملاحظات والاقتراحات عبر نموذج «الملاحظات» أو في مجموعة تيليجرام «OSM Transit Editor».",
+      "Или задайте вопрос в Telegram-группе:": "أو اطرح سؤالك في مجموعة تيليجرام:",
+      "Telegram-группа": "مجموعة تيليجرام"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1277,7 +1283,6 @@
       "🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.": "🧩 stop_area 关系：「关系」按钮也可从站台使用；「解散」会删除 stop_area，且可撤销。",
       "🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.": "🔍 右侧的线路搜索支持编号、名称、relation id 以及相似的拉丁字母/西里尔字母；搜索时会查找所有已加载的线路。",
       "🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.": "🛠️ 如果插入站点或切割 way 后线路变成「损坏」，请打开「编辑线路」或站点可视化模式；断裂检查会提示有问题的 way。",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или напрямую в Telegram @Glebzilla_M.": "💬 反馈和建议可通过「反馈」表单发送，或直接发送至 Telegram @Glebzilla_M。",
       "Остановка на пути": "途中停靠",
       "Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.": "键盘：Space — 将选中对象加入并转到下一个；W — 跳过选中的多余对象（全部选完后 — 继续行驶）；S — 取消上一次选择（无可取消项时 — 倒车）。用鼠标可点击任意对象的 ✔/✖/↩。",
       "Вы за рулём": "您正在驾驶",
@@ -1307,7 +1312,10 @@
       "Найдено: {result}": "已找到：{result}",
       "Ошибка поиска: {error}": "搜索错误：{error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "看起来是环线——要标记为环线吗？",
-      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "数据 © OpenStreetMap 贡献者。底图与标注 © Esri。"
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "数据 © OpenStreetMap 贡献者。底图与标注 © Esri。",
+      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 反馈和建议可通过「反馈」表单发送，或在「OSM Transit Editor」Telegram 群组中发送。",
+      "Или задайте вопрос в Telegram-группе:": "或在 Telegram 群组中提问：",
+      "Telegram-группа": "Telegram 群组"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -1604,7 +1612,6 @@
       "🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.": "🧩 Relation stop_area : le bouton « relation » fonctionne aussi depuis un quai ; « dissoudre » supprime le stop_area avec possibilité d'annulation.",
       "🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.": "🔍 La recherche d’itinéraire à droite reconnaît le numéro, le nom, le relation id et les lettres latines/cyrilliques similaires ; pendant la recherche, elle parcourt tous les itinéraires chargés.",
       "🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.": "🛠️ Si l'itinéraire est devenu « cassé » après l'insertion d'un arrêt ou le découpage d'un way — ouvrez « Modifier l'itinéraire » ou le mode visuel des arrêts ; la vérification des ruptures signalera les way problématiques.",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или напрямую в Telegram @Glebzilla_M.": "💬 Les avis et suggestions peuvent être envoyés via le formulaire « Avis » ou directement sur Telegram @Glebzilla_M.",
       "Остановка на пути": "Arrêt sur le trajet",
       "Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.": "Clavier : Space — activer l’objet sélectionné et passer au suivant ; W — ignorer l’objet superflu sélectionné (quand tout est sélectionné — continuer) ; S — annuler la dernière sélection (quand il n’y a rien à annuler — reculer). À la souris, on peut cliquer ✔/✖/↩ sur n’importe quel objet.",
       "Вы за рулём": "Au volant",
@@ -1634,7 +1641,10 @@
       "Найдено: {result}": "Trouvé : {result}",
       "Ошибка поиска: {error}": "Erreur de recherche : {error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "On dirait un itinéraire circulaire — le marquer comme circulaire ?",
-      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Données © contributeurs OpenStreetMap. Fond de carte et libellés © Esri."
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Données © contributeurs OpenStreetMap. Fond de carte et libellés © Esri.",
+      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Les avis et suggestions peuvent être envoyés via le formulaire « Avis » ou dans le groupe Telegram « OSM Transit Editor ».",
+      "Или задайте вопрос в Telegram-группе:": "Ou posez votre question dans le groupe Telegram :",
+      "Telegram-группа": "Groupe Telegram"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -1931,7 +1941,6 @@
       "🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.": "🧩 Relación stop_area: el botón «relación» también funciona desde la plataforma; «destruir» elimina stop_area con posibilidad de deshacer.",
       "🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.": "🔍 La búsqueda de rutas a la derecha entiende número, nombre, id de relación y letras latinas/cirílicas similares; al buscar, busca en todas las rutas cargadas.",
       "🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.": "🛠️ Si la ruta ha quedado «rota» tras insertar una parada o cortar un way, abra «Editar ruta» o el modo visual de paradas; la comprobación de roturas le indicará los way problemáticos.",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или напрямую в Telegram @Glebzilla_M.": "💬 Los comentarios y sugerencias se pueden enviar mediante el formulario «Comentarios» o directamente a Telegram @Glebzilla_M.",
       "Остановка на пути": "Parada en la ruta",
       "Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.": "Teclado: Space — incluir el objeto seleccionado y pasar al siguiente; W — omitir el objeto sobrante seleccionado (cuando todo esté seleccionado, sigue adelante); S — deshacer la última selección (cuando no haya nada que deshacer, marcha atrás). Con el ratón puedes hacer clic en ✔/✖/↩ junto a cualquier objeto.",
       "Вы за рулём": "Estás al volante",
@@ -1961,7 +1970,10 @@
       "Найдено: {result}": "Encontrado: {result}",
       "Ошибка поиска: {error}": "Error de búsqueda: {error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "Parece una ruta circular: ¿marcarla como circular?",
-      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Datos © colaboradores de OpenStreetMap. Mapa base y etiquetas © Esri."
+      "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Datos © colaboradores de OpenStreetMap. Mapa base y etiquetas © Esri.",
+      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Los comentarios y sugerencias se pueden enviar mediante el formulario «Comentarios» o en el grupo de Telegram «OSM Transit Editor».",
+      "Или задайте вопрос в Telegram-группе:": "O pregunta en el grupo de Telegram:",
+      "Telegram-группа": "Grupo de Telegram"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
