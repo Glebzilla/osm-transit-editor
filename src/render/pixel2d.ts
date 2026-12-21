@@ -281,6 +281,8 @@ export class PixelRoutesLayer {
   laneVersion = 0;
   private static readonly LANE_BASE_PX = 3.5;
   private static readonly LANE_STEP_PX = 5.5;
+  /** Максимум параллельных полос в 2D: иначе при сотнях загруженных маршрутов линии уезжают далеко от дорог. */
+  private static readonly MAX_LANES = 3;
 
   constructor(map: Map2D) { this.map = map; }
   setVisible(on: boolean): void { this.visible = on; this.map.requestRender(); }
@@ -292,8 +294,10 @@ export class PixelRoutesLayer {
     this.map.requestRender();
   }
   private laneOffsetPx(relationId: number): number {
-    const color = this.laneColor.get(relationId) ?? 0;
-    const distance = PixelRoutesLayer.LANE_BASE_PX + color * PixelRoutesLayer.LANE_STEP_PX;
+    const color = Math.min(this.laneColor.get(relationId) ?? 0, PixelRoutesLayer.MAX_LANES - 1);
+    // На отдалении смещение в пикселях соответствовало бы десяткам метров — масштабируем.
+    const zoomScale = Math.max(0.2, Math.min(1, (this.map.getZoom() - 13) / 5));
+    const distance = (PixelRoutesLayer.LANE_BASE_PX + color * PixelRoutesLayer.LANE_STEP_PX) * zoomScale;
     return this.leftHandTraffic ? -distance : distance;
   }
   /**
@@ -329,7 +333,7 @@ export class PixelRoutesLayer {
         if (conflict) forbidden.add(prev.color);
       }
       let color = 0;
-      while (forbidden.has(color)) color++;
+      while (color < PixelRoutesLayer.MAX_LANES - 1 && forbidden.has(color)) color++;
       entries.push({ dirs, color, id: group.relation.id });
       this.laneColor.set(group.relation.id, color);
     }
