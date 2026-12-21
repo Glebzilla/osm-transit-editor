@@ -542,7 +542,19 @@
     "Точка на карте",
     "geo-ссылка скопирована",
     "Ссылка на место скопирована",
-    "Не удалось скопировать ссылку"
+    "Не удалось скопировать ссылку",
+    "🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, geo-ссылка, «Поделиться» и «Открыть в картах».",
+    "📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: скопировать geo-ссылку, поделиться местом или открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone).",
+    "🔗 geo-ссылка из меню карты выглядит как geo:широта,долгота?z=15 — её можно сохранить или отправить в чат и открыть в Яндекс.Картах, 2ГИС или Google Maps.",
+    "🏷️ Правый клик по строке тега открывает OSM Wiki, Tag History и Taginfo для этого ключа.",
+    "🗺️ В «Данных» есть подложка «Топокарта»: схематичные значки фонарей, вышек, растительности и POI, сезонные цвета и подписи в стиле топографической карты.",
+    "🌲 Сезон растительности зависит от полушария: в южном зима и лето меняются местами, а в тропиках (широта до 23,44°) зелень круглый год.",
+    "💡 Плоские значки «Фонари и вышки» и «Растительность» включаются в «Данных»; по умолчанию они показаны в «Топокарте» и «Остановках».",
+    "🚆 В карточке ЖД-маршрута показывается весь состав: дизельные поезда — с тепловозом, а остальные — по типу тяги из тегов OSM.",
+    "🚌 В режиме «Вид просмотра → Транспорт» клик по едущей модельке берёт её под слежение, а клик по пустому месту — отпускает; скорость переключается ×1/×4/×10/×25/×100.",
+    "🖥️ Кнопка 2D/3D переключает тяжёлую 3D-карту на лёгкую плоскую 2D — пригодится на слабом устройстве; выбор сохраняется в адресе и настройках.",
+    "🌐 Язык подписей карты выбирается отдельно от языка интерфейса: «О программе» → «Язык карты» (включая «Оригинал (name)»).",
+    "🧭 Свёрнутые панели показывают короткие названия («Меню», «Списки», «Данные», «Правки»); кнопка сворачивания/разворота — у внешнего края панели."
   ],
   "translations": {
     "en": {
@@ -1087,7 +1099,19 @@
       "Точка на карте": "Point on map",
       "geo-ссылка скопирована": "geo link copied",
       "Ссылка на место скопирована": "Place link copied",
-      "Не удалось скопировать ссылку": "Could not copy the link"
+      "Не удалось скопировать ссылку": "Could not copy the link",
+      "🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, geo-ссылка, «Поделиться» и «Открыть в картах».": "🖱️ Right-clicking the map on a computer (or long-pressing on a phone) opens the point menu: iD, JOSM, Yandex panoramas, geo link, «Share» and «Open in maps».",
+      "📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: скопировать geo-ссылку, поделиться местом или открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone).": "📱 Long-pressing the map on a phone (≈0.5 s) opens a compact menu: copy a geo link, share the place, or open the point in a maps app (geo: on Android, Apple Maps on iPhone).",
+      "🔗 geo-ссылка из меню карты выглядит как geo:широта,долгота?z=15 — её можно сохранить или отправить в чат и открыть в Яндекс.Картах, 2ГИС или Google Maps.": "🔗 A geo link from the map menu looks like geo:latitude,longitude?z=15 — save it or send it in a chat and open it in Yandex Maps, 2GIS or Google Maps.",
+      "🏷️ Правый клик по строке тега открывает OSM Wiki, Tag History и Taginfo для этого ключа.": "🏷️ Right-clicking a tag row opens OSM Wiki, Tag History and Taginfo for that key.",
+      "🗺️ В «Данных» есть подложка «Топокарта»: схематичные значки фонарей, вышек, растительности и POI, сезонные цвета и подписи в стиле топографической карты.": "🗺️ In «Data» there is a «Topomap» basemap: schematic symbols for lamps, towers, vegetation and POIs, seasonal colours and topographic-style labels.",
+      "🌲 Сезон растительности зависит от полушария: в южном зима и лето меняются местами, а в тропиках (широта до 23,44°) зелень круглый год.": "🌲 Vegetation season depends on the hemisphere: in the south winter and summer swap places, while in the tropics (latitude up to 23.44°) greenery lasts all year.",
+      "💡 Плоские значки «Фонари и вышки» и «Растительность» включаются в «Данных»; по умолчанию они показаны в «Топокарте» и «Остановках».": "💡 The flat symbol groups «Lamps and towers» and «Vegetation» are toggled in «Data»; by default they are shown in «Topomap» and «Stops».",
+      "🚆 В карточке ЖД-маршрута показывается весь состав: дизельные поезда — с тепловозом, а остальные — по типу тяги из тегов OSM.": "🚆 The railway route card shows the whole train: diesel trains with a diesel locomotive, and the rest according to the traction type from OSM tags.",
+      "🚌 В режиме «Вид просмотра → Транспорт» клик по едущей модельке берёт её под слежение, а клик по пустому месту — отпускает; скорость переключается ×1/×4/×10/×25/×100.": "🚌 In «View mode → Transport», click a moving vehicle to follow it, and click empty space to release it; speed switches ×1/×4/×10/×25/×100.",
+      "🖥️ Кнопка 2D/3D переключает тяжёлую 3D-карту на лёгкую плоскую 2D — пригодится на слабом устройстве; выбор сохраняется в адресе и настройках.": "🖥️ The 2D/3D button switches the heavy 3D map to a light flat 2D map — handy on a weak device; the choice is saved in the URL and settings.",
+      "🌐 Язык подписей карты выбирается отдельно от языка интерфейса: «О программе» → «Язык карты» (включая «Оригинал (name)»).": "🌐 The map label language is chosen separately from the interface language: «About» → «Map language» (including «Original (name)»).",
+      "🧭 Свёрнутые панели показывают короткие названия («Меню», «Списки», «Данные», «Правки»); кнопка сворачивания/разворота — у внешнего края панели.": "🧭 Collapsed panels show short names («Menu», «Lists», «Data», «Edits»); the collapse/expand button is at the outer edge of the panel."
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1631,7 +1655,19 @@
       "Точка на карте": "نقطة على الخريطة",
       "geo-ссылка скопирована": "تم نسخ رابط geo",
       "Ссылка на место скопирована": "تم نسخ رابط الموقع",
-      "Не удалось скопировать ссылку": "تعذر نسخ الرابط"
+      "Не удалось скопировать ссылку": "تعذر نسخ الرابط",
+      "🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, geo-ссылка, «Поделиться» и «Открыть в картах».": "🖱️ النقر بزر الفأرة الأيمن على الخريطة على الكمبيوتر (أو الضغط المطوّل على الهاتف) يفتح قائمة النقطة: iD وJOSM وبانوراما Yandex ورابط geo و«مشاركة» و«فتح في تطبيقات الخرائط».",
+      "📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: скопировать geo-ссылку, поделиться местом или открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone).": "📱 الضغط المطوّل على الخريطة على الهاتف (≈0.5 ثانية) يفتح قائمة مختصرة: نسخ رابط geo أو مشاركة الموقع أو فتح النقطة في تطبيق خرائط (geo: على Android، Apple Maps على iPhone).",
+      "🔗 geo-ссылка из меню карты выглядит как geo:широта,долгота?z=15 — её можно сохранить или отправить в чат и открыть в Яндекс.Картах, 2ГИС или Google Maps.": "🔗 رابط geo من قائمة الخريطة يبدو مثل geo:latitude,longitude?z=15 — احفظه أو أرسله في محادثة وافتحه في خرائط Yandex أو 2GIS أو Google Maps.",
+      "🏷️ Правый клик по строке тега открывает OSM Wiki, Tag History и Taginfo для этого ключа.": "🏷️ النقر بزر الفأرة الأيمن على صف وسم يفتح OSM Wiki وTag History وTaginfo لهذا المفتاح.",
+      "🗺️ В «Данных» есть подложка «Топокарта»: схематичные значки фонарей, вышек, растительности и POI, сезонные цвета и подписи в стиле топографической карты.": "🗺️ في «البيانات» توجد خلفية «خريطة طبوغرافية»: رموز تخطيطية للمصابيح والأبراج والنباتات ونقاط الاهتمام، وألوان موسمية وتسميات بأسلوب الخرائط الطبوغرافية.",
+      "🌲 Сезон растительности зависит от полушария: в южном зима и лето меняются местами, а в тропиках (широта до 23,44°) зелень круглый год.": "🌲 موسم النباتات يعتمد على نصف الكرة: في الجنوب يتبادل الشتاء والصيف مكانيهما، وفي المناطق المدارية (حتى خط عرض 23.44°) تبقى الخضرة طوال العام.",
+      "💡 Плоские значки «Фонари и вышки» и «Растительность» включаются в «Данных»; по умолчанию они показаны в «Топокарте» и «Остановках».": "💡 مجموعتا الرموز المسطحة «أعمدة وأبراج» و«الغطاء النباتي» تُشغَّلان من «البيانات»؛ وتظهران افتراضيًا في «خريطة طبوغرافية» و«المواقف».",
+      "🚆 В карточке ЖД-маршрута показывается весь состав: дизельные поезда — с тепловозом, а остальные — по типу тяги из тегов OSM.": "🚆 بطاقة مسار السكة الحديدية تعرض القطار كاملًا: القطارات الديزل مع قاطرة ديزل، والباقي حسب نوع الجر في وسوم OSM.",
+      "🚌 В режиме «Вид просмотра → Транспорт» клик по едущей модельке берёт её под слежение, а клик по пустому месту — отпускает; скорость переключается ×1/×4/×10/×25/×100.": "🚌 في «نمط العرض → النقل»، انقر على مركبة متحركة لتتبعها، وانقر على مكان فارغ لتحريرها؛ وتُبدَّل السرعة بين ×1/×4/×10/×25/×100.",
+      "🖥️ Кнопка 2D/3D переключает тяжёлую 3D-карту на лёгкую плоскую 2D — пригодится на слабом устройстве; выбор сохраняется в адресе и настройках.": "🖥️ زر 2D/3D يبدّل الخريطة ثلاثية الأبعاد الثقيلة بخريطة ثنائية الأبعاد مسطحة وخفيفة — مفيد على الأجهزة الضعيفة؛ ويُحفظ الاختيار في العنوان والإعدادات.",
+      "🌐 Язык подписей карты выбирается отдельно от языка интерфейса: «О программе» → «Язык карты» (включая «Оригинал (name)»).": "🌐 تُختار لغة تسميات الخريطة بشكل منفصل عن لغة الواجهة: «حول البرنامج» → «لغة الخريطة» (بما في ذلك «الاسم الأصلي (name)»).",
+      "🧭 Свёрнутые панели показывают короткие названия («Меню», «Списки», «Данные», «Правки»); кнопка сворачивания/разворота — у внешнего края панели.": "🧭 اللوحات المطوية تعرض أسماء مختصرة («القائمة»، «القوائم»، «البيانات»، «التعديلات»)؛ وزر الطي/التوسيع عند الحافة الخارجية للوحة."
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2175,7 +2211,19 @@
       "Точка на карте": "地图上的点",
       "geo-ссылка скопирована": "已复制 geo 链接",
       "Ссылка на место скопирована": "已复制地点链接",
-      "Не удалось скопировать ссылку": "无法复制链接"
+      "Не удалось скопировать ссылку": "无法复制链接",
+      "🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, geo-ссылка, «Поделиться» и «Открыть в картах».": "🖱️ 在电脑上右键点击地图（在手机上长按）会打开该点菜单：iD、JOSM、Yandex 全景、geo 链接、「分享」和「在地图应用中打开」。",
+      "📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: скопировать geo-ссылку, поделиться местом или открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone).": "📱 在手机上长按地图（约 0.5 秒）会打开紧凑菜单：复制 geo 链接、分享地点，或在地图应用中打开该点（Android 用 geo:，iPhone 用 Apple Maps）。",
+      "🔗 geo-ссылка из меню карты выглядит как geo:широта,долгота?z=15 — её можно сохранить или отправить в чат и открыть в Яндекс.Картах, 2ГИС или Google Maps.": "🔗 地图菜单中的 geo 链接格式为 geo:纬度,经度?z=15——可以保存或发到聊天中，并在 Yandex 地图、2GIS 或 Google Maps 中打开。",
+      "🏷️ Правый клик по строке тега открывает OSM Wiki, Tag History и Taginfo для этого ключа.": "🏷️ 右键点击标签行会打开该键的 OSM Wiki、Tag History 和 Taginfo。",
+      "🗺️ В «Данных» есть подложка «Топокарта»: схематичные значки фонарей, вышек, растительности и POI, сезонные цвета и подписи в стиле топографической карты.": "🗺️ 「数据」中有「地形图」底图：路灯、塔架、植被和 POI 的示意符号，季节配色以及地形图风格的标注。",
+      "🌲 Сезон растительности зависит от полушария: в южном зима и лето меняются местами, а в тропиках (широта до 23,44°) зелень круглый год.": "🌲 植被季节取决于半球：在南半球冬夏互换，而在热带（纬度不超过 23.44°）植被全年常绿。",
+      "💡 Плоские значки «Фонари и вышки» и «Растительность» включаются в «Данных»; по умолчанию они показаны в «Топокарте» и «Остановках».": "💡 平面符号组「路灯与塔架」和「植被」可在「数据」中开关；默认在「地形图」和「站点」中显示。",
+      "🚆 В карточке ЖД-маршрута показывается весь состав: дизельные поезда — с тепловозом, а остальные — по типу тяги из тегов OSM.": "🚆 铁路线路卡片会显示整列车：柴油列车带内燃机车，其余按 OSM 标签中的牵引类型显示。",
+      "🚌 В режиме «Вид просмотра → Транспорт» клик по едущей модельке берёт её под слежение, а клик по пустому месту — отпускает; скорость переключается ×1/×4/×10/×25/×100.": "🚌 在「视图 → 交通」中，点击行驶中的车辆可跟随它，点击空白处则释放；速度可切换 ×1/×4/×10/×25/×100。",
+      "🖥️ Кнопка 2D/3D переключает тяжёлую 3D-карту на лёгкую плоскую 2D — пригодится на слабом устройстве; выбор сохраняется в адресе и настройках.": "🖥️ 2D/3D 按钮可将较重的 3D 地图切换为轻量的平面 2D 地图——适合性能较弱的设备；选择会保存在地址和设置中。",
+      "🌐 Язык подписей карты выбирается отдельно от языка интерфейса: «О программе» → «Язык карты» (включая «Оригинал (name)»).": "🌐 地图标注语言可与界面语言分开选择：「关于」→「地图语言」（包括「原始名称 (name)」）。",
+      "🧭 Свёрнутые панели показывают короткие названия («Меню», «Списки», «Данные», «Правки»); кнопка сворачивания/разворота — у внешнего края панели.": "🧭 折叠后的面板显示简短名称（「菜单」「列表」「数据」「修改」）；折叠/展开按钮位于面板外缘。"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2719,7 +2767,19 @@
       "Точка на карте": "Point sur la carte",
       "geo-ссылка скопирована": "Lien geo copié",
       "Ссылка на место скопирована": "Lien du lieu copié",
-      "Не удалось скопировать ссылку": "Impossible de copier le lien"
+      "Не удалось скопировать ссылку": "Impossible de copier le lien",
+      "🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, geo-ссылка, «Поделиться» и «Открыть в картах».": "🖱️ Un clic droit sur la carte sur ordinateur (ou un appui long sur téléphone) ouvre le menu du point : iD, JOSM, panoramas Yandex, lien geo, « Partager » et « Ouvrir dans les cartes ».",
+      "📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: скопировать geo-ссылку, поделиться местом или открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone).": "📱 Un appui long sur la carte sur téléphone (≈ 0,5 s) ouvre un menu compact : copier un lien geo, partager le lieu ou ouvrir le point dans une application de cartes (geo: sur Android, Apple Maps sur iPhone).",
+      "🔗 geo-ссылка из меню карты выглядит как geo:широта,долгота?z=15 — её можно сохранить или отправить в чат и открыть в Яндекс.Картах, 2ГИС или Google Maps.": "🔗 Un lien geo du menu de la carte ressemble à geo:latitude,longitude?z=15 — enregistrez-le ou envoyez-le dans un chat et ouvrez-le dans Yandex Cartes, 2GIS ou Google Maps.",
+      "🏷️ Правый клик по строке тега открывает OSM Wiki, Tag History и Taginfo для этого ключа.": "🏷️ Un clic droit sur une ligne de tag ouvre OSM Wiki, Tag History et Taginfo pour cette clé.",
+      "🗺️ В «Данных» есть подложка «Топокарта»: схематичные значки фонарей, вышек, растительности и POI, сезонные цвета и подписи в стиле топографической карты.": "🗺️ Dans « Données », il y a le fond « Carte topo » : symboles schématiques des lampadaires, pylônes, végétation et POI, couleurs saisonnières et libellés de style topographique.",
+      "🌲 Сезон растительности зависит от полушария: в южном зима и лето меняются местами, а в тропиках (широта до 23,44°) зелень круглый год.": "🌲 La saison de la végétation dépend de l’hémisphère : au sud, hiver et été s’inversent, et sous les tropiques (latitude jusqu’à 23,44°) la verdure reste toute l’année.",
+      "💡 Плоские значки «Фонари и вышки» и «Растительность» включаются в «Данных»; по умолчанию они показаны в «Топокарте» и «Остановках».": "💡 Les groupes de symboles plats « Lampadaires et pylônes » et « Végétation » se règlent dans « Données » ; par défaut ils sont affichés en « Carte topo » et « Arrêts ».",
+      "🚆 В карточке ЖД-маршрута показывается весь состав: дизельные поезда — с тепловозом, а остальные — по типу тяги из тегов OSM.": "🚆 La fiche d’un itinéraire ferroviaire montre toute la rame : les trains diesel avec une locomotive diesel, les autres selon le type de traction indiqué dans les tags OSM.",
+      "🚌 В режиме «Вид просмотра → Транспорт» клик по едущей модельке берёт её под слежение, а клик по пустому месту — отпускает; скорость переключается ×1/×4/×10/×25/×100.": "🚌 En « Mode d’affichage → Transports », cliquez sur un véhicule en mouvement pour le suivre, et sur un endroit vide pour le relâcher ; la vitesse se règle ×1/×4/×10/×25/×100.",
+      "🖥️ Кнопка 2D/3D переключает тяжёлую 3D-карту на лёгкую плоскую 2D — пригодится на слабом устройстве; выбор сохраняется в адресе и настройках.": "🖥️ Le bouton 2D/3D bascule la carte 3D lourde vers une carte 2D plate et légère — pratique sur un appareil peu puissant ; le choix est conservé dans l’adresse et les paramètres.",
+      "🌐 Язык подписей карты выбирается отдельно от языка интерфейса: «О программе» → «Язык карты» (включая «Оригинал (name)»).": "🌐 La langue des libellés de la carte se choisit séparément de la langue de l’interface : « À propos » → « Langue de la carte » (y compris « Original (name) »).",
+      "🧭 Свёрнутые панели показывают короткие названия («Меню», «Списки», «Данные», «Правки»); кнопка сворачивания/разворота — у внешнего края панели.": "🧭 Les panneaux réduits affichent un nom court (« Menu », « Listes », « Données », « Modifications ») ; le bouton réduire/agrandir est au bord extérieur du panneau."
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3263,7 +3323,19 @@
       "Точка на карте": "Punto en el mapa",
       "geo-ссылка скопирована": "Enlace geo copiado",
       "Ссылка на место скопирована": "Enlace del lugar copiado",
-      "Не удалось скопировать ссылку": "No se pudo copiar el enlace"
+      "Не удалось скопировать ссылку": "No se pudo copiar el enlace",
+      "🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, geo-ссылка, «Поделиться» и «Открыть в картах».": "🖱️ El clic derecho en el mapa en un ordenador (o una pulsación larga en el teléfono) abre el menú del punto: iD, JOSM, panoramas de Yandex, enlace geo, «Compartir» y «Abrir en mapas».",
+      "📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: скопировать geo-ссылку, поделиться местом или открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone).": "📱 Una pulsación larga en el mapa del teléfono (≈0,5 s) abre un menú compacto: copiar un enlace geo, compartir el lugar o abrir el punto en una aplicación de mapas (geo: en Android, Apple Maps en iPhone).",
+      "🔗 geo-ссылка из меню карты выглядит как geo:широта,долгота?z=15 — её можно сохранить или отправить в чат и открыть в Яндекс.Картах, 2ГИС или Google Maps.": "🔗 Un enlace geo del menú del mapa tiene el formato geo:latitud,longitud?z=15: guárdalo o envíalo por chat y ábrelo en Yandex Mapas, 2GIS o Google Maps.",
+      "🏷️ Правый клик по строке тега открывает OSM Wiki, Tag History и Taginfo для этого ключа.": "🏷️ El clic derecho en una fila de etiqueta abre OSM Wiki, Tag History y Taginfo para esa clave.",
+      "🗺️ В «Данных» есть подложка «Топокарта»: схематичные значки фонарей, вышек, растительности и POI, сезонные цвета и подписи в стиле топографической карты.": "🗺️ En «Datos» hay un mapa base «Topomapa»: símbolos esquemáticos de farolas, torres, vegetación y POI, colores estacionales y etiquetas de estilo topográfico.",
+      "🌲 Сезон растительности зависит от полушария: в южном зима и лето меняются местами, а в тропиках (широта до 23,44°) зелень круглый год.": "🌲 La estación de la vegetación depende del hemisferio: en el sur el invierno y el verano se intercambian, y en los trópicos (latitud hasta 23,44°) la vegetación es verde todo el año.",
+      "💡 Плоские значки «Фонари и вышки» и «Растительность» включаются в «Данных»; по умолчанию они показаны в «Топокарте» и «Остановках».": "💡 Los grupos de símbolos planos «Farolas y torres» y «Vegetación» se activan en «Datos»; por defecto se muestran en «Topomapa» y «Paradas».",
+      "🚆 В карточке ЖД-маршрута показывается весь состав: дизельные поезда — с тепловозом, а остальные — по типу тяги из тегов OSM.": "🚆 La ficha de la ruta ferroviaria muestra todo el tren: los trenes diésel con locomotora diésel y el resto según el tipo de tracción de las etiquetas OSM.",
+      "🚌 В режиме «Вид просмотра → Транспорт» клик по едущей модельке берёт её под слежение, а клик по пустому месту — отпускает; скорость переключается ×1/×4/×10/×25/×100.": "🚌 En «Modo de vista → Transporte», haz clic en un vehículo en movimiento para seguirlo y en un lugar vacío para soltarlo; la velocidad cambia ×1/×4/×10/×25/×100.",
+      "🖥️ Кнопка 2D/3D переключает тяжёлую 3D-карту на лёгкую плоскую 2D — пригодится на слабом устройстве; выбор сохраняется в адресе и настройках.": "🖥️ El botón 2D/3D cambia el mapa 3D pesado por un mapa 2D plano y ligero: útil en un dispositivo débil; la elección se guarda en la dirección y los ajustes.",
+      "🌐 Язык подписей карты выбирается отдельно от языка интерфейса: «О программе» → «Язык карты» (включая «Оригинал (name)»).": "🌐 El idioma de las etiquetas del mapa se elige por separado del idioma de la interfaz: «Acerca de» → «Idioma del mapa» (incluido «Original (name)»).",
+      "🧭 Свёрнутые панели показывают короткие названия («Меню», «Списки», «Данные», «Правки»); кнопка сворачивания/разворота — у внешнего края панели.": "🧭 Los paneles contraídos muestran nombres cortos («Menú», «Listas», «Datos», «Ediciones»); el botón de contraer/expandir está en el borde exterior del panel."
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
