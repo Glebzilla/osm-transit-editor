@@ -282,6 +282,13 @@ export function liveryForKind(mode: LiveryMode, point?: LonLat | null, tags?: Re
 export function liveryForGroup(group: RouteGroup, point?: LonLat | null): VehicleLivery {
   const mode = liveryModeFor(group);
   if (!mode) return { body: DEFAULT_COLORS.bus };
+  // Метро: цвет состава строго равен цвету линии (colour из OSM или вычисленный цвет линии),
+  // без приблизительных городских ливрей.
+  if (mode === 'subway') {
+    const lineColor = (group.color || group.colors?.find((color) => !!color) || '').trim();
+    if (lineColor) return { body: lineColor };
+    return { body: DEFAULT_COLORS.subway };
+  }
   const city = cityByTags(group) ?? (point ? cityByPoint(point) : null);
   if (!city) return { body: DEFAULT_COLORS[mode] };
   const body = city.colors[mode] ?? DEFAULT_COLORS[mode];
