@@ -154,7 +154,13 @@ if (!use2D) {
     mode2dBtn.classList.toggle('active', use2D);
     mode2dBtn.setAttribute('aria-pressed', String(use2D));
     mode2dBtn.addEventListener('click', () => {
-      save2DPreference(!use2D);
+      const next2D = !use2D;
+      save2DPreference(next2D);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('2d', next2D ? '1' : '0');
+        window.history.replaceState(window.history.state, '', url);
+      } catch { /* ignore */ }
       window.location.reload();
     });
   }
@@ -1192,6 +1198,15 @@ function positionStopActions(): void {
 type UiMode = 'view' | 'route' | 'stops';
 let uiMode: UiMode = 'view';
 
+/** Режим из параметра mode: view (линии), view+fleet (живой транспорт), edit, stops. */
+function uiModeFromUrl(raw: string | null): UiMode | null {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (value === 'edit' || value === 'route') return 'route';
+  if (value === 'stops' || value === 'stop') return 'stops';
+  if (value === 'view' || value === 'lines' || value === 'line' || value === 'fleet' || value === 'live' || value === 'transport') return 'view';
+  return null;
+}
+
 /** Ссылка на отношение в адресе: ?rel=15678293&mode=edit (или ?edit=… / ?view=…). */
 function relationLinkFromUrl(): { id: number; mode: UiMode } | null {
   const params = new URLSearchParams(window.location.search);
@@ -1208,32 +1223,48 @@ function relationLinkFromUrl(): { id: number; mode: UiMode } | null {
     mode = 'view';
   } else if (relParam && /^-?\d+$/.test(relParam)) {
     raw = relParam;
-    const explicit = (params.get('mode') ?? '').toLowerCase();
-    mode = explicit === 'edit' || explicit === 'route' ? 'route' : explicit === 'stops' ? 'stops' : 'view';
+    mode = uiModeFromUrl(params.get('mode')) ?? 'view';
   }
   return raw === null ? null : { id: Number(raw), mode };
 }
 const initialRelationLink = relationLinkFromUrl();
+const initialUrlParams = new URLSearchParams(window.location.search);
+const initialUrlModeRaw = (initialUrlParams.get('mode') ?? '').trim().toLowerCase();
+const initialUrlMode: UiMode | null = initialRelationLink
+  ? initialRelationLink.mode
+  : uiModeFromUrl(initialUrlModeRaw);
+// Живой транспорт в ссылке: fleet=1|0 (также понимаем mode=fleet / mode=lines).
+const initialUrlFleet: boolean | null = (() => {
+  const raw = (initialUrlParams.get('fleet') ?? '').trim().toLowerCase();
+  if (raw === '1' || raw === 'true' || raw === 'fleet' || raw === 'live') return true;
+  if (raw === '0' || raw === 'false' || raw === 'lines') return false;
+  if (initialUrlModeRaw === 'fleet' || initialUrlModeRaw === 'live' || initialUrlModeRaw === 'transport') return true;
+  if (initialUrlModeRaw === 'lines' || initialUrlModeRaw === 'line') return false;
+  return null;
+})();
 /** Несохранённый маршрут из ссылки (?rel=-1): выбрать после восстановления черновика. */
 let pendingSelectRelationId: number | null = null;
 let syncUrlReady = false;
 
-/** Держать в адресной строке ?rel=<id>&mode=view|edit|stops для выбранного маршрута. */
+/**
+ * Держать в адресной строке всё состояние просмотра, чтобы скопированная ссылка
+ * открывала тот же режим: mode=view|edit|stops, fleet=1|0 (живой транспорт/линии),
+ * 2d=1|0 (2D/3D), rel=<id> (выбранный маршрут, если есть).
+ */
 function syncRelationUrl(): void {
   if (!syncUrlReady) return;
   const url = new URL(window.location.href);
   url.searchParams.delete('view');
   url.searchParams.delete('edit');
+  url.searchParams.set('mode', uiMode === 'route' ? 'edit' : uiMode);
+  url.searchParams.set('fleet', viewFleet === 'fleet' ? '1' : '0');
+  url.searchParams.set('2d', use2D ? '1' : '0');
   const group = selectedRouteKey ? visibleGroups().find((entry) => entry.key === selectedRouteKey) ?? null : null;
-  if (group) {
-    url.searchParams.set('rel', String(group.relation.id));
-    url.searchParams.set('mode', uiMode === 'route' ? 'edit' : uiMode);
-  } else {
-    url.searchParams.delete('rel');
-    url.searchParams.delete('mode');
-  }
+  if (group) url.searchParams.set('rel', String(group.relation.id));
+  else url.searchParams.delete('rel');
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
 }
+
 type SideTab = 'routes' | 'stops';
 type RouteFilterMode = 'view' | 'all' | 'problems' | 'legacy';
 type StopFilterMode = 'all' | 'view' | 'problems' | 'noroutes';
@@ -1961,6 +1992,7 @@ function setViewFleet(mode: ViewFleet): void {
     render();
     map.triggerRepaint();
   }
+  syncRelationUrl();
   if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
 }
 
@@ -25919,6 +25951,9 @@ map.on('load', () => {
   void ensureReferenceRouteLoaded();
   syncUrlReady = true;
   const hadHash = hadInitialUrlHash;
+  // Восстанавливаем режим и вид (линии/живой транспорт) из ссылки, даже если маршрут не выбран.
+  if (initialUrlFleet !== null) setViewFleet(initialUrlFleet ? 'fleet' : 'lines');
+  if (initialUrlMode && !initialRelationLink) setMode(initialUrlMode);
   if (initialRelationLink) {
     // Ссылка на отношение: ?rel=ID&mode=edit / ?edit=ID / ?view=ID
     setMode(initialRelationLink.mode);
@@ -25965,6 +26000,7 @@ map.on('load', () => {
     writeBBox(KAZAN);
     void loadArea(KAZAN);
   }
+  syncRelationUrl();
   showWelcome();
   hideSplash();
 });
