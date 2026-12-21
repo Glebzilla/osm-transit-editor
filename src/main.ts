@@ -24037,7 +24037,14 @@ function bindUi(): void {
       if (el) dockObserver.observe(el);
     }
   }
-  window.addEventListener('otc-lang', () => { lastActivityKey = ''; lastSpeedoUnit = ''; updateActivityIndicator(); updateSpeedometer(); });
+  window.addEventListener('otc-lang', () => {
+    lastActivityKey = '';
+    lastSpeedoUnit = '';
+    updateActivityIndicator();
+    updateSpeedometer();
+    // После перевода надписей пересчитываем нижние панели (другая длина слов).
+    window.setTimeout(() => { layoutMobileHistoryPanel(); positionMasterDock(); }, 0);
+  });
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
     button.addEventListener('click', () => setMode((button.dataset.mode ?? 'view') as UiMode));
   }

@@ -514,7 +514,8 @@
     "Текущая скорость просмотра (км/ч или миль/ч — по стране)",
     "Выйти",
     "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений",
-    "Выйти из активного режима (Esc)"
+    "Выйти из активного режима (Esc)",
+    "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb)."
   ],
   "translations": {
     "en": {
@@ -1031,7 +1032,8 @@
       "Текущая скорость просмотра (км/ч или миль/ч — по стране)": "Current viewing speed (km/h or mph depending on country)",
       "Выйти": "Exit",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "Exit the active mode (Esc) — with the usual finish/save changes flow",
-      "Выйти из активного режима (Esc)": "Exit the active mode (Esc)"
+      "Выйти из активного режима (Esc)": "Exit the active mode (Esc)",
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "Vehicles follow their routes. Body colour depends on the city and vehicle type; coloured headlights come from the colour (or colour:route_bulb) tag."
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1547,7 +1549,8 @@
       "Текущая скорость просмотра (км/ч или миль/ч — по стране)": "سرعة العرض الحالية (كم/س أو ميل/س حسب البلد)",
       "Выйти": "خروج",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "الخروج من الوضع النشط (Esc) — مع إجراء الإنهاء/حفظ التغييرات المعتاد",
-      "Выйти из активного режима (Esc)": "الخروج من الوضع النشط (Esc)"
+      "Выйти из активного режима (Esc)": "الخروج من الوضع النشط (Esc)",
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "تسير المركبات على مساراتها. يعتمد لون الهيكل على المدينة ونوع النقل؛ أما الأضواء الملونة فتأتي من الوسم colour (أو colour:route_bulb)."
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2063,7 +2066,8 @@
       "Текущая скорость просмотра (км/ч или миль/ч — по стране)": "当前浏览速度（按国家显示 km/h 或 mph）",
       "Выйти": "退出",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "退出当前活动模式（Esc）——按通常流程完成/保存更改",
-      "Выйти из активного режима (Esc)": "退出当前活动模式（Esc）"
+      "Выйти из активного режима (Esc)": "退出当前活动模式（Esc）",
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "车辆沿各自线路行驶。车身颜色取决于城市和交通类型；彩色车灯来自 colour（或 colour:route_bulb）标签。"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2579,7 +2583,8 @@
       "Текущая скорость просмотра (км/ч или миль/ч — по стране)": "Vitesse actuelle de visionnage (km/h ou mph selon le pays)",
       "Выйти": "Quitter",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "Quitter le mode actif (Échap) — avec le flux habituel de fin/enregistrement des modifications",
-      "Выйти из активного режима (Esc)": "Quitter le mode actif (Échap)"
+      "Выйти из активного режима (Esc)": "Quitter le mode actif (Échap)",
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "Les modèles suivent leurs itinéraires. La couleur de la carrosserie dépend de la ville et du type de transport ; les feux colorés proviennent du tag colour (ou colour:route_bulb)."
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3095,7 +3100,8 @@
       "Текущая скорость просмотра (км/ч или миль/ч — по стране)": "Velocidad actual de visualización (km/h o mph según el país)",
       "Выйти": "Salir",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "Salir del modo activo (Esc) — con el flujo habitual de finalizar/guardar cambios",
-      "Выйти из активного режима (Esc)": "Salir del modo activo (Esc)"
+      "Выйти из активного режима (Esc)": "Salir del modo activo (Esc)",
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "Los vehículos siguen sus rutas. El color de la carrocería depende de la ciudad y del tipo de transporte; las luces de color provienen de la etiqueta colour (o colour:route_bulb)."
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
