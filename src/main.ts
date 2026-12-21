@@ -72,6 +72,10 @@ initI18n();
 
 const KAZAN: BBox = { west: 49.100, south: 55.770, east: 49.110, north: 55.778 };
 const MAX_AUTO_AREA = 0.006;
+/** Запас вокруг экрана при авто-загрузке области (доля от ширины/высоты кадра), чтобы мелкие сдвиги не перезагружали данные. */
+const AUTO_LOAD_VIEW_MARGIN = 0.2;
+/** В 2D-режиме запас больше: перерисовка линий чувствительнее к перезагрузке. */
+const AUTO_LOAD_VIEW_MARGIN_2D = 0.35;
 const GPX_TRACK_COLORS = ['#ff2bd6', '#00e5ff', '#ffb347', '#7cff3a', '#ff5d5d', '#b388ff', '#ffe14d'];
 const isFigureVehicle = (kind: VehicleKind | null | undefined): boolean =>
   kind === 'bike' || kind === 'walker' || kind === 'hiker' || kind === 'horse' || kind === 'skier';
@@ -1993,6 +1997,26 @@ function writeBBoxFromMap(): void {
     east: bounds.getEast(),
     north: bounds.getNorth(),
   });
+}
+
+/** Расширить bbox на factor с каждой стороны (factor = доля от ширины/высоты). */
+function padBBox(bbox: BBox, factor: number): BBox {
+  const dx = Math.abs(bbox.east - bbox.west) * factor;
+  const dy = Math.abs(bbox.north - bbox.south) * factor;
+  return { west: bbox.west - dx, south: bbox.south - dy, east: bbox.east + dx, north: bbox.north + dy };
+}
+function bboxContainsBBox(outer: BBox, inner: BBox): boolean {
+  return outer.west <= inner.west + 1e-9 && outer.east >= inner.east - 1e-9
+    && outer.south <= inner.south + 1e-9 && outer.north >= inner.north - 1e-9;
+}
+/** Авто-загрузка: кадр + запас (в 2D больше), но не больше лимита площади OSM API. */
+function autoLoadBBoxForView(view: BBox): BBox | null {
+  const viewArea = Math.abs((view.east - view.west) * (view.north - view.south));
+  if (viewArea > MAX_AUTO_AREA) return null;
+  const margin = use2D ? AUTO_LOAD_VIEW_MARGIN_2D : AUTO_LOAD_VIEW_MARGIN;
+  const padded = padBBox(view, margin);
+  const paddedArea = Math.abs((padded.east - padded.west) * (padded.north - padded.south));
+  return paddedArea <= MAX_AUTO_AREA ? padded : view;
 }
 
 function refreshStopCandidates(): void {
@@ -9467,13 +9491,22 @@ function scheduleAutoLoad(): void {
   autoTimer = window.setTimeout(() => {
     autoTimer = undefined;
     if (!followEl.checked) return;
-    const bbox = bboxFromInputs();
-    if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
-    const area = (bbox.east - bbox.west) * (bbox.north - bbox.south);
-    if (map.getZoom() < 12.5 || area > MAX_AUTO_AREA) {
+    const view = bboxFromInputs();
+    if (![view.west, view.south, view.east, view.north].every(Number.isFinite)) return;
+    if (map.getZoom() < 12.5) {
       setStatus('Приблизьте карту: область слишком большая для OSM API');
       return;
     }
+    const bbox = autoLoadBBoxForView(view);
+    if (!bbox) {
+      setStatus('Приблизьте карту: область слишком большая для OSM API');
+      return;
+    }
+    // Если текущий кадр целиком помещается в уже загруженную область с запасом —
+    // не перезагружаем данные (в 2D это убирает дёрганье маршрутов при каждом сдвиге).
+    if (lastLoadedBBox && bboxContainsBBox(lastLoadedBBox, view)) return;
+    if (loadedAreas.some((areaBBox) => bboxContainsBBox(areaBBox, view))) return;
+    if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
     void loadArea(bbox, true);
   }, 700);
 }
@@ -9482,10 +9515,12 @@ function scheduleAutoLoad(): void {
 /** Догрузить OSM-данные вокруг текущего центра карты (после старта/телепорта одиночного просмотра). */
 function loadAreaAroundMapNow(): void {
   const b = map.getBounds();
-  const bbox: BBox = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
-  const area = (bbox.east - bbox.west) * (bbox.north - bbox.south);
-  if (map.getZoom() < 12.5 || area > MAX_AUTO_AREA) return;
-  if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
+  const view: BBox = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+  if (map.getZoom() < 12.5) return;
+  const bbox = autoLoadBBoxForView(view);
+  if (!bbox) return;
+  if (lastLoadedBBox && bboxContainsBBox(lastLoadedBBox, view)) return;
+  if (loadedAreas.some((areaBBox) => bboxContainsBBox(areaBBox, view))) return;
   writeBBoxFromMap();
   void loadArea(bbox, true);
 }
