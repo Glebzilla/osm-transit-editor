@@ -225,7 +225,7 @@ export class Map2D {
   private dragMoved = false;
   private draggingInfo: { pointerId: number; startX: number; startY: number; startLng: number; startLat: number; lastX: number; lastY: number } | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
-  private pinchInfo: { dist: number; zoom: number; midX: number; midY: number; centerLng: number; centerLat: number } | null = null;
+  private pinchInfo: { dist: number; zoom: number; midX: number; midY: number; anchorLng: number; anchorLat: number } | null = null;
   private listeners = new Map<string, Set<(event: Map2DEvent) => void>>();
   private sources = new Map<string, FakeSource>();
   private layers = new Map<string, LayerState>();
@@ -503,15 +503,21 @@ export class Map2D {
         const pts = [...this.pointers.values()];
         const dx = pts[0].x - pts[1].x;
         const dy = pts[0].y - pts[1].y;
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        // Географическая точка под серединой двух пальцев в момент начала жеста:
+        // её и удерживаем под серединой при зуме/сдвиге (иначе карта «улетает»).
+        const anchor = this.unproject({ x: midX, y: midY });
         this.pinchInfo = {
           dist: Math.max(1, Math.hypot(dx, dy)),
           zoom: this.zoom,
-          midX: (pts[0].x + pts[1].x) / 2,
-          midY: (pts[0].y + pts[1].y) / 2,
-          centerLng: this.centerLng,
-          centerLat: this.centerLat,
+          midX,
+          midY,
+          anchorLng: anchor.lng,
+          anchorLat: anchor.lat,
         };
         this.dragMoved = true;
+        this.moving = true;
       }
     });
     canvas.addEventListener('pointermove', (event) => {
@@ -527,20 +533,15 @@ export class Map2D {
         const info = this.pinchInfo;
         const nextZoom = clamp(info.zoom + Math.log2(dist / info.dist), MIN_ZOOM, MAX_ZOOM);
         this.zoom = nextZoom;
-        // Сдвиг центра по смещению середины жеста
-        const rect = this.canvas.getBoundingClientRect();
-        const mx = (midX - info.midX) - (rect.width / 2 - info.midX);
-        const my = (midY - info.midY) - (rect.height / 2 - info.midY);
-        // Простая привязка: сохраняем географическую точку под серединой жеста
-        const geo = this.unproject({ x: info.midX, y: info.midY });
-        const ws = TILE_SIZE * Math.pow(2, this.zoom);
+        // Держим точку, бывшую под серединой в начале жеста, под текущей серединой пальцев.
+        const ws = TILE_SIZE * Math.pow(2, nextZoom);
         const br = this.bearing * Math.PI / 180;
         const cos = Math.cos(br); const sin = Math.sin(br);
-        const sx = midX - rect.width / 2; const sy = midY - rect.height / 2;
+        const sx = midX - this.width / 2; const sy = midY - this.height / 2;
         const ux = sx * cos - sy * sin;
         const uy = sx * sin + sy * cos;
-        this.centerLng = invMercX(mercX(geo.lng) - ux / ws);
-        this.centerLat = invMercY(mercY(geo.lat) - uy / ws);
+        this.centerLng = invMercX(mercX(info.anchorLng) - ux / ws);
+        this.centerLat = invMercY(mercY(info.anchorLat) - uy / ws);
         this.emitZoomMove();
         this.requestRender();
         return;
@@ -577,8 +578,24 @@ export class Map2D {
       const p = this.canvasPointFromEvent(event);
       const wasDragging = this.dragging;
       const moved = this.dragMoved;
+      const wasPinching = this.pinchInfo !== null;
       this.pointers.delete(event.pointerId);
       if (this.pointers.size < 2) this.pinchInfo = null;
+      if (wasPinching && this.pointers.size === 1) {
+        // Один палец поднят после щипка: продолжаем панорамирование оставшимся пальцем
+        // от текущего положения без скачка (иначе старый draggingInfo дёргал карту).
+        const remaining = [...this.pointers.entries()][0];
+        if (remaining) {
+          const [remainingId, rp] = remaining;
+          this.dragging = true;
+          this.draggingInfo = {
+            pointerId: remainingId,
+            startX: rp.x, startY: rp.y, lastX: rp.x, lastY: rp.y,
+            startLng: this.centerLng, startLat: this.centerLat,
+          };
+          this.dragMoved = true;
+        }
+      }
       if (this.pointers.size === 0) {
         this.dragging = false;
         this.draggingInfo = null;
