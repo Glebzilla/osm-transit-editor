@@ -24573,6 +24573,9 @@ function bindUi(): void {
   let mapLongPressTimer: number | null = null;
   let mapLongPress: { pointerId: number; x: number; y: number; lng: number; lat: number; opened: boolean } | null = null;
   let suppressMapClickUntil = 0;
+  // MapLibre/Map2D обрабатывают отпускание пальца раньше нашего pointerup и успевают
+  // синхронно выдать map-click; гасим его флагом, выставленным ещё при открытии меню.
+  let swallowNextMapClick = false;
   const cancelMapLongPress = (): void => {
     if (mapLongPressTimer !== null) {
       window.clearTimeout(mapLongPressTimer);
@@ -24601,7 +24604,10 @@ function bindUi(): void {
       mapLongPressTimer = null;
       if (!mapLongPress || mapLongPress !== start) return;
       start.opened = true;
-      openMapMenu(start.lng, start.lat, start.x, start.y);
+      swallowNextMapClick = true;
+      suppressMapClickUntil = performance.now() + 700;
+      // Небольшое смещение от пальца, чтобы он не перекрывал меню и не нажал пункт при отпускании.
+      openMapMenu(start.lng, start.lat, start.x + 12, start.y + 12);
     }, 550);
   });
   mapCanvasEl.addEventListener('pointermove', (event) => {
@@ -24610,12 +24616,20 @@ function bindUi(): void {
   });
   const finishMapLongPress = (event: PointerEvent): void => {
     if (!mapLongPress || event.pointerId !== mapLongPress.pointerId) return;
-    if (mapLongPress.opened) suppressMapClickUntil = performance.now() + 700;
+    if (mapLongPress.opened) {
+      swallowNextMapClick = true;
+      suppressMapClickUntil = performance.now() + 700;
+    }
     cancelMapLongPress();
   };
   mapCanvasEl.addEventListener('pointerup', finishMapLongPress);
   mapCanvasEl.addEventListener('pointercancel', cancelMapLongPress);
   map.on('click', () => {
+    if (swallowNextMapClick) {
+      swallowNextMapClick = false;
+      suppressMapClickUntil = Math.max(suppressMapClickUntil, performance.now() + 350);
+      return;
+    }
     if (performance.now() < suppressMapClickUntil) return;
     hideMapMenu();
   });
