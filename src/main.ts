@@ -11,8 +11,9 @@ import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } f
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
+import type { Bridges3DLayer } from './render/bridges3d';
 import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
 import type { Xmas3DLayer } from './render/xmas3d';
 import type { BusExtrasLayer, VehicleKind } from './render/bus3d';
@@ -95,6 +96,7 @@ if (use2D) document.body.classList.add('render-2d');
 interface Modules3D {
   maplibre: typeof import('maplibre-gl');
   routes: typeof import('./render/routes3d');
+  bridges: typeof import('./render/bridges3d');
   fleet: typeof import('./render/fleet3d');
   xmas: typeof import('./render/xmas3d');
   bus: typeof import('./render/bus3d');
@@ -104,9 +106,10 @@ interface Modules3D {
 }
 let modules3d: Modules3D | null = null;
 if (!use2D) {
-  const [maplibre, routes, fleet, xmas, bus, streetSigns, amenities, domes] = await Promise.all([
+  const [maplibre, routes, bridges, fleet, xmas, bus, streetSigns, amenities, domes] = await Promise.all([
     import('maplibre-gl'),
     import('./render/routes3d'),
+    import('./render/bridges3d'),
     import('./render/fleet3d'),
     import('./render/xmas3d'),
     import('./render/bus3d'),
@@ -116,7 +119,7 @@ if (!use2D) {
   ]);
   await import('maplibre-gl/dist/maplibre-gl.css');
   const workerUrl = (await import('maplibre-gl/dist/maplibre-gl-worker.mjs?url')).default;
-  modules3d = { maplibre, routes, fleet, xmas, bus, streetSigns, amenities, domes };
+  modules3d = { maplibre, routes, bridges, fleet, xmas, bus, streetSigns, amenities, domes };
   modules3d.maplibre.setWorkerUrl(workerUrl);
   await initEsriImageryProtocol();
 }
@@ -198,6 +201,9 @@ map.on('dragend', () => { mapPointerDragging = false; });
 
 const pixelLayers = map2d ? createPixelLayers(map2d) : null;
 const routes3d = (pixelLayers ? pixelLayers.routes : new modules3d!.routes.Routes3DLayer()) as unknown as Routes3DLayer;
+// Объёмные мосты/эстакады дорог и рельсов — только в 3D (в 2D рисуются плоские линии).
+const bridges3d: Bridges3DLayer | null = pixelLayers || !modules3d ? null : new modules3d.bridges.Bridges3DLayer();
+if (bridges3d) setBridgeLinesSink((lines) => bridges3d.setData(lines));
 const fleet3d = (pixelLayers ? pixelLayers.fleet : new modules3d!.fleet.Fleet3DLayer()) as unknown as Fleet3DLayer;
 const xmas3d = (pixelLayers ? pixelLayers.xmas : new modules3d!.xmas.Xmas3DLayer()) as unknown as Xmas3DLayer;
 const bus3d = (pixelLayers ? pixelLayers.bus : new modules3d!.bus.BusExtrasLayer()) as unknown as BusExtrasLayer;
@@ -410,6 +416,7 @@ function hideTip(): void {
     window.clearTimeout(tipTimer);
     tipTimer = undefined;
   }
+  positionMasterDock();
 }
 function showTip(id: string, title: string, text: string): void {
   if (shownTips.has(id)) return;
@@ -424,6 +431,7 @@ function showTip(id: string, title: string, text: string): void {
   toast.classList.remove('hidden');
   if (tipTimer !== undefined) window.clearTimeout(tipTimer);
   tipTimer = window.setTimeout(hideTip, 9000);
+  positionMasterDock();
 }
 
 // Новогодний слой (ёлки, катки, лыжни): включён по умолчанию, кнопка 🎄 в шапке панели.
@@ -1922,6 +1930,7 @@ function syncPlaybackBar(): void {
     stopBtn.textContent = driving ? '⏹ Стоп' : '⏹';
     stopBtn.title = driving ? 'Закончить запись маршрута' : routeRun ? 'Остановить просмотр' : 'Закончить (во время записи/просмотра)';
   }
+  updateActivityIndicator();
 }
 
 function setPlaybackSpeed(value: number): void {
@@ -1947,6 +1956,53 @@ function togglePlaybackPause(): void {
     fleet3d.setPaused(fleetPaused);
     syncPlaybackBar();
   }
+}
+
+/** Что сейчас происходит в редакторе — одна строка в отдельном блоке слева от панели «Маршруты». */
+function currentActivityState(): { text: string; active: boolean } {
+  if (routeRun) return { text: 'Поездка по маршруту', active: true };
+  if (fleetFollow) return { text: 'Слежение за моделью', active: true };
+  if (fleetActive()) return { text: 'Транспорт по маршрутам', active: true };
+  if (routeStopsEdit) return { text: 'Добавление/удаление остановок из маршрута', active: true };
+  if (driving) {
+    if (routeRedraw) return { text: 'Перерисовка маршрута', active: true };
+    if (routeModification) return { text: routeModification.copy ? 'Создание копии маршрута' : 'Изменение маршрута', active: true };
+    return { text: 'Запись нового маршрута', active: true };
+  }
+  if (routeCopy && !routeModification) return { text: 'Создание копии маршрута', active: false };
+  if (routeRedraw) return { text: 'Перерисовка маршрута', active: false };
+  if (routeModification) return { text: 'Изменение маршрута', active: false };
+  if (uiMode === 'stops') {
+    if (xmasAddMode) return { text: 'Добавление новогоднего объекта', active: true };
+    if (addStopMode) return { text: 'Добавление остановки', active: true };
+    if (roadNodeEdit) return { text: roadInsertMode ? 'Добавление точки дороги' : 'Редактирование точек дорог', active: true };
+    const stopEdit = document.getElementById('stop-edit');
+    if (stopEdit && !stopEdit.classList.contains('hidden')) return { text: 'Редактирование остановки', active: false };
+    if (selectedStop || selectedCreated || selectedExistingPlatform || selectedArea) return { text: 'Просмотр остановки', active: false };
+    return { text: 'Остановки и платформы', active: false };
+  }
+  if (uiMode === 'route') {
+    if (pickingStart || pickingDraftCut) return { text: pickingDraftCut ? 'Выбор места обрезки маршрута' : 'Выбор старта маршрута', active: true };
+    if (routeNewStopDraft) return { text: 'Новая остановка в маршруте', active: true };
+    if (routeStopsEdit) return { text: 'Добавление/удаление остановок из маршрута', active: true };
+    if (addMemberMode) return { text: 'Добавление участка в маршрут', active: true };
+    if (draft && (draft.ways.length > 0 || draft.stops.length > 0 || draft.path.length > 0)) return { text: 'Черновик нового маршрута', active: false };
+    if (selectedRouteKey) return { text: 'Редактирование маршрута', active: false };
+    return { text: 'Обзор маршрутов', active: false };
+  }
+  return { text: 'Общий вид', active: false };
+}
+let lastActivityKey = '';
+function updateActivityIndicator(): void {
+  const el = document.getElementById('activity-indicator');
+  const textEl = document.getElementById('activity-text');
+  if (!el || !textEl) return;
+  const state = currentActivityState();
+  const key = (state.active ? '1|' : '0|') + state.text;
+  if (key === lastActivityKey) return;
+  lastActivityKey = key;
+  el.classList.toggle('active', state.active);
+  textEl.textContent = state.text;
 }
 
 const VIEW_FLEET_KEY = 'otc.viewFleet';
@@ -3049,17 +3105,32 @@ function masterDockCard(
 function positionMasterDock(): void {
   const dock = document.getElementById('master-dock');
   if (!dock) return;
-  if (window.innerWidth > 700) {
-    dock.style.bottom = '';
-    return;
+  const vh = window.innerHeight;
+  let need = 10;
+  if (window.innerWidth <= 700) {
+    // На телефоне — над нижней панелью маршрута, чтобы не перекрывать «Сброс» и другие кнопки.
+    const rect = document.getElementById('route-panel')?.getBoundingClientRect();
+    if (rect && rect.height > 0) need = Math.max(need, Math.round(vh - rect.top + 8));
   }
-  const panel = document.getElementById('route-panel');
-  const rect = panel?.getBoundingClientRect();
-  if (rect && rect.height > 0) {
-    dock.style.bottom = Math.max(10, Math.round(window.innerHeight - rect.top + 8)) + 'px';
-  } else {
-    dock.style.bottom = '10px';
+  // Нижняя панель управления (пауза/скорость) — всегда внизу по центру.
+  const pb = document.getElementById('playback-bar')?.getBoundingClientRect();
+  if (pb && pb.height > 0) need = Math.max(need, Math.round(vh - pb.top + 8));
+  // Если какие-то нижние панели (подсказки, «Данные», «Правки», всплывающая подсказка)
+  // пересекаются с окошком мастера по горизонтали — поднимаем мастер выше них.
+  const dockWidth = Math.min(380, window.innerWidth - 20);
+  const dockLeft = window.innerWidth / 2 - dockWidth / 2;
+  const dockRight = dockLeft + dockWidth;
+  for (const id of ['tip-toast', 'tip-panel', 'info-panel', 'history-panel']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    if (r.right <= dockLeft + 4 || r.left >= dockRight - 4) continue;
+    need = Math.max(need, Math.round(vh - r.top + 8));
   }
+  dock.style.bottom = need + 'px';
 }
 function updateMasterDock(): void {
   scheduleLocalDraftSave();
@@ -22501,6 +22572,7 @@ function restoreLayerChips(): void {
       setStreetSignsEnabled(on);
     } else {
       setGroupVisibility(map, group, on);
+      bridges3d?.setGroupVisible(group, on);
       if (group === 'roads') setSignalsVisible(on);
       if (group === 'stops') syncStopAmenitiesVisibility();
     }
@@ -22805,6 +22877,7 @@ function bindUi(): void {
         setStreetSignsEnabled(on);
       } else {
         setGroupVisibility(map, group, on);
+        bridges3d?.setGroupVisible(group, on);
         if (group === 'roads') setSignalsVisible(on);
         if (group === 'stops') syncStopAmenitiesVisibility();
       }
@@ -23717,6 +23790,17 @@ function bindUi(): void {
   }
   layoutPanels();
   window.addEventListener('resize', layoutPanels);
+  // Индикатор текущего занятия: обновляем при смене состояния (лёгкая проверка несколько раз в секунду).
+  updateActivityIndicator();
+  window.setInterval(updateActivityIndicator, 250);
+  if (typeof ResizeObserver !== 'undefined') {
+    const dockObserver = new ResizeObserver(() => positionMasterDock());
+    for (const id of ['playback-bar', 'tip-panel', 'tip-toast', 'info-panel', 'history-panel', 'master-dock']) {
+      const el = document.getElementById(id);
+      if (el) dockObserver.observe(el);
+    }
+  }
+  window.addEventListener('otc-lang', () => { lastActivityKey = ''; updateActivityIndicator(); });
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
     button.addEventListener('click', () => setMode((button.dataset.mode ?? 'view') as UiMode));
   }
@@ -24011,7 +24095,11 @@ function bindUi(): void {
     mapMenuEl.style.top = Math.max(8, Math.min(oe.clientY, window.innerHeight - rect.height - 8)) + 'px';
   });
   map.on('click', hideMapMenu);
-  map.on('movestart', hideMapMenu);
+  // Не прячем меню по movestart: во время поездки камера каждый кадр двигается программно
+  // (map.jumpTo), и меню исчезало бы сразу после открытия. Прячем только при действиях пользователя.
+  map.on('dragstart', hideMapMenu);
+  map.on('zoomstart', hideMapMenu);
+  map.on('rotatestart', hideMapMenu);
   // Пользователь тянет карту — не боремся с ним за камеру, отпускаем модельку.
   map.on('dragstart', () => {
     if (!fleetFollow) return;
@@ -25943,6 +26031,9 @@ map.on('load', () => {
   signals3d.attach(map);
   map.addLayer(xmas3d);
   setXmasEnabled(xmasEnabled);
+  // Мосты/эстакады — до 3D-маршрутов и транспорта: их полотно пишет глубину,
+  // поэтому поезд/маршрут под более высокой дорогой перекрываются дорогой.
+  if (bridges3d) map.addLayer(bridges3d);
   map.addLayer(routes3d);
   map.addLayer(fleet3d);
   map.addLayer(streetSigns3d);
@@ -26107,6 +26198,7 @@ if (import.meta.env.DEV) {
     map,
     fleet3d,
     routes3d,
+    bridges3d,
     signals3d,
     streetSigns3d,
     stopAmenities3d,

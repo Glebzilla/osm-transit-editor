@@ -1,10 +1,12 @@
 import type { Feature, FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
-import type { OsmData, LonLat } from '../osm/types';
+import type { OsmData, OsmWay, LonLat } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
 import type { TurnOption } from '../route/graph';
 import { isClosed, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
 import { getMapLang, localizedName, mapText } from '../maplang';
+import { elevateRouteLine, BRIDGE_RAMP_METERS } from './routeElevation';
+import type { ElevatedBridgeLine, ElevatedKind } from './bridges3d';
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
@@ -1505,6 +1507,330 @@ export function setBasemapMode(map: MapLibreMap, mode: 'satellite' | 'vector' | 
   map.triggerRepaint();
 }
 
+
+/** Рельсовые пути (те же, что рисует слой rail). */
+const RAIL_LINE_CLASSES = new Set(['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge']);
+
+/** Уровень для 3D-высоты: layer>0 или bridge=yes → этаж; тоннели и подземные не поднимаем. */
+function wayElevation3DLevel(tags: Record<string, string>): number {
+  const raw = (tags.layer ?? '').trim().replace(',', '.');
+  if (raw !== '' && Number.isFinite(Number(raw))) {
+    const value = Math.round(Number(raw));
+    return value > 0 ? Math.min(5, value) : 0;
+  }
+  const bridge = (tags.bridge ?? '').trim().toLowerCase();
+  if (bridge && bridge !== 'no') return 1;
+  return 0;
+}
+
+function elevatedKindOfWay(way: OsmWay): ElevatedKind | null {
+  const highway = way.tags.highway;
+  if (highway && ROAD_CLASSES.includes(highway)) return 'road';
+  if (highway && PEDESTRIAN_CLASSES[highway]) return 'pedestrian';
+  if (way.tags.railway && RAIL_LINE_CLASSES.has(way.tags.railway)) return 'rail';
+  return null;
+}
+
+function roadWidthForClass(highway: string): number {
+  return highway === 'motorway' || highway === 'trunk' ? 6
+    : highway === 'motorway_link' || highway === 'trunk_link' ? 5
+      : highway === 'primary' ? 5
+        : highway === 'primary_link' ? 4.5
+          : highway === 'secondary' ? 4.5
+            : highway === 'secondary_link' ? 4
+              : highway === 'tertiary' ? 4
+                : highway === 'tertiary_link' ? 3.5
+                  : highway === 'residential' ? 3.2
+                    : 2.5;
+}
+
+function roadColorForClass(highway: string): string {
+  if (highway === 'motorway') return '#f2b34b';
+  if (highway === 'trunk') return '#f2c14b';
+  if (highway === 'primary') return '#f0d060';
+  if (highway === 'secondary') return '#e8e8e8';
+  if (highway === 'tertiary') return '#d8dde6';
+  return '#b9c0cc';
+}
+
+function pedestrianColorForClass(highway: string): string {
+  switch (highway) {
+    case 'footway': return '#9fe8ff';
+    case 'pedestrian': return '#ffd166';
+    case 'cycleway': return '#78e08f';
+    case 'bridleway': return '#d9b38c';
+    case 'steps': return '#ffb86b';
+    case 'path': return '#c8f7c5';
+    case 'track': return '#d8c08f';
+    case 'corridor': return '#d7dfe9';
+    default: return '#b8c4d4';
+  }
+}
+
+function orient2D(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+function segmentsCross2D(a: LonLat, b: LonLat, c: LonLat, d: LonLat): boolean {
+  const o1 = orient2D(a[0], a[1], b[0], b[1], c[0], c[1]);
+  const o2 = orient2D(a[0], a[1], b[0], b[1], d[0], d[1]);
+  const o3 = orient2D(c[0], c[1], d[0], d[1], a[0], a[1]);
+  const o4 = orient2D(c[0], c[1], d[0], d[1], b[0], b[1]);
+  return ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+}
+
+function polylinesCross2D(a: LonLat[], b: LonLat[]): boolean {
+  if (a.length < 2 || b.length < 2) return false;
+  let aMinX = Infinity; let aMaxX = -Infinity; let aMinY = Infinity; let aMaxY = -Infinity;
+  for (const p of a) { if (p[0] < aMinX) aMinX = p[0]; if (p[0] > aMaxX) aMaxX = p[0]; if (p[1] < aMinY) aMinY = p[1]; if (p[1] > aMaxY) aMaxY = p[1]; }
+  let bMinX = Infinity; let bMaxX = -Infinity; let bMinY = Infinity; let bMaxY = -Infinity;
+  for (const p of b) { if (p[0] < bMinX) bMinX = p[0]; if (p[0] > bMaxX) bMaxX = p[0]; if (p[1] < bMinY) bMinY = p[1]; if (p[1] > bMaxY) bMaxY = p[1]; }
+  if (aMaxX < bMinX || bMaxX < aMinX || aMaxY < bMinY || bMaxY < aMinY) return false;
+  for (let i = 1; i < a.length; i++) {
+    for (let j = 1; j < b.length; j++) {
+      if (segmentsCross2D(a[i - 1], a[i], b[j - 1], b[j])) return true;
+    }
+  }
+  return false;
+}
+
+interface ElevatedWayInfo { way: OsmWay; kind: ElevatedKind; level: number; }
+
+/**
+ * Собирает объёмные линии мостов/эстакад (дороги, пешеходные пути, рельсы) по OSM layer:
+ * level 1 — 6 м, каждый следующий уровень выше; подъём и спуск — плавные рампы.
+ * Если надземная дорога пересекает надземную ж/д с тем же layer (оба моста над рекой),
+ * дорога считается уровнем выше (road.level + 1), чтобы проходить над поездом.
+ */
+function buildElevatedBridgeLines(data: OsmData): { lines: ElevatedBridgeLine[]; elevatedWayIds: Set<number> } {
+  const infos: ElevatedWayInfo[] = [];
+  const railInfos: ElevatedWayInfo[] = [];
+  for (const way of data.ways.values()) {
+    const kind = elevatedKindOfWay(way);
+    if (!kind) continue;
+    const level = wayElevation3DLevel(way.tags);
+    if (level <= 0) continue;
+    const info: ElevatedWayInfo = { way, kind, level };
+    infos.push(info);
+    if (kind === 'rail') railInfos.push(info);
+  }
+  const elevatedWayIds = new Set<number>();
+  for (const info of infos) elevatedWayIds.add(info.way.id);
+  if (infos.length === 0) return { lines: [], elevatedWayIds };
+
+  const coordCache = new Map<number, LonLat[]>();
+  const coordsOf = (way: OsmWay): LonLat[] => {
+    let cached = coordCache.get(way.id);
+    if (!cached) { cached = wayCoords(way, data); coordCache.set(way.id, cached); }
+    return cached;
+  };
+
+  // Конфликт одинаковых уровней: автомобильная дорога поверх железной дороги.
+  const roadInfos = infos.filter((info) => info.kind === 'road');
+  if (railInfos.length > 0 && roadInfos.length > 0) {
+    for (let pass = 0; pass < 4; pass++) {
+      let bumped = false;
+      for (const road of roadInfos) {
+        for (const rail of railInfos) {
+          if (rail.level !== road.level) continue;
+          if (polylinesCross2D(coordsOf(road.way), coordsOf(rail.way))) {
+            road.level = rail.level + 1;
+            bumped = true;
+          }
+        }
+      }
+      if (!bumped) break;
+    }
+  }
+
+  // Связность: узел → примыкающие линейные way (для рампов на подходах к мосту).
+  const kindCache = new Map<number, ElevatedKind | null>();
+  const kindOf = (way: OsmWay): ElevatedKind | null => {
+    if (kindCache.has(way.id)) return kindCache.get(way.id) ?? null;
+    const kind = elevatedKindOfWay(way);
+    kindCache.set(way.id, kind);
+    return kind;
+  };
+  const nodeWays = new Map<number, number[]>();
+  for (const way of data.ways.values()) {
+    const kind = kindOf(way);
+    if (!kind) continue;
+    for (const nodeId of way.nodes) {
+      let list = nodeWays.get(nodeId);
+      if (!list) { list = []; nodeWays.set(nodeId, list); }
+      list.push(way.id);
+    }
+  }
+  const coordOfNode = (nodeId: number): LonLat | null => {
+    const node = data.nodes.get(nodeId);
+    return node ? [node.lon, node.lat] : null;
+  };
+  const nextNodeIndex = (way: OsmWay, idx: number, dir: 1 | -1): number => {
+    const len = way.nodes.length;
+    if (len < 2) return -1;
+    const closed = way.nodes[0] === way.nodes[len - 1];
+    const last = closed ? len - 2 : len - 1;
+    if (idx > last) return -1;
+    if (dir > 0) return idx < last ? idx + 1 : (closed && idx === last ? 0 : -1);
+    return idx > 0 ? idx - 1 : (closed && idx === 0 ? last : -1);
+  };
+
+  const RAMP_TARGET = BRIDGE_RAMP_METERS + 6;
+  /** Продолжение линии от узла моста наружу по обычным (не мостовым) way — для плавного рампa. */
+  const collectApproach = (nodeId: number, fromCoord: LonLat, towardCoord: LonLat, kind: ElevatedKind, bridgeWayId: number): LonLat[] => {
+    const result: LonLat[] = [fromCoord];
+    const used = new Set<number>([bridgeWayId]);
+    let currentNode = nodeId;
+    let total = 0;
+    const latScale = Math.cos((fromCoord[1] * Math.PI) / 180);
+    while (total < RAMP_TARGET) {
+      const prev = result[result.length - 1];
+      const before = result.length >= 2 ? result[result.length - 2] : towardCoord;
+      let dx = (prev[0] - before[0]) * latScale;
+      let dy = prev[1] - before[1];
+      const dl = Math.hypot(dx, dy);
+      if (dl < 1e-12) break;
+      dx /= dl; dy /= dl;
+      let best: { way: OsmWay; idx: number; dir: 1 | -1; score: number } | null = null;
+      for (const wayId of nodeWays.get(currentNode) ?? []) {
+        if (used.has(wayId)) continue;
+        const way = data.ways.get(wayId);
+        if (!way || kindOf(way) !== kind || wayElevation3DLevel(way.tags) > 0) continue;
+        const idx = way.nodes.indexOf(currentNode);
+        if (idx < 0) continue;
+        for (const dir of [1, -1] as const) {
+          const ni = nextNodeIndex(way, idx, dir);
+          if (ni < 0) continue;
+          const np = coordOfNode(way.nodes[ni]);
+          if (!np) continue;
+          let vx = (np[0] - prev[0]) * latScale;
+          let vy = np[1] - prev[1];
+          const vl = Math.hypot(vx, vy);
+          if (vl < 1e-9) continue;
+          vx /= vl; vy /= vl;
+          const score = vx * dx + vy * dy;
+          if (score <= 0.15) continue;
+          if (!best || score > best.score) best = { way, idx, dir, score };
+        }
+      }
+      if (!best) break;
+      const { way, dir } = best;
+      used.add(way.id);
+      let idx = best.idx;
+      let lastNodeId = way.nodes[idx];
+      let moved = false;
+      while (total < RAMP_TARGET) {
+        const ni = nextNodeIndex(way, idx, dir);
+        if (ni < 0 || ni === best.idx) break;
+        const np = coordOfNode(way.nodes[ni]);
+        if (!np) break;
+        const seg = distanceMeters(result[result.length - 1], np);
+        result.push(np);
+        total += seg;
+        idx = ni;
+        lastNodeId = way.nodes[ni];
+        moved = true;
+      }
+      if (!moved) break;
+      currentNode = lastNodeId;
+    }
+    return result;
+  };
+
+  const lines: ElevatedBridgeLine[] = [];
+  for (const info of infos) {
+    const way = info.way;
+    const coords = coordsOf(way);
+    const n = coords.length;
+    if (n < 2) continue;
+    const closed = way.nodes[0] === way.nodes[way.nodes.length - 1] || (n >= 3 && distanceMeters(coords[0], coords[n - 1]) < 1);
+    let chainCoords: LonLat[];
+    let chainLevels: number[];
+    if (closed) {
+      chainCoords = coords;
+      chainLevels = new Array(n - 1).fill(info.level);
+    } else {
+      const startNode = way.nodes[0];
+      const endNode = way.nodes[way.nodes.length - 1];
+      const startOut = startNode !== undefined ? collectApproach(startNode, coords[0], coords[1], info.kind, way.id) : [coords[0]];
+      const endOut = endNode !== undefined ? collectApproach(endNode, coords[n - 1], coords[n - 2], info.kind, way.id) : [coords[n - 1]];
+      const startPrep = startOut.slice(1).reverse();
+      const endAppend = endOut.slice(1);
+      chainCoords = [...startPrep, ...coords, ...endAppend];
+      chainLevels = [
+        ...new Array(startPrep.length).fill(0),
+        ...new Array(n - 1).fill(info.level),
+        ...new Array(endAppend.length).fill(0),
+      ];
+    }
+    const elevated = elevateRouteLine(chainCoords, chainLevels);
+    let i0 = -1; let i1 = -1;
+    for (let i = 0; i < elevated.elevations.length; i++) {
+      if (elevated.elevations[i] > 1e-4) {
+        if (i0 < 0) i0 = i;
+        i1 = i;
+      }
+    }
+    if (i0 < 0) continue;
+    const from = Math.max(0, i0 - 1);
+    const to = Math.min(elevated.coords.length - 1, i1 + 1);
+    const lineCoords = elevated.coords.slice(from, to + 1);
+    const lineElevations = elevated.elevations.slice(from, to + 1);
+    if (lineCoords.length < 2) continue;
+
+    let widthPx: number;
+    let color: string;
+    let casingColor: string;
+    let casingWidthPx: number;
+    let casingOpacity: number;
+    let opacity: number;
+    let minzoom: number | undefined;
+    if (info.kind === 'road') {
+      const highway = way.tags.highway ?? '';
+      const w = roadWidthForClass(highway);
+      widthPx = w * 1.7;
+      casingWidthPx = w * 1.7 + 2;
+      color = roadColorForClass(highway);
+      casingColor = '#11151c';
+      casingOpacity = 0.7;
+      opacity = 0.92;
+      minzoom = highway === 'service' ? SERVICE_ROAD_MIN_ZOOM : undefined;
+    } else if (info.kind === 'pedestrian') {
+      const highway = way.tags.highway ?? '';
+      const spec = PEDESTRIAN_CLASSES[highway] ?? { width: 1.05, dashed: true };
+      widthPx = spec.width * 1.6;
+      casingWidthPx = spec.width * 1.55 + 1.3;
+      color = pedestrianColorForClass(highway);
+      casingColor = '#0b0e13';
+      casingOpacity = 0.5;
+      opacity = 0.95;
+      minzoom = undefined;
+    } else {
+      widthPx = 3.5;
+      casingWidthPx = 6;
+      color = '#7df9ff';
+      casingColor = '#0b0e13';
+      casingOpacity = 0.85;
+      opacity = 0.95;
+      minzoom = undefined;
+    }
+    lines.push({
+      id: info.kind + ':' + way.id,
+      kind: info.kind,
+      coords: lineCoords,
+      elevations: lineElevations,
+      widthPx, color, casingColor, casingWidthPx, casingOpacity, opacity, minzoom,
+    });
+  }
+  return { lines, elevatedWayIds };
+}
+
+let bridgeLinesSink: ((lines: ElevatedBridgeLine[]) => void) | null = null;
+/** Получатель объёмных линий мостов/эстакад (3D-слой Bridges3DLayer). В 2D-режиме не задан. */
+export function setBridgeLinesSink(sink: ((lines: ElevatedBridgeLine[]) => void) | null): void {
+  bridgeLinesSink = sink;
+}
+
 export function updateData(
   map: MapLibreMap,
   data: OsmData,
@@ -1513,6 +1839,10 @@ export function updateData(
 ): void {
   const skipBuildings = !!options?.skipBuildings;
   const skipRoadVertices = !!options?.skipRoadVertices;
+  // В 3D-режиме мосты/эстакады рисуются объёмным слоем, а их плоские 2D-линии убираем из источников.
+  const bridgeSinkActive = bridgeLinesSink !== null && !(map as unknown as { is2D?: boolean }).is2D;
+  const bridgeData = bridgeSinkActive ? buildElevatedBridgeLines(data) : null;
+  const elevatedWayIds = bridgeData?.elevatedWayIds;
   const selectedId = edits?.selected ?? null;
   const selectedPlatform = edits?.selectedPlatform ?? null;
   const isSelectedPlatform = (type: 'node' | 'way', id: number): boolean =>
@@ -1535,19 +1865,10 @@ export function updateData(
     if (!skipRoadVertices && (highway || railway)) {
       for (const id of way.nodes) roadVertexIds.add(id);
     }
-    if (highway && ROAD_CLASSES.includes(highway)) {
+    if (highway && ROAD_CLASSES.includes(highway) && !elevatedWayIds?.has(way.id)) {
       const feature = wayFeature(way, data);
       if (feature) {
-        const width = highway === 'motorway' || highway === 'trunk' ? 6
-          : highway === 'motorway_link' || highway === 'trunk_link' ? 5
-          : highway === 'primary' ? 5
-          : highway === 'primary_link' ? 4.5
-          : highway === 'secondary' ? 4.5
-          : highway === 'secondary_link' ? 4
-          : highway === 'tertiary' ? 4
-          : highway === 'tertiary_link' ? 3.5
-          : highway === 'residential' ? 3.2
-          : 2.5;
+        const width = roadWidthForClass(highway);
         feature.properties = {
           ...feature.properties,
           ...(way.tags.name ? { name: labelName(way.tags) } : {}),
@@ -1561,7 +1882,7 @@ export function updateData(
       }
     }
     const pedSpec = highway ? PEDESTRIAN_CLASSES[highway] : undefined;
-    if (pedSpec) {
+    if (pedSpec && !elevatedWayIds?.has(way.id)) {
       const feature = wayFeature(way, data);
       if (feature) {
         feature.properties = {
@@ -1575,7 +1896,7 @@ export function updateData(
         pedestrian.features.push(feature);
       }
     }
-    if (railway && ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(railway)) {
+    if (railway && ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(railway) && !elevatedWayIds?.has(way.id)) {
       const feature = wayFeature(way, data);
       if (feature) {
         feature.properties = {
@@ -1739,6 +2060,13 @@ export function updateData(
   setData(map, 'addresses', addresses);
   setData(map, 'stops', stops);
   setData(map, 'platforms', platforms);
+  if (bridgeSinkActive) {
+    try {
+      bridgeLinesSink?.(bridgeData?.lines ?? []);
+    } catch (error) {
+      console.warn('Объёмные мосты:', error);
+    }
+  }
 }
 
 

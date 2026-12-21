@@ -22,7 +22,7 @@ function smoothstep(t: number): number {
   return x * x * (3 - 2 * x);
 }
 
-function bridgeHeightForLevel(level: number): number {
+export function bridgeHeightForLevel(level: number): number {
   if (level <= 0) return 0;
   return BRIDGE_DECK_HEIGHT + (level - 1) * BRIDGE_LEVEL_STEP;
 }
