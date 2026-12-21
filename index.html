@@ -471,10 +471,15 @@
         <button id="street-signs-toggle" class="layer-chip active" data-layer="signs" aria-pressed="true" title="Указатели названий улиц на перекрёстках — показываются только при рисовании нового маршрута и изменении существующего"><i class="swatch signs"></i>Указатели улиц</button>
         <button id="xmas-toggle" type="button" class="layer-chip active" aria-pressed="true" title="Зимний слой: ёлки, катки, лыжни — показываются только зимой (декабрь–февраль)"><i class="swatch xmas"></i>Зимний слой</button>
       </div>
+      <div class="chips flat-symbols-row">
+        <button id="flat-high-toggle" type="button" class="layer-chip" data-layer="high" aria-pressed="false" title="Плоские фигурки: фонари (цвет лампы по типу источника: светодиод — белый, натриевая — тёплый), антенны, мачты, башни связи, опоры и столбы ЛЭП. По умолчанию включено в «Остановках» и «Топокарте»."><i class="swatch high"></i>Фонари и вышки</button>
+        <button id="flat-veg-toggle" type="button" class="layer-chip" data-layer="veg" aria-pressed="false" title="Плоские фигурки растительности: одиночное дерево, ряд деревьев, лес, кустарник, куст. Цвет и вид зависят от породы и сезона; зимой лиственные — без листьев. По умолчанию включено в «Остановках» и «Топокарте»."><i class="swatch veg"></i>Растительность</button>
+      </div>
       <div class="basemap-switch" role="group" aria-label="Подложка карты">
         <button id="basemap-sat" type="button" class="basemap-btn active" aria-pressed="true" title="Спутниковые снимки (Esri)">🛰 Спутник</button>
         <button id="basemap-osm" type="button" class="basemap-btn" aria-pressed="false" title="Растровая карта OpenStreetMap (tile.openstreetmap.org) — привычные улицы и подписи на всех масштабах">🛣 OSM</button>
         <button id="basemap-vec" type="button" class="basemap-btn" aria-pressed="false" title="Векторная карта из уже загруженных данных OSM — быстрее при плохой связи; на отдалении отключается автоматически">🗺 Вектор</button>
+        <button id="basemap-topo" type="button" class="basemap-btn" aria-pressed="false" title="Топографическая карта из загруженных данных OSM (стиль «Топокарта»): больше объектов, сезонная растительность, болота, ЛЭП, шрифты топокарты">🗺 Топокарта</button>
       </div>
       <div id="status">Инициализация…</div>
       <div id="basemap-hint" class="hint">Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.</div>
@@ -602,6 +607,15 @@
     <button type="button" class="pb-btn pb-speed" data-speed="10" title="Скорость ×10">×10</button>
     <button type="button" class="pb-btn pb-speed" data-speed="25" title="Скорость ×25">×25</button>
     <button type="button" class="pb-btn pb-speed" data-speed="100" title="Скорость ×100">×100</button>
+    <div id="pb-speedo" class="pb-speedo" title="Текущая скорость просмотра (км/ч или миль/ч — по стране)">
+      <svg class="pb-speedo-dial" viewBox="0 0 34 22" width="26" height="17" aria-hidden="true">
+        <path d="M 4 19 A 13 13 0 0 1 30 19" fill="none" stroke="#3d506d" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M 6.2 12.2 L 8 13.8 M 17 5.6 L 17 8.2 M 27.8 12.2 L 26 13.8" fill="none" stroke="#67809f" stroke-width="1.2" stroke-linecap="round"/>
+        <line id="pb-speedo-needle" x1="17" y1="19" x2="17" y2="7.2" stroke="#ffd45c" stroke-width="1.7" stroke-linecap="round" transform="rotate(-90 17 19)"/>
+        <circle cx="17" cy="19" r="1.9" fill="#ffd45c"/>
+      </svg>
+      <span class="pb-speedo-read"><b id="pb-speedo-value">0</b><i id="pb-speedo-unit">км/ч</i></span>
+    </div>
   </div>
   <div id="junction-actions" class="junction-actions hidden"></div>
     <div id="stop-actions" class="stop-actions hidden"></div>

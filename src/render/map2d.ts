@@ -238,8 +238,8 @@ export class Map2D {
   private hashTimer: number | undefined;
   private anim: { start: number; duration: number; from: CameraTarget; to: CameraTarget } | null = null;
   private followed = new Set<number>();
-  private basemap: 'satellite' | 'vector' | 'osm' = 'satellite';
-  private detailStyle = { simple: false, stopsMode: false, vector: false };
+  private basemap: 'satellite' | 'vector' | 'osm' | 'topo' = 'satellite';
+  private detailStyle = { simple: false, stopsMode: false, vector: false, topo: false };
   private groupVisibility: Record<string, boolean> = { roads: true, addresses: true, stops: true, routes: true, foot: false };
   private roadVerticesVisible = false;
   private featureBoundsCache = new WeakMap<object, [number, number, number, number]>();
@@ -940,17 +940,18 @@ export class Map2D {
     return !found;
   }
 
-  setBasemap(mode: 'satellite' | 'vector' | 'osm'): void {
+  setBasemap(mode: 'satellite' | 'vector' | 'osm' | 'topo'): void {
     this.basemap = mode;
-    this.detailStyle.vector = mode === 'vector';
+    this.detailStyle.vector = mode === 'vector' || mode === 'topo';
+    this.detailStyle.topo = mode === 'topo';
     const sat = this.layers.get('satellite');
     if (sat) sat.visibility = mode === 'satellite' ? 'visible' : 'none';
     const osm = this.layers.get('osm-raster');
     if (osm) osm.visibility = mode === 'osm' ? 'visible' : 'none';
     this.requestRender();
   }
-  setDetailStyle(options: { simple: boolean; stopsMode: boolean; vector: boolean }): void {
-    this.detailStyle = { ...options };
+  setDetailStyle(options: { simple: boolean; stopsMode: boolean; vector: boolean; topo?: boolean }): void {
+    this.detailStyle = { ...this.detailStyle, ...options, topo: !!options.topo };
     this.requestRender();
   }
   setGroupVisibility(group: string, visible: boolean): void {
@@ -1165,6 +1166,12 @@ export class Map2D {
       }
       return expr.length % 2 === 0 ? ev(expr[expr.length - 1]) : undefined;
     }
+    if (op === 'literal') return ev(expr[1]);
+    if (op === 'in') {
+      const needle = ev(expr[1]);
+      const hay = ev(expr[2]);
+      return Array.isArray(hay) && hay.includes(needle);
+    }
     return undefined;
   }
 
@@ -1176,7 +1183,7 @@ export class Map2D {
     ctx.imageSmoothingEnabled = true;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.fillStyle = this.basemap === 'vector' ? '#f3f1ea' : '#dfe5ea';
+    ctx.fillStyle = this.basemap === 'topo' ? '#f6f0de' : this.basemap === 'vector' ? '#f3f1ea' : '#dfe5ea';
     ctx.fillRect(0, 0, w, h);
     const ws = TILE_SIZE * Math.pow(2, this.zoom);
     const cMx = mercX(this.centerLng);
@@ -1224,28 +1231,90 @@ export class Map2D {
     if (this.basemap === 'satellite' || this.basemap === 'osm') {
       this.drawRasterTiles(ctx, ws, cMx, cMy);
     }
-    // Базовая векторная подложка (светлый стиль)
-    if (this.basemap === 'vector') {
+    // Базовая векторная подложка (светлый стиль) или «Топокарта»
+    const topoStyle = this.basemap === 'topo';
+    if (this.basemap === 'vector' || topoStyle) {
       const land = this.sources.get('basemap-land')?.data?.features ?? [];
       for (const f of land) {
         const b = this.featureBounds(f);
         if (!b || b[2] < viewBox[0] || b[0] > viewBox[2] || b[3] < viewBox[1] || b[1] > viewBox[3]) continue;
-        const kind = String((f.properties as { kind?: string } | null)?.kind ?? '');
-        const fill = kind === 'water' ? '#b8dcf5' : kind === 'green' ? '#d7edcf' : kind === 'pitch' ? '#cfe9c4' : '#e9e5db';
+        const props = (f.properties ?? {}) as { kind?: string; topo?: string; topoFill?: string };
+        const kind = String(props.kind ?? '');
+        const fill = topoStyle
+          ? (props.topoFill || (kind === 'water' ? '#a9d6ea' : kind === 'green' ? '#cfe3b0' : kind === 'pitch' ? '#d6e8c6' : kind === 'urban' ? '#efe6d2' : '#f1ead6'))
+          : (kind === 'water' ? '#b8dcf5' : kind === 'green' ? '#d7edcf' : kind === 'pitch' ? '#cfe9c4' : '#e9e5db');
         ctx.beginPath();
         tracePath(featureCoordinates(f.geometry), true);
         ctx.fillStyle = fill;
         ctx.fill('evenodd');
         if (kind === 'water') {
-          ctx.strokeStyle = '#8fc6ea';
+          ctx.strokeStyle = topoStyle ? '#5e9ec4' : '#8fc6ea';
           ctx.lineWidth = 1;
           ctx.stroke();
+        } else if (topoStyle && (props.topo === 'wood' || props.topo === 'scrub' || props.topo === 'wetland')) {
+          ctx.strokeStyle = topoStyle && props.topo === 'wetland' ? '#4f8fb5' : '#6f5f45';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 2]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        if (topoStyle && props.topo === 'wetland') {
+          // Горизонтальная синяя штриховка болота (как на топокарте)
+          const polys = featureCoordinates(f.geometry);
+          ctx.save();
+          ctx.beginPath();
+          tracePath(polys, true);
+          ctx.clip();
+          let minY = Infinity; let maxY = -Infinity; let minX = Infinity; let maxX = -Infinity;
+          for (const part of polys) {
+            for (const c of part) {
+              const p = rp(c[0], c[1]);
+              if (p[1] < minY) minY = p[1];
+              if (p[1] > maxY) maxY = p[1];
+              if (p[0] < minX) minX = p[0];
+              if (p[0] > maxX) maxX = p[0];
+            }
+          }
+          ctx.strokeStyle = 'rgba(63,134,181,0.85)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([6, 4]);
+          for (let y = Math.floor(minY / 6) * 6; y <= maxY + 6; y += 6) {
+            ctx.beginPath();
+            ctx.moveTo(minX - 4, y);
+            ctx.lineTo(maxX + 4, y);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+          ctx.restore();
         }
       }
+      if (topoStyle) {
+        // Реки/ручьи
+        const riverColor = '#4f93bd';
+        for (const f of visibleFeatures('topo-waterlines')) {
+          const props = (f.properties ?? {}) as { class?: string };
+          const big = props.class === 'river' || props.class === 'canal';
+          ctx.beginPath();
+          tracePath(featureCoordinates(f.geometry), false);
+          ctx.strokeStyle = riverColor;
+          ctx.lineWidth = big ? clamp(1.2 + (this.zoom - 12) * 0.35, 1.2, 4) : 0.9;
+          ctx.stroke();
+        }
+        // Линии электропередачи
+        ctx.strokeStyle = '#6b5b4a';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([5, 2]);
+        for (const f of visibleFeatures('topo-powerlines')) {
+          ctx.beginPath();
+          tracePath(featureCoordinates(f.geometry), false);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
     }
-    const roadsVisible = this.groupVisibility.roads !== false;
-    const footVisible = this.groupVisibility.foot === true;
-    const addressesVisible = this.groupVisibility.addresses !== false;
+    const roadsVisible = this.groupVisibility.roads !== false || topoStyle;
+    const footVisible = this.groupVisibility.foot === true || topoStyle;
+    const addressesVisible = this.groupVisibility.addresses !== false || topoStyle;
     const stopsVisible = this.groupVisibility.stops !== false;
     // Пешеходные / велодорожки (чип «Тропы и вело»): слой pedestrian в MapLibre по
     // умолчанию скрыт, поэтому в 2D ориентируемся на видимость группы foot.
@@ -1259,10 +1328,12 @@ export class Map2D {
           ctx.beginPath();
           tracePath(featureCoordinates(f.geometry), false);
           if (props.dashed) ctx.setLineDash([4, 3]); else ctx.setLineDash([]);
-          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          ctx.strokeStyle = topoStyle ? 'rgba(122,90,60,0.45)' : 'rgba(255,255,255,0.85)';
           ctx.lineWidth = width + 2;
           ctx.stroke();
-          ctx.strokeStyle = '#b79c7a';
+          ctx.strokeStyle = topoStyle
+            ? (props.class === 'cycleway' ? '#6a9a5e' : props.class === 'bridleway' ? '#9a7a55' : props.class === 'steps' ? '#7a5a3c' : '#8a6a45')
+            : '#b79c7a';
           ctx.lineWidth = width;
           ctx.stroke();
           ctx.setLineDash([]);
@@ -1279,21 +1350,28 @@ export class Map2D {
           ctx.beginPath();
           tracePath(featureCoordinates(f.geometry), false);
           ctx.setLineDash([]);
-          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-          ctx.lineWidth = 4;
+          ctx.strokeStyle = topoStyle ? '#f6f0de' : 'rgba(255,255,255,0.85)';
+          ctx.lineWidth = topoStyle ? 5 : 4;
           ctx.stroke();
-          ctx.setLineDash([7, 5]);
-          ctx.strokeStyle = '#7d8794';
-          ctx.lineWidth = 2.2;
+          ctx.setLineDash(topoStyle ? [4, 3] : [7, 5]);
+          ctx.strokeStyle = topoStyle ? '#3f3428' : '#7d8794';
+          ctx.lineWidth = topoStyle ? 2.4 : 2.2;
           ctx.stroke();
           ctx.setLineDash([]);
         }
       }
     }
-    // Дороги: подложка + полотно (светлая схема)
-    if (roadsVisible && this.sourceVisibleByLayer('roads')) {
+    // Дороги: подложка + полотно (светлая схема или топографическая окраска)
+    if (roadsVisible && (this.sourceVisibleByLayer('roads') || topoStyle)) {
       const feats = visibleFeatures('roads');
-      const roadFill: Record<string, string> = {
+      const roadFill: Record<string, string> = topoStyle ? {
+        motorway: '#f2b265', trunk: '#f2b265', motorway_link: '#f4bd7c', trunk_link: '#f4bd7c',
+        primary: '#f4c17a', primary_link: '#f4c17a',
+        secondary: '#f7d79c', secondary_link: '#f7d79c',
+        tertiary: '#fbe6bd', tertiary_link: '#fbe6bd',
+        residential: '#ffffff', unclassified: '#ffffff', living_street: '#ffffff',
+        service: '#f7f2e6', busway: '#fbe6bd', bus_guideway: '#fbe6bd',
+      } : {
         motorway: '#f7b267', trunk: '#f7b267', motorway_link: '#f7b267', trunk_link: '#f7c58a',
         primary: '#ffd486', primary_link: '#ffd486',
         secondary: '#ffe3a3', secondary_link: '#ffe3a3',
@@ -1307,21 +1385,28 @@ export class Map2D {
             const props = (f.properties ?? {}) as { level?: number; width?: number; class?: string };
             if ((props.level ?? 0) !== level) continue;
             const cls = String(props.class ?? 'residential');
-            if (cls === 'service' && this.zoom < 16) continue;
+            if (cls === 'service' && !topoStyle && this.zoom < 16) continue;
+            if (cls === 'service' && topoStyle && this.zoom < 15) continue;
             const width = Math.max(1.4, Number(props.width ?? 3));
             ctx.beginPath();
             tracePath(featureCoordinates(f.geometry), false);
             if (pass === 'casing') {
               ctx.setLineDash([]);
-              ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-              ctx.lineWidth = width * 1.3 + 3.5;
-              ctx.stroke();
-              ctx.strokeStyle = 'rgba(158,148,134,0.85)';
-              ctx.lineWidth = width * 1.3 + 1.4;
-              ctx.stroke();
+              if (topoStyle) {
+                ctx.strokeStyle = '#3d3126';
+                ctx.lineWidth = width * 1.25 + 1.6;
+                ctx.stroke();
+              } else {
+                ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+                ctx.lineWidth = width * 1.3 + 3.5;
+                ctx.stroke();
+                ctx.strokeStyle = 'rgba(158,148,134,0.85)';
+                ctx.lineWidth = width * 1.3 + 1.4;
+                ctx.stroke();
+              }
             } else {
               ctx.strokeStyle = roadFill[cls] ?? '#ffffff';
-              ctx.lineWidth = width * 1.3;
+              ctx.lineWidth = topoStyle ? width * 1.25 : width * 1.3;
               ctx.stroke();
             }
           }
@@ -1333,13 +1418,19 @@ export class Map2D {
       const feats = visibleFeatures('buildings');
       const simple = this.detailStyle.simple;
       const stopsMode = this.detailStyle.stopsMode;
-      const vector = this.basemap === 'vector';
-      const show = !simple || vector || stopsMode;
-      if (show) {
+      const vector = this.basemap === 'vector' || topoStyle;
+      const show = topoStyle || !simple || vector || stopsMode;
+      if (show && this.sourceVisibleByLayer('buildings')) {
         for (const f of feats) {
           ctx.beginPath();
           tracePath(featureCoordinates(f.geometry), true);
-          if (vector) {
+          if (topoStyle) {
+            ctx.fillStyle = '#ead5ae';
+            ctx.fill('evenodd');
+            ctx.strokeStyle = '#5a4630';
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+          } else if (vector) {
             ctx.fillStyle = '#e2d8c6';
             ctx.fill('evenodd');
             ctx.strokeStyle = '#c7bca9';
@@ -1507,6 +1598,8 @@ export class Map2D {
     const middle = this.overlays.filter((o) => o.order >= 30 && o.order < 60);
     for (const overlay of middle) overlay.draw(ctx, this, now);
 
+    // Плоские фигурки: вышки/фонари/ЛЭП, растительность, водонапорные башни.
+    this.drawFlatSymbols(ctx);
     // Точки остановок/платформ и их подписи (поверх линий маршрутов)
     this.drawStopMarkers(ctx);
     this.drawRoadLabels(ctx);
@@ -1678,6 +1771,64 @@ export class Map2D {
     }
   }
 
+  private drawFlatSymbols(ctx: CanvasRenderingContext2D): void {
+    for (const layerId of ['flat-base-icons', 'flat-high-tall', 'flat-high-lamps', 'flat-veg-forest', 'flat-veg-trees', 'flat-veg-bushes']) {
+      this.drawFlatSymbolLayer(ctx, layerId);
+    }
+  }
+
+  /** Плоские вертикальные фигурки (иконки symbol-слоёв flat-*): якорь снизу, размер по реальной высоте h (м). */
+  private drawFlatSymbolLayer(ctx: CanvasRenderingContext2D, layerId: string): void {
+    const layer = this.layers.get(layerId);
+    if (!layer || layer.visibility === 'none') return;
+    if (layer.minzoom !== undefined && this.zoom < layer.minzoom) return;
+    const src = layer.source ? this.sources.get(layer.source) : undefined;
+    const feats = src?.data?.features ?? [];
+    if (feats.length === 0) return;
+    const cosLat = Math.max(0.05, Math.cos(this.centerLat * Math.PI / 180));
+    const k = 512 / (40075016 * cosLat * 64);
+    const factor = k * Math.pow(2, this.zoom);
+    // В стиле «Топокарта» на плоской 2D-карте фигурки — условные знаки, как на настоящих
+    // топокартах: размер почти постоянный (слабо растёт с зумом), а не в масштабе объекта.
+    const topoStyle = this.basemap === 'topo';
+    const topoZoomK = clamp(0.82 + (this.zoom - 15) * 0.12, 0.78, 1.35);
+    const topoSize = (icon: string, cat: string): number => {
+      if (icon.startsWith('flat-tree-')) return (cat === 'forest' || cat === 'tree_row' ? 9.5 : 15) * topoZoomK;
+      if (icon.startsWith('flat-bush')) return 9 * topoZoomK;
+      if (icon.startsWith('flat-lamp')) return 10 * topoZoomK;
+      if (icon.startsWith('flat-power-pole')) return 12 * topoZoomK;
+      if (icon.startsWith('flat-power-tower')) return 16 * topoZoomK;
+      if (icon.startsWith('flat-antenna')) return 12 * topoZoomK;
+      if (icon.startsWith('flat-mast')) return 15 * topoZoomK;
+      if (icon.startsWith('flat-comm-tower')) return 17 * topoZoomK;
+      if (icon.startsWith('flat-water-tower')) return 15 * topoZoomK;
+      return 14 * topoZoomK;
+    };
+    const bounds = this.getBounds();
+    const padLon = (bounds.east - bounds.west) * 0.12 + 0.002;
+    const padLat = (bounds.north - bounds.south) * 0.12 + 0.002;
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = true;
+    for (const f of feats) {
+      if (!f.geometry || f.geometry.type !== 'Point') continue;
+      const c = f.geometry.coordinates;
+      if (c[0] < bounds.west - padLon || c[0] > bounds.east + padLon || c[1] < bounds.south - padLat || c[1] > bounds.north + padLat) continue;
+      const props = (f.properties ?? {}) as Record<string, unknown>;
+      if (layer.filter !== undefined && !this.evaluateStyleExpression(layer.filter, props)) continue;
+      const iconId = String(props.icon ?? '');
+      const img = this.images.get(iconId);
+      if (!img) continue;
+      const pt = this.project([c[0], c[1]]);
+      const ratio = (img as HTMLCanvasElement & { _pixelRatio?: number })._pixelRatio ?? 1;
+      const logicalH = img.height / Math.max(0.5, ratio);
+      const pxH = topoStyle ? topoSize(iconId, String(props.cat ?? '')) : clamp(Number(props.h ?? 8) * factor, 5, 150);
+      const w = pxH * (img.width / ratio) / Math.max(1, logicalH);
+      if (pt.x < -w || pt.y < -pxH || pt.x > this.width + w || pt.y > this.height + pxH) continue;
+      ctx.drawImage(img, pt.x - w / 2, pt.y - pxH, w, pxH);
+    }
+    ctx.imageSmoothingEnabled = prevSmooth;
+  }
+
   private drawStopMarkers(ctx: CanvasRenderingContext2D): void {
     if (this.groupVisibility.stops === false) return;
     const drawSquare = (x: number, y: number, size: number, fill: string, stroke: string, alpha = 1): void => {
@@ -1818,8 +1969,9 @@ export class Map2D {
   }
 
   private drawRoadLabels(ctx: CanvasRenderingContext2D): void {
-    if (this.groupVisibility.roads === false || this.zoom < 14) return;
-    if (!this.sourceVisibleByLayer('roads')) return;
+    const topoLabels = this.basemap === 'topo';
+    if ((this.groupVisibility.roads === false && !topoLabels) || this.zoom < 14) return;
+    if (!topoLabels && !this.sourceVisibleByLayer('roads')) return;
     interface LabelObb { cx: number; cy: number; hw: number; hh: number; ux: number; uy: number; vx: number; vy: number }
     const placed: LabelObb[] = [];
     const overlaps = (cx: number, cy: number, hw: number, hh: number, angle: number): boolean => {
@@ -1881,7 +2033,9 @@ export class Map2D {
       if (angle > Math.PI / 2) angle -= Math.PI;
       else if (angle < -Math.PI / 2) angle += Math.PI;
       const low = service || props.class === 'residential' || props.class === 'living_street' || props.class === 'unclassified';
-      const font = low ? '600 10px Inter, Segoe UI, sans-serif' : '700 10.5px Inter, Segoe UI, sans-serif';
+      const font = topoLabels
+        ? (low ? 'italic 600 10px Georgia, "Times New Roman", serif' : 'italic 700 10.5px Georgia, "Times New Roman", serif')
+        : (low ? '600 10px Inter, Segoe UI, sans-serif' : '700 10.5px Inter, Segoe UI, sans-serif');
       ctx.font = font;
       const tw = ctx.measureText(name).width;
       if (mx < tw * 0.25 || mx > this.width - tw * 0.25 || my < 12 || my > this.height - 12) continue;
@@ -1894,10 +2048,10 @@ export class Map2D {
       ctx.rotate(angle);
       ctx.font = font;
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.strokeStyle = topoLabels ? 'rgba(251,244,223,0.95)' : 'rgba(255,255,255,0.95)';
       ctx.lineWidth = 3.3;
       ctx.strokeText(name, 0, 0.5);
-      ctx.fillStyle = '#334155';
+      ctx.fillStyle = topoLabels ? '#3f2f1e' : '#334155';
       ctx.fillText(name, 0, 0.5);
       ctx.restore();
       if (++drawn >= 80) break;
@@ -1933,13 +2087,14 @@ export class Map2D {
   }
 
   private drawAddresses(ctx: CanvasRenderingContext2D): void {
-    const visible = this.groupVisibility.addresses !== false;
-    const simpleAllows = !this.detailStyle.simple || this.detailStyle.stopsMode;
+    const topoLabels = this.basemap === 'topo';
+    const visible = this.groupVisibility.addresses !== false || topoLabels;
+    const simpleAllows = !this.detailStyle.simple || this.detailStyle.stopsMode || topoLabels;
     if (!visible || !simpleAllows || this.zoom < 17.6) return;
-    if (!this.sourceVisibleByLayer('addresses')) return;
+    if (!topoLabels && !this.sourceVisibleByLayer('addresses')) return;
     const feats = this.sources.get('addresses')?.data?.features ?? [];
     ctx.save();
-    ctx.font = '600 9px Inter, Segoe UI, sans-serif';
+    ctx.font = topoLabels ? 'italic 600 10px Georgia, "Times New Roman", serif' : '600 9px Inter, Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     let drawn = 0;
@@ -1952,10 +2107,10 @@ export class Map2D {
       const num = String(props.housenumber ?? '').trim();
       if (!num) continue;
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = topoLabels ? 'rgba(251,244,223,0.9)' : 'rgba(255,255,255,0.9)';
       ctx.lineWidth = 2.6;
       ctx.strokeText(num, pt.x, pt.y);
-      ctx.fillStyle = '#475569';
+      ctx.fillStyle = topoLabels ? '#4a3a2a' : '#475569';
       ctx.fillText(num, pt.x, pt.y);
       if (++drawn >= 120) break;
     }

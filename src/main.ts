@@ -46,6 +46,7 @@ import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutO
 import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange, type OsmUploadResult, type OsmVersionConflict } from './changeset';
 import { initI18n, t, tFormat, type Lang } from './i18n';
 import { initMapLang, initMapLangSelect, setMapLang, hasExplicitMapLang, nominatimLang, syncMapLangSelect } from './maplang';
+import { FlatSymbolsManager } from './render/flatSymbols';
 import { Map2D, Map2DMarker, is2DPreferred, save2DPreference } from './render/map2d';
 import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 import { geofabrikTaginfoBase } from './taginfo-regions';
@@ -211,6 +212,8 @@ const signals3d = new Signals3DLayer();
 const streetSigns3d = (pixelLayers ? pixelLayers.streetSigns : new modules3d!.streetSigns.StreetSigns3DLayer()) as unknown as StreetSigns3DLayer;
 const stopAmenities3d = (pixelLayers ? pixelLayers.amenities : new modules3d!.amenities.StopAmenities3DLayer()) as unknown as StopAmenities3DLayer;
 const stopDomes3d = (pixelLayers ? pixelLayers.domes : new modules3d!.domes.StopDomes3DLayer()) as unknown as StopDomes3DLayer;
+// Плоские фигурки (фонари/вышки/ЛЭП, растительность, водонапорные башни) — общие для 3D и 2D.
+const flatSymbols = new FlatSymbolsManager(map as never);
 // В 2D-режиме полосы маршрутов зеркальны для стран с левосторонним движением.
 if (pixelLayers) {
   let storedCountry = '';
@@ -275,14 +278,14 @@ function setRptEnabled(on: boolean): void {
     : 'Экспериментальный режим PTv3 (Refined Public Transport) выключен');
 }
 // Подложка карты: спутник Esri, растровая карта OSM (tile.openstreetmap.org) или вектор из загруженных данных OSM.
-type BasemapMode = 'satellite' | 'vector' | 'osm';
+type BasemapMode = 'satellite' | 'vector' | 'osm' | 'topo';
 const BASEMAP_KEY = 'otc.basemap';
 /** При отдалении (zoom меньше этого) векторная подложка автоматически уступает растровой карте OSM. */
 const VECTOR_AUTO_OFF_ZOOM = 13;
 let basemapPref: BasemapMode = 'satellite';
 try {
   const saved = localStorage.getItem(BASEMAP_KEY);
-  if (saved === 'vector' || saved === 'osm' || saved === 'satellite') basemapPref = saved;
+  if (saved === 'vector' || saved === 'osm' || saved === 'satellite' || saved === 'topo') basemapPref = saved;
 } catch { /* приватный режим */ }
 let basemapEffective: BasemapMode = basemapPref;
 let basemapAutoSwitched = false;
@@ -297,7 +300,8 @@ function applyDetailStyle(): void {
   applyMapDetailStyle(map, {
     simple: !proUi,
     stopsMode: uiMode === 'stops',
-    vector: basemapEffective === 'vector',
+    vector: basemapEffective === 'vector' || basemapEffective === 'topo',
+    topo: basemapEffective === 'topo',
   });
 }
 function basemapHintText(mode: BasemapMode): string {
@@ -306,6 +310,7 @@ function basemapHintText(mode: BasemapMode): string {
       ? 'Данные © участники OpenStreetMap. Подложка и подписи © Esri.'
       : 'Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.';
   }
+  if (mode === 'topo') return 'Данные © участники OpenStreetMap. Стиль «Топокарта».';
   if (mode === 'vector') return 'Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.';
   return 'Данные и подложка © участники OpenStreetMap (openstreetmap.org/copyright).';
 }
@@ -322,11 +327,19 @@ function applyBasemapUi(silent = false): void {
   basemapEffective = next;
   basemapVectorAutoOff = vectorAutoOffNow;
   setBasemapMode(map, basemapEffective);
-  applyDetailStyle();
+  if (basemapEffective === 'topo') {
+    applyDetailStyle();
+  } else {
+    // После топостиля возвращаем видимость слоёв по чипам и обычные правила детализации.
+    restoreLayerChips();
+    applyDetailStyle();
+  }
+  syncFlatChips();
   const buttons: Array<[string, BasemapMode]> = [
     ['basemap-sat', 'satellite'],
     ['basemap-osm', 'osm'],
     ['basemap-vec', 'vector'],
+    ['basemap-topo', 'topo'],
   ];
   for (const [id, mode] of buttons) {
     const button = document.getElementById(id);
@@ -348,12 +361,57 @@ function setBasemapPreference(mode: BasemapMode): void {
     satellite: 'Спутниковая подложка Esri',
     osm: 'Растровая карта OpenStreetMap (tile.openstreetmap.org)',
     vector: 'Векторная подложка из данных OSM',
+    topo: 'Топографическая карта из данных OSM — стиль «Топокарта»',
   };
   if (mode === 'vector' && basemapEffective === 'osm') {
     setStatus('На этом отдалении векторная подложка отключена автоматически — показана растровая карта OSM; приблизьте карту, чтобы вернуться к вектору');
   } else {
     setStatus(messages[mode]);
   }
+}
+
+// ── Плоские фигурки: отдельные флажки «Фонари и вышки» и «Растительность» ─────
+type FlatGroup = 'high' | 'veg';
+const FLAT_PREFS_KEY = 'otc.flatSymbols';
+const flatExplicit: Partial<Record<FlatGroup, boolean>> = {};
+try {
+  const rawPrefs = JSON.parse(localStorage.getItem(FLAT_PREFS_KEY) ?? '{}');
+  if (rawPrefs && typeof rawPrefs === 'object') {
+    for (const g of ['high', 'veg'] as const) {
+      if (typeof rawPrefs[g] === 'boolean') flatExplicit[g] = rawPrefs[g];
+    }
+  }
+} catch { /* приватный режим */ }
+function flatChip(group: FlatGroup): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>(`.flat-symbols-row .layer-chip[data-layer="${group}"]`);
+}
+/** По умолчанию фигурки включены в режиме «Остановки» и в стиле «Топокарта», в остальных — выключены. */
+function flatDefaultOn(): boolean {
+  return basemapEffective === 'topo' || uiMode === 'stops';
+}
+function syncFlatChips(): void {
+  for (const g of ['high', 'veg'] as const) {
+    const on = flatExplicit[g] ?? flatDefaultOn();
+    const btn = flatChip(g);
+    btn?.classList.toggle('active', on);
+    btn?.setAttribute('aria-pressed', String(on));
+    flatSymbols.setGroupVisible(g, on);
+  }
+  // Водонапорные башни — в базовом стиле вместе со светофорами (чип «Дороги и рельсы»).
+  const roadsChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="roads"]');
+  flatSymbols.setGroupVisible('base', !roadsChip || roadsChip.classList.contains('active'));
+}
+function setupFlatChips(): void {
+  for (const g of ['high', 'veg'] as const) {
+    const btn = flatChip(g);
+    btn?.addEventListener('click', () => {
+      const on = !(flatExplicit[g] ?? flatDefaultOn());
+      flatExplicit[g] = on;
+      try { localStorage.setItem(FLAT_PREFS_KEY, JSON.stringify(flatExplicit)); } catch { /* ignore */ }
+      syncFlatChips();
+    });
+  }
+  syncFlatChips();
 }
 
 function stopModeForRpt(tags: Record<string, string>): string {
@@ -1885,6 +1943,7 @@ function setMode(mode: UiMode): void {
   syncRelationUrl();
   syncPlaybackBar();
   syncStopAmenitiesVisibility();
+  syncFlatChips();
 }
 
 // Вид в режиме «Просмотр»: цветные линии всех маршрутов или модели транспорта.
@@ -1931,6 +1990,69 @@ function syncPlaybackBar(): void {
     stopBtn.title = driving ? 'Закончить запись маршрута' : routeRun ? 'Остановить просмотр' : 'Закончить (во время записи/просмотра)';
   }
   updateActivityIndicator();
+  updateSpeedometer();
+}
+
+/** В каких странах спидометры в милях в час (Великобритания, США, Либерия, Мьянма). */
+function usesMilesPerHour(): boolean {
+  const cc = (detectedCountryCode || '').trim().toLowerCase();
+  return cc === 'us' || cc === 'gb' || cc === 'uk' || cc === 'lr' || cc === 'mm';
+}
+
+/** Текущая скорость просмотра (м/с): одиночная поездка по маршруту, общий просмотр транспорта или запись. */
+function currentPlaybackSpeedMps(): number | null {
+  if (routeRun) {
+    const run = routeRun;
+    if (run.paused || run.manualPaused || run.vehicleHidden) return 0;
+    const now = performance.now();
+    if (run.teleportHoldUntil && now < run.teleportHoldUntil) return 0;
+    if (run.holdUntil && now < run.holdUntil) return 0;
+    let speed = run.speed;
+    if (routeAuto) {
+      const nextStop = run.stops[run.next];
+      if (nextStop) {
+        const left = nextStop.distance - run.distance;
+        if (left > 0 && left < 45) speed *= 0.3;
+      }
+    }
+    return speed;
+  }
+  if (driving) {
+    return drivePaused ? 0 : ROUTE_SPEED_BASE * driveSpeed;
+  }
+  if (fleetActive()) {
+    if (fleetPaused) return 0;
+    const layer = fleet3d as unknown as { currentSpeedMps?: () => number };
+    return typeof layer.currentSpeedMps === 'function' ? layer.currentSpeedMps() : 16 * (viewSpeed / 10);
+  }
+  return null;
+}
+
+let lastSpeedoUnit = '';
+function updateSpeedometer(): void {
+  const box = document.getElementById('pb-speedo');
+  if (!box) return;
+  const mps = currentPlaybackSpeedMps();
+  box.classList.toggle('active', mps !== null);
+  const speed = Math.max(0, mps ?? 0);
+  const mph = usesMilesPerHour();
+  const converted = mph ? speed * 2.2369362920544 : speed * 3.6;
+  const value = Math.round(converted);
+  const valueEl = document.getElementById('pb-speedo-value');
+  if (valueEl && valueEl.textContent !== String(value)) valueEl.textContent = String(value);
+  const unitEl = document.getElementById('pb-speedo-unit');
+  const unitRaw = mph ? 'миль/ч' : 'км/ч';
+  if (unitEl && lastSpeedoUnit !== unitRaw) {
+    lastSpeedoUnit = unitRaw;
+    unitEl.textContent = unitRaw;
+  }
+  const needle = document.getElementById('pb-speedo-needle');
+  if (needle) {
+    const maxRef = mph ? 600 : 1000;
+    const norm = converted <= 0 ? 0 : Math.min(1, Math.log10(1 + converted) / Math.log10(1 + maxRef));
+    const angle = -90 + 180 * norm;
+    needle.setAttribute('transform', 'rotate(' + angle.toFixed(1) + ' 17 19)');
+  }
 }
 
 function setPlaybackSpeed(value: number): void {
@@ -9372,6 +9494,7 @@ function render(): void {
   xmas3d.setData(xmasPreviewData());
   signals3d.setData(data);
   streetSigns3d.setData(data);
+  flatSymbols.setData(data);
   stopAmenities3d.setData(data, collectAmenityPlatforms());
   routes3d.setData(data, drawGroups);
   routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null);
@@ -22544,6 +22667,7 @@ function saveLayerChips(): void {
   const state: Record<string, boolean> = {};
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
     const group = chip.dataset.layer;
+    if (group === 'high' || group === 'veg') continue;
     if (group) state[group] = chip.classList.contains('active');
   }
   try { localStorage.setItem(LAYER_CHIPS_KEY, JSON.stringify(state)); } catch { /* ignore */ }
@@ -22558,7 +22682,7 @@ function restoreLayerChips(): void {
   } catch { /* ignore */ }
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
     const group = chip.dataset.layer;
-    if (!group) continue;
+    if (!group || group === 'high' || group === 'veg') continue;
     const defaultOn = chip.classList.contains('active');
     const stored = saved[group];
     const on = typeof stored === 'boolean' ? stored : defaultOn;
@@ -22577,6 +22701,7 @@ function restoreLayerChips(): void {
       if (group === 'stops') syncStopAmenitiesVisibility();
     }
   }
+  syncFlatChips();
 }
 
 const CHIP_ROUTE_MODES: ReadonlySet<string> = new Set(['bus', 'tram', 'trolleybus', 'rail', 'subway', 'bicycle', 'foot', 'horse', 'ski']);
@@ -22861,6 +22986,7 @@ function bindUi(): void {
   });
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
     if (chip.id === 'partial-relations-toggle') continue;
+    if (chip.dataset.layer === 'high' || chip.dataset.layer === 'veg') continue;
     chip.addEventListener('click', () => {
       const on = !chip.classList.contains('active');
       chip.classList.toggle('active', on);
@@ -22919,6 +23045,8 @@ function bindUi(): void {
   document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapPreference('satellite'));
   document.getElementById('basemap-osm')?.addEventListener('click', () => setBasemapPreference('osm'));
   document.getElementById('basemap-vec')?.addEventListener('click', () => setBasemapPreference('vector'));
+  document.getElementById('basemap-topo')?.addEventListener('click', () => setBasemapPreference('topo'));
+  setupFlatChips();
   map.on('zoom', () => {
     if (computeBasemapEffective() !== basemapEffective) applyBasemapUi();
   });
@@ -23790,9 +23918,13 @@ function bindUi(): void {
   }
   layoutPanels();
   window.addEventListener('resize', layoutPanels);
-  // Индикатор текущего занятия: обновляем при смене состояния (лёгкая проверка несколько раз в секунду).
+  // Индикатор текущего занятия и спидометр: обновляем при смене состояния (лёгкая проверка несколько раз в секунду).
   updateActivityIndicator();
-  window.setInterval(updateActivityIndicator, 250);
+  updateSpeedometer();
+  window.setInterval(() => {
+    updateActivityIndicator();
+    updateSpeedometer();
+  }, 250);
   if (typeof ResizeObserver !== 'undefined') {
     const dockObserver = new ResizeObserver(() => positionMasterDock());
     for (const id of ['playback-bar', 'tip-panel', 'tip-toast', 'info-panel', 'history-panel', 'master-dock']) {
@@ -23800,7 +23932,7 @@ function bindUi(): void {
       if (el) dockObserver.observe(el);
     }
   }
-  window.addEventListener('otc-lang', () => { lastActivityKey = ''; updateActivityIndicator(); });
+  window.addEventListener('otc-lang', () => { lastActivityKey = ''; lastSpeedoUnit = ''; updateActivityIndicator(); updateSpeedometer(); });
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {
     button.addEventListener('click', () => setMode((button.dataset.mode ?? 'view') as UiMode));
   }
@@ -26003,6 +26135,7 @@ document.addEventListener('visibilitychange', () => {
 
 map.on('load', () => {
   initLayers(map);
+  flatSymbols.attach();
   setActiveStopDomeSink((points) => {
     activeDomePoints = points.map((p) => ({
       lon: p.lon,
@@ -26067,6 +26200,7 @@ map.on('load', () => {
   // Восстанавливаем режим и вид (линии/живой транспорт) из ссылки, даже если маршрут не выбран.
   if (initialUrlFleet !== null) setViewFleet(initialUrlFleet ? 'fleet' : 'lines');
   if (initialUrlMode && !initialRelationLink) setMode(initialUrlMode);
+  syncFlatChips();
   if (initialRelationLink) {
     // Ссылка на отношение: ?rel=ID&mode=edit / ?edit=ID / ?view=ID
     setMode(initialRelationLink.mode);

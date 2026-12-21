@@ -6,6 +6,7 @@ import type { TurnOption } from '../route/graph';
 import { isClosed, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
 import { getMapLang, localizedName, mapText } from '../maplang';
 import { elevateRouteLine, BRIDGE_RAMP_METERS } from './routeElevation';
+import { CURRENT_SEASON, type Season } from '../season';
 import type { ElevatedBridgeLine, ElevatedKind } from './bridges3d';
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -445,10 +446,215 @@ export function refreshMapLanguage(map: MapLibreMap): void {
   }
 }
 
+
+// ── Стиль «Топокарта» ────────────────────────────────────────────────────────
+const DARK_ROAD_COLOR = ['match', ['get', 'class'],
+  'motorway', '#f2b34b', 'trunk', '#f2c14b', 'primary', '#f0d060',
+  'secondary', '#e8e8e8', 'tertiary', '#d8dde6', '#b9c0cc'] as unknown as any;
+const DARK_PEDESTRIAN_COLOR = ['match', ['get', 'class'],
+  'footway', '#9fe8ff',
+  'pedestrian', '#ffd166',
+  'cycleway', '#78e08f',
+  'bridleway', '#d9b38c',
+  'steps', '#ffb86b',
+  'path', '#c8f7c5',
+  'track', '#d8c08f',
+  'corridor', '#d7dfe9',
+  '#b8c4d4'] as unknown as any;
+const TOPO_ROAD_COLOR = ['match', ['get', 'class'],
+  'motorway', '#f2b265', 'trunk', '#f2b265', 'motorway_link', '#f4bd7c', 'trunk_link', '#f4bd7c',
+  'primary', '#f4c17a', 'primary_link', '#f4c17a',
+  'secondary', '#f7d79c', 'secondary_link', '#f7d79c',
+  'tertiary', '#fbe6bd', 'tertiary_link', '#fbe6bd',
+  'residential', '#ffffff', 'unclassified', '#ffffff', 'living_street', '#ffffff',
+  'service', '#f7f2e6', 'busway', '#fbe6bd', 'bus_guideway', '#fbe6bd',
+  '#ffffff'] as unknown as any;
+const TOPO_PEDESTRIAN_COLOR = ['match', ['get', 'class'],
+  'cycleway', '#6a9a5e', 'bridleway', '#9a7a55', 'steps', '#7a5a3c', '#8a6a45'] as unknown as any;
+
+const TOPO_LABEL_DARK: Record<string, { font: string; color: string; halo: string; haloWidth: number }> = {
+  'road-labels': { font: 'Noto Sans Italic', color: '#3f2f1e', halo: '#fbf4df', haloWidth: 1.4 },
+  'road-service-labels': { font: 'Noto Sans Italic', color: '#4a3a2a', halo: '#fbf4df', haloWidth: 1.3 },
+  'place-country-labels': { font: 'Noto Sans Bold', color: '#6b3f2a', halo: '#fbf4df', haloWidth: 1.8 },
+  'place-state-labels': { font: 'Noto Sans Italic', color: '#7a5232', halo: '#fbf4df', haloWidth: 1.6 },
+  'place-city-capital-labels': { font: 'Noto Sans Bold', color: '#2c2118', halo: '#fbf4df', haloWidth: 1.8 },
+  'place-city-labels': { font: 'Noto Sans Regular', color: '#2c2118', halo: '#fbf4df', haloWidth: 1.6 },
+  'place-town-village-labels': { font: 'Noto Sans Regular', color: '#3a2c1f', halo: '#fbf4df', haloWidth: 1.6 },
+  'address-labels': { font: 'Noto Sans Italic', color: '#4a3a2a', halo: '#fbf4df', haloWidth: 1.5 },
+  'stop-labels': { font: 'Noto Sans Regular', color: '#2c2118', halo: '#fff7e0', haloWidth: 1.5 },
+  'platform-labels': { font: 'Noto Sans Regular', color: '#1f4a38', halo: '#fbf4df', haloWidth: 1.5 },
+  'route-labels': { font: 'Noto Sans Bold', color: '#2c2118', halo: '#fff7e0', haloWidth: 1.7 },
+};
+const DARK_LABEL_STYLE: Record<string, { font: string; color: string; halo: string; haloWidth: number }> = {
+  'road-labels': { font: 'Noto Sans Regular', color: '#f2f4f8', halo: '#11151c', haloWidth: 1.5 },
+  'road-service-labels': { font: 'Noto Sans Regular', color: '#f2f4f8', halo: '#11151c', haloWidth: 1.5 },
+  'place-country-labels': { font: 'Noto Sans Bold', color: '#ffe9b8', halo: '#0b1320', haloWidth: 2 },
+  'place-state-labels': { font: 'Noto Sans Italic', color: '#dbe7ff', halo: '#0b1320', haloWidth: 1.8 },
+  'place-city-capital-labels': { font: 'Noto Sans Bold', color: '#f4f8ff', halo: '#0d1624', haloWidth: 1.9 },
+  'place-city-labels': { font: 'Noto Sans Regular', color: '#f4f8ff', halo: '#0d1624', haloWidth: 1.8 },
+  'place-town-village-labels': { font: 'Noto Sans Regular', color: '#f4f8ff', halo: '#0d1624', haloWidth: 1.8 },
+  'address-labels': { font: 'Noto Sans Regular', color: '#ffffff', halo: '#11151c', haloWidth: 1.7 },
+  'stop-labels': { font: 'Noto Sans Regular', color: '#ffffff', halo: '#11151c', haloWidth: 1.5 },
+  'platform-labels': { font: 'Noto Sans Regular', color: '#a9f7d6', halo: '#11151c', haloWidth: 1.8 },
+  'route-labels': { font: 'Noto Sans Regular', color: '#ffffff', halo: '#11151c', haloWidth: 2 },
+};
+
+/** Топографическая окраска участка по OSM-тегам и сезону (для стиля «Топокарта»). */
+function topoLandInfo(tags: Record<string, string>, season: Season = CURRENT_SEASON): { topo: string; topoFill: string } | null {
+  const natural = tags.natural ?? '';
+  const water = tags.water ?? '';
+  const landuse = tags.landuse ?? '';
+  const leisure = tags.leisure ?? '';
+  if (natural === 'water' || water || landuse === 'reservoir' || tags.waterway === 'riverbank') return { topo: 'water', topoFill: '#a9d6ea' };
+  if (natural === 'wetland' || tags.wetland) return { topo: 'wetland', topoFill: '#b9dcec' };
+  if (natural === 'wood' || landuse === 'forest') {
+    const leaf = (tags.leaf_type ?? '').toLowerCase();
+    const cycle = (tags.leaf_cycle ?? '').toLowerCase();
+    let fill: string;
+    if (leaf === 'needleleaved' || cycle === 'evergreen') {
+      fill = season === 'spring' ? '#a3cba6' : season === 'winter' ? '#8fbf9a' : '#8fbf9a';
+    } else if (leaf === 'broadleaved') {
+      fill = season === 'winter' ? '#e6dfcf' : season === 'autumn' ? '#e6c66c' : season === 'spring' ? '#c8e2a4' : '#a9d18a';
+    } else {
+      // смешанный / неизвестно: летом и весной зелёный, осенью жёлто-зелёный, зимой светлый с хвойными
+      fill = season === 'winter' ? '#c3cbb0' : season === 'autumn' ? '#cdc888' : season === 'spring' ? '#b7d6a6' : '#9cc98c';
+    }
+    return { topo: 'wood', topoFill: fill };
+  }
+  if (natural === 'scrub' || natural === 'shrubbery') {
+    const fill = season === 'winter' ? '#d3c9b8' : season === 'autumn' ? '#dcbf8a' : season === 'spring' ? '#d6e6b4' : '#c5dca0';
+    return { topo: 'scrub', topoFill: fill };
+  }
+  if (natural === 'sand' || natural === 'beach' || natural === 'shoal') return { topo: 'sand', topoFill: '#f2e5b8' };
+  if (natural === 'grassland' || natural === 'heath' || natural === 'fell' || landuse === 'meadow' || landuse === 'grass' || landuse === 'recreation_ground' || landuse === 'village_green') {
+    const fill = season === 'winter' ? '#ece7da' : season === 'autumn' ? '#ece3bd' : season === 'spring' ? '#edf3d6' : '#e6efc9';
+    return { topo: 'grass', topoFill: fill };
+  }
+  if (leisure === 'park' || leisure === 'garden' || leisure === 'nature_reserve' || leisure === 'common' || leisure === 'golf_course') {
+    return { topo: 'park', topoFill: season === 'winter' ? '#e3e3d2' : season === 'autumn' ? '#e7dca8' : '#cfe3b0' };
+  }
+  if (landuse === 'orchard' || landuse === 'allotments') return { topo: 'orchard', topoFill: season === 'winter' ? '#dcd8ca' : '#d8e6b8' };
+  if (landuse === 'cemetery') return { topo: 'cemetery', topoFill: '#dbe0cc' };
+  if (leisure === 'pitch' || leisure === 'stadium') return { topo: 'pitch', topoFill: '#d6e8c6' };
+  if (landuse === 'residential' || landuse === 'commercial' || landuse === 'industrial' || landuse === 'retail' || landuse === 'construction' || landuse === 'military') {
+    return { topo: 'urban', topoFill: '#efe6d2' };
+  }
+  return null;
+}
+
+function addTopoPatternImages(map: MapLibreMap): void {
+  if (map.hasImage('topo-swamp-pattern')) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = 24;
+  canvas.height = 16;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, 24, 16);
+  ctx.strokeStyle = '#3f86b5';
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'butt';
+  const row = (y: number, x0: number, x1: number): void => {
+    ctx.beginPath();
+    ctx.moveTo(x0, y);
+    ctx.lineTo(x1, y);
+    ctx.stroke();
+  };
+  row(4, 0, 9);
+  row(4, 13, 19);
+  row(12, 5, 11);
+  row(12, 15, 24);
+  // Рисуем как ImageData с pixelRatio 1
+  const img = ctx.getImageData(0, 0, 24, 16);
+  map.addImage('topo-swamp-pattern', img, { pixelRatio: 1 });
+}
+
+function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
+  const setPaint = (id: string, name: string, value: unknown): void => {
+    if (map.getLayer(id)) {
+      try { (map as unknown as { setPaintProperty(a: string, b: string, c: unknown): void }).setPaintProperty(id, name, value); } catch { /* ignore */ }
+    }
+  };
+  const setLayout = (id: string, name: string, value: unknown): void => {
+    if (map.getLayer(id)) {
+      try { (map as unknown as { setLayoutProperty(a: string, b: string, c: unknown): void }).setLayoutProperty(id, name, value); } catch { /* ignore */ }
+    }
+  };
+  // Фон и земля
+  setPaint('vector-bg', 'background-color', topo ? '#f6f0de' : '#101722');
+  if (map.getLayer('vector-land')) {
+    setPaint('vector-land', 'fill-color', topo
+      ? ['coalesce', ['get', 'topoFill'],
+        ['match', ['get', 'kind'], 'water', '#a9d6ea', 'green', '#cfe3b0', 'pitch', '#d6e8c6', 'urban', '#efe6d2', '#f1ead6']]
+      : ['match', ['get', 'kind'], 'water', '#163a55', 'green', '#1c3a2a', 'pitch', '#2c4d36', 'urban', '#1b2433', '#1a2130']);
+    setPaint('vector-land', 'fill-opacity', topo ? 1 : 0.95);
+  }
+  setPaint('global-water', 'fill-color', topo ? '#a9d6ea' : '#163a55');
+  setPaint('global-water', 'fill-opacity', topo ? 1 : 0.92);
+  if (map.getLayer('global-boundary')) {
+    setPaint('global-boundary', 'line-color', topo
+      ? ['match', ['to-number', ['coalesce', ['get', 'admin_level'], 0]], 2, '#b08a6a', '#c9b79a']
+      : ['match', ['to-number', ['coalesce', ['get', 'admin_level'], 0]], 2, '#8aa2c8', '#4b5f82']);
+  }
+  // Дома
+  setPaint('buildings-fill', 'fill-color', topo ? '#ead5ae' : '#2a3548');
+  setPaint('buildings-fill', 'fill-opacity', topo ? 0.92 : 0.92);
+  setPaint('buildings-line', 'line-color', topo ? '#5a4630' : '#5b73a0');
+  setPaint('buildings-line', 'line-width', topo ? 1.1 : 1.1);
+  setPaint('buildings-line', 'line-opacity', topo ? 0.85 : 0.9);
+  // Линейные слои по уровням
+  for (const level of LINEAR_LEVELS) {
+    setPaint('road-casing-' + level, 'line-color', topo ? '#3d3126' : '#11151c');
+    setPaint('road-casing-' + level, 'line-width', topo ? ['+', ['*', ['get', 'width'], 1.55], 1.4] : ['+', ['*', ['get', 'width'], 1.7], 2]);
+    setPaint('road-casing-' + level, 'line-opacity', topo ? 0.85 : 0.7);
+    setPaint('roads-' + level, 'line-color', topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR);
+    setPaint('roads-' + level, 'line-width', topo ? ['*', ['get', 'width'], 1.55] : ['*', ['get', 'width'], 1.7]);
+    setPaint('roads-' + level, 'line-opacity', topo ? 0.97 : 0.92);
+    setPaint('road-service-casing-' + level, 'line-color', topo ? '#4a3a2a' : '#11151c');
+    setPaint('road-service-casing-' + level, 'line-width', topo ? ['+', ['*', ['get', 'width'], 1.5], 1.2] : ['+', ['*', ['get', 'width'], 1.7], 2]);
+    setPaint('road-service-casing-' + level, 'line-opacity', topo ? 0.8 : 0.7);
+    setPaint('road-service-' + level, 'line-color', topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR);
+    setPaint('road-service-' + level, 'line-width', topo ? ['*', ['get', 'width'], 1.5] : ['*', ['get', 'width'], 1.7]);
+    setPaint('road-service-' + level, 'line-opacity', topo ? 0.97 : 0.92);
+
+    setPaint('pedestrian-casing-' + level, 'line-color', topo ? '#7a5a3c' : '#0b0e13');
+    setPaint('pedestrian-casing-' + level, 'line-width', topo ? ['+', ['*', ['get', 'width'], 1.4], 0.8] : ['+', ['*', ['get', 'width'], 1.55], 1.3]);
+    setPaint('pedestrian-casing-' + level, 'line-opacity', topo ? 0.5 : 0.5);
+    setPaint('pedestrian-paths-' + level, 'line-color', topo ? TOPO_PEDESTRIAN_COLOR : DARK_PEDESTRIAN_COLOR);
+    setPaint('pedestrian-paths-' + level, 'line-width', topo ? ['*', ['get', 'width'], 1.5] : ['*', ['get', 'width'], 1.6]);
+    setPaint('pedestrian-paths-' + level, 'line-opacity', topo ? 0.95 : 0.95);
+    setPaint('pedestrian-dashed-' + level, 'line-color', topo ? TOPO_PEDESTRIAN_COLOR : DARK_PEDESTRIAN_COLOR);
+    setPaint('pedestrian-dashed-' + level, 'line-width', topo ? ['*', ['get', 'width'], 1.5] : ['*', ['get', 'width'], 1.6]);
+    setPaint('pedestrian-dashed-' + level, 'line-opacity', topo ? 0.95 : 0.95);
+
+    setPaint('rail-casing-' + level, 'line-color', topo ? '#f6f0de' : '#0b0e13');
+    setPaint('rail-casing-' + level, 'line-width', topo ? 5.5 : 6);
+    setPaint('rail-casing-' + level, 'line-opacity', topo ? 0.9 : 0.85);
+    setPaint('rail-' + level, 'line-color', topo ? '#3f3428' : '#7df9ff');
+    setPaint('rail-' + level, 'line-width', topo ? 2.2 : 3.5);
+    setPaint('rail-' + level, 'line-dasharray', topo ? [1.2, 1.8] : [3, 2]);
+  }
+  // Подписи
+  for (const [id, style] of Object.entries(topo ? TOPO_LABEL_DARK : DARK_LABEL_STYLE)) {
+    setLayout(id, 'text-font', [style.font]);
+    setPaint(id, 'text-color', style.color);
+    setPaint(id, 'text-halo-color', style.halo);
+    setPaint(id, 'text-halo-width', style.haloWidth);
+  }
+  // Дополнительные объекты топокарты
+  const setVis = (id: string, visible: boolean): void => {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+  };
+  setVis('vector-land-lines', topo);
+  setVis('topo-swamp-pattern', topo);
+  setVis('topo-waterlines', topo);
+  setVis('topo-powerlines', topo);
+}
+
 export function initLayers(map: MapLibreMap): void {
+  addTopoPatternImages(map);
   addOnewayArrowImage(map);
   addRouteDirectionArrowImage(map);
-  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices']) addSource(map, id);
+  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices', 'topo-waterlines', 'topo-powerlines']) addSource(map, id);
   // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
   // на отдалённых масштабах, где наши данные ещё не загружены.
   if (!map.getSource('place-labels')) {
@@ -476,6 +682,40 @@ export function initLayers(map: MapLibreMap): void {
         '#1a2130'] as unknown as any,
       'fill-opacity': 0.95,
     },
+  });
+  // Стиль «Топокарта»: контуры леса/кустарника, штриховка болот, реки и ЛЭП (видны только в топостиле).
+  map.addLayer({
+    id: 'topo-swamp-pattern',
+    type: 'fill',
+    source: 'basemap-land',
+    filter: ['==', ['get', 'topo'], 'wetland'] as unknown as any,
+    layout: { visibility: 'none' },
+    paint: { 'fill-pattern': 'topo-swamp-pattern', 'fill-opacity': 0.95 },
+  });
+  map.addLayer({
+    id: 'vector-land-lines',
+    type: 'line',
+    source: 'basemap-land',
+    layout: { visibility: 'none' },
+    paint: { 'line-color': '#6f5f45', 'line-width': 1, 'line-dasharray': [2, 2], 'line-opacity': 0.55 },
+  });
+  map.addLayer({
+    id: 'topo-waterlines',
+    type: 'line',
+    source: 'topo-waterlines',
+    layout: { visibility: 'none' },
+    paint: {
+      'line-color': '#4f93bd',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.7, 16, 1.8, 20, 3.2] as unknown as any,
+      'line-opacity': 0.95,
+    },
+  });
+  map.addLayer({
+    id: 'topo-powerlines',
+    type: 'line',
+    source: 'topo-powerlines',
+    layout: { visibility: 'none' },
+    paint: { 'line-color': '#6b5b4a', 'line-width': 1.1, 'line-dasharray': [5, 2], 'line-opacity': 0.75 },
   });
   // Глобальный контекст для векторной подложки на отдалённых масштабах (океаны, страны):
   // без него вне загруженного куска OSM оставался только тёмный фон.
@@ -536,19 +776,8 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
 
-  const roadColor = ['match', ['get', 'class'],
-    'motorway', '#f2b34b', 'trunk', '#f2c14b', 'primary', '#f0d060',
-    'secondary', '#e8e8e8', 'tertiary', '#d8dde6', '#b9c0cc'] as unknown as any;
-  const pedestrianColor = ['match', ['get', 'class'],
-    'footway', '#9fe8ff',
-    'pedestrian', '#ffd166',
-    'cycleway', '#78e08f',
-    'bridleway', '#d9b38c',
-    'steps', '#ffb86b',
-    'path', '#c8f7c5',
-    'track', '#d8c08f',
-    'corridor', '#d7dfe9',
-    '#b8c4d4'] as unknown as any;
+  const roadColor = DARK_ROAD_COLOR;
+  const pedestrianColor = DARK_PEDESTRIAN_COLOR;
   // Линейные слои рисуются по уровням OSM layer: сначала подземные/тоннели,
   // затем обычные, затем мосты и эстакады; так пешеходный мост (layer=1)
   // оказывается поверх железной дороги, а тоннель — под дорогами.
@@ -1431,16 +1660,41 @@ function landKindForTags(tags: Record<string, string>): 'water' | 'green' | 'pit
  */
 export function applyMapDetailStyle(
   map: MapLibreMap,
-  options: { simple: boolean; stopsMode: boolean; vector: boolean },
+  options: { simple: boolean; stopsMode: boolean; vector: boolean; topo?: boolean },
 ): void {
   if ((map as unknown as { is2D?: boolean }).is2D) {
-    (map as unknown as { setDetailStyle(o: { simple: boolean; stopsMode: boolean; vector: boolean }): void }).setDetailStyle(options);
+    (map as unknown as { setDetailStyle(o: { simple: boolean; stopsMode: boolean; vector: boolean; topo: boolean }): void }).setDetailStyle({
+      simple: options.simple, stopsMode: options.stopsMode, vector: options.vector, topo: !!options.topo,
+    });
     return;
   }
-  if (!options.simple) return;
   const setVis = (id: string, visible: boolean): void => {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
   };
+  if (options.topo) {
+    // «Топокарта»: меньше фильтров объектов — показываем дороги, тропы, дома и адреса
+    // независимо от простого/Pro режима (фильтры маршрутов остаются как есть).
+    for (const level of LINEAR_LEVELS) {
+      for (const prefix of ['road-casing-', 'roads-', 'road-service-casing-', 'road-service-', 'rail-casing-', 'rail-', 'pedestrian-casing-', 'pedestrian-paths-', 'pedestrian-dashed-']) {
+        setVis(prefix + level, true);
+      }
+    }
+    for (const id of ['road-oneway-arrows', 'road-labels', 'road-service-labels', 'buildings-fill', 'buildings-line', 'addresses', 'address-labels']) {
+      setVis(id, true);
+    }
+    if (map.getLayer('buildings-fill')) {
+      map.setPaintProperty('buildings-fill', 'fill-color', '#ead5ae');
+      map.setPaintProperty('buildings-fill', 'fill-opacity', 0.92);
+    }
+    if (map.getLayer('buildings-line')) {
+      map.setPaintProperty('buildings-line', 'line-color', '#5a4630');
+      map.setPaintProperty('buildings-line', 'line-width', 1.1);
+      map.setPaintProperty('buildings-line', 'line-opacity', 0.85);
+    }
+    map.triggerRepaint();
+    return;
+  }
+  if (!options.simple) return;
   const showAddresses = options.stopsMode;
   setVis('addresses', showAddresses);
   setVis('address-labels', showAddresses);
@@ -1480,33 +1734,36 @@ export function setRoadVerticesVisible(map: MapLibreMap, visible: boolean): void
 }
 
 /** Переключить подложку: спутник Esri, растровая карта OSM или векторная из загруженных данных OSM. */
-export function setBasemapMode(map: MapLibreMap, mode: 'satellite' | 'vector' | 'osm'): void {
+export function setBasemapMode(map: MapLibreMap, mode: 'satellite' | 'vector' | 'osm' | 'topo'): void {
   if ((map as unknown as { is2D?: boolean }).is2D) {
-    (map as unknown as { setBasemap(m: 'satellite' | 'vector' | 'osm'): void }).setBasemap(mode);
+    (map as unknown as { setBasemap(m: 'satellite' | 'vector' | 'osm' | 'topo'): void }).setBasemap(mode);
     return;
   }
   const setVis = (id: string, visible: boolean): void => {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
   };
-  const vector = mode === 'vector';
+  const topo = mode === 'topo';
+  const vector = mode === 'vector' || topo;
   setVis('satellite', mode === 'satellite');
   setVis('osm-raster', mode === 'osm');
   setVis('vector-bg', vector);
   setVis('vector-land', vector);
   setVis('global-water', vector);
   setVis('global-boundary', vector);
-  if (map.getLayer('buildings-fill')) {
-    map.setPaintProperty('buildings-fill', 'fill-color', vector ? '#2a3548' : '#d7d2c4');
-    map.setPaintProperty('buildings-fill', 'fill-opacity', vector ? 0.92 : 0.12);
-  }
-  if (map.getLayer('buildings-line')) {
-    map.setPaintProperty('buildings-line', 'line-color', vector ? '#5b73a0' : '#ffcf6a');
-    map.setPaintProperty('buildings-line', 'line-width', vector ? 1.1 : 1.7);
-    map.setPaintProperty('buildings-line', 'line-opacity', vector ? 0.9 : 0.95);
+  applyTopoPaint(map, topo);
+  if (!topo) {
+    if (map.getLayer('buildings-fill')) {
+      map.setPaintProperty('buildings-fill', 'fill-color', mode === 'vector' ? '#2a3548' : '#d7d2c4');
+      map.setPaintProperty('buildings-fill', 'fill-opacity', mode === 'vector' ? 0.92 : 0.12);
+    }
+    if (map.getLayer('buildings-line')) {
+      map.setPaintProperty('buildings-line', 'line-color', mode === 'vector' ? '#5b73a0' : '#ffcf6a');
+      map.setPaintProperty('buildings-line', 'line-width', mode === 'vector' ? 1.1 : 1.7);
+      map.setPaintProperty('buildings-line', 'line-opacity', mode === 'vector' ? 0.9 : 0.95);
+    }
   }
   map.triggerRepaint();
 }
-
 
 /** Рельсовые пути (те же, что рисует слой rail). */
 const RAIL_LINE_CLASSES = new Set(['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge']);
@@ -1857,6 +2114,8 @@ export function updateData(
   const platforms: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const basemapLand: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const roadVertices: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const topoWaterlines: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const topoPowerlines: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const roadVertexIds = new Set<number>();
 
   for (const way of data.ways.values()) {
@@ -1913,11 +2172,29 @@ export function updateData(
     if (landKind) {
       const coords = wayCoords(way, data);
       if (coords.length >= 4 && isClosed(coords)) {
+        const topo = topoLandInfo(way.tags);
         basemapLand.features.push({
           type: 'Feature',
           geometry: { type: 'Polygon', coordinates: [coords] },
-          properties: { id: way.id, kind: landKind },
+          properties: { id: way.id, kind: landKind, ...(topo ?? {}) },
         });
+      }
+    }
+    // Топокарта: реки/ручьи/канавы и линии электропередачи (линейные объекты).
+    const waterway = way.tags.waterway;
+    if (waterway && ['river', 'canal', 'stream', 'drain', 'ditch', 'brook'].includes(waterway)) {
+      const feature = wayFeature(way, data);
+      if (feature) {
+        feature.properties = { class: waterway };
+        topoWaterlines.features.push(feature);
+      }
+    }
+    const powerLine = way.tags.power;
+    if (powerLine === 'line' || powerLine === 'minor_line') {
+      const feature = wayFeature(way, data);
+      if (feature) {
+        feature.properties = { class: powerLine };
+        topoPowerlines.features.push(feature);
       }
     }
 
@@ -2060,6 +2337,8 @@ export function updateData(
   setData(map, 'addresses', addresses);
   setData(map, 'stops', stops);
   setData(map, 'platforms', platforms);
+  setData(map, 'topo-waterlines', topoWaterlines);
+  setData(map, 'topo-powerlines', topoPowerlines);
   if (bridgeSinkActive) {
     try {
       bridgeLinesSink?.(bridgeData?.lines ?? []);

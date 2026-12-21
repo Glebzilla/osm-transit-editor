@@ -1286,6 +1286,20 @@ export class Fleet3DLayer implements CustomLayerInterface {
   }
 
   /** Текущее положение ведомой модельки (или null, если её нет / слой скрыт). */
+  /** Текущая скорость (м/с) в масштабе просмотра: у сопровождаемой модели или средняя по видимым. */
+  currentSpeedMps(): number {
+    if (this.vehicles.length === 0) return 0;
+    const followed = this.followedId ? this.vehicles.find((v) => v.id === this.followedId) : null;
+    if (followed) return followed.speed * this.speedFactor;
+    let sum = 0; let count = 0;
+    for (const v of this.vehicles) {
+      if (!v.root.visible) continue;
+      sum += v.speed;
+      count++;
+    }
+    return count > 0 ? (sum / count) * this.speedFactor : 0;
+  }
+
   followState(): FleetFollowState | null {
     if (!this.followedId || this.vehicles.length === 0) return null;
     this.updatePoses(performance.now());

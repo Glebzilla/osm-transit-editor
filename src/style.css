@@ -1733,8 +1733,8 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 body:not(.pro-ui) #panel header h1 { font-family: "Courier New", monospace; color: #ffd45c; text-shadow: 0 0 8px rgba(255, 205, 90, 0.45); }
 body:not(.pro-ui) #info-panel .info-title { color: #ffd45c; font-family: "Courier New", monospace; }
 
-.basemap-switch { display: flex; gap: 4px; margin: 8px 0 2px; }
-.basemap-btn { flex: 1; padding: 5px 6px; border: 1px solid var(--border); border-radius: 7px; background: #1a1e26; color: var(--muted); font-size: 10px; cursor: pointer; white-space: nowrap; }
+.basemap-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 8px 0 2px; }
+.basemap-btn { min-width: 0; padding: 5px 4px; border: 1px solid var(--border); border-radius: 7px; background: #1a1e26; color: var(--muted); font-size: 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .basemap-btn:hover { color: var(--text); border-color: #465066; }
 .basemap-btn.active { background: #23385f; border-color: #365487; color: #fff; }
 
@@ -3504,4 +3504,44 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + 44px +
   /* На телефоне правая панель внизу; индикатор — вверху справа, когда верхняя панель свёрнута. */
   .activity-indicator { right: 12px; left: auto; top: 12px; }
   body:not(:has(#panel.minimized)) .activity-indicator { display: none; }
+}
+
+/* Плоские фигурки: флажки фонарей/вышек и растительности */
+.flat-symbols-row { margin-top: 6px; }
+.swatch.high { background: linear-gradient(135deg, #ffb04a 0 45%, #5a6473 45% 100%); }
+.swatch.veg { background: linear-gradient(135deg, #4c9643 0 55%, #e2b93b 55% 100%); }
+
+/* Микроскопический спидометр текущей скорости просмотра рядом с кнопками скорости */
+.pb-speedo {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  margin-left: 2px;
+  padding-left: 5px;
+  border-left: 1px solid #35465f;
+  opacity: 0.62;
+  transition: opacity 0.15s ease;
+}
+.pb-speedo.active { opacity: 1; }
+.pb-speedo-dial { flex: none; display: block; overflow: visible; }
+.pb-speedo-read { display: inline-flex; align-items: baseline; gap: 2px; white-space: nowrap; line-height: 1; }
+.pb-speedo-read b {
+  font: 700 10px/1 "Consolas", "Courier New", monospace;
+  color: #ffe08a;
+  min-width: 17px;
+  text-align: right;
+  letter-spacing: -0.02em;
+}
+.pb-speedo-read i {
+  font: 600 7px/1 "Consolas", "Courier New", monospace;
+  font-style: normal;
+  color: #8fa3be;
+  letter-spacing: 0.02em;
+}
+@media (max-width: 700px) {
+  .pb-speedo { height: 22px; gap: 2px; padding-left: 3px; margin-left: 0; }
+  .pb-speedo-dial { width: 21px; height: 14px; }
+  .pb-speedo-read b { font-size: 9px; min-width: 15px; }
+  .pb-speedo-read i { font-size: 6px; }
 }
