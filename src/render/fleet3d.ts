@@ -46,9 +46,9 @@ const BODY_HALF_LENGTH = 6;
 /** Подъём ступней/колёс фигурки над землёй, м (чтобы не тонули в подложке). */
 const SPRITE_LIFT = 0.25;
 
-export type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'subway' | 'electric-train' | 'train-electric' | 'train-steam';
-function isTrainKind(kind: VehicleKind): kind is 'subway' | 'electric-train' | 'train-electric' | 'train-steam' {
-  return kind === 'subway' || kind === 'electric-train' || kind === 'train-electric' || kind === 'train-steam';
+export type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam';
+export function isTrainKind(kind: VehicleKind): kind is 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam' {
+  return kind === 'subway' || kind === 'electric-train' || kind === 'train-electric' || kind === 'train-diesel' || kind === 'train-steam';
 }
 type FigureKind =
   | 'bike-road' | 'bike-mtb' | 'bike-city' | 'bike-courier'
@@ -202,14 +202,14 @@ function rod(
 
 const TRAIN_CAR_LEN_3D = 10;
 const TRAIN_CAR_GAP_3D = 0.8;
-function trainCarCount3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-steam'): number {
+export function trainCarCount3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam'): number {
   return kind === 'electric-train' || kind === 'subway' ? 5 : 10;
 }
-function trainTotalLength3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-steam'): number {
+export function trainTotalLength3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam'): number {
   const n = trainCarCount3D(kind);
   return n * TRAIN_CAR_LEN_3D + (n - 1) * TRAIN_CAR_GAP_3D;
 }
-function trainCarCenterZ3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-steam', index: number): number {
+export function trainCarCenterZ3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam', index: number): number {
   return trainTotalLength3D(kind) / 2 - TRAIN_CAR_LEN_3D / 2 - index * (TRAIN_CAR_LEN_3D + TRAIN_CAR_GAP_3D);
 }
 
@@ -235,7 +235,7 @@ export function subwayLeapState(timeSec: number, phase: number): { visible: bool
 
 /** 3D-состав из примитивных «кирпичей»: 5 вагонов электрички или 10 вагонов поезда. */
 function buildTrainConsistGeometry(
-  kind: 'subway' | 'electric-train' | 'train-electric' | 'train-steam',
+  kind: 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam',
   bodyColor: string,
 ): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
   const n = trainCarCount3D(kind);
@@ -245,7 +245,9 @@ function buildTrainConsistGeometry(
     const z = trainCarCenterZ3D(kind, i);
     const loco = kind !== 'electric-train' && kind !== 'subway' && i === 0;
     const steam = kind === 'train-steam' && i === 0;
-    const color = steam ? '#2f343c' : loco ? '#b44935' : bodyColor;
+    const diesel = kind === 'train-diesel' && i === 0;
+    // Тепловоз — тёмно-зелёный/бирюзово-зелёный локомотив; электровоз — красновато-коричневый; паровоз — чёрный.
+    const color = steam ? '#2f343c' : diesel ? '#3b6a58' : loco ? '#b44935' : bodyColor;
     bodyParts.push(box(2.45, 2.5, TRAIN_CAR_LEN_3D - TRAIN_CAR_GAP_3D, 0, 1.6, z, color));
     // Примитивные детали: тонкие полосы-токоприёмники / труба паровоза (у метро деталей нет).
     if (kind === 'electric-train' && i !== 1) {
@@ -253,6 +255,11 @@ function buildTrainConsistGeometry(
     } else if (kind === 'train-electric' && loco) {
       detailParts.push(box(1.1, 0.12, 1.2, 0, 2.92, z + 1.9, '#515b69'));
       detailParts.push(box(1.1, 0.12, 1.2, 0, 2.92, z - 1.9, '#515b69'));
+    } else if (diesel) {
+      // Тепловоз: глушитель/выхлопная труба на крыше и светлая полоса на борту.
+      detailParts.push(box(0.55, 0.24, 0.9, 0, 2.96, z + 2.3, '#3d444c'));
+      detailParts.push(box(0.7, 0.16, 0.7, 0, 2.96, z - 2.2, '#3d444c'));
+      detailParts.push(box(2.48, 0.32, 5.2, 0, 2.0, z, '#d9dde3'));
     } else if (steam) {
       detailParts.push(box(0.9, 0.8, 0.9, 0, 3.25, z + 2.8, '#d9a441'));
     }
@@ -275,7 +282,7 @@ function buildTrainConsistGeometry(
  * z-fighting — чёрные окна/крыша не «моргают» сквозь цветной кузов.
  */
 export function buildVehicleGeometry(kind: TransitKind, bodyColor: string, roofHex?: string): { body: THREE.BufferGeometry; details: THREE.BufferGeometry } {
-  if (kind === 'electric-train' || kind === 'train-electric' || kind === 'train-steam' || kind === 'subway') {
+  if (kind === 'electric-train' || kind === 'train-electric' || kind === 'train-diesel' || kind === 'train-steam' || kind === 'subway') {
     return buildTrainConsistGeometry(kind, bodyColor);
   }
   const roofColor: THREE.ColorRepresentation = roofHex ?? new THREE.Color(bodyColor).multiplyScalar(0.78);

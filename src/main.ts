@@ -39,7 +39,7 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from './route/split';
-import { groupRoutes, isStopRole, parseOsmBulbColors, routeBounds, routeColor, routeLines, routeLinesDetailed, routeMode, routeModeLabel, type RouteGroup, type RouteLineDetailed, type RouteMode } from './osm/geo';
+import { groupRoutes, isStopRole, parseOsmBulbColors, railTrainKind, routeBounds, routeColor, routeLines, routeLinesDetailed, routeMode, routeModeLabel, type RouteGroup, type RouteLineDetailed, type RouteMode } from './osm/geo';
 import { elevateRouteLine } from './render/routeElevation';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
@@ -21401,7 +21401,8 @@ function vehicleForGroup(group: RouteGroup): VehicleKind {
     return 'walker';
   }
   if (group.mode === 'subway') return 'subway';
-  if (group.mode === 'tram' || group.mode === 'rail') return 'tram';
+  if (group.mode === 'rail') return railTrainKind(group, data) ?? 'rail';
+  if (group.mode === 'tram') return 'tram';
   if (group.mode === 'trolleybus') return 'trolleybus';
   const tags = group.relation.tags;
   const text = (tags.name ?? '') + ' ' + (tags.ref ?? '') + ' ' + (tags.from ?? '') + ' ' + (tags.to ?? '');

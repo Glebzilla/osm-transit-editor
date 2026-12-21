@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
-import { buildVehicleGeometry, subwayLeapState, type TransitKind } from './fleet3d';
+import { buildVehicleGeometry, subwayLeapState, trainCarCenterZ3D, trainTotalLength3D, type TransitKind } from './fleet3d';
 import { createEbusSideMaterial, createEbusSideTexture, createRoofLabelMaterial, createRoofLabelTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y, ROOF_LABEL_HEIGHT, ROOF_LABEL_WIDTH } from './ebus';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 
 /** Тип транспорта: от него зависят «рога», токоприёмник, надпись или 3D-фигурка. */
-export type VehicleKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'subway' | 'ebus' | 'bike' | 'walker' | 'hiker' | 'horse' | 'skier';
+export type VehicleKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'subway' | 'ebus' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam' | 'bike' | 'walker' | 'hiker' | 'horse' | 'skier';
 
 /** Не-ОТ маршрут: в одиночном просмотре рисуем объёмную фигурку из палочек. */
 export function isFigureVehicle(kind: VehicleKind | null | undefined): boolean {
@@ -650,7 +650,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
     const m = MercatorCoordinate.fromLngLat([lon, lat], 0);
     const unit = m.meterInMercatorCoordinateUnits();
     const figure = isFigureVehicle(vehicle);
-    const transport = vehicle === 'bus' || vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail' || vehicle === 'subway' || vehicle === 'ebus';
+    const trainKind = vehicle === 'subway' || vehicle === 'electric-train' || vehicle === 'train-electric' || vehicle === 'train-diesel' || vehicle === 'train-steam';
+    const transport = vehicle === 'bus' || vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail' || vehicle === 'subway' || vehicle === 'ebus' || trainKind;
     const extras = vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail';
     if (vehicle !== 'subway') {
       this.modelPivot.rotation.x = 0;
@@ -662,8 +663,11 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.modelDetails.visible = transport;
     for (const mesh of this.sideLettering) mesh.visible = vehicle === 'ebus';
     this.updateRoofLabel(roofText);
-    // У метро состав из 5 вагонов: номер на крыше второго вагона.
-    this.roofLabel.position.set(0, 3.02, vehicle === 'subway' ? 10.8 : 0);
+    // У составов (электричка, локомотив с вагонами, метро) номер — на крыше второго вагона.
+    const trainModelKind = vehicle === 'subway' || vehicle === 'electric-train' || vehicle === 'train-electric' || vehicle === 'train-diesel' || vehicle === 'train-steam'
+      ? vehicle as 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam'
+      : null;
+    this.roofLabel.position.set(0, 3.02, trainModelKind ? trainCarCenterZ3D(trainModelKind, 1) : 0);
     this.roofLabel.visible = transport && roofText.trim() !== '';
     this.driverBreak = transport && driverOut;
     if (!this.driverBreak) {
@@ -674,7 +678,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
     }
     if (transport) {
       const modelKind: TransitKind = vehicle === 'trolleybus' ? 'trolleybus'
-        : vehicle === 'subway' ? 'subway'
+        : trainModelKind ? trainModelKind
           : vehicle === 'tram' || vehicle === 'rail' ? (vehicle === 'rail' ? 'rail' : 'tram')
             : 'bus';
       const color = bodyColor || '#f2c14b';
@@ -727,8 +731,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
       if (!show) continue;
       const x = xs[i];
       this.ballOrbs[i].position.x = x;
-      // У метро состав из 5 вагонов — софиты на носу первого вагона.
-      this.ballOrbs[i].position.z = vehicle === 'subway' ? 27.5 : 6.9;
+      // У составов — софиты на носу первого вагона (полудлина состава + запас).
+      this.ballOrbs[i].position.z = trainModelKind ? trainTotalLength3D(trainModelKind) / 2 + 0.9 : 6.9;
       (this.ballOrbs[i].material as THREE.MeshBasicMaterial).color.set(palette[i]);
     }
     this.root.visible = transport || extras || figure || palette.length > 0;

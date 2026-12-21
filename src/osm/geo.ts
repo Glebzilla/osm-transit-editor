@@ -359,11 +359,11 @@ export function routeOsmColors(relation: OsmRelation): string[] {
   return out;
 }
 
-export type RailTrainKind = 'electric-train' | 'train-electric' | 'train-steam';
+export type RailTrainKind = 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam';
 
 const ELECTRIFIED_RAIL = new Set(['yes', 'contact_line', 'rail', '4th_rail', 'ground-level_power_supply', 'overhead']);
 
-/** Есть ли на путях маршрута электрификация (contact_line/rail/…); без тега electrified — считаем неэлектрифицированным. */
+/** Есть ли на путях маршрута электрификация (contact_line/rail/…). */
 function relationRailElectrified(relation: OsmRelation, data: OsmData): boolean {
   const relValue = (relation.tags.electrified ?? '').trim().toLowerCase();
   if (ELECTRIFIED_RAIL.has(relValue)) return true;
@@ -380,21 +380,38 @@ function relationRailElectrified(relation: OsmRelation, data: OsmData): boolean 
 
 /**
  * Автоопределение типа ЖД-состава:
- * - электричка (5 вагонов, моторвагонный поезд) — пригородные/электрические маршруты;
- * - поезд (10 вагонов) — если путь электрифицирован, локомотив с двумя дугами, иначе паровоз.
+ * - электропоезд/электричка (5 вагонов, МВПС) — пригородные электрические маршруты;
+ * - тепловоз (10 вагонов, локомотив + вагоны) — дизельные/неэлектрифицированные маршруты;
+ * - электровоз (10 вагонов) — электрифицированные не-пригородные маршруты;
+ * - паровоз (10 вагонов) — только явные паровозные/ретро-маршруты (паровоз, steam, ретро-поезд, traction=steam/railway=steam).
  */
 export function railTrainKind(group: RouteGroup, data: OsmData): RailTrainKind | null {
   if (group.mode !== 'rail') return null;
   const tags = group.relation.tags;
   const routeTokens = (tags.route ?? '').toLowerCase().split(';').map((part) => part.trim());
-  const text = [tags.name, tags.ref, tags.from, tags.to, tags.operator, tags.network, tags.route]
+  const text = [tags.name, tags.ref, tags.from, tags.to, tags.operator, tags.network, tags.route, tags.description]
     .filter(Boolean).join(' ').toLowerCase();
-  const suburban = routeTokens.some((token) => token === 'subway' || token === 'light_rail' || token === 'monorail')
-    || /suburban|commuter|пригород|электричк|электропоезд|elektrichka|electric[ -]?train|мцд|s-bahn|s bahn/.test(text)
+  const traction = (tags.traction ?? '').toLowerCase();
+  const railway = (tags.railway ?? '').toLowerCase();
+  const electrified = relationRailElectrified(group.relation, data);
+  if (routeTokens.some((token) => token === 'subway' || token === 'light_rail' || token === 'monorail')) {
+    return 'electric-train';
+  }
+  // Явные признаки паровоза/ретро-поезда.
+  const explicitSteam = /паровоз|ретро[ -]?поезд|steam|parovoz|retro[ -]?train/.test(text)
+    || tags.steam === 'yes' || traction === 'steam' || railway === 'steam';
+  if (explicitSteam) return 'train-steam';
+  // Явные признаки дизельного поезда/тепловоза/рельсового автобуса (проверяем раньше «пригородный»).
+  const explicitDiesel = /дизел|тепловоз|diesel|рельсовый автобус|railbus|демихов|др1|ра1|ра2|ра3/.test(text)
+    || traction === 'diesel' || tags.diesel === 'yes';
+  if (explicitDiesel) return 'train-diesel';
+  const electricText = /электропоезд|электричк|electric[ -]?train|elektrichka|мцд|s-bahn|s bahn/.test(text);
+  const suburban = /suburban|commuter|пригород|пасс.? ?поезд|электричк|электропоезд|elektrichka|electric[ -]?train|мцд|s-bahn|s bahn/.test(text)
     || /suburban|commuter/.test((tags.passenger ?? '').toLowerCase())
     || /suburban|commuter/.test((tags.service ?? '').toLowerCase());
-  if (suburban) return 'electric-train';
-  return relationRailElectrified(group.relation, data) ? 'train-electric' : 'train-steam';
+  if (electricText) return 'electric-train';
+  if (suburban) return electrified ? 'electric-train' : 'train-diesel';
+  return electrified ? 'train-electric' : 'train-diesel';
 }
 
 export function groupRoutes(relations: OsmRelation[]): RouteGroup[] {
