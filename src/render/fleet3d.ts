@@ -5,6 +5,7 @@ import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import { railTrainKind, routeLinesDetailed, type RailTrainKind, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
 import { elevateRouteLine } from './routeElevation';
+import { getVehicleProjection, normalizeProjectionKind, PROJECTION_SURFACE_LIFT, projectionOpacityForDepth } from './vehicleProjection';
 import { liveryForGroup, type VehicleLivery } from './livery';
 import { createEbusSideMaterial, createEbusSideTexture, createRoofLabelMaterial, createRoofLabelTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y, ROOF_LABEL_HEIGHT, ROOF_LABEL_WIDTH } from './ebus';
 
@@ -211,26 +212,6 @@ export function trainTotalLength3D(kind: 'subway' | 'electric-train' | 'train-el
 }
 export function trainCarCenterZ3D(kind: 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam', index: number): number {
   return trainTotalLength3D(kind) / 2 - TRAIN_CAR_LEN_3D / 2 - index * (TRAIN_CAR_LEN_3D + TRAIN_CAR_GAP_3D);
-}
-
-/** «Прыжок» метро из-под земли: период цикла, длительность полёта и глубина нырка, с/м. */
-const SUBWAY_LEAP_PERIOD = 5.0;
-const SUBWAY_LEAP_DURATION = 4.0;
-const SUBWAY_LEAP_DEPTH = 12;
-const SUBWAY_LEAP_PEAK = 4;
-const SUBWAY_LEAP_MAX_PITCH = 0.34;
-/** Положение метро в цикле «вынырнул — полетел — нырнул»: высота центра и наклон носа (рад). */
-export function subwayLeapState(timeSec: number, phase: number): { visible: boolean; height: number; pitch: number } {
-  let cycle = (timeSec + phase) % SUBWAY_LEAP_PERIOD;
-  if (cycle < 0) cycle += SUBWAY_LEAP_PERIOD;
-  if (cycle >= SUBWAY_LEAP_DURATION) return { visible: false, height: 0, pitch: 0 };
-  const tau = cycle / SUBWAY_LEAP_DURATION;
-  const amp = SUBWAY_LEAP_PEAK + SUBWAY_LEAP_DEPTH;
-  // Парабола: старт и финиш под землёй (центр на -DEPTH), вершина — PEAK над землёй.
-  const height = 4 * amp * tau * (1 - tau) - SUBWAY_LEAP_DEPTH;
-  // Плавный наклон: нос вверх на взлёте, ровно в верхней точке, нос вниз при нырке.
-  const pitch = -SUBWAY_LEAP_MAX_PITCH * Math.tanh((1 - 2 * tau) * 2.5);
-  return { visible: true, height, pitch };
 }
 
 /** 3D-состав из примитивных «кирпичей»: 5 вагонов электрички или 10 вагонов поезда. */
@@ -963,7 +944,7 @@ function drawFigureCanvas(kind: FigureKind): HTMLCanvasElement {
 interface FleetPath {
   xs: Float64Array;
   ys: Float64Array;
-  /** Высота над землёй в точках линии, м (мосты layer>0 с плавными рампами). */
+  /** Высота над землёй в точках линии, м: мосты >0, тоннели/подземные уровни <0 (с плавными рампами). */
   alts: Float64Array;
   cum: Float64Array;
   total: number;
@@ -980,7 +961,7 @@ interface FleetVehicle {
   kind: VehicleKind;
   root: THREE.Group;
   holder: THREE.Group;
-  /** Группа модели внутри holder — для наклона носа/хвоста при прыжке метро. */
+  /** Группа модели внутри holder — для наклона на рампах мостов/спусков. */
   pitchGroup?: THREE.Group;
   /** Плоский спрайт-билборд (только для вело/пеших/конных). */
   sprite?: THREE.Mesh;
@@ -995,8 +976,12 @@ interface FleetVehicle {
   /** Начальное смещение по маршруту, м. */
   offset: number;
   speed: number;
-  /** Сдвиг фазы «прыжка» метро, с. */
-  leapPhase: number;
+  /** Плоская проекция на земле для подземных участков (мосты/тоннели/метро). */
+  projection?: THREE.Group;
+  projectionMat?: THREE.MeshBasicMaterial;
+  /** Базовая локальная высота таблички маршрута (м) и кольца слежения. */
+  labelBaseZ?: number;
+  ringBaseZ?: number;
   /** Текущее положение вдоль линии (м от начала), курс (градусы от севера) и координаты. */
   dist: number;
   heading: number;
@@ -1108,6 +1093,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private lastPoseTime = 0;
   private signature = '';
   private followedId: string | null = null;
+  /** Клип-плоскость подземного слоя: чуть ниже земли (на 1 м в локальных единицах). */
+  private clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 
   private geometries = new Map<string, { body: THREE.BufferGeometry; details: THREE.BufferGeometry }>();
   /** Плоские фигурки: общий quad и материалы с canvas-текстурами по видам. */
@@ -1154,8 +1141,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.map = map;
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
-    // Метро выныривает из-под земли: всё, что ниже уровня земли (z < 0), не рисуем.
-    this.renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)];
+    // 3D-модель под землёй (тоннель/метро) отсекается плоскостью чуть ниже земли:
+    // она плавно «уходит» в портал, а на поверхности остаётся её плоская проекция.
+    this.renderer.clippingPlanes = [this.clipPlane];
     this.active = true;
     this.syncAnimation();
   }
@@ -1232,7 +1220,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
         const elevated = elevateRouteLine(best.coords, best.segmentLevels);
         elevatedCoords = elevated.coords;
         elevations = elevated.elevations;
-        if (elevated.maxElevation > 0) elevationKey = Math.round(elevated.maxElevation * 10) + ':' + elevated.coords.length;
+        if (elevated.maxElevation > 0 || elevated.minElevation < 0) {
+          elevationKey = Math.round(elevated.maxElevation * 10) + ':'
+            + Math.round(elevated.minElevation * 10) + ':' + elevated.coords.length;
+        }
       }
       sigParts.push([
         group.relation.id, group.mode, group.key, group.relation.tags.route ?? '',
@@ -1386,6 +1377,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
         let holder: THREE.Group;
         let pitchGroup: THREE.Group | undefined;
         let sprite: THREE.Mesh | undefined;
+        let projection: THREE.Group | undefined;
+        let projectionMat: THREE.MeshBasicMaterial | undefined;
+        let labelBaseZ = 0;
         let halfLength = BODY_HALF_LENGTH;
         let ringScale = 1;
         if (isFigureKind(kind)) {
@@ -1451,6 +1445,30 @@ export class Fleet3DLayer implements CustomLayerInterface {
             // Без тёмной подложки: только цветные шарики, чтобы чёрное не просвечивало.
             model.add(this.ball(bulb[0], 0.7, bulbZ), this.ball(bulb[1], -0.7, bulbZ));
           }
+          // Плоская проекция на землю для подземных участков (тоннели/метро):
+          // та же форма, цвет и софиты, но вид сверху и без 3D-объёма.
+          const projectionKind = normalizeProjectionKind(kind);
+          if (projectionKind) {
+            const proj = getVehicleProjection(projectionKind, candidate.livery.body, candidate.livery.roof, bulb);
+            projectionMat = new THREE.MeshBasicMaterial({
+              map: proj.texture,
+              transparent: true,
+              opacity: 0,
+              depthWrite: false,
+              toneMapped: false,
+              side: THREE.DoubleSide,
+            });
+            const projMesh = new THREE.Mesh(this.planeGeo, projectionMat);
+            projMesh.rotation.x = Math.PI;
+            projMesh.scale.set(proj.width, proj.length, 1);
+            projMesh.frustumCulled = false;
+            projMesh.renderOrder = 4;
+            projection = new THREE.Group();
+            projection.visible = false;
+            projection.scale.setScalar(path.unit);
+            projection.add(projMesh);
+            this.scene.add(projection);
+          }
         }
         // Табличка с номером маршрута над транспортом (не над фигурками).
         let label: THREE.Mesh | undefined;
@@ -1461,12 +1479,14 @@ export class Fleet3DLayer implements CustomLayerInterface {
           // Ширина 3.9 м — примерно 1.56 ширины крыши (2.5 м), высота по пропорции текстуры.
           label.scale.set(3.9, 1.21875, 1);
           const above = kind === 'trolleybus' || kind === 'tram' || kind === 'rail' || isTrainKind(kind) ? 6.45 : 3.85;
+          labelBaseZ = above;
           label.position.set(0, 0, above);
           root.add(label);
         }
         // Кольцо-подсветка лежит на земле (в локальных координатах root Z — вверх).
         const ring = new THREE.Mesh(this.ringGeo, this.highlightMat);
-        ring.position.z = isFigureKind(kind) ? 0.15 : 0.3;
+        const ringBaseZ = isFigureKind(kind) ? 0.15 : 0.3;
+        ring.position.z = ringBaseZ;
         ring.scale.setScalar(ringScale);
         ring.visible = id === this.followedId;
         root.add(ring);
@@ -1488,13 +1508,16 @@ export class Fleet3DLayer implements CustomLayerInterface {
           pitchGroup,
           sprite,
           label,
+          projection,
+          projectionMat,
+          labelBaseZ,
+          ringBaseZ,
           halfLength,
           ringScale,
           ring,
           path,
           offset,
           speed,
-          leapPhase: ((hashString(id) % 1000) / 1000) * SUBWAY_LEAP_PERIOD,
           dist: offset,
           heading: 0,
           lon: 0,
@@ -1574,7 +1597,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
   }
 
   private clearVehicles(): void {
-    for (const vehicle of this.vehicles) this.scene.remove(vehicle.root);
+    for (const vehicle of this.vehicles) {
+      this.scene.remove(vehicle.root);
+      if (vehicle.projection) this.scene.remove(vehicle.projection);
+      vehicle.projectionMat?.dispose();
+    }
     this.vehicles = [];
   }
 
@@ -1614,30 +1641,44 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const dy = path.ys[i] - path.ys[i - 1];
       const gx = path.xs[i - 1] + dx * f;
       const gy = path.ys[i - 1] + dy * f;
-      // Высота моста (layer>0) в текущей точке; рампа уже сглажена в профиле пути.
+      // Высота над землёй: мосты >0, тоннели/подземные уровни <0 (рампа сглажена в профиле пути).
       const alt0 = path.alts[i - 1] ?? 0;
       const alt1 = path.alts[i] ?? 0;
       const altitude = alt0 + (alt1 - alt0) * f;
       const grade = seg > 1e-6 ? (alt1 - alt0) / seg : 0;
       const rampPitch = Math.max(-0.35, Math.min(0.35, -Math.atan(grade)));
-      // Метро периодически выпрыгивает из-под земли, летит по дуге и ныряет обратно.
-      let height = 0;
-      if (vehicle.kind === 'subway') {
-        const leap = subwayLeapState(t, vehicle.leapPhase);
-        height = leap.height;
-        // Видима, только пока хоть нос/хвост состава выступает над землёй.
-        const top = height + Math.sin(Math.abs(leap.pitch)) * vehicle.halfLength + 3;
-        vehicle.root.visible = leap.visible && top > 0;
-        if (vehicle.pitchGroup) vehicle.pitchGroup.rotation.x = leap.pitch + rampPitch;
-        if (vehicle.ring) vehicle.ring.position.z = 0.3 - height;
-      } else {
-        if (!vehicle.root.visible) vehicle.root.visible = true;
-        if (vehicle.pitchGroup) vehicle.pitchGroup.rotation.x = rampPitch;
+      if (!vehicle.root.visible) vehicle.root.visible = true;
+      if (vehicle.pitchGroup) vehicle.pitchGroup.rotation.x = rampPitch;
+      const depth = Math.max(0, -altitude);
+      // Плоскость отсечения — на 1 м ниже поверхности (в локальных единицах маршрута):
+      // так плоская проекция на земле гарантированно не попадает под отсечение.
+      this.clipPlane.constant = path.unit;
+      if (vehicle.projection) {
+        const showProjection = depth > 0.05;
+        vehicle.projection.visible = showProjection;
+        if (showProjection) {
+          if (vehicle.projectionMat) vehicle.projectionMat.opacity = projectionOpacityForDepth(depth);
+        } else if (vehicle.projectionMat) {
+          vehicle.projectionMat.opacity = 0;
+        }
       }
-      vehicle.root.position.set(gx, gy, (height + altitude) * path.unit);
+      if (vehicle.label && vehicle.labelBaseZ !== undefined) {
+        // Табличка маршрута остаётся над проекцией, даже если транспорт глубоко под землёй.
+        vehicle.label.position.z = vehicle.labelBaseZ + Math.max(0, -altitude);
+      }
+      if (vehicle.ring) {
+        // Кольцо слежения тоже остаётся на поверхности над подземной проекцией.
+        vehicle.ring.position.z = (vehicle.ringBaseZ ?? 0.3) + Math.max(0, -altitude);
+      }
+      vehicle.root.position.set(gx, gy, altitude * path.unit);
       // В Mercator Y растёт на юг, поэтому север — это -dy; курс по часовой от севера.
       const course = Math.atan2(dx, -dy);
       if (!vehicle.sprite) vehicle.holder.rotation.y = course;
+      if (vehicle.projection) {
+        // Проекция лежит на поверхности над подземным транспортом, на любой глубине.
+        vehicle.projection.position.set(gx, gy, PROJECTION_SURFACE_LIFT * path.unit);
+        vehicle.projection.rotation.z = course;
+      }
       vehicle.dist = d;
       vehicle.heading = (((course * 180) / Math.PI) % 360 + 360) % 360;
       const ll = new MercatorCoordinate(this.origin.x + gx, this.origin.y + gy).toLngLat();
@@ -1762,7 +1803,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const unit = vehicle.root.scale.x;
       const cx = vehicle.root.position.x;
       const cy = vehicle.root.position.y;
-      const cz = label.position.z * unit;
+      const cz = vehicle.root.position.z + label.position.z * unit;
       const center = toScreen(cx, cy, cz);
       if (!center) {
         label.visible = false;

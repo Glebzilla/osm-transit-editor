@@ -55,15 +55,21 @@ export function routeInfo(relation: OsmRelation, slot: number): RouteInfo {
   };
 }
 
-/** Уровень OSM layer для 3D-высоты: мост без layer считается layer=1, тоннели/подземные — 0 (не поднимаем). */
+/**
+ * Уровень OSM layer для 3D-высоты: -4…-1 — подземные уровни (тоннели/метро),
+ * 1…3 — мосты и эстакады. Без layer: bridge=* → +1, tunnel=* → -1.
+ * Наземные линии без явных тегов остаются на 0.
+ */
 function wayElevationLevel(tags: Record<string, string>): number {
   const raw = (tags.layer ?? '').trim().replace(',', '.');
   if (raw !== '' && Number.isFinite(Number(raw))) {
     const value = Math.round(Number(raw));
-    return value > 0 ? Math.min(3, value) : 0;
+    return Math.max(-4, Math.min(3, value));
   }
   const bridge = (tags.bridge ?? '').trim().toLowerCase();
   if (bridge && bridge !== 'no') return 1;
+  const tunnel = (tags.tunnel ?? '').trim().toLowerCase();
+  if (tunnel && tunnel !== 'no') return -1;
   return 0;
 }
 
@@ -73,7 +79,7 @@ export interface RouteLineDetailed {
   segmentLevels: number[];
 }
 
-/** Линии маршрута вместе с уровнями (мосты layer=1 и т. п.) по каждому отрезку. */
+/** Линии маршрута вместе с уровнями (мосты/тоннели) по каждому отрезку. */
 export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteLineDetailed[] {
   const lines: RouteLineDetailed[] = [];
   let currentCoords: LonLat[] = [];

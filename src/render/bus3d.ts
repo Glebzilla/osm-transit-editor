@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
-import { buildVehicleGeometry, subwayLeapState, trainCarCenterZ3D, trainTotalLength3D, type TransitKind } from './fleet3d';
+import { buildVehicleGeometry, trainCarCenterZ3D, trainTotalLength3D, type TransitKind } from './fleet3d';
+import { getVehicleProjection, normalizeProjectionKind, PROJECTION_SURFACE_LIFT, projectionOpacityForDepth } from './vehicleProjection';
 import { createEbusSideMaterial, createEbusSideTexture, createRoofLabelMaterial, createRoofLabelTexture, EBUS_SIDE_HEIGHT, EBUS_SIDE_WIDTH, EBUS_SIDE_X, EBUS_SIDE_Y, ROOF_LABEL_HEIGHT, ROOF_LABEL_WIDTH } from './ebus';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
@@ -417,10 +418,15 @@ export class BusExtrasLayer implements CustomLayerInterface {
   private root = new THREE.Group();
   private body = new THREE.Group();
   private holder = new THREE.Group();
-  /** Группа модели внутри holder — для наклона носа/хвоста при прыжке метро. */
+  /** Группа модели внутри holder — для наклона на рампах. */
   private modelPivot = new THREE.Group();
-  /** Когда начался показ метро (для фазы прыжка); 0 — не метро. */
-  private subwayStart = 0;
+  /** Плоская проекция на земле для подземных участков (тоннели/метро). */
+  private projectionGroup = new THREE.Group();
+  private projectionMesh: THREE.Mesh;
+  private projectionMat: THREE.MeshBasicMaterial;
+  private projectionKey = '';
+  private projectionGeo = new THREE.PlaneGeometry(1, 1);
+  private clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
   private label: THREE.Mesh;
   private labelTex: THREE.CanvasTexture;
   private labelUnit = 1;
@@ -488,6 +494,22 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.modelBody.frustumCulled = false;
     this.modelDetails.frustumCulled = false;
     this.modelPivot.add(this.modelBody, this.modelDetails);
+
+    // Плоская проекция подземного транспорта на поверхности земли (вид сверху).
+    this.projectionMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    this.projectionMesh = new THREE.Mesh(this.projectionGeo, this.projectionMat);
+    this.projectionMesh.rotation.x = Math.PI;
+    this.projectionMesh.renderOrder = 4;
+    this.projectionMesh.frustumCulled = false;
+    this.projectionGroup.visible = false;
+    this.projectionGroup.add(this.projectionMesh);
+    this.scene.add(this.projectionGroup);
 
     const driverModel = buildDriverFigure();
     this.driver = driverModel.group;
@@ -585,8 +607,9 @@ export class BusExtrasLayer implements CustomLayerInterface {
     this.map = map;
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
-    // Метро выныривает из-под земли: всё ниже уровня земли (z < 0) не рисуем.
-    this.renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 0)];
+    // 3D-модель на подземном участке отсекается плоскостью чуть ниже земли и плавно
+    // уходит в портал; на поверхности остаётся плоская проекция транспорта.
+    this.renderer.clippingPlanes = [this.clipPlane];
   }
 
   onRemove(): void {
@@ -606,6 +629,8 @@ export class BusExtrasLayer implements CustomLayerInterface {
     (this.roofLabel.geometry as THREE.BufferGeometry).dispose();
     this.roofLabelMat.dispose();
     this.roofLabelTex?.dispose();
+    this.projectionGeo.dispose();
+    this.projectionMat.dispose();
   }
 
   private updateRoofLabel(text: string): void {
@@ -643,21 +668,21 @@ export class BusExtrasLayer implements CustomLayerInterface {
       this.driverHead.visible = false;
       this.modelPivot.rotation.x = 0;
       this.root.position.z = 0;
-      this.subwayStart = 0;
+      this.projectionGroup.visible = false;
+      this.projectionMat.opacity = 0;
       this.map?.triggerRepaint();
       return;
     }
     const m = MercatorCoordinate.fromLngLat([lon, lat], 0);
     const unit = m.meterInMercatorCoordinateUnits();
+    // Плоскость отсечения — на 1 м ниже поверхности: проекция на земле не отсекается.
+    this.clipPlane.constant = unit;
     const figure = isFigureVehicle(vehicle);
     const trainKind = vehicle === 'subway' || vehicle === 'electric-train' || vehicle === 'train-electric' || vehicle === 'train-diesel' || vehicle === 'train-steam';
     const transport = vehicle === 'bus' || vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail' || vehicle === 'subway' || vehicle === 'ebus' || trainKind;
     const extras = vehicle === 'trolleybus' || vehicle === 'tram' || vehicle === 'rail';
-    if (vehicle !== 'subway') {
-      this.modelPivot.rotation.x = 0;
-      this.root.position.z = 0;
-      this.subwayStart = 0;
-    }
+    const bodyPaint = bodyColor || '#f2c14b';
+    this.modelPivot.rotation.x = 0;
     this.root.visible = transport || figure;
     this.modelBody.visible = transport;
     this.modelDetails.visible = transport;
@@ -681,7 +706,7 @@ export class BusExtrasLayer implements CustomLayerInterface {
         : trainModelKind ? trainModelKind
           : vehicle === 'tram' || vehicle === 'rail' ? (vehicle === 'rail' ? 'rail' : 'tram')
             : 'bus';
-      const color = bodyColor || '#f2c14b';
+      const color = bodyPaint;
       const key = modelKind + '|' + color + '|' + (roofColor ?? '');
       let geo = this.modelGeometries.get(key);
       if (!geo) {
@@ -736,16 +761,26 @@ export class BusExtrasLayer implements CustomLayerInterface {
       (this.ballOrbs[i].material as THREE.MeshBasicMaterial).color.set(palette[i]);
     }
     this.root.visible = transport || extras || figure || palette.length > 0;
-    if (vehicle === 'subway') {
-      const now = performance.now();
-      if (!this.subwayStart) this.subwayStart = now;
-      // Стартуем сразу с выныривания, а не с ожидания под землёй.
-      const leap = subwayLeapState((now - this.subwayStart) / 1000 + 0.42, 0);
-      this.modelPivot.rotation.x = leap.pitch;
-      this.root.position.z = (altitude + leap.height) * unit;
-      const top = leap.height + Math.sin(Math.abs(leap.pitch)) * 26.6 + 3;
-      if (!leap.visible || top <= 0) this.root.visible = false;
-      this.map?.triggerRepaint();
+    // Подземный транспорт (тоннель/метро): 3D-модель уходит под землю и отсекается
+    // клип-плоскостью, а на поверхности едет плоская проекция с формой, цветом и софитами.
+    const projectionKind = normalizeProjectionKind(vehicle);
+    const depth = Math.max(0, -altitude);
+    if (projectionKind && depth > 0.05) {
+      const proj = getVehicleProjection(projectionKind, bodyPaint, roofColor, colors ?? []);
+      if (this.projectionKey !== proj.key) {
+        this.projectionKey = proj.key;
+        this.projectionMat.map = proj.texture;
+        this.projectionMat.needsUpdate = true;
+      }
+      this.projectionMesh.scale.set(proj.width, proj.length, 1);
+      this.projectionGroup.scale.setScalar(unit);
+      this.projectionGroup.rotation.z = heading * Math.PI / 180;
+      this.projectionGroup.position.set(m.x - this.origin.x, m.y - this.origin.y, PROJECTION_SURFACE_LIFT * unit);
+      this.projectionMat.opacity = projectionOpacityForDepth(depth);
+      this.projectionGroup.visible = true;
+    } else {
+      this.projectionGroup.visible = false;
+      this.projectionMat.opacity = 0;
     }
     this.map?.triggerRepaint();
   }

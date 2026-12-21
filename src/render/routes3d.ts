@@ -376,6 +376,8 @@ export class Routes3DLayer implements CustomLayerInterface {
       for (const detailed of routeLinesDetailed(group.relation, data)) {
         if (detailed.coords.length < 2) continue;
         // Мосты (layer>0) поднимаем, до/после моста — плавный подъём/спуск.
+        // Подземные участки (layer<0) на 2D-подложке не опускаем под землю: линия
+        // остаётся на своей высоте стопки, а транспорт над ней рисуется плоской проекцией.
         const elevated = elevateRouteLine(detailed.coords, detailed.segmentLevels);
         const chunks = palette.length > 1
           ? splitColoredLine(elevated.coords, elevated.elevations, palette)
@@ -385,7 +387,7 @@ export class Routes3DLayer implements CustomLayerInterface {
           const positions: number[] = [];
           for (let i = 0; i < chunk.coords.length; i++) {
             const coord = chunk.coords[i];
-            const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude + (chunk.elevations[i] ?? 0));
+            const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude + Math.max(0, chunk.elevations[i] ?? 0));
             positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
           }
           const geometry = new LineGeometry();
