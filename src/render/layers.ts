@@ -8,6 +8,7 @@ import { getMapLang, localizedName, mapText } from '../maplang';
 import { elevateRouteLine, BRIDGE_RAMP_METERS } from './routeElevation';
 import { CURRENT_SEASON, type Season } from '../season';
 import { samplePatternInRing } from './flatSymbols';
+import { TOPO_RELIEF_STYLES, reliefTeethSegments, topoReliefKindFromTags } from './topoRelief';
 import type { ElevatedBridgeLine, ElevatedKind } from './bridges3d';
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -675,13 +676,17 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
   setVis('topo-swamp-pattern', topo);
   setVis('topo-waterlines', topo);
   setVis('topo-powerlines', topo);
+  setVis('topo-relief-lines', topo);
+  setVis('topo-relief-teeth', topo);
+  setVis('topo-relief-kerb-lines', topo);
+  setVis('topo-relief-kerb-teeth', topo);
 }
 
 export function initLayers(map: MapLibreMap): void {
   addTopoPatternImages(map);
   addOnewayArrowImage(map);
   addRouteDirectionArrowImage(map);
-  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices', 'topo-waterlines', 'topo-powerlines', 'topo-pois']) addSource(map, id);
+  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices', 'topo-waterlines', 'topo-powerlines', 'topo-relief', 'topo-pois']) addSource(map, id);
   // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
   // на отдалённых масштабах, где наши данные ещё не загружены.
   if (!map.getSource('place-labels')) {
@@ -743,6 +748,65 @@ export function initLayers(map: MapLibreMap): void {
     source: 'topo-powerlines',
     layout: { visibility: 'none' },
     paint: { 'line-color': '#6b5b4a', 'line-width': 1.1, 'line-dasharray': [5, 2], 'line-opacity': 0.75 },
+  });
+  // Стиль «Топокарта»: направленные перепады высот с зубцами в сторону понижения (справа от линии).
+  const reliefColorExpr = ['match', ['get', 'kind'],
+    'earth_bank', TOPO_RELIEF_STYLES.earth_bank.color,
+    'cliff', TOPO_RELIEF_STYLES.cliff.color,
+    'embankment', TOPO_RELIEF_STYLES.embankment.color,
+    'retaining_wall', TOPO_RELIEF_STYLES.retaining_wall.color,
+    'haha', TOPO_RELIEF_STYLES.haha.color,
+    'kerb', TOPO_RELIEF_STYLES.kerb.color,
+    '#6b5b4a'] as unknown as any;
+  const reliefBaseWidthExpr = ['match', ['get', 'kind'],
+    'earth_bank', TOPO_RELIEF_STYLES.earth_bank.baseWidth,
+    'cliff', TOPO_RELIEF_STYLES.cliff.baseWidth,
+    'embankment', TOPO_RELIEF_STYLES.embankment.baseWidth,
+    'retaining_wall', TOPO_RELIEF_STYLES.retaining_wall.baseWidth,
+    'haha', TOPO_RELIEF_STYLES.haha.baseWidth,
+    1.4] as unknown as any;
+  const reliefTeethWidthExpr = ['match', ['get', 'kind'],
+    'earth_bank', TOPO_RELIEF_STYLES.earth_bank.teethWidth,
+    'cliff', TOPO_RELIEF_STYLES.cliff.teethWidth,
+    'embankment', TOPO_RELIEF_STYLES.embankment.teethWidth,
+    'retaining_wall', TOPO_RELIEF_STYLES.retaining_wall.teethWidth,
+    'haha', TOPO_RELIEF_STYLES.haha.teethWidth,
+    1.2] as unknown as any;
+  map.addLayer({
+    id: 'topo-relief-lines',
+    type: 'line',
+    source: 'topo-relief',
+    minzoom: 12,
+    filter: ['all', ['==', ['get', 'part'], 'base'], ['!=', ['get', 'kind'], 'kerb']] as unknown as any,
+    layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': reliefColorExpr, 'line-width': reliefBaseWidthExpr, 'line-opacity': 0.95 },
+  });
+  map.addLayer({
+    id: 'topo-relief-teeth',
+    type: 'line',
+    source: 'topo-relief',
+    minzoom: 12,
+    filter: ['all', ['==', ['get', 'part'], 'teeth'], ['!=', ['get', 'kind'], 'kerb']] as unknown as any,
+    layout: { visibility: 'none', 'line-cap': 'butt', 'line-join': 'round' },
+    paint: { 'line-color': reliefColorExpr, 'line-width': reliefTeethWidthExpr, 'line-opacity': 0.95 },
+  });
+  map.addLayer({
+    id: 'topo-relief-kerb-lines',
+    type: 'line',
+    source: 'topo-relief',
+    minzoom: 17,
+    filter: ['all', ['==', ['get', 'part'], 'base'], ['==', ['get', 'kind'], 'kerb']] as unknown as any,
+    layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': TOPO_RELIEF_STYLES.kerb.color, 'line-width': TOPO_RELIEF_STYLES.kerb.baseWidth, 'line-opacity': 0.8 },
+  });
+  map.addLayer({
+    id: 'topo-relief-kerb-teeth',
+    type: 'line',
+    source: 'topo-relief',
+    minzoom: 17,
+    filter: ['all', ['==', ['get', 'part'], 'teeth'], ['==', ['get', 'kind'], 'kerb']] as unknown as any,
+    layout: { visibility: 'none', 'line-cap': 'butt', 'line-join': 'round' },
+    paint: { 'line-color': TOPO_RELIEF_STYLES.kerb.color, 'line-width': TOPO_RELIEF_STYLES.kerb.teethWidth, 'line-opacity': 0.8 },
   });
   // Глобальный контекст для векторной подложки на отдалённых масштабах (океаны, страны):
   // без него вне загруженного куска OSM оставался только тёмный фон.
@@ -2143,6 +2207,7 @@ export function updateData(
   const roadVertices: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const topoWaterlines: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const topoPowerlines: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const topoRelief: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const topoPois: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const roadVertexIds = new Set<number>();
 
@@ -2232,6 +2297,28 @@ export function updateData(
       if (feature) {
         feature.properties = { class: powerLine };
         topoPowerlines.features.push(feature);
+      }
+    }
+    // Топокарта: направленные перепады высот (овраги, обрывы, склоны, стены, бордюры, ха-ха).
+    // Зубцы направлены вправо от направления линии OSM — в сторону понижения.
+    const reliefKind = topoReliefKindFromTags(way.tags);
+    if (reliefKind) {
+      const coords = wayCoords(way, data);
+      if (coords.length >= 2) {
+        topoRelief.features.push({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: coords },
+          properties: { kind: reliefKind, part: 'base' },
+        });
+        const style = TOPO_RELIEF_STYLES[reliefKind];
+        const teeth = reliefTeethSegments(coords, style.spacingM, style.toothM);
+        if (teeth.length > 0) {
+          topoRelief.features.push({
+            type: 'Feature',
+            geometry: { type: 'MultiLineString', coordinates: teeth },
+            properties: { kind: reliefKind, part: 'teeth' },
+          });
+        }
       }
     }
     // Точечные топографические объекты, заданные полигоном/линией (церковь-здание, подстанция, плотина, памятник…).
@@ -2390,6 +2477,7 @@ export function updateData(
   setData(map, 'platforms', platforms);
   setData(map, 'topo-waterlines', topoWaterlines);
   setData(map, 'topo-powerlines', topoPowerlines);
+  setData(map, 'topo-relief', topoRelief);
   setData(map, 'topo-pois', topoPois);
   if (bridgeSinkActive) {
     try {

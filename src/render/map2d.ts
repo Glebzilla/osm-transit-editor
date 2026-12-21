@@ -2,6 +2,7 @@ import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import { t } from '../i18n';
+import { TOPO_RELIEF_STYLES, type TopoReliefKind } from './topoRelief';
 
 export interface LngLat {
   lng: number;
@@ -1329,6 +1330,55 @@ export class Map2D {
           ctx.stroke();
         }
         ctx.setLineDash([]);
+
+        // Направленные перепады высот (овраги, обрывы, склоны, стены, бордюры, ха-ха):
+        // зубцы — справа от направления линии OSM, то есть в сторону понижения.
+        ctx.save();
+        for (const f of visibleFeatures('topo-relief')) {
+          const rpProps = (f.properties ?? {}) as { kind?: string; part?: string };
+          if (rpProps.part && rpProps.part !== 'base') continue;
+          const style = TOPO_RELIEF_STYLES[rpProps.kind as TopoReliefKind];
+          if (!style || this.zoom < style.minZoom) continue;
+          for (const part of featureCoordinates(f.geometry)) {
+            if (part.length < 2) continue;
+            const pts = part.map((c) => rp(c[0], c[1]));
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0], pts[0][1]);
+            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+            ctx.strokeStyle = style.color;
+            ctx.lineWidth = style.baseWidth;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.setLineDash([]);
+            ctx.stroke();
+            // Зубцы в сторону понижения (вправо от направления линии).
+            ctx.beginPath();
+            ctx.lineCap = 'butt';
+            ctx.lineWidth = style.teethWidth;
+            let carry = style.spacingPx * 0.5;
+            for (let i = 1; i < pts.length; i++) {
+              const ax = pts[i - 1][0]; const ay = pts[i - 1][1];
+              const bx = pts[i][0]; const by = pts[i][1];
+              const dx = bx - ax; const dy = by - ay;
+              const len = Math.hypot(dx, dy);
+              if (len < 1e-3) continue;
+              const ux = dx / len; const uy = dy / len;
+              // В локальных координатах карты (x — восток, y — юг) право — (-uy, ux).
+              const nx = -uy; const ny = ux;
+              let pos = carry;
+              while (pos <= len + 1e-6) {
+                const t = Math.max(0, Math.min(1, pos / len));
+                const px = ax + dx * t; const py = ay + dy * t;
+                ctx.moveTo(px, py);
+                ctx.lineTo(px + nx * style.toothPx, py + ny * style.toothPx);
+                pos += style.spacingPx;
+              }
+              carry = pos - len;
+            }
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
       }
     }
     const roadsVisible = this.groupVisibility.roads !== false || topoStyle;
