@@ -21991,6 +21991,12 @@ function setRouteDeleteStep(step: 1 | 2 | 3 | 'blocked'): void {
   ] as const) {
     document.getElementById(id)?.classList.toggle('hidden', value !== step);
   }
+  if (step === 3) {
+    const catImg = document.querySelector<HTMLImageElement>('#route-delete-cat img');
+    if (catImg && !catImg.getAttribute('src')) {
+      catImg.src = './route-delete-cat.webp';
+    }
+  }
 }
 
 function closeRouteDeleteModal(): void {
