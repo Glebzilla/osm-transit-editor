@@ -3253,11 +3253,35 @@ function masterDockCard(
   return card;
 }
 /** На телефоне окошко мастера поднимаем над нижней панелью маршрута, чтобы не перекрывать «Сброс» и другие кнопки. */
+interface SafeAreaInsets { top: number; right: number; bottom: number; left: number }
+let safeAreaCache: { key: string; value: SafeAreaInsets } | null = null;
+/** Безопасные зоны экрана (вырез камеры, системные кнопки навигации) в пикселях. */
+function getSafeAreaInsets(): SafeAreaInsets {
+  const key = window.innerWidth + 'x' + window.innerHeight;
+  if (safeAreaCache && safeAreaCache.key === key) return safeAreaCache.value;
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;'
+    + 'padding-top:env(safe-area-inset-top,0px);padding-right:env(safe-area-inset-right,0px);'
+    + 'padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);';
+  document.body.appendChild(probe);
+  const style = getComputedStyle(probe);
+  const value: SafeAreaInsets = {
+    top: parseFloat(style.paddingTop) || 0,
+    right: parseFloat(style.paddingRight) || 0,
+    bottom: parseFloat(style.paddingBottom) || 0,
+    left: parseFloat(style.paddingLeft) || 0,
+  };
+  probe.remove();
+  safeAreaCache = { key, value };
+  return value;
+}
+
 function positionMasterDock(): void {
   const dock = document.getElementById('master-dock');
   if (!dock) return;
   const vh = window.innerHeight;
-  let need = 10;
+  const safe = getSafeAreaInsets();
+  let need = 10 + safe.bottom;
   if (window.innerWidth <= 700) {
     // На телефоне — над нижней панелью маршрута, чтобы не перекрывать «Сброс» и другие кнопки.
     const rect = document.getElementById('route-panel')?.getBoundingClientRect();
@@ -3269,7 +3293,7 @@ function positionMasterDock(): void {
   // Если какие-то нижние панели (подсказки, «Данные», «Правки», всплывающая подсказка)
   // пересекаются с окошком мастера по горизонтали и вертикали — поднимаем мастер выше них,
   // но только если окно при этом остаётся на экране (не вылетает за верх).
-  const dockWidth = Math.min(380, window.innerWidth - 20);
+  const dockWidth = Math.min(380, window.innerWidth - 20 - safe.left - safe.right);
   const dockLeft = window.innerWidth / 2 - dockWidth / 2;
   const dockRight = dockLeft + dockWidth;
   const dockHeight = dock.getBoundingClientRect().height || 120;
@@ -3285,7 +3309,7 @@ function positionMasterDock(): void {
     const dockBottom = vh - need;
     if (!(r.top < dockBottom && r.bottom > dockTop)) continue;
     const lifted = Math.round(vh - r.top + 8);
-    if (vh - lifted - dockHeight < 8) continue;
+    if (vh - lifted - dockHeight < 8 + safe.top) continue;
     need = Math.max(need, lifted);
   }
   dock.style.bottom = need + 'px';
@@ -21372,7 +21396,9 @@ function layoutMobileHistoryPanel(): void {
   if (window.innerWidth > 700) return;
   const vh = window.innerHeight;
   const gap = 8;
-  const margin = 12;
+  const safe = getSafeAreaInsets();
+  const margin = 12 + safe.left;
+  const topLimit = 8 + safe.top;
   interface Placed { rect: DOMRect }
   const placed: Placed[] = [];
   const overlaps = (a: DOMRect, b: DOMRect): boolean =>
@@ -21403,8 +21429,8 @@ function layoutMobileHistoryPanel(): void {
       r = el.getBoundingClientRect();
     }
     if (moved && !el.classList.contains('minimized')) {
-      const maxH = Math.max(90, vh - bottom - 8);
-      if (r.top < 8 || r.height > maxH) {
+      const maxH = Math.max(90, vh - bottom - topLimit);
+      if (r.top < topLimit || r.height > maxH) {
         el.style.maxHeight = maxH + 'px';
         r = el.getBoundingClientRect();
       }
@@ -21420,11 +21446,12 @@ function layoutPanels(): void {
   const panel = document.getElementById('panel');
   if (!info || !panel) return;
   const height = info.getBoundingClientRect().height;
+  const safe = getSafeAreaInsets();
   // На телефоне верхняя панель не должна занимать весь экран — ограничиваем 46vh,
-  // чтобы карта и нижняя панель маршрута оставались доступны.
+  // чтобы карта и нижняя панель маршрута оставались доступны (с учётом верхнего выреза).
   panel.style.maxHeight = window.innerWidth <= 700
-    ? Math.max(160, Math.round(window.innerHeight * 0.46)) + 'px'
-    : Math.max(180, window.innerHeight - height - 36) + 'px';
+    ? Math.max(160, Math.round(window.innerHeight * 0.46) - Math.round(safe.top)) + 'px'
+    : Math.max(180, window.innerHeight - height - 36 - Math.round(safe.top) - Math.round(safe.bottom)) + 'px';
   const routePanel = document.getElementById('route-panel');
   const historyPanel = document.getElementById('history-panel');
   const historyRect = historyPanel ? historyPanel.getBoundingClientRect() : null;
@@ -21435,15 +21462,15 @@ function layoutPanels(): void {
     // поднимаются/укорачиваются, чтобы не перекрываться с ней.
     if (routePanel) {
       routePanel.style.maxHeight = historyHeight > 0
-        ? Math.max(200, window.innerHeight - 12 - 12 - historyHeight - 8) + 'px'
+        ? Math.max(200, window.innerHeight - 12 - 12 - historyHeight - 8 - safe.top - safe.bottom) + 'px'
         : '';
     }
-    if (controls) controls.style.bottom = historyHeight > 0 ? Math.round(historyHeight + 24) + 'px' : '';
+    if (controls) controls.style.bottom = historyHeight > 0 ? Math.round(historyHeight + 24 + safe.bottom) + 'px' : '';
   } else {
     if (routePanel) routePanel.style.maxHeight = '';
     // На телефоне зум и компактная «i» атрибуции — в правом нижнем углу над самой нижней панелью скоростей,
     // а не посреди экрана: высота панели «Данные» их больше не поднимает.
-    if (controls) controls.style.bottom = '50px';
+    if (controls) controls.style.bottom = Math.round(50 + safe.bottom) + 'px';
   }
   const miniPanel = document.getElementById('panel');
   if (miniPanel) document.documentElement.style.setProperty('--panel-mini-width', Math.round(miniPanel.getBoundingClientRect().width) + 'px');

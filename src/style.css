@@ -8,6 +8,11 @@
   --muted: #8b93a3;
   --accent: #7aa7ff;
   --danger: #ff7a8a;
+  /* Безопасные зоны экрана: вырез камеры/чолка и системные кнопки навигации на телефоне */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
 }
 
 * { box-sizing: border-box; }
@@ -28,9 +33,9 @@ html, body {
 #panel {
   position: absolute;
   z-index: 10;
-  top: 12px;
-  left: 12px;
-  width: min(340px, calc(100vw - 24px));
+  top: calc(12px + var(--safe-top));
+  left: calc(12px + var(--safe-left));
+  width: min(340px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
   max-height: calc(100% - 108px);
   overflow: auto;
   padding: 14px;
@@ -340,9 +345,9 @@ footer {
 #route-panel {
   position: absolute;
   z-index: 10;
-  top: 12px;
-  right: 12px;
-  width: min(300px, calc(100vw - 24px));
+  top: calc(12px + var(--safe-top));
+  right: calc(12px + var(--safe-right));
+  width: min(300px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
   max-height: calc(100% - 90px);
   overflow: auto;
   padding: 12px;
@@ -917,9 +922,9 @@ footer {
 #info-panel {
   position: absolute;
   z-index: 10;
-  left: 12px;
-  bottom: 12px;
-  width: min(320px, calc(100vw - 24px));
+  left: calc(12px + var(--safe-left));
+  bottom: calc(12px + var(--safe-bottom));
+  width: min(320px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -930,7 +935,7 @@ footer {
 #info-panel header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
 }
 #info-panel .info-title {
@@ -941,14 +946,14 @@ footer {
   color: var(--muted);
 }
 #info-panel.collapsed > :not(header) { display: none; }
-#info-panel header .sec-toggle { position: static; }
+#info-panel header .sec-toggle { position: static; order: -1; }
 /* Свёрнутая плашка «Данные» — компактная по содержимому, а не во всю ширину панели */
 #info-panel.collapsed {
   width: fit-content;
-  max-width: calc(100vw - 24px);
-  padding: 5px 7px 5px 10px;
+  max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right));
+  padding: 5px 9px 5px 7px;
 }
-#info-panel.collapsed header { gap: 10px; }
+#info-panel.collapsed header { gap: 10px; justify-content: flex-start; }
 .start-choices { display: flex; gap: 8px; margin-top: 6px; }
 .start-choices button { flex: 1; padding: 8px 6px; }
 .draft-reset { margin-top: 8px; width: 100%; font-size: 11px; }
@@ -986,7 +991,7 @@ footer {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left));
   background: rgba(8, 10, 16, 0.62);
   backdrop-filter: blur(2px);
 }
@@ -1152,8 +1157,8 @@ footer {
     letter-spacing: 0.05em;
   }
   #info-panel.collapsed {
-    max-width: calc(100vw - 110px);
-    padding: 3px 7px 3px 10px;
+    max-width: calc(100vw - 110px - var(--safe-left) - var(--safe-right));
+    padding: 3px 7px 3px 6px;
   }
 }
 
@@ -1251,14 +1256,14 @@ footer {
 /* Табло просмотра маршрута: номер маршрута, текущая/следующая остановка */
 .run-board {
   position: fixed;
-  top: 12px;
+  top: calc(12px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 32;
   display: flex;
   align-items: center;
   gap: 12px;
-  max-width: min(620px, calc(100vw - 24px));
+  max-width: min(620px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
   padding: 8px 16px 8px 10px;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1297,7 +1302,7 @@ footer {
   text-overflow: ellipsis;
 }
 @media (max-width: 700px) {
-  .run-board { top: 8px; padding: 6px 12px 6px 8px; gap: 8px; border-radius: 12px; }
+  .run-board { top: calc(8px + var(--safe-top)); padding: 6px 12px 6px 8px; gap: 8px; border-radius: 12px; }
   .run-board .rb-badge { font-size: 13px; min-width: 34px; padding: 4px 8px; }
   .run-board .rb-now { font-size: 14px; }
   .run-board .rb-next { font-size: 11px; }
@@ -1725,7 +1730,7 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .tip-toast {
   position: fixed;
   left: 50%;
-  bottom: 58px;
+  bottom: calc(58px + var(--safe-bottom));
   transform: translateX(-50%);
   z-index: 1200;
   display: flex;
@@ -1744,7 +1749,7 @@ body:not(.pro-ui) .pro-only { display: none !important; }
 .tip-body { flex: 1; min-width: 0; font-size: 12px; line-height: 1.4; }
 .tip-body b { display: block; color: #ffd45c; font-family: "Courier New", monospace; font-size: 12px; margin-bottom: 2px; }
 #tip-close { flex: 0 0 auto; padding: 6px 10px; font-size: 11px; border-radius: 7px; border: 1px solid #3f6ab8; background: #1a2c4a; color: #fff; cursor: pointer; }
-@media (max-width: 700px) { .tip-toast { bottom: 52px; padding: 8px 10px; gap: 8px; } .tip-body { font-size: 11px; } }
+@media (max-width: 700px) { .tip-toast { bottom: calc(52px + var(--safe-bottom)); padding: 8px 10px; gap: 8px; } .tip-body { font-size: 11px; } }
 body:not(.pro-ui) #panel header h1 { font-family: "Courier New", monospace; color: #ffd45c; text-shadow: 0 0 8px rgba(255, 205, 90, 0.45); }
 body:not(.pro-ui) #info-panel .info-title { color: #ffd45c; font-family: "Courier New", monospace; }
 
@@ -1766,7 +1771,7 @@ body:not(.pro-ui) #info-panel .info-title { color: #ffd45c; font-family: "Courie
 .master-dock {
   position: fixed;
   left: 50%;
-  bottom: 16px;
+  bottom: calc(16px + var(--safe-bottom));
   transform: translateX(-50%);
   z-index: 45;
   width: fit-content;
@@ -2180,9 +2185,9 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
 #history-panel {
   position: absolute;
   z-index: 11;
-  right: 12px;
-  bottom: 12px;
-  width: min(320px, calc(100vw - 24px));
+  right: calc(12px + var(--safe-right));
+  bottom: calc(12px + var(--safe-bottom));
+  width: min(320px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
   max-height: min(440px, 58vh);
   display: flex;
   flex-direction: column;
@@ -2657,12 +2662,12 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .about-experiment-hint { color: var(--muted); font-size: 10px; line-height: 1.4; }
 .about-experiment .rpt-toggle { align-self: flex-start; height: auto; padding: 6px 10px; font-size: 11px; }
 
-/* Кнопка сворачивания левой панели — в правом верхнем углу первой строки */
-#panel > header { position: relative; padding-right: 40px; align-items: flex-start; }
+/* Кнопка сворачивания левой панели — у левого края (ближе к краю экрана) первой строки */
+#panel > header { position: relative; padding-left: 40px; padding-right: 0; align-items: flex-start; }
 #panel > header > .head-toggles { max-width: 100%; min-width: 0; margin-left: 0; justify-content: flex-start; }
-#panel > header > .panel-toggle { position: absolute; top: 0; right: 0; z-index: 2; }
-#panel.minimized > header { padding-right: 0; min-height: 22px; align-items: center; justify-content: center; }
-#panel.minimized > header > .panel-toggle { position: static; top: auto; right: auto; margin: 0; }
+#panel > header > .panel-toggle { position: absolute; top: 0; left: 0; right: auto; z-index: 2; }
+#panel.minimized > header { padding-left: 0; padding-right: 0; min-height: 22px; align-items: center; justify-content: flex-start; }
+#panel.minimized > header > .panel-toggle { position: static; top: auto; left: auto; right: auto; margin: 0; order: -1; }
 
 /* Удаление маршрута: рекомендация вместо disused и многошаговое подтверждение */
 .route-delete-card { width: min(900px, calc(100vw - 24px)); height: min(74vh, 560px); max-height: min(86vh, 620px); overflow: hidden; }
@@ -3106,8 +3111,8 @@ html[dir="rtl"] body { direction: rtl; }
 #mode-2d-toggle {
   position: fixed;
   z-index: 25;
-  top: 12px;
-  left: var(--map2d-toggle-left, 364px);
+  top: calc(12px + var(--safe-top));
+  left: calc(var(--map2d-toggle-left, 364px) + var(--safe-left));
   width: 46px;
   height: 46px;
   padding: 0;
@@ -3132,8 +3137,8 @@ html[dir="rtl"] body { direction: rtl; }
 .map2d-canvas:active { cursor: grabbing; }
 .map2d-controls {
   position: fixed;
-  left: var(--map2d-toggle-left, 364px);
-  top: 66px;
+  left: calc(var(--map2d-toggle-left, 364px) + var(--safe-left));
+  top: calc(66px + var(--safe-top));
   z-index: 24;
   pointer-events: none;
 }
@@ -3424,21 +3429,21 @@ html[dir="rtl"] body { direction: rtl; }
   /* Зум и компактная «i» атрибуции — в правом нижнем углу над панелью скоростей;
      поверх фоновых панелей, чтобы оставаться видимыми и кликабельными. */
   /* #map в селекторе — чтобы перебивать стили maplibre-gl.css (он подключается динамически и идёт позже). */
-  #map .maplibregl-ctrl-bottom-right { right: 4px; z-index: 12; max-width: calc(100vw - 16px); }
+  #map .maplibregl-ctrl-bottom-right { right: calc(4px + var(--safe-right)); z-index: 12; max-width: calc(100vw - 16px - var(--safe-left) - var(--safe-right)); }
   #map .maplibregl-ctrl-bottom-right .maplibregl-ctrl { margin-bottom: 6px; }
-  #map .maplibregl-ctrl-attrib { font-size: 10px; max-width: calc(100vw - 16px); }
+  #map .maplibregl-ctrl-attrib { font-size: 10px; max-width: calc(100vw - 16px - var(--safe-left) - var(--safe-right)); }
   #map .maplibregl-ctrl-attrib.maplibregl-compact { margin: 0 4px 4px 0; }
-  #map .maplibregl-ctrl-attrib.maplibregl-compact-show { max-width: calc(100vw - 24px); }
+  #map .maplibregl-ctrl-attrib.maplibregl-compact-show { max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right)); }
 
   /* Панель скоростей — выше плашки «Данные» (слева внизу), чтобы не перекрывать её. */
-  .playback-bar { bottom: 46px; }
-  .tip-toast { bottom: 88px; }
+  .playback-bar { bottom: calc(46px + var(--safe-bottom)); }
+  .tip-toast { bottom: calc(88px + var(--safe-bottom)); }
 
   /* Правая панель (маршруты/остановки) — снизу, над панелью скоростей; справа оставляем место
      для кнопок зума и атрибуции. Свёрнутая — компактной кнопкой слева над скоростями. */
   #route-panel {
     bottom: 80px;
-    max-height: min(38vh, calc(54vh - 104px));
+    max-height: min(38vh, calc(54vh - 104px - var(--safe-bottom)));
     padding-right: 48px;
   }
   #route-panel.minimized {
@@ -3456,7 +3461,7 @@ html[dir="rtl"] body { direction: rtl; }
   #info-panel:not(.collapsed) {
     bottom: 80px;
     width: min(320px, calc(100vw - 64px));
-    max-height: min(36vh, calc(54vh - 100px));
+    max-height: min(36vh, calc(54vh - 100px - var(--safe-bottom)));
     overflow: auto;
     z-index: 13;
   }
@@ -3479,13 +3484,13 @@ html[dir="rtl"] body { direction: rtl; }
 /* Индикатор текущего занятия: отдельный блок слева от верхней надписи «Маршруты» (панель справа) */
 .activity-indicator {
   position: fixed;
-  top: 12px;
-  right: calc(12px + min(300px, 100vw - 24px) + 10px);
+  top: calc(12px + var(--safe-top));
+  right: calc(12px + var(--safe-right) + min(300px, 100vw - 24px) + 10px);
   z-index: 9;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  max-width: min(280px, calc(100vw - 80px));
+  max-width: min(280px, calc(100vw - 80px - var(--safe-left) - var(--safe-right)));
   padding: 7px 11px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -3517,10 +3522,10 @@ html[dir="rtl"] body { direction: rtl; }
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.8); }
 }
-body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--route-mini-width, 44px) + 10px); }
+body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--safe-right) + var(--route-mini-width, 44px) + 10px); }
 @media (max-width: 700px) {
   /* На телефоне правая панель внизу; индикатор — вверху справа, когда верхняя панель свёрнута. */
-  .activity-indicator { right: 12px; left: auto; top: 12px; }
+  .activity-indicator { right: calc(12px + var(--safe-right)); left: auto; top: calc(12px + var(--safe-top)); }
   body:not(:has(#panel.minimized)) .activity-indicator { display: none; }
 }
 
@@ -3590,16 +3595,16 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--
   /* Верхняя панель уже слева; индикатор занятия — рядом с её квадратиком, тоже слева. */
   .activity-indicator,
   body:has(#route-panel.minimized) .activity-indicator {
-    left: calc(12px + var(--panel-mini-width, 44px) + 8px);
+    left: calc(12px + var(--safe-left) + var(--panel-mini-width, 44px) + 8px);
     right: auto;
-    top: 12px;
-    max-width: calc(100vw - var(--panel-mini-width, 44px) - 32px);
+    top: calc(12px + var(--safe-top));
+    max-width: calc(100vw - var(--panel-mini-width, 44px) - 32px - var(--safe-left) - var(--safe-right));
   }
   /* Кнопка 2D/3D и кнопки 2D-карты (Север, +, −) — в левом столбце под верхней панелью. */
-  #mode-2d-toggle { left: 10px; right: auto; top: calc(46vh + 22px); }
-  body:has(#panel.minimized) #mode-2d-toggle { top: 66px; }
-  .map2d-controls { left: 10px; right: auto; top: calc(46vh + 68px); }
-  body:has(#panel.minimized) .map2d-controls { top: 112px; }
+  #mode-2d-toggle { left: calc(10px + var(--safe-left)); right: auto; top: calc(46vh + 22px); }
+  body:has(#panel.minimized) #mode-2d-toggle { top: calc(66px + var(--safe-top)); }
+  .map2d-controls { left: calc(10px + var(--safe-left)); right: auto; top: calc(46vh + 68px); }
+  body:has(#panel.minimized) .map2d-controls { top: calc(112px + var(--safe-top)); }
 
   /* «Правки» — тоже слева: под кнопкой 2D/3D (в 3D) или под кнопками Севера/зума (в 2D). */
   #history-panel {
@@ -3624,24 +3629,24 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--
   }
 
   /* «Маршруты/Остановки» и «Данные» — у левого края (как и раньше по сути, но явно left). */
-  #route-panel { left: 12px; right: auto; width: min(300px, calc(100vw - 24px)); }
-  #route-panel.minimized { left: 12px; right: auto; }
-  #info-panel.collapsed { left: 12px; right: auto; bottom: 10px; }
-  #info-panel:not(.collapsed) { left: 12px; right: auto; }
+  #route-panel { left: calc(12px + var(--safe-left)); right: auto; width: min(300px, calc(100vw - 24px - var(--safe-left) - var(--safe-right))); }
+  #route-panel.minimized { left: calc(12px + var(--safe-left)); right: auto; }
+  #info-panel.collapsed { left: calc(12px + var(--safe-left)); right: auto; bottom: 10px; }
+  #info-panel:not(.collapsed) { left: calc(12px + var(--safe-left)); right: auto; }
 
   /* Нижний ряд: панель скоростей — в самом низу у левого края; остальные нижние панели — над ней. */
   .playback-bar {
-    left: 10px;
+    left: calc(10px + var(--safe-left));
     right: auto;
-    bottom: 10px;
+    bottom: calc(10px + var(--safe-bottom));
     transform: none;
-    max-width: calc(100vw - 20px);
+    max-width: calc(100vw - 20px - var(--safe-left) - var(--safe-right));
     overflow-x: auto;
   }
-  #info-panel.collapsed { left: 12px; right: auto; bottom: 50px; }
-  #info-panel:not(.collapsed) { left: 12px; right: auto; bottom: 50px; }
-  #route-panel { left: 12px; right: auto; bottom: 92px; width: min(300px, calc(100vw - 24px)); }
-  #route-panel.minimized { left: 12px; right: auto; bottom: 92px; }
+  #info-panel.collapsed { left: calc(12px + var(--safe-left)); right: auto; bottom: calc(50px + var(--safe-bottom)); }
+  #info-panel:not(.collapsed) { left: calc(12px + var(--safe-left)); right: auto; bottom: calc(50px + var(--safe-bottom)); }
+  #route-panel { left: calc(12px + var(--safe-left)); right: auto; bottom: calc(92px + var(--safe-bottom)); width: min(300px, calc(100vw - 24px - var(--safe-left) - var(--safe-right))); }
+  #route-panel.minimized { left: calc(12px + var(--safe-left)); right: auto; bottom: calc(92px + var(--safe-bottom)); }
 }
 
 /* Телефон: «Правки» — внизу справа (как в десктопной версии), над панелью скоростей */
@@ -3651,17 +3656,17 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--
   body.render-2d #history-panel,
   body.render-2d:has(#panel.minimized) #history-panel {
     left: auto;
-    right: 12px;
+    right: calc(12px + var(--safe-right));
     top: auto;
-    bottom: 50px;
-    width: min(300px, calc(100vw - 24px));
-    max-height: min(36vh, calc(54vh - 70px));
+    bottom: calc(50px + var(--safe-bottom));
+    width: min(300px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+    max-height: min(36vh, calc(54vh - 70px - var(--safe-bottom)));
   }
   #history-panel.minimized {
     left: auto;
-    right: 12px;
+    right: calc(12px + var(--safe-right));
     top: auto;
-    bottom: 50px;
+    bottom: calc(50px + var(--safe-bottom));
     width: auto;
     max-height: none;
   }
@@ -3673,7 +3678,7 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--
      если перевод длинный, текст обрезается многоточием; плашки не пересекаются. */
   #info-panel.collapsed {
     width: fit-content;
-    max-width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right));
     overflow: hidden;
   }
   #info-panel.collapsed header { min-width: 0; gap: 6px; }
@@ -3685,13 +3690,13 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--
   body.render-2d #history-panel.minimized,
   body.render-2d:has(#panel.minimized) #history-panel.minimized {
     width: auto;
-    max-width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right));
     min-width: 0;
     overflow: hidden;
     left: auto;
-    right: 12px;
+    right: calc(12px + var(--safe-right));
     top: auto;
-    bottom: 50px;
+    bottom: calc(50px + var(--safe-bottom));
   }
   #history-panel.minimized header { min-width: 0; gap: 6px; }
   #history-panel.minimized h2 { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3700,8 +3705,8 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--
 
 /* Свёрнутые нижние плашки на телефоне всегда по ширине содержимого (не растягиваются на 300px) */
 @media (max-width: 700px) {
-  #history-panel.minimized { width: auto !important; max-width: calc(100vw - 24px) !important; }
-  #info-panel.collapsed { width: fit-content !important; max-width: calc(100vw - 24px) !important; }
+  #history-panel.minimized { width: auto !important; max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right)) !important; }
+  #info-panel.collapsed { width: fit-content !important; max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right)) !important; }
 }
 
 /* Валидатор: предупреждение об отсутствии route_master (вместо постоянного окошка мастера) */
@@ -3764,3 +3769,94 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--
 
 /* Кнопка перехода к остановке на вкладке «Остановки» в списке остановок маршрута */
 .route-stops .row.route-stop-row .stop-open { flex: none; padding: 0 5px; font-size: 11px; line-height: 16px; }
+
+/* ── Кнопки сворачивания у внешнего края панелей ───────────────────────────── */
+/* На телефоне «Списки» прижаты к левому краю, поэтому их кнопка тоже слева (к краю экрана);
+   «Правки» остаются справа. На компьютере «Списки» справа — кнопка справа. */
+@media (max-width: 700px) {
+  #route-panel header { justify-content: flex-start; }
+  #route-panel > header > .panel-toggle { order: -1; }
+  #route-panel.minimized > header > .panel-toggle { order: -1; }
+}
+
+/* ── Безопасные зоны экрана (вырез камеры, системные кнопки навигации) ──────── */
+#map .maplibregl-ctrl-bottom-right,
+#map .maplibregl-ctrl-bottom-left { bottom: var(--safe-bottom); }
+#map .maplibregl-ctrl-top-right,
+#map .maplibregl-ctrl-top-left { top: var(--safe-top); }
+
+@media (max-width: 700px) {
+  #panel {
+    top: calc(12px + var(--safe-top));
+    left: calc(12px + var(--safe-left));
+    width: calc(100vw - 24px - var(--safe-left) - var(--safe-right));
+  }
+  .activity-indicator,
+  body:has(#route-panel.minimized) .activity-indicator {
+    left: calc(12px + var(--safe-left) + var(--panel-mini-width, 44px) + 8px);
+    right: auto;
+    top: calc(12px + var(--safe-top));
+    max-width: calc(100vw - var(--panel-mini-width, 44px) - 32px - var(--safe-left) - var(--safe-right));
+  }
+  #mode-2d-toggle { left: calc(10px + var(--safe-left)); right: auto; top: calc(46vh + 22px); }
+  body:has(#panel.minimized) #mode-2d-toggle { top: calc(66px + var(--safe-top)); }
+  .map2d-controls { left: calc(10px + var(--safe-left)); right: auto; top: calc(46vh + 68px); }
+  body:has(#panel.minimized) .map2d-controls { top: calc(112px + var(--safe-top)); }
+
+  .playback-bar {
+    left: calc(10px + var(--safe-left));
+    right: auto;
+    bottom: calc(10px + var(--safe-bottom));
+    transform: none;
+    max-width: calc(100vw - 20px - var(--safe-left) - var(--safe-right));
+    overflow-x: auto;
+  }
+  #info-panel.collapsed,
+  #info-panel:not(.collapsed) {
+    left: calc(12px + var(--safe-left));
+    right: auto;
+    bottom: calc(50px + var(--safe-bottom));
+  }
+  #info-panel.collapsed {
+    width: fit-content !important;
+    max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right)) !important;
+  }
+  #info-panel:not(.collapsed) {
+    width: min(320px, calc(100vw - 64px - var(--safe-left) - var(--safe-right)));
+    max-height: min(36vh, calc(54vh - 100px - var(--safe-bottom)));
+  }
+  #route-panel,
+  #route-panel.minimized {
+    left: calc(12px + var(--safe-left));
+    right: auto;
+    bottom: calc(92px + var(--safe-bottom));
+    width: min(300px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+    max-height: min(38vh, calc(54vh - 104px - var(--safe-bottom)));
+  }
+  #route-panel.minimized { width: auto; max-height: none; }
+  #history-panel,
+  body:has(#panel.minimized) #history-panel,
+  body.render-2d #history-panel,
+  body.render-2d:has(#panel.minimized) #history-panel {
+    left: auto;
+    right: calc(12px + var(--safe-right));
+    top: auto;
+    bottom: calc(50px + var(--safe-bottom));
+    width: min(300px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+    max-height: min(36vh, calc(54vh - 70px - var(--safe-bottom)));
+  }
+  #history-panel.minimized,
+  body:has(#panel.minimized) #history-panel.minimized,
+  body.render-2d #history-panel.minimized,
+  body.render-2d:has(#panel.minimized) #history-panel.minimized {
+    width: auto !important;
+    max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right)) !important;
+    max-height: none;
+    left: auto;
+    right: calc(12px + var(--safe-right));
+    top: auto;
+    bottom: calc(50px + var(--safe-bottom));
+  }
+  .tip-toast { bottom: calc(88px + var(--safe-bottom)); }
+  #map .maplibregl-ctrl-bottom-right { right: calc(4px + var(--safe-right)); }
+}
