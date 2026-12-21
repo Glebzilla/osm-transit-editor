@@ -24442,8 +24442,10 @@ function bindUi(): void {
   window.addEventListener('resize', () => positionPlatformList());
   window.addEventListener('scroll', () => positionPlatformList(), true);
 
-  // Правый клик по карте: открыть это место в iD на osm.org или в JOSM
+  // Правый клик (или долгое нажатие на телефоне) по карте: открыть это место в iD/JOSM,
+  // поделиться geo-ссылкой или открыть точку в приложении карт.
   const mapMenuEl = document.getElementById('map-menu') as HTMLDivElement;
+  const coarsePointerQuery = window.matchMedia('(pointer: coarse)');
   const hideMapMenu = (): void => {
     mapMenuEl.classList.add('hidden');
     mapMenuEl.textContent = '';
@@ -24451,8 +24453,8 @@ function bindUi(): void {
   const mapMenuItem = (text: string, title: string, action: () => void): void => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = text;
-    button.title = title;
+    button.textContent = t(text);
+    button.title = t(title);
     button.addEventListener('click', (event) => {
       event.stopPropagation();
       hideMapMenu();
@@ -24460,13 +24462,34 @@ function bindUi(): void {
     });
     mapMenuEl.appendChild(button);
   };
-  map.on('contextmenu', (event) => {
-    const oe = event.originalEvent;
-    if (!oe || !window.matchMedia('(pointer: fine)').matches) return;
-    oe.preventDefault();
-    const lng = event.lngLat.lng;
-    const lat = event.lngLat.lat;
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch { /* попробуем запасной способ */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+  const openMapMenu = (lng: number, lat: number, clientX: number, clientY: number): void => {
     const zoom = Math.max(15, Number(map.getZoom().toFixed(2)));
+    const latStr = lat.toFixed(6);
+    const lngStr = lng.toFixed(6);
+    const geoUri = 'geo:' + latStr + ',' + lngStr + '?z=' + zoom;
+    const osmUrl = 'https://www.openstreetmap.org/?mlat=' + latStr + '&mlon=' + lngStr
+      + '#map=' + zoom + '/' + latStr + '/' + lngStr;
     mapMenuEl.textContent = '';
     mapMenuItem('Открыть в iD', 'Редактор iD на openstreetmap.org', () => {
       window.open('https://www.openstreetmap.org/edit#map=' + zoom + '/'
@@ -24482,7 +24505,7 @@ function bindUi(): void {
       const top = Math.min(b.getNorth(), lat + half);
       const url = 'http://127.0.0.1:8111/load_and_zoom?left=' + left.toFixed(7)
         + '&right=' + right.toFixed(7) + '&bottom=' + bottom.toFixed(7) + '&top=' + top.toFixed(7);
-      setStatus('Открываю JOSM… (нужен включённый Remote control в JOSM)', 'loading');
+      setStatus(t('Открываю JOSM… (нужен включённый Remote control в JOSM)'), 'loading');
       window.open(url, '_blank', 'noopener');
     });
     mapMenuItem('Открыть Яндекс Панорамы здесь', 'Открыть панорамы Яндекса в этой точке карты', () => {
@@ -24492,17 +24515,115 @@ function bindUi(): void {
         + '&panorama%5Bdirection%5D=' + bearing.toFixed(1) + '%2C0&panorama%5Bspan%5D=120%2C60';
       window.open('https://yandex.ru/maps/?' + params, '_blank', 'noopener');
     });
+    // На телефоне «Открыть в картах» сразу передаёт точку в приложение карт:
+    // Android понимает geo:, iPhone — ссылку Apple Maps.
+    if (coarsePointerQuery.matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {
+      mapMenuItem('Открыть в картах', 'Открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone)', () => {
+        const isApple = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+          || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        if (isApple) {
+          const appleUrl = 'https://maps.apple.com/?ll=' + latStr + ',' + lngStr
+            + '&q=' + latStr + ',' + lngStr + '&z=' + Math.round(zoom);
+          window.open(appleUrl, '_blank', 'noopener');
+        } else {
+          window.location.href = geoUri;
+        }
+      });
+    }
+    mapMenuItem('Скопировать geo-ссылку', 'Скопировать ссылку вида geo:широта,долгота?z=18 в буфер обмена', () => {
+      void copyTextToClipboard(geoUri).then((ok) => {
+        setStatus(t(ok ? 'geo-ссылка скопирована' : 'Не удалось скопировать ссылку'), ok ? 'info' : 'error');
+      });
+    });
+    mapMenuItem('Поделиться местом…', 'Отправить ссылку на точку через системное меню «Поделиться»', () => {
+      void (async () => {
+        if (typeof navigator.share === 'function') {
+          try {
+            await navigator.share({
+              title: t('Точка на карте'),
+              text: geoUri + '\n' + osmUrl,
+            });
+            return;
+          } catch (err) {
+            if ((err as DOMException | undefined)?.name === 'AbortError') return;
+          }
+        }
+        const ok = await copyTextToClipboard(osmUrl);
+        setStatus(t(ok ? 'Ссылка на место скопирована' : 'Не удалось скопировать ссылку'), ok ? 'info' : 'error');
+      })();
+    });
     mapMenuEl.classList.remove('hidden');
     const rect = mapMenuEl.getBoundingClientRect();
-    mapMenuEl.style.left = Math.max(8, Math.min(oe.clientX, window.innerWidth - rect.width - 8)) + 'px';
-    mapMenuEl.style.top = Math.max(8, Math.min(oe.clientY, window.innerHeight - rect.height - 8)) + 'px';
+    const safe = getSafeAreaInsets();
+    const minLeft = 8 + safe.left;
+    const maxLeft = Math.max(minLeft, window.innerWidth - rect.width - 8 - safe.right);
+    const minTop = 8 + safe.top;
+    const maxTop = Math.max(minTop, window.innerHeight - rect.height - 8 - safe.bottom);
+    mapMenuEl.style.left = Math.max(minLeft, Math.min(clientX, maxLeft)) + 'px';
+    mapMenuEl.style.top = Math.max(minTop, Math.min(clientY, maxTop)) + 'px';
+  };
+  map.on('contextmenu', (event) => {
+    const oe = event.originalEvent;
+    if (!oe || !window.matchMedia('(pointer: fine)').matches) return;
+    oe.preventDefault();
+    openMapMenu(event.lngLat.lng, event.lngLat.lat, oe.clientX, oe.clientY);
   });
-  map.on('click', hideMapMenu);
+  // На телефоне то же меню открывается долгим нажатием на карту (≈0,55 с без движения).
+  const mapCanvasEl = map.getCanvas();
+  let mapLongPressTimer: number | null = null;
+  let mapLongPress: { pointerId: number; x: number; y: number; lng: number; lat: number; opened: boolean } | null = null;
+  let suppressMapClickUntil = 0;
+  const cancelMapLongPress = (): void => {
+    if (mapLongPressTimer !== null) {
+      window.clearTimeout(mapLongPressTimer);
+      mapLongPressTimer = null;
+    }
+    mapLongPress = null;
+  };
+  mapCanvasEl.addEventListener('contextmenu', (event) => {
+    if (coarsePointerQuery.matches || !window.matchMedia('(pointer: fine)').matches) event.preventDefault();
+  });
+  mapCanvasEl.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' || !event.isPrimary) return;
+    cancelMapLongPress();
+    const rect = mapCanvasEl.getBoundingClientRect();
+    const point = map.unproject([event.clientX - rect.left, event.clientY - rect.top]);
+    const start = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      lng: point.lng,
+      lat: point.lat,
+      opened: false,
+    };
+    mapLongPress = start;
+    mapLongPressTimer = window.setTimeout(() => {
+      mapLongPressTimer = null;
+      if (!mapLongPress || mapLongPress !== start) return;
+      start.opened = true;
+      openMapMenu(start.lng, start.lat, start.x, start.y);
+    }, 550);
+  });
+  mapCanvasEl.addEventListener('pointermove', (event) => {
+    if (!mapLongPress || event.pointerId !== mapLongPress.pointerId || mapLongPress.opened) return;
+    if (Math.hypot(event.clientX - mapLongPress.x, event.clientY - mapLongPress.y) > 8) cancelMapLongPress();
+  });
+  const finishMapLongPress = (event: PointerEvent): void => {
+    if (!mapLongPress || event.pointerId !== mapLongPress.pointerId) return;
+    if (mapLongPress.opened) suppressMapClickUntil = performance.now() + 700;
+    cancelMapLongPress();
+  };
+  mapCanvasEl.addEventListener('pointerup', finishMapLongPress);
+  mapCanvasEl.addEventListener('pointercancel', cancelMapLongPress);
+  map.on('click', () => {
+    if (performance.now() < suppressMapClickUntil) return;
+    hideMapMenu();
+  });
   // Не прячем меню по movestart: во время поездки камера каждый кадр двигается программно
   // (map.jumpTo), и меню исчезало бы сразу после открытия. Прячем только при действиях пользователя.
-  map.on('dragstart', hideMapMenu);
-  map.on('zoomstart', hideMapMenu);
-  map.on('rotatestart', hideMapMenu);
+  map.on('dragstart', () => { cancelMapLongPress(); hideMapMenu(); });
+  map.on('zoomstart', () => { cancelMapLongPress(); hideMapMenu(); });
+  map.on('rotatestart', () => { cancelMapLongPress(); hideMapMenu(); });
   // Пользователь тянет карту — не боремся с ним за камеру, отпускаем модельку.
   map.on('dragstart', () => {
     if (!fleetFollow) return;

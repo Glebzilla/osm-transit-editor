@@ -1189,6 +1189,10 @@ footer {
   flex-direction: column;
   gap: 2px;
   min-width: 190px;
+  max-width: calc(100vw - 16px - var(--safe-left) - var(--safe-right));
+  max-height: calc(100vh - 16px - var(--safe-top) - var(--safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1205,8 +1209,15 @@ footer {
   font-size: 12px;
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
 }
 .map-menu button:hover { background: #2b4a86; color: #fff; }
+@media (pointer: coarse) {
+  /* На телефоне пункты меню крупнее и удобнее для пальца */
+  .map-menu { min-width: min(230px, calc(100vw - 24px)); }
+  .map-menu button { padding: 11px 12px; font-size: 14px; }
+}
+#map canvas { -webkit-touch-callout: none; }
 
 /* Маленькая кнопка новогоднего слоя в шапке панели */
 .head-toggles {
