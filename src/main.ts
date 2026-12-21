@@ -21252,9 +21252,9 @@ function layoutPanels(): void {
     if (controls) controls.style.bottom = historyHeight > 0 ? Math.round(historyHeight + 24) + 'px' : '';
   } else {
     if (routePanel) routePanel.style.maxHeight = '';
-    // На телефоне зум и компактная «i» атрибуции — всегда в правом нижнем углу над панелью скоростей,
+    // На телефоне зум и компактная «i» атрибуции — в правом нижнем углу над самой нижней панелью скоростей,
     // а не посреди экрана: высота панели «Данные» их больше не поднимает.
-    if (controls) controls.style.bottom = '84px';
+    if (controls) controls.style.bottom = '50px';
   }
   positionMasterDock();
 }

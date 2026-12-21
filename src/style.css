@@ -3614,12 +3614,17 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + 44px +
   #info-panel.collapsed { left: 12px; right: auto; bottom: 10px; }
   #info-panel:not(.collapsed) { left: 12px; right: auto; }
 
-  /* Нижняя панель управления — тоже по левому краю. */
+  /* Нижний ряд: панель скоростей — в самом низу у левого края; остальные нижние панели — над ней. */
   .playback-bar {
     left: 10px;
     right: auto;
+    bottom: 10px;
     transform: none;
     max-width: calc(100vw - 20px);
     overflow-x: auto;
   }
+  #info-panel.collapsed { left: 12px; right: auto; bottom: 50px; }
+  #info-panel:not(.collapsed) { left: 12px; right: auto; bottom: 50px; }
+  #route-panel { left: 12px; right: auto; bottom: 92px; width: min(300px, calc(100vw - 24px)); }
+  #route-panel.minimized { left: 12px; right: auto; bottom: 92px; }
 }
