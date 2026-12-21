@@ -2115,17 +2115,38 @@ function currentActivityState(): { text: string; active: boolean } {
   }
   return { text: 'Общий вид', active: false };
 }
+/** Есть ли что выходить: активный режим, который Esc/⏹ завершают с обычным сохранением или отменой. */
+function hasActiveInteractionToExit(): boolean {
+  return !!(driving || routeModification || routeRedraw || routeStopsEdit || routeNewStopDraft || addMemberMode
+    || pickingStart || pickingDraftCut || routeRun || fleetFollow || addStopMode || xmasAddMode
+    || (roadNodeEdit && (moveTargetRoadNode !== null || roadInsertMode)) || isMoving());
+}
+/**
+ * Выход из активного режима по крестику в индикаторе.
+ * Использует те же уже запрограммированные сценарии, что кнопка ⏹ и клавиша Esc:
+ * запись нового маршрута — окно завершения (сохранить/применить или отменить);
+ * изменение/перерисовка — окно применения/отмены; остальные режимы — как Esc.
+ */
+function exitActiveInteraction(): void {
+  if (driving && drive && !routeModification && !routeRedraw) {
+    stopDrive('Маршрут остановлен', true);
+    return;
+  }
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+}
 let lastActivityKey = '';
 function updateActivityIndicator(): void {
   const el = document.getElementById('activity-indicator');
   const textEl = document.getElementById('activity-text');
   if (!el || !textEl) return;
   const state = currentActivityState();
-  const key = (state.active ? '1|' : '0|') + state.text;
+  const canExit = hasActiveInteractionToExit();
+  const key = (state.active ? '1|' : '0|') + (canExit ? '1|' : '0|') + state.text;
   if (key === lastActivityKey) return;
   lastActivityKey = key;
   el.classList.toggle('active', state.active);
   textEl.textContent = state.text;
+  document.getElementById('activity-exit')?.classList.toggle('hidden', !canExit);
 }
 
 const VIEW_FLEET_KEY = 'otc.viewFleet';
@@ -23921,6 +23942,12 @@ function bindUi(): void {
   layoutPanels();
   window.addEventListener('resize', layoutPanels);
   // Индикатор текущего занятия и спидометр: обновляем при смене состояния (лёгкая проверка несколько раз в секунду).
+  document.getElementById('activity-exit')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    exitActiveInteraction();
+    lastActivityKey = '';
+    updateActivityIndicator();
+  });
   updateActivityIndicator();
   updateSpeedometer();
   window.setInterval(() => {

@@ -9,10 +9,20 @@ export function getSeason(date = new Date()): Season {
   return 'autumn';
 }
 
-/** Сезон с учётом полушария: в южном (широта < 0) зима и лето, весна и осень меняются местами. */
+/** Широта тропиков (≈23.44°): между ними сезонной смены климата нет. */
+export const TROPIC_LATITUDE = 23.44;
+
+/**
+ * Сезон с учётом широты:
+ *  - тропики (|широта| ≤ 23.44°): сезонной смены нет — круглый год «летний» вечнозелёный вид;
+ *  - северное полушарие: обычные сезоны по месяцу;
+ *  - южное полушарие (широта < 0): зима ↔ лето, весна ↔ осень.
+ */
 export function seasonForLatitude(lat: number, date = new Date()): Season {
+  if (!Number.isFinite(lat)) return getSeason(date);
+  if (Math.abs(lat) <= TROPIC_LATITUDE) return 'summer';
   const base = getSeason(date);
-  if (!Number.isFinite(lat) || lat >= 0) return base;
+  if (lat > 0) return base;
   if (base === 'winter') return 'summer';
   if (base === 'summer') return 'winter';
   if (base === 'spring') return 'autumn';

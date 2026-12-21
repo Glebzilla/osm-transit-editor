@@ -3545,3 +3545,24 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + 44px +
   .pb-speedo-read b { font-size: 9px; min-width: 15px; }
   .pb-speedo-read i { font-size: 6px; }
 }
+
+/* Крестик «Выйти» в блоке индикатора занятия: работает как Esc/⏹ с обычным завершением изменений */
+.activity-indicator .activity-exit {
+  pointer-events: auto;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 0 0 2px;
+  padding: 0;
+  border: 1px solid #35465f;
+  border-radius: 6px;
+  background: #17233a;
+  color: #dce6f7;
+  font: 700 11px/1 "Consolas", "Courier New", monospace;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.activity-indicator .activity-exit:hover { background: #2b4a86; border-color: #5a86dc; color: #fff; }
+.activity-indicator .activity-exit.hidden { display: none; }
