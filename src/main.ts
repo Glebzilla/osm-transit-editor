@@ -47,6 +47,7 @@ import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOs
 import { initI18n, t, tFormat, type Lang } from './i18n';
 import { initMapLang, initMapLangSelect, setMapLang, hasExplicitMapLang, nominatimLang, syncMapLangSelect } from './maplang';
 import { FlatSymbolsManager } from './render/flatSymbols';
+import { setSeasonForLatitude } from './season';
 import { Map2D, Map2DMarker, is2DPreferred, save2DPreference } from './render/map2d';
 import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 import { geofabrikTaginfoBase } from './taginfo-regions';
@@ -9466,6 +9467,7 @@ function render(): void {
       .map((member) => member.ref))
     : null;
   refreshDraftStops();
+  setSeasonForLatitude(map.getCenter().lat);
   updateData(map, data, {
     hidden: new Set([...deletedStops, ...deletedRoadNodes]),
     moved: movedStops,
@@ -26134,6 +26136,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 map.on('load', () => {
+  setSeasonForLatitude(map.getCenter().lat);
   initLayers(map);
   flatSymbols.attach();
   setActiveStopDomeSink((points) => {

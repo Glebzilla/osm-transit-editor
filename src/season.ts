@@ -1,6 +1,6 @@
 export type Season = 'winter' | 'spring' | 'summer' | 'autumn';
 
-/** Сезон по местной дате: зима — декабрь–февраль, весна — март–май, лето — июнь–август, осень — сентябрь–ноябрь. */
+/** Сезон по местной дате: зима — декабрь–февраль, весна — март–май, лето — июнь–август, осень — сентябрь–ноябрь (северное полушарие). */
 export function getSeason(date = new Date()): Season {
   const month = date.getMonth();
   if (month === 11 || month === 0 || month === 1) return 'winter';
@@ -9,4 +9,21 @@ export function getSeason(date = new Date()): Season {
   return 'autumn';
 }
 
-export const CURRENT_SEASON: Season = getSeason();
+/** Сезон с учётом полушария: в южном (широта < 0) зима и лето, весна и осень меняются местами. */
+export function seasonForLatitude(lat: number, date = new Date()): Season {
+  const base = getSeason(date);
+  if (!Number.isFinite(lat) || lat >= 0) return base;
+  if (base === 'winter') return 'summer';
+  if (base === 'summer') return 'winter';
+  if (base === 'spring') return 'autumn';
+  return 'spring';
+}
+
+/** Текущий сезон для карты (обновляется по широте видимой области). */
+export let CURRENT_SEASON: Season = getSeason();
+
+/** Пересчитать текущий сезон по широте центра карты (северное/южное полушарие). */
+export function setSeasonForLatitude(lat: number, date = new Date()): Season {
+  CURRENT_SEASON = seasonForLatitude(lat, date);
+  return CURRENT_SEASON;
+}

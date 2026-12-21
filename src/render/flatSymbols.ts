@@ -713,6 +713,7 @@ export class FlatSymbolsManager {
   private sizeLat: number | null = null;
   private failed = false;
   private pendingData: OsmData | null = null;
+  private iconSeason: Season | null = null;
 
   constructor(private map: MapLike) {}
 
@@ -721,6 +722,7 @@ export class FlatSymbolsManager {
     try {
       const map = this.map;
       const season = seasonNow();
+      this.iconSeason = season;
       const icons = createFlatSymbolImages(season);
       for (const icon of icons) {
         if (map.hasImage(icon.id)) continue;
@@ -767,7 +769,17 @@ export class FlatSymbolsManager {
   setData(data: OsmData): void {
     if (!this.attached) { this.pendingData = data; return; }
     try {
-      const built = buildFlatSymbolData(data, seasonNow());
+      const season = seasonNow();
+      if (this.iconSeason !== season) {
+        // Сменилось полушарие/сезон (например, переехали в южное полушарие) — перекрашиваем иконки.
+        this.iconSeason = season;
+        const mapAny = this.map as unknown as { hasImage?: (id: string) => boolean; removeImage?: (id: string) => void; addImage: (id: string, image: ImageData, options?: { pixelRatio?: number }) => void };
+        for (const icon of createFlatSymbolImages(season)) {
+          if (typeof mapAny.removeImage === 'function' && mapAny.hasImage?.(icon.id)) mapAny.removeImage(icon.id);
+          mapAny.addImage(icon.id, icon.image, { pixelRatio: PIXEL_RATIO });
+        }
+      }
+      const built = buildFlatSymbolData(data, season);
       const map = this.map;
       for (const [source, fc] of [['flat-base', built.base], ['flat-high', built.high], ['flat-veg', built.veg]] as const) {
         const src = map.getSource(source) as { setData?: (value: unknown) => void } | undefined;
