@@ -7,6 +7,7 @@ import { isClosed, platformFeature, pointFeature, routeLines, sampleLine, wayFea
 import { getMapLang, localizedName, mapText } from '../maplang';
 import { elevateRouteLine, BRIDGE_RAMP_METERS } from './routeElevation';
 import { CURRENT_SEASON, type Season } from '../season';
+import { samplePatternInRing } from './flatSymbols';
 import type { ElevatedBridgeLine, ElevatedKind } from './bridges3d';
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -542,6 +543,32 @@ function topoLandInfo(tags: Record<string, string>, season: Season = CURRENT_SEA
   return null;
 }
 
+/** Простые точечные объекты для топокарты (церкви, трубы, АЗС, родники и т. п.). */
+function topoPoiFromTags(tags: Record<string, string>): Record<string, unknown> | null {
+  if (!tags) return null;
+  const po = (tags.power ?? '').toLowerCase();
+  const man = (tags.man_made ?? '').toLowerCase();
+  if (tags.amenity === 'place_of_worship' || tags.building === 'church' || tags.building === 'chapel' || tags.historic === 'church') {
+    return { kind: 'church', ...(tags.religion ? { rel: tags.religion.toLowerCase() } : {}) };
+  }
+  if (man === 'chimney') return { kind: 'chimney' };
+  if (man === 'works' || man === 'factory' || tags.landuse === 'industrial') return { kind: 'factory' };
+  if (po === 'substation' || po === 'transformer') return { kind: 'substation' };
+  if (man === 'wind_turbine' || (po === 'generator' && (tags['generator:source'] ?? '').toLowerCase() === 'wind')) return { kind: 'wind' };
+  if (tags.waterway === 'dam') return { kind: 'dam' };
+  if (tags.natural === 'spring') return { kind: 'spring' };
+  if (man === 'water_well' || tags.waterway === 'water_point') return { kind: 'well' };
+  if (tags.historic === 'monument' || tags.historic === 'memorial') return { kind: 'monument' };
+  if (tags.amenity === 'fuel') return { kind: 'fuel' };
+  if (tags.leisure === 'marina' || tags.amenity === 'ferry_terminal') return { kind: 'anchor' };
+  if (tags.natural === 'peak') {
+    const eleRaw = (tags.ele ?? '').replace(',', '.').trim();
+    const ele = eleRaw ? Math.round(parseFloat(eleRaw)) : NaN;
+    return { kind: 'peak', ...(Number.isFinite(ele) ? { label: String(ele) } : {}) };
+  }
+  return null;
+}
+
 function addTopoPatternImages(map: MapLibreMap): void {
   if (map.hasImage('topo-swamp-pattern')) return;
   const canvas = document.createElement('canvas');
@@ -654,7 +681,7 @@ export function initLayers(map: MapLibreMap): void {
   addTopoPatternImages(map);
   addOnewayArrowImage(map);
   addRouteDirectionArrowImage(map);
-  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices', 'topo-waterlines', 'topo-powerlines']) addSource(map, id);
+  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices', 'topo-waterlines', 'topo-powerlines', 'topo-pois']) addSource(map, id);
   // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
   // на отдалённых масштабах, где наши данные ещё не загружены.
   if (!map.getSource('place-labels')) {
@@ -2116,6 +2143,7 @@ export function updateData(
   const roadVertices: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const topoWaterlines: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const topoPowerlines: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const topoPois: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const roadVertexIds = new Set<number>();
 
   for (const way of data.ways.values()) {
@@ -2178,6 +2206,15 @@ export function updateData(
           geometry: { type: 'Polygon', coordinates: [coords] },
           properties: { id: way.id, kind: landKind, ...(topo ?? {}) },
         });
+        // Символические значки внутри угодий: трава/луг, сады, крестики кладбищ.
+        if (topo && (topo.topo === 'grass' || topo.topo === 'park' || topo.topo === 'orchard' || topo.topo === 'cemetery')) {
+          const patternKind = topo.topo === 'orchard' ? 'orchard' : topo.topo === 'cemetery' ? 'cemetery_cross' : 'grass';
+          const areaPer = patternKind === 'orchard' ? 280 : 480;
+          const maxCount = patternKind === 'grass' ? 16 : 20;
+          for (const pt of samplePatternInRing(coords, areaPer, maxCount, 'p' + way.id)) {
+            topoPois.features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [pt[0], pt[1]] }, properties: { kind: patternKind } });
+          }
+        }
       }
     }
     // Топокарта: реки/ручьи/канавы и линии электропередачи (линейные объекты).
@@ -2195,6 +2232,16 @@ export function updateData(
       if (feature) {
         feature.properties = { class: powerLine };
         topoPowerlines.features.push(feature);
+      }
+    }
+    // Точечные топографические объекты, заданные полигоном/линией (церковь-здание, подстанция, плотина, памятник…).
+    const wayPoi = topoPoiFromTags(way.tags);
+    if (wayPoi) {
+      const coords = wayCoords(way, data);
+      if (coords.length >= 2) {
+        let lon = 0; let lat = 0;
+        for (const c of coords) { lon += c[0]; lat += c[1]; }
+        topoPois.features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon / coords.length, lat / coords.length] }, properties: wayPoi });
       }
     }
 
@@ -2235,6 +2282,10 @@ export function updateData(
   }
 
   for (const node of data.nodes.values()) {
+    const nodePoi = topoPoiFromTags(node.tags);
+    if (nodePoi) {
+      topoPois.features.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [node.lon, node.lat] }, properties: nodePoi });
+    }
     const housenumber = node.tags['addr:housenumber'];
     if (housenumber) {
       addresses.features.push(pointFeature(node, {
@@ -2339,6 +2390,7 @@ export function updateData(
   setData(map, 'platforms', platforms);
   setData(map, 'topo-waterlines', topoWaterlines);
   setData(map, 'topo-powerlines', topoPowerlines);
+  setData(map, 'topo-pois', topoPois);
   if (bridgeSinkActive) {
     try {
       bridgeLinesSink?.(bridgeData?.lines ?? []);

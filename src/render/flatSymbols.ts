@@ -517,6 +517,14 @@ function sampleInsideRing(ring: LonLat[], target: number, seed: string | number)
   return out;
 }
 
+/** Сетка точек-образцов внутри контура (для топографических значков лугов, садов, кладбищ). */
+export function samplePatternInRing(ring: LonLat[], areaPerPoint: number, maxCount: number, seed: string | number): LonLat[] {
+  const area = ringAreaM2(ring);
+  if (area < 120) return [];
+  const target = Math.max(1, Math.min(maxCount, Math.round(area / Math.max(50, areaPerPoint))));
+  return sampleInsideRing(ring, target, seed);
+}
+
 type TreeKind = 'broad' | 'conifer' | 'bare';
 
 function treeIconFor(tags: Record<string, string>, hash: number, season: Season, fallback: 'broad' | 'mixed' | 'conifer' = 'mixed'): { icon: string; h: number; kind: TreeKind } {

@@ -243,6 +243,8 @@ export class Map2D {
   private groupVisibility: Record<string, boolean> = { roads: true, addresses: true, stops: true, routes: true, foot: false };
   private roadVerticesVisible = false;
   private featureBoundsCache = new WeakMap<object, [number, number, number, number]>();
+  /** Занятые прямоугольники значков в текущем кадре (чтобы топографические символы не перекрывали друг друга). */
+  private symbolOccupancy: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
   private ctrlZoomIn!: HTMLButtonElement;
   private ctrlZoomOut!: HTMLButtonElement;
   private ctrlRotate!: HTMLButtonElement;
@@ -1599,7 +1601,9 @@ export class Map2D {
     for (const overlay of middle) overlay.draw(ctx, this, now);
 
     // Плоские фигурки: вышки/фонари/ЛЭП, растительность, водонапорные башни.
+    this.symbolOccupancy = [];
     this.drawFlatSymbols(ctx);
+    if (topoStyle) this.drawTopoPois(ctx);
     // Точки остановок/платформ и их подписи (поверх линий маршрутов)
     this.drawStopMarkers(ctx);
     this.drawRoadLabels(ctx);
@@ -1825,8 +1829,251 @@ export class Map2D {
       const w = pxH * (img.width / ratio) / Math.max(1, logicalH);
       if (pt.x < -w || pt.y < -pxH || pt.x > this.width + w || pt.y > this.height + pxH) continue;
       ctx.drawImage(img, pt.x - w / 2, pt.y - pxH, w, pxH);
+      if (topoStyle) {
+        this.symbolOccupancy.push({ x0: pt.x - w / 2 - 1, y0: pt.y - pxH - 1, x1: pt.x + w / 2 + 1, y1: pt.y + 1 });
+      }
     }
     ctx.imageSmoothingEnabled = prevSmooth;
+  }
+
+  /**
+   * Дополнительные топографические знаки в 2D-стиле «Топокарта»:
+   * церкви, трубы, заводы, подстанции, ветряки, плотины, родники, колодцы, памятники, АЗС,
+   * якоря/пристани, вершины с высотой, а также значки травы/садов/кладбищ.
+   * Каждый значок появляется/исчезает плавно по зуму и не ставится поверх уже занятого места.
+   */
+  private drawTopoPois(ctx: CanvasRenderingContext2D): void {
+    const src = this.sources.get('topo-pois');
+    const feats = src?.data?.features ?? [];
+    if (feats.length === 0) return;
+    interface Spec { minz: number; prio: number; w: number; h: number; }
+    const specs: Record<string, Spec> = {
+      peak: { minz: 12, prio: 95, w: 26, h: 14 },
+      church: { minz: 14, prio: 85, w: 14, h: 16 },
+      dam: { minz: 14, prio: 80, w: 14, h: 10 },
+      wind: { minz: 14, prio: 75, w: 16, h: 16 },
+      chimney: { minz: 14, prio: 70, w: 10, h: 16 },
+      factory: { minz: 14, prio: 65, w: 18, h: 14 },
+      substation: { minz: 14, prio: 60, w: 12, h: 12 },
+      spring: { minz: 15, prio: 55, w: 12, h: 10 },
+      well: { minz: 15, prio: 52, w: 10, h: 10 },
+      monument: { minz: 15, prio: 48, w: 10, h: 14 },
+      anchor: { minz: 15, prio: 44, w: 12, h: 14 },
+      fuel: { minz: 16, prio: 40, w: 12, h: 14 },
+      cemetery_cross: { minz: 15, prio: 26, w: 7, h: 8 },
+      orchard: { minz: 15, prio: 22, w: 6, h: 6 },
+      grass: { minz: 15, prio: 18, w: 8, h: 7 },
+    };
+    const s = clamp(0.85 + (this.zoom - 15) * 0.1, 0.8, 1.35);
+    const bounds = this.getBounds();
+    const padLon = (bounds.east - bounds.west) * 0.12 + 0.002;
+    const padLat = (bounds.north - bounds.south) * 0.12 + 0.002;
+    interface Cand { kind: string; spec: Spec; x: number; y: number; alpha: number; label: string; rel: string; prio: number; idx: number; }
+    const cands: Cand[] = [];
+    for (let i = 0; i < feats.length; i++) {
+      const f = feats[i];
+      if (!f.geometry || f.geometry.type !== 'Point') continue;
+      const c = f.geometry.coordinates as [number, number];
+      if (c[0] < bounds.west - padLon || c[0] > bounds.east + padLon || c[1] < bounds.south - padLat || c[1] > bounds.north + padLat) continue;
+      const props = (f.properties ?? {}) as { kind?: string; label?: string; rel?: string };
+      const kind = String(props.kind ?? '');
+      const spec = specs[kind];
+      if (!spec) continue;
+      const alpha = clamp((this.zoom - (spec.minz - 0.6)) / 0.6, 0, 1);
+      if (alpha <= 0.02) continue;
+      const pt = this.project([c[0], c[1]]);
+      if (pt.x < -30 || pt.y < -30 || pt.x > this.width + 30 || pt.y > this.height + 30) continue;
+      cands.push({ kind, spec, x: pt.x, y: pt.y, alpha, label: String(props.label ?? ''), rel: String(props.rel ?? ''), prio: spec.prio, idx: i });
+    }
+    cands.sort((a, b) => b.prio - a.prio || a.idx - b.idx);
+    let placed = 0;
+    for (const cand of cands) {
+      if (placed >= 240) break;
+      const { kind, spec, x, y, label } = cand;
+      const extraW = kind === 'peak' && label ? label.length * 5.4 * s + 4 : 0;
+      const halfW = (spec.w * s) / 2 + extraW;
+      const halfH = (spec.h * s) / 2;
+      const rect = { x0: x - halfW - 2, y0: y - halfH - 2, x1: x + halfW + 2, y1: y + halfH + 2 };
+      if (this.symbolOccupancy.some((r) => rect.x0 < r.x1 && rect.x1 > r.x0 && rect.y0 < r.y1 && rect.y1 > r.y0)) continue;
+      this.symbolOccupancy.push(rect);
+      ctx.save();
+      ctx.globalAlpha = cand.alpha;
+      this.drawTopoPoiSymbol(ctx, kind, x, y, s, label, cand.rel);
+      ctx.restore();
+      placed++;
+    }
+  }
+
+  private drawTopoPoiSymbol(ctx: CanvasRenderingContext2D, kind: string, x: number, y: number, s: number, label: string, rel: string): void {
+    const ink = '#332d26';
+    const blue = '#2f7fc1';
+    const green = '#5f8a48';
+    const line = (x1: number, y1: number, x2: number, y2: number, w: number, color: string): void => {
+      ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    };
+    const circle = (cx: number, cy: number, r: number, fill: string | null, stroke: string | null, lw = 1.3): void => {
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    };
+    ctx.lineJoin = 'round';
+    if (kind === 'peak') {
+      ctx.beginPath();
+      ctx.moveTo(x, y - 5.2 * s);
+      ctx.lineTo(x - 6 * s, y + 4.2 * s);
+      ctx.lineTo(x + 6 * s, y + 4.2 * s);
+      ctx.closePath();
+      ctx.fillStyle = '#f3ead6'; ctx.fill();
+      ctx.strokeStyle = ink; ctx.lineWidth = 1.3 * s; ctx.stroke();
+      circle(x, y + 0.6 * s, 1.3 * s, ink, null);
+      if (label) {
+        ctx.font = 'italic 700 ' + (9.5 * s).toFixed(1) + 'px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = ink;
+        ctx.fillText(label, x + 7 * s, y + 0.8 * s);
+      }
+      return;
+    }
+    if (kind === 'church') {
+      if (/muslim|islam/.test(rel)) {
+        circle(x, y, 4.2 * s, ink, null);
+        circle(x + 1.9 * s, y - 0.4 * s, 3.4 * s, '#f6f0de', null);
+      } else {
+        line(x, y - 7.5 * s, x, y + 4.5 * s, 1.8 * s, ink);
+        line(x - 4.3 * s, y - 2.2 * s, x + 4.3 * s, y - 2.2 * s, 1.8 * s, ink);
+        line(x - 3 * s, y + 2.1 * s, x + 3 * s, y + 1.4 * s, 1.3 * s, ink);
+      }
+      return;
+    }
+    if (kind === 'chimney') {
+      ctx.fillStyle = '#4a4339';
+      ctx.beginPath();
+      ctx.moveTo(x - 2.3 * s, y + 5.5 * s);
+      ctx.lineTo(x - 1.3 * s, y - 6 * s);
+      ctx.lineTo(x + 1.3 * s, y - 6 * s);
+      ctx.lineTo(x + 2.3 * s, y + 5.5 * s);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = ink;
+      ctx.fillRect(x - 2.2 * s, y - 7.2 * s, 4.4 * s, 1.5 * s);
+      return;
+    }
+    if (kind === 'factory') {
+      ctx.fillStyle = '#5a5247';
+      ctx.fillRect(x - 8 * s, y - 1 * s, 16 * s, 6 * s);
+      ctx.fillStyle = ink;
+      for (let i = 0; i < 3; i++) {
+        const tx = x - 7.5 * s + i * 5 * s;
+        ctx.beginPath();
+        ctx.moveTo(tx, y - 1 * s);
+        ctx.lineTo(tx + 2.2 * s, y - 4.6 * s);
+        ctx.lineTo(tx + 2.2 * s, y - 1 * s);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = '#3d3730';
+      ctx.fillRect(x + 5 * s, y - 7.5 * s, 2.3 * s, 7 * s);
+      return;
+    }
+    if (kind === 'substation') {
+      ctx.strokeStyle = ink; ctx.lineWidth = 1.4 * s;
+      ctx.strokeRect(x - 4.6 * s, y - 4.6 * s, 9.2 * s, 9.2 * s);
+      ctx.fillStyle = ink;
+      ctx.beginPath();
+      ctx.moveTo(x + 1.4 * s, y - 4.2 * s);
+      ctx.lineTo(x - 2.2 * s, y + 0.4 * s);
+      ctx.lineTo(x + 0.2 * s, y + 0.4 * s);
+      ctx.lineTo(x - 1.4 * s, y + 4.2 * s);
+      ctx.lineTo(x + 2.4 * s, y - 0.5 * s);
+      ctx.lineTo(x + 0.1 * s, y - 0.5 * s);
+      ctx.closePath(); ctx.fill();
+      return;
+    }
+    if (kind === 'wind') {
+      line(x, y, x, y + 5.5 * s, 1.4 * s, ink);
+      line(x - 2.2 * s, y + 5.5 * s, x + 2.2 * s, y + 5.5 * s, 1.3 * s, ink);
+      for (const a of [-90, 30, 150]) {
+        const rad = (a * Math.PI) / 180;
+        line(x, y, x + Math.cos(rad) * 6.4 * s, y + Math.sin(rad) * 6.4 * s, 1.4 * s, ink);
+      }
+      circle(x, y, 1.4 * s, ink, null);
+      return;
+    }
+    if (kind === 'dam') {
+      ctx.fillStyle = ink;
+      ctx.fillRect(x - 6.5 * s, y - 1.1 * s, 13 * s, 2.2 * s);
+      for (const dx of [-4.5, 0, 4.5]) line(x + dx * s, y - 3.4 * s, x + dx * s, y + 3.4 * s, 1.1 * s, ink);
+      return;
+    }
+    if (kind === 'spring') {
+      circle(x - 1.5 * s, y, 2.4 * s, blue, null);
+      ctx.strokeStyle = blue; ctx.lineWidth = 1.3 * s; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x + 1 * s, y);
+      ctx.quadraticCurveTo(x + 4.5 * s, y - 2 * s, x + 6.5 * s, y + 1.2 * s);
+      ctx.stroke();
+      return;
+    }
+    if (kind === 'well') {
+      circle(x, y, 3.3 * s, null, blue, 1.5 * s);
+      circle(x, y, 1.2 * s, blue, null);
+      return;
+    }
+    if (kind === 'monument') {
+      ctx.fillStyle = ink;
+      ctx.fillRect(x - 4.2 * s, y + 3.3 * s, 8.4 * s, 2.2 * s);
+      ctx.fillStyle = '#4a4339';
+      ctx.beginPath();
+      ctx.moveTo(x - 2.3 * s, y + 3.3 * s);
+      ctx.lineTo(x - 1.1 * s, y - 5.4 * s);
+      ctx.lineTo(x + 1.1 * s, y - 5.4 * s);
+      ctx.lineTo(x + 2.3 * s, y + 3.3 * s);
+      ctx.closePath(); ctx.fill();
+      return;
+    }
+    if (kind === 'anchor') {
+      const c = '#2f3d52';
+      line(x, y - 5 * s, x, y + 5.2 * s, 1.5 * s, c);
+      line(x - 3.6 * s, y - 3.1 * s, x + 3.6 * s, y - 3.1 * s, 1.4 * s, c);
+      circle(x, y - 6.3 * s, 1.8 * s, null, c, 1.4 * s);
+      ctx.strokeStyle = c; ctx.lineWidth = 1.5 * s; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(x, y + 0.8 * s, 4.4 * s, Math.PI * 0.16, Math.PI * 0.84);
+      ctx.stroke();
+      line(x - 4.2 * s, y + 2.2 * s, x - 3 * s, y + 4.1 * s, 1.2 * s, c);
+      line(x + 4.2 * s, y + 2.2 * s, x + 3 * s, y + 4.1 * s, 1.2 * s, c);
+      return;
+    }
+    if (kind === 'fuel') {
+      ctx.fillStyle = '#f6f0de'; ctx.strokeStyle = ink; ctx.lineWidth = 1.4 * s;
+      ctx.fillRect(x - 4.2 * s, y - 4.2 * s, 6 * s, 9.4 * s);
+      ctx.strokeRect(x - 4.2 * s, y - 4.2 * s, 6 * s, 9.4 * s);
+      ctx.fillStyle = ink; ctx.fillRect(x - 3.2 * s, y - 6.2 * s, 4 * s, 2 * s);
+      ctx.strokeStyle = ink; ctx.lineWidth = 1.3 * s;
+      ctx.beginPath();
+      ctx.moveTo(x + 1.8 * s, y - 2 * s);
+      ctx.quadraticCurveTo(x + 5.4 * s, y - 2 * s, x + 5.4 * s, y + 1.2 * s);
+      ctx.lineTo(x + 5.4 * s, y + 3.4 * s);
+      ctx.stroke();
+      ctx.fillStyle = ink; ctx.fillRect(x + 4.2 * s, y + 3.2 * s, 2.4 * s, 1.8 * s);
+      return;
+    }
+    if (kind === 'grass') {
+      line(x - 3.2 * s, y + 2.4 * s, x - 3.6 * s, y - 1.8 * s, 1.05 * s, green);
+      line(x - 1.4 * s, y + 2.4 * s, x - 1 * s, y - 2.4 * s, 1.05 * s, green);
+      line(x + 0.9 * s, y + 2.4 * s, x + 1.3 * s, y - 2 * s, 1.05 * s, green);
+      line(x + 2.7 * s, y + 2.4 * s, x + 3.1 * s, y - 1.6 * s, 1.05 * s, green);
+      return;
+    }
+    if (kind === 'orchard') {
+      circle(x, y, 1.7 * s, '#f6f0de', green, 1.15 * s);
+      circle(x, y, 0.8 * s, green, null);
+      return;
+    }
+    if (kind === 'cemetery_cross') {
+      const c = '#5b5347';
+      line(x, y - 3.2 * s, x, y + 3.2 * s, 1.25 * s, c);
+      line(x - 1.9 * s, y - 0.8 * s, x + 1.9 * s, y - 0.8 * s, 1.25 * s, c);
+    }
   }
 
   private drawStopMarkers(ctx: CanvasRenderingContext2D): void {
