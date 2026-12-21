@@ -3628,3 +3628,26 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + 44px +
   #route-panel { left: 12px; right: auto; bottom: 92px; width: min(300px, calc(100vw - 24px)); }
   #route-panel.minimized { left: 12px; right: auto; bottom: 92px; }
 }
+
+/* Телефон: «Правки» — внизу справа (как в десктопной версии), над панелью скоростей */
+@media (max-width: 700px) {
+  #history-panel,
+  body:has(#panel.minimized) #history-panel,
+  body.render-2d #history-panel,
+  body.render-2d:has(#panel.minimized) #history-panel {
+    left: auto;
+    right: 12px;
+    top: auto;
+    bottom: 50px;
+    width: min(300px, calc(100vw - 24px));
+    max-height: min(36vh, calc(54vh - 70px));
+  }
+  #history-panel.minimized {
+    left: auto;
+    right: 12px;
+    top: auto;
+    bottom: 50px;
+    width: auto;
+    max-height: none;
+  }
+}
