@@ -138,67 +138,77 @@ function drawAntenna(ctx: CanvasRenderingContext2D, w: number, h: number): void 
 }
 
 function drawMast(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  // Тонкая решётчатая мачта связи (без красно-белых полос): лёгкий серо-стальной силуэт.
   const cx = w / 2;
-  // Сужающаяся мачта с красно-белыми полосами
-  const topHalf = 2.2;
-  const bottomHalf = 5.2;
-  ctx.save();
+  const leg = '#3d4754';
+  const thin = '#596575';
+  const topY = 9;
+  const bottomY = h - 1;
+  const halfBottom = 4.6;
+  const halfTop = 1.4;
+  ctx.strokeStyle = leg;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(cx - bottomHalf, h - 1);
-  ctx.lineTo(cx + bottomHalf, h - 1);
-  ctx.lineTo(cx + topHalf, 5);
-  ctx.lineTo(cx - topHalf, 5);
-  ctx.closePath();
-  ctx.clip();
-  const bands = 8;
-  for (let i = 0; i < bands; i++) {
-    const y0 = 5 + ((h - 6) / bands) * i;
-    const y1 = 5 + ((h - 6) / bands) * (i + 1) + 0.3;
-    ctx.fillStyle = i % 2 === 0 ? '#c6483a' : '#eef0f2';
-    ctx.fillRect(0, y0, w, y1 - y0);
-  }
-  ctx.restore();
-  ctx.strokeStyle = 'rgba(30,32,36,0.55)';
-  ctx.lineWidth = 0.8;
-  ctx.beginPath();
-  ctx.moveTo(cx - bottomHalf, h - 1);
-  ctx.lineTo(cx - topHalf, 5);
-  ctx.moveTo(cx + bottomHalf, h - 1);
-  ctx.lineTo(cx + topHalf, 5);
+  ctx.moveTo(cx - halfBottom, bottomY);
+  ctx.lineTo(cx - halfTop, topY);
+  ctx.moveTo(cx + halfBottom, bottomY);
+  ctx.lineTo(cx + halfTop, topY);
   ctx.stroke();
-  // тонкая игла сверху
-  strokeLine(ctx, cx, 5, cx, 0.8, 1.2, '#4a5058');
+  // Поперечины и раскосы
+  const levels = 7;
+  let prevL = cx - halfBottom; let prevR = cx + halfBottom; let prevY = bottomY;
+  for (let i = 1; i <= levels; i++) {
+    const t = i / levels;
+    const y = bottomY - (bottomY - topY) * t;
+    const half = halfBottom - (halfBottom - halfTop) * t;
+    const l = cx - half; const r = cx + half;
+    strokeLine(ctx, l, y, r, y, 0.9, thin);
+    if (i < levels) {
+      strokeLine(ctx, prevL, prevY, r, y, 0.75, thin);
+      strokeLine(ctx, prevR, prevY, l, y, 0.75, thin);
+    }
+    prevL = l; prevR = r; prevY = y;
+  }
+  // Небольшие панели антенн у верха
+  fillRoundRect(ctx, cx - 7.2, 14, 3, 9, 0.9, '#4b5664');
+  fillRoundRect(ctx, cx + 4.2, 14, 3, 9, 0.9, '#4b5664');
+  fillRoundRect(ctx, cx - 1.2, 4.5, 2.4, 8, 0.8, '#4b5664');
+  // Тонкая игла и крошечный маячок
+  strokeLine(ctx, cx, topY, cx, 2.2, 1, '#4a5562');
+  fillCircle(ctx, cx, 2, 1.15, '#c94b3c');
+  void w;
 }
 
 function drawCommTower(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  // Башня связи: аккуратная решётчатая конструкция с площадкой и антеннами (тоньше и спокойнее прежней).
   const cx = w / 2;
-  const legColor = '#454d58';
-  const leftBottom = cx - 12; const rightBottom = cx + 12;
-  const leftTop = cx - 4.5; const rightTop = cx + 4.5;
-  const topY = 15;
-  strokeLine(ctx, leftBottom, h - 1, leftTop, topY, 2, legColor);
-  strokeLine(ctx, rightBottom, h - 1, rightTop, topY, 2, legColor);
-  for (let i = 1; i <= 5; i++) {
-    const t = i / 6;
+  const legColor = '#414b57';
+  const thin = '#5b6776';
+  const leftBottom = cx - 9; const rightBottom = cx + 9;
+  const leftTop = cx - 3.2; const rightTop = cx + 3.2;
+  const topY = 17;
+  strokeLine(ctx, leftBottom, h - 1, leftTop, topY, 1.7, legColor);
+  strokeLine(ctx, rightBottom, h - 1, rightTop, topY, 1.7, legColor);
+  const levels = 6;
+  let prevL = leftBottom; let prevR = rightBottom; let prevY = h - 1;
+  for (let i = 1; i <= levels; i++) {
+    const t = i / levels;
     const y = h - 1 - (h - 1 - topY) * t;
-    const lx = leftBottom + (leftTop - leftBottom) * t;
-    const rx = rightBottom + (rightTop - rightBottom) * t;
-    strokeLine(ctx, lx, y, rx, y, 1.1, '#596473');
-    if (i < 5) {
-      const t2 = (i + 1) / 6;
-      const y2 = h - 1 - (h - 1 - topY) * t2;
-      const lx2 = leftBottom + (leftTop - leftBottom) * t2;
-      const rx2 = rightBottom + (rightTop - rightBottom) * t2;
-      strokeLine(ctx, lx, y, rx2, y2, 0.9, '#596473');
-      strokeLine(ctx, rx, y, lx2, y2, 0.9, '#596473');
+    const l = leftBottom + (leftTop - leftBottom) * t;
+    const r = rightBottom + (rightTop - rightBottom) * t;
+    strokeLine(ctx, l, y, r, y, 0.9, thin);
+    if (i < levels) {
+      strokeLine(ctx, prevL, prevY, r, y, 0.75, thin);
+      strokeLine(ctx, prevR, prevY, l, y, 0.75, thin);
     }
+    prevL = l; prevR = r; prevY = y;
   }
-  // площадка и антенны
-  fillRoundRect(ctx, cx - 9, 9, 18, 3.2, 1, '#3d4550');
-  fillRoundRect(ctx, cx - 13, 6, 4, 12, 1, '#4f5a67');
-  fillRoundRect(ctx, cx - 2, 3.5, 4, 11, 1, '#4f5a67');
-  fillRoundRect(ctx, cx + 9, 6, 4, 12, 1, '#4f5a67');
-  fillCircle(ctx, cx, 2.6, 1.6, '#c94b3c');
+  // Площадка и три тонкие антенны
+  fillRoundRect(ctx, cx - 7.5, 11.5, 15, 2.4, 0.8, '#3d4550');
+  fillRoundRect(ctx, cx - 9.5, 8.5, 2.8, 10, 0.8, '#4f5a67');
+  fillRoundRect(ctx, cx - 1.4, 6.5, 2.8, 10, 0.8, '#4f5a67');
+  fillRoundRect(ctx, cx + 6.7, 8.5, 2.8, 10, 0.8, '#4f5a67');
+  fillCircle(ctx, cx, 4.5, 1.25, '#c94b3c');
 }
 
 function drawPowerTower(ctx: CanvasRenderingContext2D, w: number, h: number): void {
@@ -395,8 +405,8 @@ export function createFlatSymbolImages(season: Season): FlatIcon[] {
   icons.push(makeIcon('flat-lamp-sodium', 28, (c, w, h) => drawLamp(c, w, h, LAMP_BULB.sodium)));
   icons.push(makeIcon('flat-lamp-default', 28, (c, w, h) => drawLamp(c, w, h, LAMP_BULB.default)));
   icons.push(makeIcon('flat-antenna', 26, drawAntenna));
-  icons.push(makeIcon('flat-mast', 24, drawMast));
-  icons.push(makeIcon('flat-comm-tower', 40, drawCommTower));
+  icons.push(makeIcon('flat-mast', 20, drawMast));
+  icons.push(makeIcon('flat-comm-tower', 30, drawCommTower));
   icons.push(makeIcon('flat-power-tower', 50, drawPowerTower));
   icons.push(makeIcon('flat-power-pole', 30, (c, w, h) => drawPowerPole(c, w, h, '#7a8998')));
   icons.push(makeIcon('flat-power-pole-wood', 30, (c, w, h) => drawPowerPole(c, w, h, '#7a5a3d')));
