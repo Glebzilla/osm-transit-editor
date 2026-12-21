@@ -21226,6 +21226,71 @@ function saveCollapsed(): void {
   }
 }
 
+/**
+ * Телефон: нижние панели не пересекаются друг с другом.
+ * «Данные» — слева внизу; «Правки» по умолчанию справа внизу (как на десктопе).
+ * Если панель не помещается рядом (длинный перевод, раскрытая панель, узкий экран) —
+ * она переносится на строку выше и выравнивается по левому краю (без «лесенки»).
+ */
+function layoutMobileHistoryPanel(): void {
+  const info = document.getElementById('info-panel');
+  const route = document.getElementById('route-panel');
+  const history = document.getElementById('history-panel');
+  if (!history) return;
+  history.style.left = '';
+  history.style.right = '';
+  history.style.bottom = '';
+  history.style.maxHeight = '';
+  if (route) {
+    route.style.bottom = '';
+    route.style.maxHeight = '';
+  }
+  if (window.innerWidth > 700) return;
+  const vh = window.innerHeight;
+  const gap = 8;
+  const margin = 12;
+  interface Placed { rect: DOMRect }
+  const placed: Placed[] = [];
+  const overlaps = (a: DOMRect, b: DOMRect): boolean =>
+    a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0
+    && a.left < b.right + 6 && a.right > b.left - 6 && a.top < b.bottom + 6 && a.bottom > b.top - 6;
+  if (info) {
+    const r = info.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) placed.push({ rect: r });
+  }
+  const place = (el: HTMLElement | null): void => {
+    if (!el) return;
+    let r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    let bottom = Math.round(vh - r.bottom);
+    let moved = false;
+    for (let pass = 0; pass < 4; pass++) {
+      let liftedTo = bottom;
+      for (const p of placed) {
+        if (!overlaps(r, p.rect)) continue;
+        liftedTo = Math.max(liftedTo, Math.round(vh - p.rect.top + gap));
+      }
+      if (liftedTo === bottom) break;
+      bottom = liftedTo;
+      moved = true;
+      el.style.left = margin + 'px';
+      el.style.right = 'auto';
+      el.style.bottom = bottom + 'px';
+      r = el.getBoundingClientRect();
+    }
+    if (moved && !el.classList.contains('minimized')) {
+      const maxH = Math.max(90, vh - bottom - 8);
+      if (r.top < 8 || r.height > maxH) {
+        el.style.maxHeight = maxH + 'px';
+        r = el.getBoundingClientRect();
+      }
+    }
+    placed.push({ rect: r });
+  };
+  if (route) place(route);
+  place(history);
+}
+
 function layoutPanels(): void {
   const info = document.getElementById('info-panel');
   const panel = document.getElementById('panel');
@@ -21256,6 +21321,7 @@ function layoutPanels(): void {
     // а не посреди экрана: высота панели «Данные» их больше не поднимает.
     if (controls) controls.style.bottom = '50px';
   }
+  layoutMobileHistoryPanel();
   positionMasterDock();
 }
 
@@ -23963,6 +24029,8 @@ function bindUi(): void {
     updateSpeedometer();
   }, 250);
   if (typeof ResizeObserver !== 'undefined') {
+    const infoEl = document.getElementById('info-panel');
+    if (infoEl) new ResizeObserver(() => { layoutMobileHistoryPanel(); positionMasterDock(); }).observe(infoEl);
     const dockObserver = new ResizeObserver(() => positionMasterDock());
     for (const id of ['playback-bar', 'tip-panel', 'tip-toast', 'info-panel', 'history-panel', 'master-dock']) {
       const el = document.getElementById(id);

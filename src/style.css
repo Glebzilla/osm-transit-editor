@@ -3651,3 +3651,34 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + 44px +
     max-height: none;
   }
 }
+
+/* Телефон: нижние плашки не накладываются друг на друга (авто-ширина + многоточие) */
+@media (max-width: 700px) {
+  /* «Данные» и «Правки» в свёрнутом виде — по своей ширине, но не шире половины экрана:
+     если перевод длинный, текст обрезается многоточием; плашки не пересекаются. */
+  #info-panel.collapsed {
+    width: fit-content;
+    max-width: calc(100vw - 24px);
+    overflow: hidden;
+  }
+  #info-panel.collapsed header { min-width: 0; gap: 6px; }
+  #info-panel.collapsed .info-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #info-panel.collapsed header .sec-toggle { flex: none; }
+
+  #history-panel.minimized,
+  body:has(#panel.minimized) #history-panel.minimized,
+  body.render-2d #history-panel.minimized,
+  body.render-2d:has(#panel.minimized) #history-panel.minimized {
+    width: auto;
+    max-width: calc(100vw - 24px);
+    min-width: 0;
+    overflow: hidden;
+    left: auto;
+    right: 12px;
+    top: auto;
+    bottom: 50px;
+  }
+  #history-panel.minimized header { min-width: 0; gap: 6px; }
+  #history-panel.minimized h2 { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #history-panel.minimized .panel-toggle { flex: none; }
+}
