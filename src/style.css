@@ -3688,3 +3688,64 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + 44px +
   #history-panel.minimized { width: auto !important; max-width: calc(100vw - 24px) !important; }
   #info-panel.collapsed { width: fit-content !important; max-width: calc(100vw - 24px) !important; }
 }
+
+/* Валидатор: предупреждение об отсутствии route_master (вместо постоянного окошка мастера) */
+.route-master-warning {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border: 1px solid #8d6428;
+  border-radius: 7px;
+  background: #2a1f10;
+  color: #f0d2a2;
+  font-size: 10px;
+  line-height: 1.35;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.route-master-warning.hidden { display: none; }
+.route-master-warning-mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #c9882f;
+  color: #1b1308;
+  font: 700 11px/1 "Consolas", "Courier New", monospace;
+}
+.route-master-warning-text { flex: 1 1 auto; min-width: 0; }
+.route-master-warning button {
+  flex: none;
+  padding: 2px 7px;
+  font-size: 10px;
+  border-radius: 5px;
+  border: 1px solid #365487;
+  background: #23385f;
+  color: #fff;
+  cursor: pointer;
+}
+.route-master-warning button:hover { background: #2b4a86; border-color: #4f7fe0; }
+.master-dock-close {
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #3e5f9a;
+  border-radius: 50%;
+  background: #1b2d4f;
+  color: #eaf2ff;
+  font: 700 11px/1 "Consolas", "Courier New", monospace;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.master-dock-close:hover { background: #2b4a86; border-color: #6a9cf0; color: #fff; }
+
+/* Кнопка перехода к остановке на вкладке «Остановки» в списке остановок маршрута */
+.route-stops .row.route-stop-row .stop-open { flex: none; padding: 0 5px; font-size: 11px; line-height: 16px; }

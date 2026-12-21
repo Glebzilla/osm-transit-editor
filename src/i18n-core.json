@@ -515,7 +515,16 @@
     "Выйти",
     "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений",
     "Выйти из активного режима (Esc)",
-    "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb)."
+    "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).",
+    "Нет мастера маршрута (route_master)",
+    "＋ Создать мастер",
+    "Мастер…",
+    "мастер",
+    "Ищем подходящий существующий мастер у соседних маршрутов…",
+    "Скрыть окошко мастера",
+    "Открыть остановку на вкладке «Остановки»",
+    "Открыть окошко мастера маршрута (route_master)",
+    "Открыть окошко мастера маршрута (подробнее: состав, добавить/убрать направление)"
   ],
   "translations": {
     "en": {
@@ -1033,7 +1042,16 @@
       "Выйти": "Exit",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "Exit the active mode (Esc) — with the usual finish/save changes flow",
       "Выйти из активного режима (Esc)": "Exit the active mode (Esc)",
-      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "Vehicles follow their routes. Body colour depends on the city and vehicle type; coloured headlights come from the colour (or colour:route_bulb) tag."
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "Vehicles follow their routes. Body colour depends on the city and vehicle type; coloured headlights come from the colour (or colour:route_bulb) tag.",
+      "Нет мастера маршрута (route_master)": "No route master (route_master)",
+      "＋ Создать мастер": "＋ Create master",
+      "Мастер…": "Master…",
+      "мастер": "master",
+      "Ищем подходящий существующий мастер у соседних маршрутов…": "Looking for a matching existing master among neighbouring routes…",
+      "Скрыть окошко мастера": "Hide route master window",
+      "Открыть остановку на вкладке «Остановки»": "Open stop in the Stops tab",
+      "Открыть окошко мастера маршрута (route_master)": "Open route master window (route_master)",
+      "Открыть окошко мастера маршрута (подробнее: состав, добавить/убрать направление)": "Open route master window (details: members, add/remove direction)"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1407,7 +1425,7 @@
       "Не входит ни в один загруженный маршрут": "ليس جزءًا من أي خط محمّل",
       "Выбрать маршрут {route} — {name}": "اختيار الخط {route} — {name}",
       "· кликните, чтобы показать на карте": "· انقر للعرض على الخريطة",
-      "Показать остановку на карте": "عرض الموقف على الخريطة",
+      "Показать остановку на карте": "إظهار الموقف على الخريطة",
       "Загруженных остановок нет": "لا توجد مواقف محمّلة",
       "Нет остановок под текущий фильтр": "لا توجد مواقف تطابق التصفية",
       "Показано: {shown} из {total}": "المعروض: {shown} من {total}",
@@ -1550,7 +1568,16 @@
       "Выйти": "خروج",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "الخروج من الوضع النشط (Esc) — مع إجراء الإنهاء/حفظ التغييرات المعتاد",
       "Выйти из активного режима (Esc)": "الخروج من الوضع النشط (Esc)",
-      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "تسير المركبات على مساراتها. يعتمد لون الهيكل على المدينة ونوع النقل؛ أما الأضواء الملونة فتأتي من الوسم colour (أو colour:route_bulb)."
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "تسير المركبات على مساراتها. يعتمد لون الهيكل على المدينة ونوع النقل؛ أما الأضواء الملونة فتأتي من الوسم colour (أو colour:route_bulb).",
+      "Нет мастера маршрута (route_master)": "لا يوجد master للمسار (route_master)",
+      "＋ Создать мастер": "＋ إنشاء master",
+      "Мастер…": "master…",
+      "мастер": "master",
+      "Ищем подходящий существующий мастер у соседних маршрутов…": "جارٍ البحث عن master مطابق لدى المسارات المجاورة…",
+      "Скрыть окошко мастера": "إخفاء نافذة master",
+      "Открыть остановку на вкладке «Остановки»": "فتح الموقف في تبويب المواقف",
+      "Открыть окошко мастера маршрута (route_master)": "فتح نافذة master المسار (route_master)",
+      "Открыть окошко мастера маршрута (подробнее: состав, добавить/убрать направление)": "فتح نافذة master المسار (التفاصيل: الأعضاء، إضافة/إزالة اتجاه)"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2067,7 +2094,16 @@
       "Выйти": "退出",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "退出当前活动模式（Esc）——按通常流程完成/保存更改",
       "Выйти из активного режима (Esc)": "退出当前活动模式（Esc）",
-      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "车辆沿各自线路行驶。车身颜色取决于城市和交通类型；彩色车灯来自 colour（或 colour:route_bulb）标签。"
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "车辆沿各自线路行驶。车身颜色取决于城市和交通类型；彩色车灯来自 colour（或 colour:route_bulb）标签。",
+      "Нет мастера маршрута (route_master)": "没有线路主关系 (route_master)",
+      "＋ Создать мастер": "＋ 创建主关系",
+      "Мастер…": "主关系…",
+      "мастер": "主关系",
+      "Ищем подходящий существующий мастер у соседних маршрутов…": "正在相邻线路中查找合适的现有主关系…",
+      "Скрыть окошко мастера": "隐藏主关系窗口",
+      "Открыть остановку на вкладке «Остановки»": "在“站点”标签页中打开站点",
+      "Открыть окошко мастера маршрута (route_master)": "打开线路主关系窗口 (route_master)",
+      "Открыть окошко мастера маршрута (подробнее: состав, добавить/убрать направление)": "打开线路主关系窗口（详情：成员、添加/移除方向）"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2441,7 +2477,7 @@
       "Не входит ни в один загруженный маршрут": "N'appartient à aucun itinéraire chargé",
       "Выбрать маршрут {route} — {name}": "Choisir l'itinéraire {route} — {name}",
       "· кликните, чтобы показать на карте": "· cliquez pour afficher sur la carte",
-      "Показать остановку на карте": "Afficher l'arrêt sur la carte",
+      "Показать остановку на карте": "Afficher l’arrêt sur la carte",
       "Загруженных остановок нет": "Aucun arrêt chargé",
       "Нет остановок под текущий фильтр": "Aucun arrêt pour ce filtre",
       "Показано: {shown} из {total}": "Affichés : {shown} sur {total}",
@@ -2584,7 +2620,16 @@
       "Выйти": "Quitter",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "Quitter le mode actif (Échap) — avec le flux habituel de fin/enregistrement des modifications",
       "Выйти из активного режима (Esc)": "Quitter le mode actif (Échap)",
-      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "Les modèles suivent leurs itinéraires. La couleur de la carrosserie dépend de la ville et du type de transport ; les feux colorés proviennent du tag colour (ou colour:route_bulb)."
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "Les modèles suivent leurs itinéraires. La couleur de la carrosserie dépend de la ville et du type de transport ; les feux colorés proviennent du tag colour (ou colour:route_bulb).",
+      "Нет мастера маршрута (route_master)": "Pas de maître d’itinéraire (route_master)",
+      "＋ Создать мастер": "＋ Créer un maître",
+      "Мастер…": "Maître…",
+      "мастер": "maître",
+      "Ищем подходящий существующий мастер у соседних маршрутов…": "Recherche d’un maître existant correspondant parmi les itinéraires voisins…",
+      "Скрыть окошко мастера": "Masquer la fenêtre du maître",
+      "Открыть остановку на вкладке «Остановки»": "Ouvrir l’arrêt dans l’onglet Arrêts",
+      "Открыть окошко мастера маршрута (route_master)": "Ouvrir la fenêtre du maître d’itinéraire (route_master)",
+      "Открыть окошко мастера маршрута (подробнее: состав, добавить/убрать направление)": "Ouvrir la fenêtre du maître (détails : membres, ajouter/retirer une direction)"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3101,7 +3146,16 @@
       "Выйти": "Salir",
       "Выйти из активного режима (Esc) — с обычным завершением/сохранением изменений": "Salir del modo activo (Esc) — con el flujo habitual de finalizar/guardar cambios",
       "Выйти из активного режима (Esc)": "Salir del modo activo (Esc)",
-      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "Los vehículos siguen sus rutas. El color de la carrocería depende de la ciudad y del tipo de transporte; las luces de color provienen de la etiqueta colour (o colour:route_bulb)."
+      "Модели едут по своим маршрутам. Цвет кузова зависит от города и вида транспорта; цветные софиты — из тега colour (или colour:route_bulb).": "Los vehículos siguen sus rutas. El color de la carrocería depende de la ciudad y del tipo de transporte; las luces de color provienen de la etiqueta colour (o colour:route_bulb).",
+      "Нет мастера маршрута (route_master)": "Sin maestro de ruta (route_master)",
+      "＋ Создать мастер": "＋ Crear maestro",
+      "Мастер…": "Maestro…",
+      "мастер": "maestro",
+      "Ищем подходящий существующий мастер у соседних маршрутов…": "Buscando un maestro existente adecuado entre rutas cercanas…",
+      "Скрыть окошко мастера": "Ocultar la ventana del maestro",
+      "Открыть остановку на вкладке «Остановки»": "Abrir parada en la pestaña Paradas",
+      "Открыть окошко мастера маршрута (route_master)": "Abrir la ventana del maestro de ruta (route_master)",
+      "Открыть окошко мастера маршрута (подробнее: состав, добавить/убрать направление)": "Abrir la ventana del maestro (detalles: miembros, añadir/quitar dirección)"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",

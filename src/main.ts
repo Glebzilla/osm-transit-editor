@@ -3283,6 +3283,78 @@ function positionMasterDock(): void {
   }
   dock.style.bottom = need + 'px';
 }
+/** Окошко мастера открывается только по запросу (валидатор/ссылка «мастер»), а не постоянно. */
+let masterDockOpenFor: number | null = null;
+
+function hideMasterValidator(): void {
+  const el = document.getElementById('route-master-warning');
+  if (!el) return;
+  el.textContent = '';
+  el.classList.add('hidden');
+}
+/** Валидатор: «!» и действия, если у выбранного маршрута нет route_master (как у остановок без stop_area). */
+function renderMasterValidator(
+  group: RouteGroup | null,
+  masters: OsmRelation[],
+  pendingCreate: unknown,
+  pendingJoinMasters: OsmRelation[],
+  loading: boolean,
+  uncertain: boolean,
+  failed: number,
+  candidateMasters: Map<number, OsmRelation>,
+  siblingsLoading: boolean,
+): void {
+  const el = document.getElementById('route-master-warning');
+  if (!el) return;
+  el.textContent = '';
+  if (!group || !isTransitGroup(group)) { el.classList.add('hidden'); return; }
+  if (masters.length > 0 || pendingCreate || pendingJoinMasters.length > 0) { el.classList.add('hidden'); return; }
+  if (loading || uncertain || (failed && Date.now() - failed < 20000)) { el.classList.add('hidden'); return; }
+  const selectedId = group.relation.id;
+  el.classList.remove('hidden');
+  const mark = document.createElement('span');
+  mark.className = 'route-master-warning-mark';
+  mark.textContent = '!';
+  mark.title = 'Валидатор: у маршрута нет route_master';
+  const text = document.createElement('span');
+  text.className = 'route-master-warning-text';
+  text.textContent = t('Нет мастера маршрута (route_master)');
+  el.append(mark, text);
+  // Присоединиться к подходящему мастеру соседних маршрутов (если найден).
+  for (const master of candidateMasters.values()) {
+    const isActualMember = master.members.some((member) => member.type === 'relation' && member.ref === selectedId);
+    const removedPending = !!pendingMasterRemovals.get(master.id)?.has(selectedId);
+    if (isActualMember && !removedPending) continue;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const masterLabel = master.tags.name || shortRelationLabel(master);
+    btn.textContent = (isActualMember ? 'Вернуть в мастер «' : 'Присоединиться к «') + masterLabel + '» #' + master.id;
+    btn.title = isActualMember
+      ? 'Отменить удаление маршрута из мастера'
+      : 'Добавить маршрут в существующий route_master (черновик, уйдёт в экспорт)';
+    btn.addEventListener('click', (event) => { event.stopPropagation(); joinMaster(master.id, selectedId); });
+    el.appendChild(btn);
+  }
+  const createBtn = document.createElement('button');
+  createBtn.type = 'button';
+  createBtn.textContent = t('＋ Создать мастер');
+  createBtn.title = 'Создать новый route_master для этого маршрута (черновик, уйдёт в экспорт)';
+  createBtn.addEventListener('click', (event) => { event.stopPropagation(); createMasterForGroup(group); });
+  el.appendChild(createBtn);
+  const openBtn = document.createElement('button');
+  openBtn.type = 'button';
+  openBtn.textContent = t('Мастер…');
+  openBtn.title = 'Открыть окошко мастера маршрута (подробнее: состав, добавить/убрать направление)';
+  openBtn.addEventListener('click', (event) => { event.stopPropagation(); masterDockOpenFor = selectedId; updateMasterDock(); });
+  el.appendChild(openBtn);
+  if (siblingsLoading && candidateMasters.size === 0) {
+    const note = document.createElement('span');
+    note.className = 'route-master-warning-text';
+    note.textContent = t('Ищем подходящий существующий мастер у соседних маршрутов…');
+    el.appendChild(note);
+  }
+}
+
 function updateMasterDock(): void {
   scheduleLocalDraftSave();
   const dock = document.getElementById('master-dock');
@@ -3290,9 +3362,10 @@ function updateMasterDock(): void {
   if (!dock || !body) return;
   const group = selectedGroup();
   if (!group || !isTransitGroup(group)) {
-    // Окошко мастера появляется только при выбранном маршруте ОТ и исчезает при снятии выбора.
+    // Окошко мастера показывается только по запросу и исчезает при снятии выбора.
     dock.classList.add('hidden');
     body.textContent = '';
+    hideMasterValidator();
     return;
   }
   const selected = group.relation;
@@ -3313,7 +3386,9 @@ function updateMasterDock(): void {
     const hasMasterOrPending = activeMastersForRoute(selectedId).length > 0
       || !!pendingMasterCreateForRoute(selectedId)
       || pendingJoinMasterIdsForRoute(selectedId).length > 0;
-    if (!hasMasterOrPending) {
+    if (isCircularRouteRelation(selected)) hideMasterValidator();
+    if (!hasMasterOrPending && masterDockOpenFor !== selectedId) {
+      hideMasterValidator();
       dock.classList.add('hidden');
       body.textContent = '';
       return;
@@ -3354,7 +3429,18 @@ function updateMasterDock(): void {
   const pendingJoinMasters = pendingJoinIds
     .map((id) => masterRelations.get(id) ?? data.relations.get(id))
     .filter((rel): rel is OsmRelation => !!rel && isRouteMaster(rel));
+  const candidateMasters = new Map<number, OsmRelation>();
+  for (const sibling of siblings) {
+    for (const master of activeMastersForRoute(sibling.relation.id)) candidateMasters.set(master.id, master);
+  }
+  if (isCircularRouteRelation(selected)) hideMasterValidator();
+  else renderMasterValidator(group, masters, pendingCreate, pendingJoinMasters, loading, uncertain, failed, candidateMasters, siblingsLoading);
 
+  if (masterDockOpenFor !== selectedId) {
+    dock.classList.add('hidden');
+    body.textContent = '';
+    return;
+  }
   dock.classList.remove('hidden');
   dock.classList.toggle('no-master', masters.length === 0 && !pendingCreate && pendingJoinMasters.length === 0);
   body.textContent = '';
@@ -3624,10 +3710,6 @@ function updateMasterDock(): void {
     null,
   ));
 
-  const candidateMasters = new Map<number, OsmRelation>();
-  for (const sibling of siblings) {
-    for (const master of activeMastersForRoute(sibling.relation.id)) candidateMasters.set(master.id, master);
-  }
   const actions = document.createElement('div');
   actions.className = 'master-actions';
   for (const master of candidateMasters.values()) {
@@ -3680,7 +3762,9 @@ function toggleViewPinnedRoute(key: string, fit = false): void {
 }
 
 function selectRoute(key: string | null, fit = false): void {
-  // Выбрали другой маршрут (или сняли выбор) — слежение за прежней моделькой отпускаем.
+  // Выбрали другой маршрут (или сняли выбор) — слежение за прежней моделькой отпускаем,
+  // а окошко мастера (если было открыто по запросу) закрываем.
+  masterDockOpenFor = null;
   if (fleetFollow && fleetFollow.key !== key) releaseFleetFollow(false);
   selectedRouteKey = key;
   selectedRouteRelationId = key
@@ -8853,6 +8937,43 @@ function routeGroupHasProblems(group: RouteGroup): boolean {
   return false;
 }
 
+/** Открыть группу остановки маршрута на вкладке «Остановки» (кнопка на строке остановки). */
+function openStopGroupOnStopsTab(group: StopGroupForModify): boolean {
+  if (driving || routeModification || routeRedraw) return false;
+  if (group.stopId !== null) {
+    const cand = stopCandidates.find((item) => item.node.id === group.stopId);
+    if (!cand) return false;
+    if (uiMode !== 'stops') setMode('stops');
+    selectStop(cand);
+    setSideTab('stops');
+    const pt = stopCoords(cand);
+    map.flyTo({ center: pt, zoom: Math.max(map.getZoom(), 18.5), ...(use2D ? {} : { pitch: 65 }), duration: 600 });
+    return true;
+  }
+  const member = group.platforms[0];
+  if (!member) return false;
+  const ref = platformRefOfMember(member);
+  const platCand = platformCandidates.find((item) => item.ref.type === ref.type && item.ref.id === ref.id);
+  if (!platCand) return false;
+  if (uiMode !== 'stops') setMode('stops');
+  if (ref.id < 0) {
+    const created = createdPlatforms.find((item) => item.tempId === ref.id);
+    if (created) selectDraftPlatform(created);
+  } else {
+    const pt = livePlatformPoint(ref) ?? [platCand.lon, platCand.lat] as LonLat;
+    selectExistingPlatform({
+      id: ref.id,
+      type: ref.type,
+      name: stopListPlatformName(platCand),
+      lon: pt[0],
+      lat: pt[1],
+    });
+  }
+  setSideTab('stops');
+  map.flyTo({ center: [platCand.lon, platCand.lat], zoom: Math.max(map.getZoom(), 18.5), ...(use2D ? {} : { pitch: 65 }), duration: 600 });
+  return true;
+}
+
 function updateRoutePanel(): void {
   syncRouteTagsView();
   // Вело/пешие/конные маршруты видны на карте и выбираются кликом, но в список
@@ -9172,6 +9293,20 @@ function updateRoutePanel(): void {
         };
         addMetaLink('в OSM', 'https://www.openstreetmap.org/relation/' + selected.relation.id, 'Открыть отношение в OpenStreetMap');
         addMetaLink('история', 'https://www.openstreetmap.org/relation/' + selected.relation.id + '/history', 'История изменений отношения в OpenStreetMap');
+        if (isTransitGroup(selected) && selected.relation.id > 0) {
+          row.append(document.createTextNode(' · '));
+          const masterLink = document.createElement('button');
+          masterLink.type = 'button';
+          masterLink.className = 'link-btn';
+          masterLink.textContent = t('мастер');
+          masterLink.title = 'Открыть окошко мастера маршрута (route_master)';
+          masterLink.addEventListener('click', (event) => {
+            event.stopPropagation();
+            masterDockOpenFor = selected.relation.id;
+            updateMasterDock();
+          });
+          row.appendChild(masterLink);
+        }
       }
       meta.appendChild(row);
     }
@@ -9250,45 +9385,8 @@ function updateRoutePanel(): void {
             : 'Показать остановку на карте';
           row.addEventListener('click', () => {
             if (driving) return;
-            // Кросс-переход: остановка из списка маршрута открывается на вкладке «Остановки».
-            if (!routeModification && !routeRedraw) {
-              if (group.stopId !== null) {
-                const cand = stopCandidates.find((item) => item.node.id === group.stopId);
-                if (cand) {
-                  if (uiMode !== 'stops') setMode('stops');
-                  selectStop(cand);
-                  setSideTab('stops');
-                  const pt = stopCoords(cand);
-                  map.flyTo({ center: pt, zoom: Math.max(map.getZoom(), 18.5), ...(use2D ? {} : { pitch: 65 }), duration: 600 });
-                  return;
-                }
-              } else {
-                const member = group.platforms[0];
-                if (member) {
-                  const ref = platformRefOfMember(member);
-                  const platCand = platformCandidates.find((item) => item.ref.type === ref.type && item.ref.id === ref.id);
-                  if (platCand) {
-                    if (uiMode !== 'stops') setMode('stops');
-                    if (ref.id < 0) {
-                      const created = createdPlatforms.find((item) => item.tempId === ref.id);
-                      if (created) selectDraftPlatform(created);
-                    } else {
-                      const pt = livePlatformPoint(ref) ?? [platCand.lon, platCand.lat] as LonLat;
-                      selectExistingPlatform({
-                        id: ref.id,
-                        type: ref.type,
-                        name: stopListPlatformName(platCand),
-                        lon: pt[0],
-                        lat: pt[1],
-                      });
-                    }
-                    setSideTab('stops');
-                    map.flyTo({ center: [platCand.lon, platCand.lat], zoom: Math.max(map.getZoom(), 18.5), ...(use2D ? {} : { pitch: 65 }), duration: 600 });
-                    return;
-                  }
-                }
-              }
-            }
+            // Клик по остановке в списке маршрута просто показывает её на карте,
+            // не уходя со вкладки маршрута (переход на «Остановки» — отдельной кнопкой ↗).
             if (group.stopId !== null) {
               const stopPoint = liveNodePoint(group.stopId);
               if (!stopPoint) return;
@@ -9302,6 +9400,25 @@ function updateRoutePanel(): void {
               if (member) focusExistingMember(member);
             }
           });
+          {
+            const openStop = document.createElement('button');
+            openStop.type = 'button';
+            openStop.className = 'stop-run stop-open';
+            openStop.textContent = '↗';
+            openStop.title = t('Открыть остановку на вкладке «Остановки»');
+            openStop.setAttribute('aria-label', openStop.title);
+            openStop.addEventListener('click', (event) => {
+              event.stopPropagation();
+              if (!openStopGroupOnStopsTab(group)) {
+                // Если остановка ещё не в списке загруженных — просто показываем её на карте.
+                if (group.stopId !== null) {
+                  const stopPoint = liveNodePoint(group.stopId);
+                  if (stopPoint) { updateActiveStop(map, stopPoint); map.flyTo({ center: stopPoint, zoom: 18.5, pitch: 65 }); }
+                }
+              }
+            });
+            row.appendChild(openStop);
+          }
           {
             const stopId = group.stopId;
             const play = document.createElement('button');
@@ -23156,6 +23273,10 @@ function bindUi(): void {
     showTip('vector-fallback', 'Медленный спутник', 'Спутниковые тайлы долго не загружаются — временно включена векторная карта из уже загруженных данных OSM. Вернуть спутник можно кнопкой «Спутник».');
   });
   document.getElementById('tip-close')?.addEventListener('click', () => hideTip());
+  document.getElementById('master-dock-close')?.addEventListener('click', () => {
+    masterDockOpenFor = null;
+    updateMasterDock();
+  });
   document.getElementById('stop-card-close')?.addEventListener('click', () => closeStopCard());
   document.getElementById('stop-card-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeStopCard();
