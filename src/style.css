@@ -3133,21 +3133,24 @@ html[dir="rtl"] body { direction: rtl; }
   min-width: 34px;
   height: 34px;
   padding: 0 7px;
-  border-radius: 8px;
-  border: 1px solid rgba(148, 163, 184, 0.55);
-  background: rgba(255, 255, 255, 0.94);
-  color: #1e293b;
-  font-size: 18px;
+  border-radius: 9px;
+  border: 1px solid #2f3b52;
+  background: rgba(17, 19, 24, 0.92);
+  color: #dce6f7;
+  font-size: 17px;
   font-weight: 700;
   line-height: 1;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
   cursor: pointer;
 }
-.map2d-ctrl-btn:hover { background: #fff; border-color: #64748b; }
-.map2d-rotate-btn { font-size: 11px; font-weight: 700; white-space: nowrap; }
-.map2d-rotate-btn.active { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
+.map2d-ctrl-btn:hover { background: #23385f; border-color: #4f7fe0; color: #fff; }
+.map2d-rotate-btn { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.map2d-rotate-btn.active { background: #274b7d; border-color: #8fb8ff; color: #fff; }
 @media (max-width: 700px) {
-  .map2d-ctrl-btn { min-width: 38px; height: 38px; }
+  /* Как кнопка 2D/3D и панели: тёмные компактные кнопки, а не крупные белые */
+  .map2d-ctrl-btn { min-width: 34px; height: 34px; padding: 0 6px; font-size: 15px; border-radius: 8px; }
+  .map2d-rotate-btn { font-size: 10px; }
 }
 .render-2d .maplibregl-ctrl-attrib { display: none; }
 
@@ -3566,3 +3569,57 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + 44px +
 }
 .activity-indicator .activity-exit:hover { background: #2b4a86; border-color: #5a86dc; color: #fff; }
 .activity-indicator .activity-exit.hidden { display: none; }
+
+/* Мобильный режим: все панели и кнопки выровнены вдоль левого края */
+@media (max-width: 700px) {
+  /* Верхняя панель уже слева; индикатор занятия — рядом с её квадратиком, тоже слева. */
+  .activity-indicator,
+  body:has(#route-panel.minimized) .activity-indicator {
+    left: 64px;
+    right: auto;
+    top: 12px;
+    max-width: calc(100vw - 76px);
+  }
+  /* Кнопка 2D/3D и кнопки 2D-карты (Север, +, −) — в левом столбце под верхней панелью. */
+  #mode-2d-toggle { left: 10px; right: auto; top: calc(46vh + 22px); }
+  body:has(#panel.minimized) #mode-2d-toggle { top: 66px; }
+  .map2d-controls { left: 10px; right: auto; top: calc(46vh + 68px); }
+  body:has(#panel.minimized) .map2d-controls { top: 112px; }
+
+  /* «Правки» — тоже слева: под кнопкой 2D/3D (в 3D) или под кнопками Севера/зума (в 2D). */
+  #history-panel {
+    left: 12px;
+    right: auto;
+    top: calc(46vh + 68px);
+    width: min(300px, calc(100vw - 24px));
+    max-height: min(36vh, calc(54vh - 152px));
+  }
+  #history-panel.minimized { left: 12px; right: auto; width: auto; max-height: none; }
+  body:has(#panel.minimized) #history-panel {
+    top: 112px;
+    max-height: min(36vh, calc(100vh - 200px));
+  }
+  body.render-2d #history-panel {
+    top: calc(46vh + 198px);
+    max-height: min(32vh, calc(54vh - 282px));
+  }
+  body.render-2d:has(#panel.minimized) #history-panel {
+    top: 242px;
+    max-height: min(36vh, calc(100vh - 340px));
+  }
+
+  /* «Маршруты/Остановки» и «Данные» — у левого края (как и раньше по сути, но явно left). */
+  #route-panel { left: 12px; right: auto; width: min(300px, calc(100vw - 24px)); }
+  #route-panel.minimized { left: 12px; right: auto; }
+  #info-panel.collapsed { left: 12px; right: auto; bottom: 10px; }
+  #info-panel:not(.collapsed) { left: 12px; right: auto; }
+
+  /* Нижняя панель управления — тоже по левому краю. */
+  .playback-bar {
+    left: 10px;
+    right: auto;
+    transform: none;
+    max-width: calc(100vw - 20px);
+    overflow-x: auto;
+  }
+}

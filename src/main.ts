@@ -3260,10 +3260,12 @@ function positionMasterDock(): void {
   const pb = document.getElementById('playback-bar')?.getBoundingClientRect();
   if (pb && pb.height > 0) need = Math.max(need, Math.round(vh - pb.top + 8));
   // Если какие-то нижние панели (подсказки, «Данные», «Правки», всплывающая подсказка)
-  // пересекаются с окошком мастера по горизонтали — поднимаем мастер выше них.
+  // пересекаются с окошком мастера по горизонтали и вертикали — поднимаем мастер выше них,
+  // но только если окно при этом остаётся на экране (не вылетает за верх).
   const dockWidth = Math.min(380, window.innerWidth - 20);
   const dockLeft = window.innerWidth / 2 - dockWidth / 2;
   const dockRight = dockLeft + dockWidth;
+  const dockHeight = dock.getBoundingClientRect().height || 120;
   for (const id of ['tip-toast', 'tip-panel', 'info-panel', 'history-panel']) {
     const el = document.getElementById(id);
     if (!el) continue;
@@ -3272,7 +3274,12 @@ function positionMasterDock(): void {
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) continue;
     if (r.right <= dockLeft + 4 || r.left >= dockRight - 4) continue;
-    need = Math.max(need, Math.round(vh - r.top + 8));
+    const dockTop = vh - need - dockHeight;
+    const dockBottom = vh - need;
+    if (!(r.top < dockBottom && r.bottom > dockTop)) continue;
+    const lifted = Math.round(vh - r.top + 8);
+    if (vh - lifted - dockHeight < 8) continue;
+    need = Math.max(need, lifted);
   }
   dock.style.bottom = need + 'px';
 }
