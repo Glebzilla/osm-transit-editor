@@ -1194,19 +1194,24 @@ export class PixelXmasLayer {
         ctx.fillStyle = '#fde68a';
         ctx.fillRect(x - s, y, s * 2, s);
       } else {
-        // Ёлка/украшение: ступенчатая пиксельная крона + ствол
+        // Ёлка/украшение: ступенчатая пиксельная крона (узкая сверху, широкая снизу) + ствол и звезда
         ctx.fillStyle = 'rgba(17,24,39,0.35)';
         ctx.fillRect(x - s * 2, y + s * 2, s * 4, s);
         ctx.fillStyle = '#78350f';
-        ctx.fillRect(x - s / 2, y + s, s, s * 2);
-        const shades = ['#166534', '#15803d', '#22c55e'];
+        ctx.fillRect(x - Math.round(s / 2), y + s, s, s * 2);
+        const shades = ['#22c55e', '#16a34a', '#15803d', '#166534'];
         for (let row = 0; row < 4; row++) {
           ctx.fillStyle = shades[row % shades.length];
-          const half = (row + 1);
-          ctx.fillRect(x - half * s, y + s - row * s, half * 2 * s, s);
+          const half = row + 1;
+          // Верхний ряд — 2s, нижний — 8s: крона расширяется книзу, как у настоящей ёлки.
+          ctx.fillRect(x - half * s, y - 3 * s + row * s, half * 2 * s, s);
         }
         ctx.fillStyle = '#fde047';
-        ctx.fillRect(x - s / 2, y - s * 3, s, s);
+        ctx.fillRect(x - Math.round(s / 2), y - 4 * s, s, s);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(x - s, y - 2 * s, s, s);
+        ctx.fillRect(x + s, y - s, s, s);
+        ctx.fillRect(x - s * 2, y, s, s);
       }
     }
     ctx.imageSmoothingEnabled = prevSmooth;
