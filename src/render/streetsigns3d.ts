@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
 import type { OsmData } from '../osm/types';
+import { localizedName } from '../maplang';
 
 /**
  * 3D-указатели названий улиц на перекрёстках: навигационный столб (квадратная
@@ -64,7 +65,7 @@ export function collectStreetSigns(data: OsmData): StreetIntersection[] {
     const highway = way.tags.highway ?? '';
     const rank = STREET_SIGN_CLASSES[highway];
     if (!rank) continue;
-    const name = (way.tags.name ?? '').trim();
+    const name = localizedName(way.tags); // с учётом языка карты: name:<язык> или транслит
     if (!name || way.nodes.length < 2) continue;
     const count = way.nodes.length;
     for (let i = 0; i < count; i++) {

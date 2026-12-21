@@ -3389,3 +3389,59 @@ html[dir="rtl"] body { direction: rtl; }
 .road-legacy-links { margin-top: 4px; font-size: 10px; line-height: 1.4; }
 .road-legacy-links a { color: #9fc2ff; text-decoration: underline; }
 .road-legacy-links a:hover { color: #fff; }
+
+/* ── Телефон (≤700px): панели, панель скоростей и кнопки не перекрывают друг друга ── */
+@media (max-width: 700px) {
+  /* 2D/3D — круглая кнопка под верхней панелью слева, в одной строке с плашкой «Правки» справа:
+     больше не налезает на меню «OSM Transit Editor». */
+  #mode-2d-toggle {
+    left: 10px;
+    right: auto;
+    top: calc(46vh + 22px);
+    width: 40px;
+    height: 40px;
+    font-size: 13px;
+  }
+  .map2d-controls { left: 10px; right: auto; top: calc(46vh + 68px); }
+
+  /* Зум и компактная «i» атрибуции — в правом нижнем углу над панелью скоростей;
+     поверх фоновых панелей, чтобы оставаться видимыми и кликабельными. */
+  /* #map в селекторе — чтобы перебивать стили maplibre-gl.css (он подключается динамически и идёт позже). */
+  #map .maplibregl-ctrl-bottom-right { right: 4px; z-index: 12; max-width: calc(100vw - 16px); }
+  #map .maplibregl-ctrl-bottom-right .maplibregl-ctrl { margin-bottom: 6px; }
+  #map .maplibregl-ctrl-attrib { font-size: 10px; max-width: calc(100vw - 16px); }
+  #map .maplibregl-ctrl-attrib.maplibregl-compact { margin: 0 4px 4px 0; }
+  #map .maplibregl-ctrl-attrib.maplibregl-compact-show { max-width: calc(100vw - 24px); }
+
+  /* Панель скоростей — выше плашки «Данные» (слева внизу), чтобы не перекрывать её. */
+  .playback-bar { bottom: 46px; }
+  .tip-toast { bottom: 88px; }
+
+  /* Правая панель (маршруты/остановки) — снизу, над панелью скоростей; справа оставляем место
+     для кнопок зума и атрибуции. Свёрнутая — компактной кнопкой слева над скоростями. */
+  #route-panel {
+    bottom: 80px;
+    max-height: min(38vh, calc(54vh - 104px));
+    padding-right: 48px;
+  }
+  #route-panel.minimized {
+    left: 12px;
+    right: auto;
+    bottom: 80px;
+    padding: 6px;
+  }
+  /* «Правки»: ограничиваем высоту, чтобы раскрытая панель не залезала на зум внизу справа. */
+  #history-panel { max-height: min(34vh, calc(54vh - 225px)); }
+  #history-panel.minimized { max-height: none; }
+
+  /* Раскрытая панель «Данные» — над панелью скоростей (свёрнутая плашка остаётся внизу слева),
+     не шире, чем нужно, чтобы справа не залезать на кнопки зума. */
+  #info-panel:not(.collapsed) {
+    bottom: 80px;
+    width: min(320px, calc(100vw - 64px));
+    max-height: min(36vh, calc(54vh - 100px));
+    overflow: auto;
+    z-index: 13;
+  }
+  #info-panel.collapsed { bottom: 10px; }
+}

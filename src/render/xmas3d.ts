@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
 import { distanceMeters, type LonLat, type OsmData, type OsmRelation, type OsmWay } from '../osm/types';
 import { getLang, t } from '../i18n';
+import { getMapLang, localizedName } from '../maplang';
 
 /**
  * Новогодние украшения из OSM (`xmas:feature`): процедурные ёлки, конусы,
@@ -269,7 +270,7 @@ function makeItem(key: string, feature: string, lon: number, lat: number, tags: 
     feature,
     lon,
     lat,
-    name: (tags['xmas:name'] ?? tags.name ?? '').trim(),
+    name: ((tags['xmas:name'] ?? '').trim() || localizedName(tags)),
     location: (tags['xmas:location'] ?? '').trim(),
     shop: (tags['xmas:feature:shop'] ?? '').trim(),
     height: parseHeight(tags.height ?? tags.est_height),
@@ -532,7 +533,7 @@ function makeRink(
     circle,
     hockey: isHockeyRink(tags),
     skating: isSkatingRink(tags),
-    name: (tags['xmas:name'] ?? tags.name ?? '').trim(),
+    name: ((tags['xmas:name'] ?? '').trim() || localizedName(tags)),
     location: (tags['xmas:location'] ?? '').trim(),
     seed: hashString(key),
   };
@@ -620,7 +621,7 @@ function makeSki(
     kind,
     style,
     difficulty,
-    name: (tags['piste:name'] ?? tags.name ?? '').trim(),
+    name: ((tags['piste:name'] ?? '').trim() || localizedName(tags)),
     location: (tags['xmas:location'] ?? '').trim(),
     seed: hashString(key),
     paths,
@@ -761,7 +762,7 @@ function collectXmas(data: OsmData): {
           key: 'r' + rel.id,
           kind: 'relation',
           style: liftStyle,
-          name: (rel.tags.name ?? '').trim(),
+          name: localizedName(rel.tags),
           location: (rel.tags['xmas:location'] ?? '').trim(),
           seed: hashString('r' + rel.id),
           paths,
@@ -777,7 +778,7 @@ function collectXmas(data: OsmData): {
       const paths = relationPistePaths(rel).filter((path) => path.length >= 2 && lonLatPathLength(path) >= 20);
       if (paths.length > 0) {
         const key = 'r' + rel.id;
-        const name = (rel.tags['piste:name'] ?? rel.tags.name ?? '').trim();
+        const name = ((rel.tags['piste:name'] ?? '').trim() || localizedName(rel.tags));
         const location = (rel.tags['xmas:location'] ?? '').trim();
         if (extra === 'ice') {
           iceTrails.push({ key, kind: 'relation', name, location, seed: hashString(key), paths });
@@ -855,7 +856,7 @@ function collectXmas(data: OsmData): {
       jumps.push({
         key,
         kind: 'node',
-        name: (tags.name ?? '').trim(),
+        name: localizedName(tags),
         location: (tags['xmas:location'] ?? '').trim(),
         seed,
         paths: [pts],
@@ -884,7 +885,7 @@ function collectXmas(data: OsmData): {
             key: 'w' + way.id,
             kind: 'way',
             style: lift,
-            name: (way.tags.name ?? '').trim(),
+            name: localizedName(way.tags),
             location: (way.tags['xmas:location'] ?? '').trim(),
             seed: hashString('w' + way.id),
             paths: [coords],
@@ -905,7 +906,7 @@ function collectXmas(data: OsmData): {
           const coords = wayCoords(way, data);
           if (coords.length >= 2 && lonLatPathLength(coords) >= 20) {
             const key = 'w' + way.id;
-            const name = (way.tags['piste:name'] ?? way.tags.name ?? '').trim();
+            const name = ((way.tags['piste:name'] ?? '').trim() || localizedName(way.tags));
             const location = (way.tags['xmas:location'] ?? '').trim();
             if (extra === 'ice') {
               const closedWay = coords.length >= 4 && samePoint(coords[0], coords[coords.length - 1]);
@@ -3909,7 +3910,7 @@ export class Xmas3DLayer implements CustomLayerInterface {
 
   setData(data: OsmData): void {
     const { items, rinks, skis, lifts, iceTrails, parks, jumps, signature } = collectXmas(data);
-    const localizedSignature = signature + '|lang=' + getLang();
+    const localizedSignature = signature + '|lang=' + getLang() + '|maplang=' + getMapLang();
     if (localizedSignature === this.signature) return;
     this.signature = localizedSignature;
     this.clearDynamic();

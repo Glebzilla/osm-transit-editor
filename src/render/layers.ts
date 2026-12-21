@@ -4,6 +4,7 @@ import type { OsmData, LonLat } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
 import type { TurnOption } from '../route/graph';
 import { isClosed, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
+import { getMapLang, localizedName, mapText } from '../maplang';
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
@@ -19,6 +20,28 @@ function altNameOf(tags: Record<string, string> | undefined | null): string {
     if (differs(value) && /^name:(?!etymology)(?!ru($|:))/.test(key)) return value;
   }
   return '';
+}
+
+/**
+ * Подпись на карте с учётом выбранного языка карты: name:<язык> из OSM, иначе транслит названия.
+ * originalName — запасной вариант, если тегов с названием нет вовсе.
+ */
+function labelName(tags: Record<string, string> | undefined | null, originalName = ''): string {
+  return localizedName(tags) || mapText(originalName);
+}
+
+/** Вторая строка подписи: если название переведено/транслитерировано — показываем оригинал, иначе — другое название из OSM. */
+function labelAlt(tags: Record<string, string> | undefined | null): string {
+  const main = localizedName(tags);
+  const orig = (tags?.name ?? '').trim();
+  if (getMapLang() !== 'ru' && orig && orig !== main) return orig;
+  return altNameOf(tags);
+}
+
+/** Название маршрута для подписи на карте: на языке карты (name:<язык> / транслит), иначе обычная подпись. */
+function routeLabelForMap(group: RouteGroup): string {
+  if (getMapLang() === 'ru') return group.label;
+  return localizedName(group.relation.tags) || group.label;
 }
 
 /** Двухстрочная подпись: основное название + название на другом языке (если есть). */
@@ -398,6 +421,26 @@ function onewayArrowFeatures(coords: LonLat[], direction: number): Feature[] {
     });
   }
   return out;
+}
+
+/** Выражение MapLibre для названия места из векторных тайлов OpenFreeMap на языке карты. */
+function placeNameExpr(): any {
+  const lang = getMapLang();
+  if (lang === 'ru') return ['coalesce', ['get', 'name:ru'], ['get', 'name']];
+  return ['coalesce', ['get', 'name:' + lang], ['get', 'name']];
+}
+
+const PLACE_LABEL_LAYER_IDS = [
+  'place-country-labels', 'place-state-labels', 'place-city-capital-labels', 'place-city-labels', 'place-town-village-labels',
+];
+
+/** Обновляет подписи городов/стран из глобальных тайлов при смене языка карты (свои подписи перерисовывает updateData). */
+export function refreshMapLanguage(map: MapLibreMap): void {
+  const field = placeNameExpr();
+  for (const id of PLACE_LABEL_LAYER_IDS) {
+    if (!map.getLayer(id)) continue;
+    try { map.setLayoutProperty(id, 'text-field', field as never); } catch { /* ignore */ }
+  }
 }
 
 export function initLayers(map: MapLibreMap): void {
@@ -939,7 +982,8 @@ export function initLayers(map: MapLibreMap): void {
   // столицы и города из глобальных OSM-тайлов OpenFreeMap. Раньше слой
   // начинался только с zoom 3 и не показывал страны/столицы на масштабе планеты.
   const placeAnchor = map.getLayer('addresses') ? 'addresses' : undefined;
-  const placeName = ['coalesce', ['get', 'name:ru'], ['get', 'name']] as unknown as any;
+  // Подписи городов/стран из тайлов OpenFreeMap — на выбранном языке карты (name:<язык>, иначе name).
+  const placeName = placeNameExpr();
   map.addLayer({
     id: 'place-country-labels',
     type: 'symbol',
@@ -948,7 +992,7 @@ export function initLayers(map: MapLibreMap): void {
     maxzoom: 9,
     filter: ['match', ['get', 'class'], ['country', 'continent'], true, false] as unknown as any,
     layout: {
-      'text-field': placeName,
+      'text-field': placeNameExpr(),
       'text-font': ['Noto Sans Bold'],
       'text-size': ['interpolate', ['linear'], ['zoom'],
         0, 11,
@@ -980,7 +1024,7 @@ export function initLayers(map: MapLibreMap): void {
     maxzoom: 9,
     filter: ['==', ['get', 'class'], 'state'] as unknown as any,
     layout: {
-      'text-field': placeName,
+      'text-field': placeNameExpr(),
       'text-font': ['Noto Sans Italic'],
       'text-size': ['interpolate', ['linear'], ['zoom'],
         3, 9,
@@ -1014,7 +1058,7 @@ export function initLayers(map: MapLibreMap): void {
       ['==', ['to-number', ['coalesce', ['get', 'capital'], 0]], 2],
     ] as unknown as any,
     layout: {
-      'text-field': placeName,
+      'text-field': placeNameExpr(),
       'text-font': ['Noto Sans Bold'],
       'text-size': ['interpolate', ['linear'], ['zoom'],
         1, 10,
@@ -1049,7 +1093,7 @@ export function initLayers(map: MapLibreMap): void {
       ['!=', ['to-number', ['coalesce', ['get', 'capital'], 0]], 2],
     ] as unknown as any,
     layout: {
-      'text-field': placeName,
+      'text-field': placeNameExpr(),
       'text-font': ['Noto Sans Regular'],
       'text-size': ['interpolate', ['linear'], ['zoom'],
         2, 9,
@@ -1079,7 +1123,7 @@ export function initLayers(map: MapLibreMap): void {
     maxzoom: 12,
     filter: ['match', ['get', 'class'], ['town', 'village', 'hamlet'], true, false] as unknown as any,
     layout: {
-      'text-field': placeName,
+      'text-field': placeNameExpr(),
       'text-font': ['Noto Sans Regular'],
       'text-size': ['interpolate', ['linear'], ['zoom'],
         5, ['match', ['get', 'class'], 'town', 10, 'village', 8, 'hamlet', 7, 8],
@@ -1504,7 +1548,11 @@ export function updateData(
           : highway === 'tertiary_link' ? 3.5
           : highway === 'residential' ? 3.2
           : 2.5;
-        feature.properties = { ...feature.properties, class: highway, width, level: osmLayerLevel(way.tags) };
+        feature.properties = {
+          ...feature.properties,
+          ...(way.tags.name ? { name: labelName(way.tags) } : {}),
+          class: highway, width, level: osmLayerLevel(way.tags),
+        };
         roads.features.push(feature);
         const dir = onewayDirection(way.tags);
         if (dir !== 0 && feature.geometry.type === 'LineString') {
@@ -1518,6 +1566,7 @@ export function updateData(
       if (feature) {
         feature.properties = {
           ...feature.properties,
+          ...(way.tags.name ? { name: labelName(way.tags) } : {}),
           class: highway,
           width: pedSpec.width,
           dashed: pedSpec.dashed ? 1 : 0,
@@ -1529,7 +1578,11 @@ export function updateData(
     if (railway && ['tram', 'light_rail', 'subway', 'rail', 'narrow_gauge'].includes(railway)) {
       const feature = wayFeature(way, data);
       if (feature) {
-        feature.properties = { ...feature.properties, class: railway, level: osmLayerLevel(way.tags) };
+        feature.properties = {
+          ...feature.properties,
+          ...(way.tags.name ? { name: labelName(way.tags) } : {}),
+          class: railway, level: osmLayerLevel(way.tags),
+        };
         rail.features.push(feature);
       }
     }
@@ -1568,7 +1621,7 @@ export function updateData(
         addresses.features.push({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [lon / coords.length, lat / coords.length] },
-          properties: { housenumber, street: cleanStreetName(way.tags['addr:street'] ?? way.tags['addr:place'] ?? '') },
+          properties: { housenumber, street: mapText(cleanStreetName(way.tags['addr:street'] ?? way.tags['addr:place'] ?? '')) },
         });
       }
     }
@@ -1577,7 +1630,7 @@ export function updateData(
       const feature = platformFeature(way, data);
       if (feature) {
         const active = isSelectedPlatform('way', way.id);
-        feature.properties = { ...feature.properties, alt: altNameOf(way.tags), active, dim: selectedId !== null && !active };
+        feature.properties = { ...feature.properties, name: labelName(way.tags, String((feature.properties as { name?: string } | null)?.name ?? '')), alt: labelAlt(way.tags), active, dim: selectedId !== null && !active };
         platforms.features.push(feature);
       }
     }
@@ -1588,7 +1641,7 @@ export function updateData(
     if (housenumber) {
       addresses.features.push(pointFeature(node, {
         housenumber,
-        street: cleanStreetName(node.tags['addr:street'] ?? node.tags['addr:place'] ?? ''),
+        street: mapText(cleanStreetName(node.tags['addr:street'] ?? node.tags['addr:place'] ?? '')),
       }));
     }
 
@@ -1601,8 +1654,8 @@ export function updateData(
       const offRoute = !!edits?.routeStops && !edits.routeStops.has(node.id);
       stops.features.push(pointFeature(node, {
         kind,
-        name: node.tags.name ?? '',
-        alt: altNameOf(node.tags),
+        name: labelName(node.tags),
+        alt: labelAlt(node.tags),
         ref: node.tags.ref ?? '',
         id: node.id,
         deleted: edits?.hidden?.has(node.id) ?? false,
@@ -1618,8 +1671,8 @@ export function updateData(
       const offRoute = !!edits?.routeStops && !edits.routeStops.has(node.id);
       platforms.features.push(pointFeature(node, {
         kind: 'platform',
-        name: node.tags.name ?? '',
-        alt: altNameOf(node.tags),
+        name: labelName(node.tags),
+        alt: labelAlt(node.tags),
         id: node.id,
         active,
         dim: (selectedId !== null && !active) || offRoute,
@@ -1895,7 +1948,7 @@ export function updateRouteLabels(map: MapLibreMap, data: OsmData, groups: Route
         features.push({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: point },
-          properties: { label: group.label, color: group.color },
+          properties: { label: routeLabelForMap(group), color: group.color },
         });
       }
     }
@@ -1938,7 +1991,7 @@ export function updateNewStops(
   const features: Feature[] = stops.map((stop) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [stop.lon, stop.lat] },
-    properties: { label: stop.name, alt: altNameOf(stop.tags), id: stop.tempId ?? null },
+    properties: { label: labelName(stop.tags, stop.name), alt: labelAlt(stop.tags), id: stop.tempId ?? null },
   }));
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
@@ -1952,7 +2005,7 @@ export function updateNewPlatforms(
   const features: Feature[] = platforms.map((platform) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [platform.lon, platform.lat] },
-    properties: { label: platform.name ?? '', alt: altNameOf(platform.tags), id: platform.tempId ?? null },
+    properties: { label: labelName(platform.tags, platform.name ?? ''), alt: labelAlt(platform.tags), id: platform.tempId ?? null },
   }));
   (source as GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
@@ -2025,7 +2078,7 @@ export function updateStopAreas(map: MapLibreMap, groups: StopAreaOutline[]): vo
         active: group.active === true,
         kind: group.kind ?? 'existing',
         id: group.id ?? null,
-        name: group.name ?? '',
+        name: mapText(group.name ?? ''),
       },
     });
   }

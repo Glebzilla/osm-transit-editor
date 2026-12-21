@@ -11,7 +11,7 @@ import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } f
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
 import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
 import type { Xmas3DLayer } from './render/xmas3d';
@@ -43,12 +43,15 @@ import { elevateRouteLine } from './render/routeElevation';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
 import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange, type OsmUploadResult, type OsmVersionConflict } from './changeset';
-import { initI18n, t, tFormat } from './i18n';
+import { initI18n, t, tFormat, type Lang } from './i18n';
+import { initMapLang, initMapLangSelect, setMapLang, hasExplicitMapLang, getMapLang } from './maplang';
 import { Map2D, Map2DMarker, is2DPreferred, save2DPreference } from './render/map2d';
 import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 import { geofabrikTaginfoBase } from './taginfo-regions';
 
 initI18n();
+initMapLang();
+initMapLangSelect();
 
 // Локальный/тестовый запуск (dev-сервер, localhost, ?test=1) помечаем в заголовке,
 // чтобы не путать вкладку теста с рабочим сайтом GitHub Pages.
@@ -142,7 +145,8 @@ const map2d = use2D ? (map as unknown as Map2D) : null;
 
 if (!use2D) {
   map.addControl(new modules3d!.maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right');
-  map.addControl(new modules3d!.maplibre.AttributionControl({ compact: false }), 'bottom-right');
+  // Компактная атрибуция: маленькая кнопка «i» в углу, разворачивается по нажатию (не занимает пол-экрана).
+  map.addControl(new modules3d!.maplibre.AttributionControl({ compact: true }), 'bottom-right');
 }
 
 // Кнопка переключения 2D/3D чуть правее левой панели; в 2D — отдельная кнопка поворота карты.
@@ -1052,7 +1056,7 @@ async function resolveCityForPoint(lat: number, lon: number, timeoutMs = 5000): 
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=ru&lat='
+    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=' + getMapLang() + '&lat='
       + lat.toFixed(6) + '&lon=' + lon.toFixed(6);
     const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
     window.clearTimeout(timer);
@@ -1729,7 +1733,7 @@ async function quickJump(): Promise<void> {
   }
   setMsg(tFormat('Поиск «{text}»…', { text }));
   try {
-    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=ru&q='
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=' + getMapLang() + '&q='
       + encodeURIComponent(text);
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -14075,7 +14079,7 @@ async function updateWelcomeLocation(): Promise<void> {
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 6000);
-    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=ru&lat='
+    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=' + getMapLang() + '&lat='
       + lat.toFixed(6) + '&lon=' + lon.toFixed(6);
     const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
     window.clearTimeout(timer);
@@ -14180,7 +14184,7 @@ async function welcomeJump(): Promise<void> {
   }
   setMsg(tFormat('Поиск «{text}»…', { text }));
   try {
-    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=ru&q='
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=' + getMapLang() + '&q='
       + encodeURIComponent(text);
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -21024,7 +21028,9 @@ function layoutPanels(): void {
     if (controls) controls.style.bottom = historyHeight > 0 ? Math.round(historyHeight + 24) + 'px' : '';
   } else {
     if (routePanel) routePanel.style.maxHeight = '';
-    if (controls) controls.style.bottom = Math.max(0, Math.round(height) + 18) + 'px';
+    // На телефоне зум и компактная «i» атрибуции — всегда в правом нижнем углу над панелью скоростей,
+    // а не посреди экрана: высота панели «Данные» их больше не поднимает.
+    if (controls) controls.style.bottom = '84px';
   }
   positionMasterDock();
 }
@@ -23690,9 +23696,24 @@ function bindUi(): void {
   });
 
   // При смене языка перестраиваем 3D-подписи новогодних объектов (они рисуются на текстурах).
-  window.addEventListener('otc-lang', () => {
+  window.addEventListener('otc-lang', (event) => {
     if (modules3d) xmas3d.setData(xmasPreviewData());
+    // Язык карты, если его не выбирали отдельно, следует за языком интерфейса.
+    if (!hasExplicitMapLang()) setMapLang((event as CustomEvent).detail as Lang, { persist: false });
   });
+  // Отдельный выбор языка карты (подписей на карте): обновляем подписи городов/стран из тайлов и свои подписи.
+  window.addEventListener('otc-maplang', () => applyMapLanguage());
+  /** Применить язык карты: подписи городов/стран из тайлов + перерисовать свои подписи (улицы, остановки, маршруты). */
+  function applyMapLanguage(): void {
+    try {
+      const liveMap = map as unknown as MapLibreMap;
+      if (typeof liveMap?.getLayer === 'function') refreshMapLanguage(liveMap);
+      render();
+      if (modules3d) xmas3d.setData(xmasPreviewData());
+    } catch (error) {
+      console.warn('Смена языка карты:', error);
+    }
+  }
   layoutPanels();
   window.addEventListener('resize', layoutPanels);
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-btn'))) {

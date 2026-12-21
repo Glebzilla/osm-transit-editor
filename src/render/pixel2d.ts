@@ -1,4 +1,5 @@
 import type { LonLat, OsmData, OsmRelation } from '../osm/types';
+import { localizedName } from '../maplang';
 import { distanceMeters, wayCoords } from '../osm/types';
 import { railTrainKind, routeLines, type RailTrainKind, type RouteGroup } from '../osm/geo';
 import { liveryForGroup } from './livery';
@@ -1096,7 +1097,7 @@ export class PixelXmasLayer {
     const items: Xmas2DItem[] = [];
     const add = (lon: number, lat: number, kindRaw: string, tags: Record<string, string>): void => {
       const kind = kindRaw.toLowerCase();
-      const name = tags.name ?? '';
+      const name = localizedName(tags);
       const location = tags['addr:street'] ?? tags['addr:place'] ?? '';
       const meta = kind.includes('tree') ? { icon: '🎄', label: 'Ёлка' }
         : kind.includes('cone') ? { icon: '🎄', label: 'Ёлка-конус' }
@@ -1326,7 +1327,7 @@ export class PixelStreetSignsLayer {
     for (const way of data.ways.values()) {
       const highway = way.tags.highway ?? '';
       if (!(highway in rank)) continue;
-      const name = (way.tags.name ?? '').trim();
+      const name = localizedName(way.tags);
       if (!name) continue;
       const coords = wayCoords(way, data);
       if (coords.length < 2) continue;
