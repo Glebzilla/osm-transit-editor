@@ -189,7 +189,14 @@ if (!use2D) {
   window.addEventListener('resize', position2dToggle);
   if (typeof ResizeObserver !== 'undefined') {
     const panel = document.getElementById('panel');
-    if (panel) new ResizeObserver(position2dToggle).observe(panel);
+    const syncMiniWidths = (): void => {
+      if (panel) document.documentElement.style.setProperty('--panel-mini-width', Math.round(panel.getBoundingClientRect().width) + 'px');
+      const rp = document.getElementById('route-panel');
+      if (rp) document.documentElement.style.setProperty('--route-mini-width', Math.round(rp.getBoundingClientRect().width) + 'px');
+    };
+    if (panel) new ResizeObserver(() => { position2dToggle(); syncMiniWidths(); }).observe(panel);
+    const rp = document.getElementById('route-panel');
+    if (rp) new ResizeObserver(syncMiniWidths).observe(rp);
   }
 }
 map.on('error', (event) => {
@@ -21438,6 +21445,10 @@ function layoutPanels(): void {
     // а не посреди экрана: высота панели «Данные» их больше не поднимает.
     if (controls) controls.style.bottom = '50px';
   }
+  const miniPanel = document.getElementById('panel');
+  if (miniPanel) document.documentElement.style.setProperty('--panel-mini-width', Math.round(miniPanel.getBoundingClientRect().width) + 'px');
+  const miniRoute = document.getElementById('route-panel');
+  if (miniRoute) document.documentElement.style.setProperty('--route-mini-width', Math.round(miniRoute.getBoundingClientRect().width) + 'px');
   layoutMobileHistoryPanel();
   positionMasterDock();
 }

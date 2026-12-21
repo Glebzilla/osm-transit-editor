@@ -615,8 +615,9 @@ footer {
 .collapsible.collapsed > .sec-title { display: block; }
 #panel.minimized,
 #route-panel.minimized {
-  width: 44px;
-  padding: 6px;
+  width: auto;
+  min-width: 0;
+  padding: 6px 8px;
   max-height: none;
   overflow: visible;
 }
@@ -624,7 +625,8 @@ footer {
 #route-panel.minimized > :not(header) { display: none; }
 #panel.minimized header,
 #route-panel.minimized header {
-  justify-content: center;
+  justify-content: flex-start;
+  gap: 6px;
   padding: 0;
 }
 #panel.minimized .alpha-badge {
@@ -662,8 +664,21 @@ footer {
 .panel-footer .gh-link:hover { border-color: #365487; color: #fff; }
 .panel-footer .alpha-note { color: var(--muted); }
 #panel.minimized .head-text,
+#panel.minimized .head-toggles,
 #route-panel.minimized h2,
+#route-panel.minimized .head-right,
 #route-panel.minimized .count { display: none; }
+.mini-title { display: none; }
+#panel.minimized .mini-title,
+#route-panel.minimized .mini-title {
+  display: inline-block;
+  color: #dce6f7;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
 /* Телефон: панели на всю ширину, одна сверху, другая снизу */
 @media (max-width: 700px) {
   #panel {
@@ -3502,7 +3517,7 @@ html[dir="rtl"] body { direction: rtl; }
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.8); }
 }
-body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + 44px + 10px); }
+body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--route-mini-width, 44px) + 10px); }
 @media (max-width: 700px) {
   /* На телефоне правая панель внизу; индикатор — вверху справа, когда верхняя панель свёрнута. */
   .activity-indicator { right: 12px; left: auto; top: 12px; }
@@ -3575,10 +3590,10 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + 44px +
   /* Верхняя панель уже слева; индикатор занятия — рядом с её квадратиком, тоже слева. */
   .activity-indicator,
   body:has(#route-panel.minimized) .activity-indicator {
-    left: 64px;
+    left: calc(12px + var(--panel-mini-width, 44px) + 8px);
     right: auto;
     top: 12px;
-    max-width: calc(100vw - 76px);
+    max-width: calc(100vw - var(--panel-mini-width, 44px) - 32px);
   }
   /* Кнопка 2D/3D и кнопки 2D-карты (Север, +, −) — в левом столбце под верхней панелью. */
   #mode-2d-toggle { left: 10px; right: auto; top: calc(46vh + 22px); }
