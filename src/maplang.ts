@@ -1,4 +1,4 @@
-import { UN_LANGS, getLang, type Lang } from './i18n';
+import { UN_LANGS, getLang, t, type Lang } from './i18n';
 
 /**
  * Язык подписей на карте (независимо от языка интерфейса): улицы, остановки, маршруты, города.
@@ -8,19 +8,33 @@ import { UN_LANGS, getLang, type Lang } from './i18n';
 export const MAP_LANG_STORAGE_KEY = 'otc.maplang';
 export const MAP_LANG_PARAM = 'maplang';
 
-/** Языки для подписей на карте: только письменности слева направо (арабская в MapLibre без RTL-плагина не склеивается). */
-export const MAP_LANGS = UN_LANGS.filter((meta) => meta.dir === 'ltr');
+/** Язык подписей на карте: язык из списка или 'orig' — оригинальный тег name как есть, без обработки. */
+export type MapLang = Lang | 'orig';
 
-function normalizeLang(value: string | null | undefined): Lang | null {
+export interface MapLangMeta { code: MapLang; native: string; }
+
+/** Языки для подписей на карте: только письменности слева направо (арабская в MapLibre без RTL-плагина не склеивается) + оригинал. */
+export const MAP_LANGS: MapLangMeta[] = [
+  ...UN_LANGS.filter((meta) => meta.dir === 'ltr').map((meta) => ({ code: meta.code as MapLang, native: meta.native })),
+  { code: 'orig', native: 'Оригинал (name)' },
+];
+
+function normalizeLang(value: string | null | undefined): MapLang | null {
   const code = (value ?? '').trim().toLowerCase().split(/[-_]/)[0];
-  return MAP_LANGS.some((meta) => meta.code === code) ? code as Lang : null;
+  if (code === 'orig' || code === 'original' || code === 'name' || code === 'local') return 'orig';
+  return MAP_LANGS.some((meta) => meta.code === code) ? code as MapLang : null;
 }
 
-let currentMapLang: Lang = 'ru';
+let currentMapLang: MapLang = 'ru';
 let explicitChoice = false;
 
-export function getMapLang(): Lang {
+export function getMapLang(): MapLang {
   return currentMapLang;
+}
+
+/** Код языка для accept-language Nominatim: для «оригинала» нейтрально спрашиваем по-русски. */
+export function nominatimLang(): string {
+  return currentMapLang === 'orig' ? 'ru' : currentMapLang;
 }
 
 /** Пользователь явно выбирал язык карты (иначе он следует за языком интерфейса). */
@@ -28,12 +42,12 @@ export function hasExplicitMapLang(): boolean {
   return explicitChoice;
 }
 
-function readStoredMapLang(): Lang | null {
+function readStoredMapLang(): MapLang | null {
   try { return normalizeLang(localStorage.getItem(MAP_LANG_STORAGE_KEY)); } catch { return null; }
 }
 
 export function initMapLang(): void {
-  let fromUrl: Lang | null = null;
+  let fromUrl: MapLang | null = null;
   try { fromUrl = normalizeLang(new URL(window.location.href).searchParams.get(MAP_LANG_PARAM)); } catch { /* ignore */ }
   const stored = readStoredMapLang();
   if (fromUrl) {
@@ -52,10 +66,14 @@ export function initMapLang(): void {
 
 export function syncMapLangSelect(): void {
   const select = document.getElementById('maplang-select') as HTMLSelectElement | null;
-  if (select) select.value = currentMapLang;
+  if (!select) return;
+  // Подпись пункта «Оригинал (name)» переводим вручную: список строится до запуска наблюдателя i18n.
+  const orig = select.querySelector('option[value="orig"]');
+  if (orig) orig.textContent = t('Оригинал (name)');
+  select.value = currentMapLang;
 }
 
-export function setMapLang(lang: Lang, options?: { persist?: boolean }): void {
+export function setMapLang(lang: MapLang, options?: { persist?: boolean }): void {
   const next = normalizeLang(lang) ?? 'ru';
   const persist = options?.persist !== false;
   const changed = next !== currentMapLang;
@@ -82,11 +100,11 @@ export function initMapLangSelect(): void {
     for (const meta of MAP_LANGS) {
       const option = document.createElement('option');
       option.value = meta.code;
-      option.textContent = meta.native;
+      option.textContent = meta.code === 'orig' ? t('Оригинал (name)') : meta.native;
       select.appendChild(option);
     }
     select.value = currentMapLang;
-    select.addEventListener('change', () => setMapLang(select.value as Lang));
+    select.addEventListener('change', () => setMapLang(select.value as MapLang));
   }
   syncMapLangSelect();
 }
@@ -116,10 +134,10 @@ export function transliterate(text: string): string {
 }
 
 /** Текст на языке карты: для русского — как есть, для остальных — транслит (если это не латиница, она не меняется). */
-export function mapText(text: string | undefined | null, lang: Lang = currentMapLang): string {
+export function mapText(text: string | undefined | null, lang: MapLang = currentMapLang): string {
   const value = (text ?? '').trim();
   if (!value) return '';
-  return lang === 'ru' ? value : transliterate(value);
+  return lang === 'ru' || lang === 'orig' ? value : transliterate(value);
 }
 
 /**
@@ -129,11 +147,13 @@ export function mapText(text: string | undefined | null, lang: Lang = currentMap
  *  3) для остальных языков — транслит исходного name (если name нет — name:en / name:ru).
  * Если ничего нет — пустая строка.
  */
-export function localizedName(tags: Record<string, string> | undefined | null, lang: Lang = currentMapLang): string {
+export function localizedName(tags: Record<string, string> | undefined | null, lang: MapLang = currentMapLang): string {
   if (!tags) return '';
+  const name = (tags.name ?? '').trim();
+  // «Оригинал» — просто тег name как есть, без переводов и транслитерации.
+  if (lang === 'orig') return name;
   const direct = (tags['name:' + lang] ?? '').trim();
   if (direct) return direct;
-  const name = (tags.name ?? '').trim();
   if (lang === 'ru') {
     return name || (tags['name:ru'] ?? '').trim();
   }

@@ -474,7 +474,11 @@
     "🛷 Ватрушки/снежный парк",
     "⛷️ Трамплин",
     "Язык карты",
-    "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит"
+    "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит",
+    "Оригинал (name)",
+    "Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.",
+    "Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.",
+    "Данные и подложка © участники OpenStreetMap (openstreetmap.org/copyright)."
   ],
   "translations": {
     "en": {
@@ -951,7 +955,11 @@
       "🛷 Ватрушки/снежный парк": "🛷 Tubing / snow park",
       "⛷️ Трамплин": "⛷️ Ski jump",
       "Язык карты": "Map language",
-      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "Language of names on the map (streets, stops, cities); falls back to transliteration if missing"
+      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "Language of names on the map (streets, stops, cities); falls back to transliteration if missing",
+      "Оригинал (name)": "Original (name)",
+      "Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.": "Data © OpenStreetMap contributors. Basemap © Esri. Labels © OpenFreeMap.",
+      "Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.": "Data and basemap © OpenStreetMap contributors. Labels © OpenFreeMap.",
+      "Данные и подложка © участники OpenStreetMap (openstreetmap.org/copyright).": "Data and basemap © OpenStreetMap contributors (openstreetmap.org/copyright)."
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1427,7 +1435,11 @@
       "🛷 Ватрушки/снежный парк": "🛷 تزلج بالأطواق / حديقة ثلجية",
       "⛷️ Трамплин": "⛷️ منصة قفز",
       "Язык карты": "لغة الخريطة",
-      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "لغة الأسماء على الخريطة (الشوارع، المواقف، المدن)؛ عند غياب الترجمة تُستخدم الكتابة الصوتية"
+      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "لغة الأسماء على الخريطة (الشوارع، المواقف، المدن)؛ عند غياب الترجمة تُستخدم الكتابة الصوتية",
+      "Оригинал (name)": "الاسم الأصلي (name)",
+      "Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.": "البيانات © مساهمو OpenStreetMap. الخريطة الأساسية © Esri. التسميات © OpenFreeMap.",
+      "Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.": "البيانات والخريطة الأساسية © مساهمو OpenStreetMap. التسميات © OpenFreeMap.",
+      "Данные и подложка © участники OpenStreetMap (openstreetmap.org/copyright).": "البيانات والخريطة الأساسية © مساهمو OpenStreetMap (openstreetmap.org/copyright)."
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -1903,7 +1915,11 @@
       "🛷 Ватрушки/снежный парк": "🛷 雪圈/雪地公园",
       "⛷️ Трамплин": "⛷️ 跳台滑雪",
       "Язык карты": "地图语言",
-      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "地图上的名称语言（街道、车站、城市）；缺少译名时使用音译"
+      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "地图上的名称语言（街道、车站、城市）；缺少译名时使用音译",
+      "Оригинал (name)": "原始名称 (name)",
+      "Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.": "数据 © OpenStreetMap 贡献者。底图 © Esri。标注 © OpenFreeMap。",
+      "Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.": "数据与底图 © OpenStreetMap 贡献者。标注 © OpenFreeMap。",
+      "Данные и подложка © участники OpenStreetMap (openstreetmap.org/copyright).": "数据与底图 © OpenStreetMap 贡献者（openstreetmap.org/copyright）。"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2379,7 +2395,11 @@
       "🛷 Ватрушки/снежный парк": "🛷 Luge sur bouée / snow park",
       "⛷️ Трамплин": "⛷️ Tremplin de saut",
       "Язык карты": "Langue de la carte",
-      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "Langue des noms sur la carte (rues, arrêts, villes) ; translittération si la traduction est absente"
+      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "Langue des noms sur la carte (rues, arrêts, villes) ; translittération si la traduction est absente",
+      "Оригинал (name)": "Original (name)",
+      "Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.": "Données © contributeurs OpenStreetMap. Fond de carte © Esri. Libellés © OpenFreeMap.",
+      "Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.": "Données et fond de carte © contributeurs OpenStreetMap. Libellés © OpenFreeMap.",
+      "Данные и подложка © участники OpenStreetMap (openstreetmap.org/copyright).": "Données et fond de carte © contributeurs OpenStreetMap (openstreetmap.org/copyright)."
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -2855,7 +2875,11 @@
       "🛷 Ватрушки/снежный парк": "🛷 Trineos inflables / snow park",
       "⛷️ Трамплин": "⛷️ Trampolín de esquí",
       "Язык карты": "Idioma del mapa",
-      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "Idioma de los nombres en el mapa (calles, paradas, ciudades); si no hay traducción, transliteración"
+      "Язык названий на карте (улицы, остановки, города); если перевода нет — транслит": "Idioma de los nombres en el mapa (calles, paradas, ciudades); si no hay traducción, transliteración",
+      "Оригинал (name)": "Original (name)",
+      "Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.": "Datos © colaboradores de OpenStreetMap. Mapa base © Esri. Etiquetas © OpenFreeMap.",
+      "Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.": "Datos y mapa base © colaboradores de OpenStreetMap. Etiquetas © OpenFreeMap.",
+      "Данные и подложка © участники OpenStreetMap (openstreetmap.org/copyright).": "Datos y mapa base © colaboradores de OpenStreetMap (openstreetmap.org/copyright)."
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",

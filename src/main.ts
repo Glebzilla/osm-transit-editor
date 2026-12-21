@@ -44,7 +44,7 @@ import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type Feedbac
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
 import { OsmVersionConflictError, osmChangeFromOsm, parseOsmDiffResult, uploadOsmChange, type OsmUploadResult, type OsmVersionConflict } from './changeset';
 import { initI18n, t, tFormat, type Lang } from './i18n';
-import { initMapLang, initMapLangSelect, setMapLang, hasExplicitMapLang, getMapLang } from './maplang';
+import { initMapLang, initMapLangSelect, setMapLang, hasExplicitMapLang, nominatimLang, syncMapLangSelect } from './maplang';
 import { Map2D, Map2DMarker, is2DPreferred, save2DPreference } from './render/map2d';
 import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 import { geofabrikTaginfoBase } from './taginfo-regions';
@@ -1056,7 +1056,7 @@ async function resolveCityForPoint(lat: number, lon: number, timeoutMs = 5000): 
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=' + getMapLang() + '&lat='
+    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=' + nominatimLang() + '&lat='
       + lat.toFixed(6) + '&lon=' + lon.toFixed(6);
     const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
     window.clearTimeout(timer);
@@ -1733,7 +1733,7 @@ async function quickJump(): Promise<void> {
   }
   setMsg(tFormat('Поиск «{text}»…', { text }));
   try {
-    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=' + getMapLang() + '&q='
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=' + nominatimLang() + '&q='
       + encodeURIComponent(text);
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -14079,7 +14079,7 @@ async function updateWelcomeLocation(): Promise<void> {
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 6000);
-    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=' + getMapLang() + '&lat='
+    const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=' + nominatimLang() + '&lat='
       + lat.toFixed(6) + '&lon=' + lon.toFixed(6);
     const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
     window.clearTimeout(timer);
@@ -14184,7 +14184,7 @@ async function welcomeJump(): Promise<void> {
   }
   setMsg(tFormat('Поиск «{text}»…', { text }));
   try {
-    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=' + getMapLang() + '&q='
+    const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&accept-language=' + nominatimLang() + '&q='
       + encodeURIComponent(text);
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -23700,6 +23700,7 @@ function bindUi(): void {
     if (modules3d) xmas3d.setData(xmasPreviewData());
     // Язык карты, если его не выбирали отдельно, следует за языком интерфейса.
     if (!hasExplicitMapLang()) setMapLang((event as CustomEvent).detail as Lang, { persist: false });
+    else syncMapLangSelect(); // обновить перевод подписи «Оригинал (name)» в списке
   });
   // Отдельный выбор языка карты (подписей на карте): обновляем подписи городов/стран из тайлов и свои подписи.
   window.addEventListener('otc-maplang', () => applyMapLanguage());
