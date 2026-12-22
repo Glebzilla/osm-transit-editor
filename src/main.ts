@@ -10651,9 +10651,9 @@ function wayAttachInfo(wayId: number, point: LonLat): CreatedStop['attachWay'] |
 }
 
 const PRO_TIPS = [
-  '🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, geo-ссылка, «Поделиться» и «Открыть в картах».',
+  '🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, «Скопировать ссылку на место», «Поделиться» и «Открыть в картах».',
   '📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: скопировать geo-ссылку, поделиться местом или открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone).',
-  '🔗 geo-ссылка из меню карты выглядит как geo:широта,долгота?z=15 — её можно сохранить или отправить в чат и открыть в Яндекс.Картах, 2ГИС или Google Maps.',
+  '🔗 На телефоне geo-ссылка вида geo:широта,долгота?z=15 открывается в Яндекс.Картах, 2ГИС или Google Maps, а на компьютере вместо неё копируется обычная https-ссылка openstreetmap.org — она работает в любом браузере и чате.',
   '🏷️ Правый клик по строке тега открывает OSM Wiki, Tag History и Taginfo для этого ключа.',
   '🗺️ В «Данных» есть подложка «Топокарта»: схематичные значки фонарей, вышек, растительности и POI, сезонные цвета и подписи в стиле топографической карты.',
   '🌲 Сезон растительности зависит от полушария: в южном зима и лето меняются местами, а в тропиках (широта до 23,44°) зелень круглый год.',
@@ -24889,6 +24889,7 @@ function bindUi(): void {
   // поделиться geo-ссылкой или открыть точку в приложении карт.
   const mapMenuEl = document.getElementById('map-menu') as HTMLDivElement;
   const coarsePointerQuery = window.matchMedia('(pointer: coarse)');
+  const mobileMapMenu = coarsePointerQuery.matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   const hideMapMenu = (): void => {
     mapMenuEl.classList.add('hidden');
     mapMenuEl.textContent = '';
@@ -24960,7 +24961,7 @@ function bindUi(): void {
     });
     // На телефоне «Открыть в картах» сразу передаёт точку в приложение карт:
     // Android понимает geo:, iPhone — ссылку Apple Maps.
-    if (coarsePointerQuery.matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {
+    if (mobileMapMenu) {
       mapMenuItem('Открыть в картах', 'Открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone)', () => {
         const isApple = /iPhone|iPad|iPod/i.test(navigator.userAgent)
           || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -24973,18 +24974,28 @@ function bindUi(): void {
         }
       });
     }
-    mapMenuItem('Скопировать geo-ссылку', 'Скопировать ссылку вида geo:широта,долгота?z=18 в буфер обмена', () => {
-      void copyTextToClipboard(geoUri).then((ok) => {
-        setStatus(t(ok ? 'geo-ссылка скопирована' : 'Не удалось скопировать ссылку'), ok ? 'info' : 'error');
+    // На телефоне полезна geo-ссылка (её открывают приложения карт), а на компьютере —
+    // обычная https-ссылка OSM: она кликабельна в браузере и чатах на любом устройстве.
+    if (mobileMapMenu) {
+      mapMenuItem('Скопировать geo-ссылку', 'Скопировать ссылку вида geo:широта,долгота?z=18 в буфер обмена', () => {
+        void copyTextToClipboard(geoUri).then((ok) => {
+          setStatus(t(ok ? 'geo-ссылка скопирована' : 'Не удалось скопировать ссылку'), ok ? 'info' : 'error');
+        });
       });
-    });
+    } else {
+      mapMenuItem('Скопировать ссылку на место', 'Скопировать https-ссылку на openstreetmap.org с координатами и масштабом — откроется в браузере на любом устройстве', () => {
+        void copyTextToClipboard(osmUrl).then((ok) => {
+          setStatus(t(ok ? 'Ссылка на место скопирована' : 'Не удалось скопировать ссылку'), ok ? 'info' : 'error');
+        });
+      });
+    }
     mapMenuItem('Поделиться местом…', 'Отправить ссылку на точку через системное меню «Поделиться»', () => {
       void (async () => {
         if (typeof navigator.share === 'function') {
           try {
             await navigator.share({
               title: t('Точка на карте'),
-              text: geoUri + '\n' + osmUrl,
+              text: mobileMapMenu ? geoUri + '\n' + osmUrl : osmUrl,
             });
             return;
           } catch (err) {
