@@ -1928,6 +1928,10 @@ function setMode(mode: UiMode): void {
     renderStopEdit();
   }
   if (mode !== 'route') {
+    if (modifyStartPick) {
+      modifyStartPick = null;
+      map.getCanvas().style.cursor = '';
+    }
     if (addMemberMode) setAddMemberMode(false);
     if (routeStopsEdit) {
       if (routeStopsEditDirty) stopsEditNameRelationId = routeStopsEdit.relationId;
@@ -2098,6 +2102,7 @@ function currentActivityState(): { text: string; active: boolean } {
   if (fleetFollow) return { text: 'Слежение за моделью', active: true };
   if (fleetActive()) return { text: 'Транспорт по маршрутам', active: true };
   if (routeStopsEdit) return { text: 'Добавление/удаление остановок из маршрута', active: true };
+  if (modifyStartPick) return { text: 'Выбор точки старта изменения маршрута', active: true };
   if (driving) {
     if (routeRedraw) return { text: 'Перерисовка маршрута', active: true };
     if (routeModification) return { text: routeModification.copy ? 'Создание копии маршрута' : 'Изменение маршрута', active: true };
@@ -2128,7 +2133,7 @@ function currentActivityState(): { text: string; active: boolean } {
 }
 /** Есть ли что выходить: активный режим, который Esc/⏹ завершают с обычным сохранением или отменой. */
 function hasActiveInteractionToExit(): boolean {
-  return !!(driving || routeModification || routeRedraw || routeStopsEdit || routeNewStopDraft || addMemberMode
+  return !!(driving || routeModification || routeRedraw || routeStopsEdit || routeNewStopDraft || addMemberMode || modifyStartPick
     || pickingStart || pickingDraftCut || routeRun || fleetFollow || addStopMode || xmasAddMode
     || (roadNodeEdit && (moveTargetRoadNode !== null || roadInsertMode)) || isMoving());
 }
@@ -5364,7 +5369,8 @@ interface RouteModificationState {
   group: RouteGroup;
   relationId: number;
   startStopIndex: number;
-  startNodeId: number;
+  /** Стартовая stop_position; null — старт с произвольной точки на линии. */
+  startNodeId: number | null;
   startPoint: LonLat;
   startLabel: string;
   /** Изменённые свойства маршрута из окна «Изменение маршрута». */
@@ -5384,6 +5390,15 @@ interface RouteCopyContext {
   ebusType?: string;
 }
 let routeModification: RouteModificationState | null = null;
+/** Ожидание клика по линии маршрута для выбора произвольной точки старта изменения. */
+interface ModifyStartPickState {
+  group: RouteGroup;
+  relationId: number;
+  props?: RoutePropEdits;
+  copy?: boolean;
+  copyEbusType?: string;
+}
+let modifyStartPick: ModifyStartPickState | null = null;
 let routeCopy: RouteCopyContext | null = null;
 /** Полная перерисовка существующего маршрута: запись с нуля, замена всех членов отношения. */
 interface RouteRedrawState {
@@ -5733,6 +5748,10 @@ async function openModifyModal(options?: { copyProps?: RoutePropEdits; copyEbusT
       option.textContent = (idx + 1) + '. ' + entry.label;
       select.appendChild(option);
     });
+    const anyPoint = document.createElement('option');
+    anyPoint.value = 'custom';
+    anyPoint.textContent = t('📍 Любая точка на линии маршрута');
+    select.appendChild(anyPoint);
   }
   const trimSelect = document.getElementById('modify-trim-stop') as HTMLSelectElement | null;
   if (trimSelect) {
@@ -5764,11 +5783,33 @@ function startModificationFromModal(): void {
   const group = selectedGroup();
   if (!group || !isTransitGroup(group)) return;
   const select = document.getElementById('modify-start-stop') as HTMLSelectElement | null;
-  const idx = Number(select?.value ?? '-1');
+  const rawStart = select?.value ?? '';
+  const copyInfo = routeCopy;
+  const modalProps = readModifyProps();
+  const finalProps: RoutePropEdits = copyInfo
+    ? { ...modalProps, ...(copyInfo.ebusType ? { ebusType: copyInfo.ebusType } : {}) }
+    : modalProps;
+  if (rawStart === 'custom') {
+    modifyStartPick = {
+      group,
+      relationId: group.relation.id,
+      props: finalProps,
+      ...(copyInfo ? { copy: true, copyEbusType: copyInfo.ebusType } : {}),
+    };
+    routeCopy = null;
+    closeModifyModal();
+    if (uiMode !== 'route') setMode('route');
+    map.getCanvas().style.cursor = 'crosshair';
+    const msg = 'Кликните по линии маршрута в месте, с которого начинаем изменение (Esc — отмена)';
+    setDriveStatus(msg);
+    setStatus(msg);
+    return;
+  }
+  const idx = Number(rawStart);
   const groups = extractStopGroupsForModify(group.relation);
   const error = document.getElementById('modify-error');
   if (!Number.isInteger(idx) || idx < 0 || idx >= groups.length || groups[idx].stopId === null) {
-    if (error) error.textContent = 'Выберите остановку';
+    if (error) error.textContent = 'Выберите остановку или точку на линии';
     return;
   }
   const startStopId = groups[idx].stopId!;
@@ -5782,11 +5823,6 @@ function startModificationFromModal(): void {
     if (error) error.textContent = 'Выберите остановку, после которой есть куда вернуться на маршрут';
     return;
   }
-  const copyInfo = routeCopy;
-  const modalProps = readModifyProps();
-  const finalProps: RoutePropEdits = copyInfo
-    ? { ...modalProps, ...(copyInfo.ebusType ? { ebusType: copyInfo.ebusType } : {}) }
-    : modalProps;
   routeModification = {
     group,
     relationId: group.relation.id,
@@ -5808,6 +5844,102 @@ function startModificationFromModal(): void {
   newRouteKind = null;
   resumeDraftDirectly = false;
   selectedRouteKey = routeModification.group.key;
+  if (uiMode !== 'route') setMode('route');
+  render();
+  void startDrive();
+}
+
+function cancelModifyStartPick(message?: string): void {
+  if (!modifyStartPick) return;
+  modifyStartPick = null;
+  map.getCanvas().style.cursor = '';
+  const msg = message ?? 'Выбор точки старта изменения отменён';
+  setDriveStatus(msg);
+  setStatus(msg);
+}
+
+/** Клик по линии маршрута в режиме выбора произвольной точки старта изменения. */
+function pickModifyStartAt(lng: number, lat: number): void {
+  const pick = modifyStartPick;
+  if (!pick) return;
+  const relation = data.relations.get(pick.relationId) ?? pick.group.relation;
+  const entries = orientedRelationChain(relation);
+  if (entries.length === 0) {
+    setDriveStatus('У маршрута нет загруженной линии — выберите остановку');
+    return;
+  }
+  const click: LonLat = [lng, lat];
+  const proj = projectPointOnChainDetailed(entries, click);
+  if (!proj || proj.dist > 60) {
+    setDriveStatus('Кликните ближе к линии маршрута (не дальше ~60 м от неё)');
+    return;
+  }
+  const groups = extractStopGroupsForModify(relation);
+  const stops: Array<{ index: number; stopId: number; point: LonLat; distance: number; near: number }> = [];
+  for (let i = 0; i < groups.length; i++) {
+    const groupItem = groups[i];
+    if (groupItem.stopId === null) continue;
+    const point = liveNodePoint(groupItem.stopId);
+    if (!point) continue;
+    const sp = projectPointOnChainDetailed(entries, point);
+    if (!sp) continue;
+    stops.push({
+      index: i,
+      stopId: groupItem.stopId,
+      point,
+      distance: sp.distance,
+      near: distanceMeters(point, proj.nearest),
+    });
+  }
+  // Клик рядом с остановкой считаем стартом с этой остановки (без лишнего разрезания way).
+  const nearStop = stops.find((stop) => stop.near <= 2);
+  let startStopIndex = -1;
+  let startNodeId: number | null = null;
+  let startPoint: LonLat = [proj.nearest[0], proj.nearest[1]];
+  let startLabel = 'точка на линии';
+  if (nearStop) {
+    startStopIndex = nearStop.index;
+    startNodeId = nearStop.stopId;
+    startPoint = [nearStop.point[0], nearStop.point[1]];
+    startLabel = stopLabelForModify(nearStop.stopId);
+  } else {
+    let bestDist = -Infinity;
+    for (const stop of stops) {
+      if (stop.distance <= proj.distance + 1 && stop.distance > bestDist) {
+        bestDist = stop.distance;
+        startStopIndex = stop.index;
+      }
+    }
+  }
+  const hasReturnStop = groups.slice(startStopIndex + 1).some((item) => item.stopId !== null);
+  if (!hasReturnStop) {
+    setDriveStatus('После этой точки на линии нет остановки для возврата — кликните раньше по маршруту или используйте «Продлить в конец»');
+    return;
+  }
+  const mod: RouteModificationState = {
+    group: pick.group,
+    relationId: relation.id,
+    startStopIndex,
+    startNodeId,
+    startPoint: [startPoint[0], startPoint[1]],
+    startLabel,
+    props: pick.props,
+    ...(pick.copy ? { copy: true, copyEbusType: pick.copyEbusType } : {}),
+  };
+  modifyStartPick = null;
+  map.getCanvas().style.cursor = '';
+  routeModification = mod;
+  routeCopy = null;
+  closeModifyModal();
+  draft = null;
+  updateDraftLine([]);
+  startStopCandidate = null;
+  startPlatformCandidate = null;
+  startPoint = [startPoint[0], startPoint[1]];
+  startLabel = mod.startLabel;
+  newRouteKind = null;
+  resumeDraftDirectly = false;
+  selectedRouteKey = pick.group.key;
   if (uiMode !== 'route') setMode('route');
   render();
   void startDrive();
@@ -7772,13 +7904,22 @@ async function applyRouteModification(): Promise<void> {
       }
     }
     const requests: SplitRequest[] = [];
-    const addCut = (wayId: number, point: LonLat, nodeId: number): void => {
+    const addCut = (wayId: number, point: LonLat, nodeId: number | null): void => {
       const way = oldData.ways.get(wayId);
-      const node = oldData.nodes.get(nodeId);
-      if (!way || !node) return;
-      if (requests.some((r) => r.wayId === wayId && r.cutNode?.id === node.id)) return;
+      if (!way) return;
+      if (nodeId !== null) {
+        const node = oldData.nodes.get(nodeId);
+        if (!node) return;
+        if (requests.some((r) => r.wayId === wayId && r.cutNode?.id === node.id)) return;
+        if (cutNeeded(way, oldData, point)) {
+          requests.push({ wayId, point, end: 'way', cutNode: { id: node.id, lon: point[0], lat: point[1], version: node.version, tags: node.tags } });
+        }
+        return;
+      }
+      // Старт с произвольной точки на линии: режем way в этой точке без привязки к stop_position.
+      if (requests.some((r) => r.wayId === wayId && distanceMeters(r.point, point) < 1.5)) return;
       if (cutNeeded(way, oldData, point)) {
-        requests.push({ wayId, point, end: 'way', cutNode: { id: node.id, lon: point[0], lat: point[1], version: node.version, tags: node.tags } });
+        requests.push({ wayId, point, end: 'way' });
       }
     };
     addCut(startProj.wayId, modStartPoint, mod.startNodeId);
@@ -8413,6 +8554,10 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
 }
 
 function cancelModification(): void {
+  if (modifyStartPick) {
+    modifyStartPick = null;
+    map.getCanvas().style.cursor = '';
+  }
   document.getElementById('modify-finish-modal')?.classList.add('hidden');
   document.getElementById('modify-return-btn')?.classList.add('hidden');
   document.getElementById('modify-minimap')?.classList.add('hidden');
@@ -24970,6 +25115,10 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    if (modifyStartPick) {
+      pickModifyStartAt(event.lngLat.lng, event.lngLat.lat);
+      return;
+    }
     if (routeStopsEdit) {
       if (routeStopsEditAddPending) createRouteStopInVisualMode(event.lngLat.lng, event.lngLat.lat);
       else toggleVisualRouteStop(event.lngLat.lng, event.lngLat.lat);
@@ -25957,6 +26106,11 @@ function bindUi(): void {
       }
     }
     if (event.code === 'Escape' || event.key === 'Escape') {
+      if (modifyStartPick) {
+        event.preventDefault();
+        cancelModifyStartPick();
+        return;
+      }
       if (!document.getElementById('route-name-modal')?.classList.contains('hidden')) {
         event.preventDefault();
         closeRouteNameModal(false);
@@ -26162,7 +26316,7 @@ interface LocalDraftV1 {
   counters: { nextTempId: number; nextPlatformId: number; nextXmasId: number; nextRoadNodeId: number; nextAreaId: number; nextMasterTempId: number };
   draft: RouteDraft | null;
   draftSnapshot: { ways: number; stops: number } | null;
-  routeModification: null | { relationId: number; startStopIndex: number; startNodeId: number; startPoint: [number, number]; startLabel: string; props?: RoutePropEdits; extension?: 'start' | 'end' };
+  routeModification: null | { relationId: number; startStopIndex: number; startNodeId: number | null; startPoint: [number, number]; startLabel: string; props?: RoutePropEdits; extension?: 'start' | 'end' };
   routeRedraw?: null | { relationId: number; props?: RoutePropEdits; copy?: boolean; copyEbusType?: string };
   pendingModifiedRouteXmlParts: string[];
   importedOsmParts?: string[];
@@ -26784,7 +26938,7 @@ function restoreLocalDraftIfNeeded(): void {
           group,
           relationId: mod.relationId,
           startStopIndex: mod.startStopIndex,
-          startNodeId: mod.startNodeId,
+          startNodeId: mod.startNodeId ?? null,
           startPoint: [mod.startPoint[0], mod.startPoint[1]],
           startLabel: mod.startLabel,
           ...(mod.props ? { props: JSON.parse(JSON.stringify(mod.props)) as RoutePropEdits } : {}),
