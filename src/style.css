@@ -3990,3 +3990,9 @@ body #info-panel.collapsed .info-title,
   cursor: default;
   box-shadow: none;
 }
+
+/* stop_area: список stop_position и добавление существующей остановки */
+#area-add-stop { display: none; width: 100%; margin-bottom: 6px; }
+#stop-edit.area-mode #area-add-stop:not(.hidden) { display: block; }
+#area-add-stop.active { background: #2b4a86; border-color: #4f7fe0; color: #fff; }
+#area-members { overflow-wrap: anywhere; }
