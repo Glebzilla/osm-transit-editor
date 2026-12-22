@@ -2178,7 +2178,9 @@ function applyViewLayers(): void {
   // Слежение за моделькой живёт только в режиме «Транспорт»: ушли с него — отпускаем.
   if (!fleetOn) releaseFleetFollow(false);
   fleet3d.setVisible(fleetOn);
-  routes3d.setVisible(routesLayerOn && !fleetOn);
+  // В «Остановках» выбранный маршрут показываем даже при выключенном чипе «Маршруты».
+  const forceStopsRoute = stopsForcedRouteGroup() !== null;
+  routes3d.setVisible((routesLayerOn || forceStopsRoute) && !fleetOn);
   if (!fleetOn && fleetPaused) {
     fleetPaused = false;
     fleet3d.setPaused(false);
@@ -2298,8 +2300,27 @@ function routeRelations(): OsmRelation[] {
     .filter((r): r is OsmRelation => !!r && !deletedRelations.has(r.id));
 }
 
+function allRouteGroups(): RouteGroup[] {
+  return groupRoutes(routeRelations());
+}
+
 function visibleGroups(): RouteGroup[] {
-  return groupRoutes(routeRelations()).filter((group) => activeModes.has(group.mode));
+  return allRouteGroups().filter((group) => activeModes.has(group.mode));
+}
+
+/**
+ * В режиме «Остановки» выбранный маршрут подсвечивается принудительно, даже если его
+ * тип выключен фильтром чипов или слой «Маршруты» выключен в настройках.
+ */
+function stopsForcedRouteGroup(): RouteGroup | null {
+  if (uiMode !== 'stops' || !selectedRouteKey) return null;
+  const found = allRouteGroups().find((group) => group.key === selectedRouteKey);
+  if (found) return found;
+  // На случай, если маршрут есть в data, но ещё не попал в routeIds.
+  const extra = groupRoutes(
+    [...data.relations.values()].filter((rel) => rel.tags.type === 'route' && !deletedRelations.has(rel.id)),
+  );
+  return extra.find((group) => group.key === selectedRouteKey) ?? null;
 }
 
 /** Маршруты ОТ (автобус/трамвай/троллейбус/ЖД) — только они попадают в список маршрутов. */
@@ -9049,7 +9070,10 @@ function updateRoutePanel(): void {
     && !groups.some((group) => group.key === selectedGroupItem.key)) {
     groups.unshift(selectedGroupItem);
   }
-  if (selectedInView && !allGroups.some((group) => group.key === selectedRouteKey)) {
+  if (selectedInView && !allGroups.some((group) => group.key === selectedRouteKey)
+    && !(uiMode === 'stops' && stopsForcedRouteGroup() !== null)) {
+    // В «Остановках» выбранный маршрут не сбрасываем, даже если он скрыт фильтрами:
+    // его линия принудительно подсвечивается на карте.
     selectedRouteKey = null;
     selectedRouteRelationId = null;
     routes3d.setSelected(null, false);
@@ -9626,13 +9650,23 @@ function render(): void {
     const modKey = routeModification.group.key;
     drawGroups = allDrawGroups.filter((group) => group.relation.id === modId || group.key === modKey);
   }
+  // Режим «Остановки»: выбранный маршрут рисуем принудительно, даже если он скрыт
+  // фильтром типов транспорта или выключенным чипом «Маршруты».
+  const forcedStopsGroup = stopsForcedRouteGroup();
+  if (forcedStopsGroup) {
+    if (!routesLayerOn) {
+      drawGroups = [forcedStopsGroup];
+    } else if (!drawGroups.some((group) => group.key === forcedStopsGroup.key)) {
+      drawGroups = [...drawGroups, forcedStopsGroup];
+    }
+  }
   // подсвечиваем ровно один объект: либо выбранную платформу, либо ничего
   const activePlatform = selectedExistingPlatform
     ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
     : null;
-  const selectedGroup = selectedRouteKey
+  const selectedGroup = forcedStopsGroup ?? (selectedRouteKey
     ? visibleGroups().find((group) => group.key === selectedRouteKey) ?? null
-    : null;
+    : null);
   // Подсветка остановок выбранного маршрута — только для маршрутов ОТ.
   const routeStops = selectedGroup && isTransitGroup(selectedGroup)
     ? new Set(selectedGroup.relation.members
