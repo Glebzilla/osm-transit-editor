@@ -10651,7 +10651,7 @@ function wayAttachInfo(wayId: number, point: LonLat): CreatedStop['attachWay'] |
 }
 
 const PRO_TIPS = [
-  '🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, «Скопировать координаты» и «Поделиться».',
+  '🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, лицензионно чистые панорамы (в России — Яндекс.Панорамы, в других странах — Mapillary, KartaView и Panoramax), копирование координат или ссылки и «Поделиться».',
   '📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: «Открыть в приложении карт» (на Android появится выбор приложения, например OsmAnd или Яндекс.Карты), скопировать ссылку на openstreetmap.org или поделиться местом.',
   '🔗 На компьютере «Скопировать координаты» копирует широту и долготу точки (например, 55.774567, 49.101234) — их можно вставить в поиск карт; на телефоне «Скопировать ссылку на место» копирует https-ссылку openstreetmap.org, а «Открыть в приложении карт» передаёт точку в приложение через geo:.',
   '🏷️ Правый клик по строке тега открывает OSM Wiki, Tag History и Taginfo для этого ключа.',
@@ -24971,12 +24971,27 @@ function bindUi(): void {
       setStatus(t('Открываю JOSM… (нужен включённый Remote control в JOSM)'), 'loading');
       window.open(url, '_blank', 'noopener');
     });
-    mapMenuItem('Открыть Яндекс Панорамы здесь', 'Открыть панорамы Яндекса в этой точке карты', () => {
-      const point = lng.toFixed(6) + ',' + lat.toFixed(6);
-      const bearing = ((map.getBearing() % 360) + 360) % 360;
-      const params = 'll=' + point + '&z=18&l=stv%2Csta&panorama%5Bpoint%5D=' + point
-        + '&panorama%5Bdirection%5D=' + bearing.toFixed(1) + '%2C0&panorama%5Bspan%5D=120%2C60';
-      window.open('https://yandex.ru/maps/?' + params, '_blank', 'noopener');
+    // Панорамы: Яндекс.Панорамы показываем только в России (там их использование в OSM
+    // подтверждено разрешением Яндекса); в остальных странах — лицензионно чистые
+    // Mapillary, KartaView и Panoramax, разрешённые для OSM.
+    if (detectedCountryCode === 'ru') {
+      mapMenuItem('Открыть Яндекс Панорамы здесь', 'Открыть панорамы Яндекса в этой точке карты (разрешено для OSM в России)', () => {
+        const point = lng.toFixed(6) + ',' + lat.toFixed(6);
+        const bearing = ((map.getBearing() % 360) + 360) % 360;
+        const params = 'll=' + point + '&z=18&l=stv%2Csta&panorama%5Bpoint%5D=' + point
+          + '&panorama%5Bdirection%5D=' + bearing.toFixed(1) + '%2C0&panorama%5Bspan%5D=120%2C60';
+        window.open('https://yandex.ru/maps/?' + params, '_blank', 'noopener');
+      });
+    }
+    const panoZoom = Math.round(zoom);
+    mapMenuItem('Открыть Mapillary здесь', 'Открыть панорамы Mapillary в этой точке (лицензия CC BY-SA, разрешено для OSM)', () => {
+      window.open('https://www.mapillary.com/app/?lat=' + latStr + '&lng=' + lngStr + '&z=' + panoZoom, '_blank', 'noopener');
+    });
+    mapMenuItem('Открыть KartaView здесь', 'Открыть панорамы KartaView в этой точке (лицензия CC BY-SA, разрешено для OSM)', () => {
+      window.open('https://kartaview.org/map/@' + latStr + ',' + lngStr + ',' + panoZoom + 'z', '_blank', 'noopener');
+    });
+    mapMenuItem('Открыть Panoramax здесь', 'Открыть панорамы Panoramax в этой точке (открытая федеративная платформа, свободные лицензии)', () => {
+      window.open('https://api.panoramax.xyz/#map=' + panoZoom + '/' + latStr + '/' + lngStr, '_blank', 'noopener');
     });
     // На телефоне пункт меню — настоящая ссылка: на Android geo: открывает системный
     // выбор приложения карт (OsmAnd, Яндекс.Карты, 2ГИС, Google Maps…), на iPhone —
