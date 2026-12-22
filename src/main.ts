@@ -7615,7 +7615,9 @@ async function offerRouteNameSuggestion(relationId: number): Promise<boolean> {
   const modal = document.getElementById('route-name-modal');
   const list = document.getElementById('route-name-options');
   const currentEl = document.getElementById('route-name-current-value');
+  const hintEl = document.getElementById('route-name-hint');
   if (!modal || !list) return false;
+  if (hintEl) hintEl.textContent = t('Текущее название не совпадает с автоназванием по шаблону. Выберите подходящий вариант:');
   if (currentEl) currentEl.textContent = current || '—';
   list.textContent = '';
   routeNameModalSelected = choices[0].value;
@@ -12156,29 +12158,24 @@ function commitStopTags(field: string): void {
   stopTagsBaseline = after;
   const name = target.name;
   const label = 'тег ' + field + ' у «' + name + '»';
-  const routeUpdates = terminalRouteTagUpdates(
-    target,
-    String(before.name ?? ''),
-    String(after.name ?? ''),
-  );
-  const undoRouteTags = routeUpdates.map((update) => ({ id: update.id, tags: update.before }));
-  const redoRouteTags = routeUpdates.map((update) => ({ id: update.id, tags: update.after }));
   pushHistory(label, () => {
     target.setTags({ ...before });
     stopTagsTargetKey = null;
     updateExportButton();
     updateAutoRouteTags();
-    applyTerminalRouteTagUpdates(undoRouteTags);
     renderStopTags();
   }, () => {
     target.setTags({ ...after });
     stopTagsTargetKey = null;
     updateExportButton();
     updateAutoRouteTags();
-    applyTerminalRouteTagUpdates(redoRouteTags);
     renderStopTags();
   });
-  applyTerminalRouteTagUpdates(redoRouteTags);
+  const oldName = String(before.name ?? '');
+  const newName = String(after.name ?? '');
+  if (oldName.trim() !== newName.trim()) {
+    queueTerminalRouteNamePrompts(target, oldName, newName);
+  }
   renderStopVisualEditor();
 }
 
@@ -12355,6 +12352,72 @@ function applyTerminalRouteTagUpdates(updates: Array<{ id: number; tags: Record<
   updateMasterDock();
   updateExportButton();
   scheduleLocalDraftSave();
+}
+
+/** Модальное подтверждение обновления названия одного маршрута (по очереди для каждого затронутого). */
+function promptTerminalRouteNameUpdate(update: TerminalRouteTagUpdate): Promise<string | null> {
+  const modal = document.getElementById('route-name-modal');
+  const list = document.getElementById('route-name-options');
+  if (!modal || !list) return Promise.resolve(null);
+  const currentEl = document.getElementById('route-name-current-value');
+  const hintEl = document.getElementById('route-name-hint');
+  if (hintEl) {
+    hintEl.textContent = t('Текущее название не совпадает с автоназванием по шаблону. Выберите подходящий вариант:')
+      + ' · relation #' + update.id;
+  }
+  if (currentEl) currentEl.textContent = (update.before.name ?? '').trim() || '—';
+  const suggested = (update.after.name ?? '').trim();
+  list.textContent = '';
+  routeNameModalSelected = suggested;
+  const label = document.createElement('label');
+  label.className = 'route-name-option';
+  const input = document.createElement('input');
+  input.type = 'radio';
+  input.name = 'route-name-choice';
+  input.value = suggested;
+  input.checked = true;
+  const text = document.createElement('span');
+  text.className = 'route-name-option-text';
+  const lab = document.createElement('span');
+  lab.className = 'route-name-option-label';
+  lab.textContent = t('Новое название');
+  const val = document.createElement('span');
+  val.className = 'route-name-option-value';
+  val.textContent = suggested;
+  text.append(lab, val);
+  label.append(input, text);
+  list.appendChild(label);
+  return new Promise<string | null>((resolve) => {
+    routeNameModalResolve = resolve;
+    modal.classList.remove('hidden');
+    input.focus();
+  });
+}
+
+let terminalRoutePromptQueue: Promise<void> = Promise.resolve();
+
+/** Спросить по каждому затронутому маршруту, обновлять ли его from/to/name после переименования конечной. */
+function queueTerminalRouteNamePrompts(target: StopTagTarget, oldName: string, newName: string): void {
+  const updates = terminalRouteTagUpdates(target, oldName, newName);
+  if (updates.length === 0) return;
+  terminalRoutePromptQueue = terminalRoutePromptQueue.then(async () => {
+    for (const update of updates) {
+      const rel = data.relations.get(update.id);
+      if (!rel) continue;
+      const currentTags = editedRelations.get(update.id) ?? rel.tags;
+      if (!sameTags(currentTags, update.before)) continue;
+      const selected = await promptTerminalRouteNameUpdate(update);
+      if (!selected) continue;
+      const after = { ...update.after, name: selected };
+      if (sameTags(currentTags, after)) continue;
+      applyTerminalRouteTagUpdates([{ id: update.id, tags: after }]);
+      pushHistory('название маршрута',
+        () => applyTerminalRouteTagUpdates([{ id: update.id, tags: update.before }]),
+        () => applyTerminalRouteTagUpdates([{ id: update.id, tags: after }]));
+    }
+  }).catch((error) => {
+    console.warn('terminal route name prompt failed', error);
+  });
 }
 
 /** Живое обновление текстового поля визуального редактора (история — по change). */
