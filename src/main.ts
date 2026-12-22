@@ -20343,11 +20343,17 @@ async function startDrive(): Promise<void> {
     let modStartOptions: { heading?: number | null; wayIds?: number[] } | undefined;
     if (isModification && routeModification) {
       const relation = data.relations.get(routeModification.relationId) ?? routeModification.group.relation;
-      const wayIds = relation.members
-        .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
-        .map((member) => member.ref);
+      const extensionStart = routeModification.extension === 'start';
+      // При продлении в начало старт выбирается вне маршрута: нельзя ограничивать
+      // стартовое ребро только way исходного маршрута, иначе автобус телепортируется
+      // к первой остановке и не записывает дорогу от выбранной точки до неё.
+      const wayIds = extensionStart
+        ? undefined
+        : relation.members
+          .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
+          .map((member) => member.ref);
       let heading: number | null = null;
-      if (!continueDraft && routeModification.extension !== 'start') {
+      if (!continueDraft && !extensionStart) {
         heading = routeTravelHeadingAt(
           relation,
           start,
