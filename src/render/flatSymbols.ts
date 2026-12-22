@@ -614,7 +614,7 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
     }
   }
 
-  let forestBudget = 460;
+  let forestBudget = 600;
   let scrubBudget = 500;
   let rowBudget = 750;
 
@@ -658,8 +658,8 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
       const first = coords[0]; const last = coords[coords.length - 1];
       if (Math.hypot((last[0] - first[0]) * 111320 * Math.cos(first[1] * Math.PI / 180), (last[1] - first[1]) * 110540) > 2) continue;
       const area = ringAreaM2(coords);
-      // Чуть плотнее (≈+2%): 5200 / 1.02 ≈ 5100.
-      const target = Math.max(1, Math.min(15, Math.round(area / 5100)));
+      // Плотнее примерно на треть (+31%): 5100 / 1.31 ≈ 3900; потолок и общий запас тоже ×1.31–1.33.
+      const target = Math.max(1, Math.min(20, Math.round(area / 3900)));
       const points = sampleInsideRing(coords, Math.min(target, forestBudget), 'f' + way.id);
       const leafType = (t.leaf_type ?? '').toLowerCase();
       const fallback: 'broad' | 'mixed' | 'conifer' = leafType === 'needleleaved' ? 'conifer' : leafType === 'broadleaved' ? 'broad' : 'mixed';
