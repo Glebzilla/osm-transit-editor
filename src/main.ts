@@ -19801,7 +19801,10 @@ function flushPrefetchFull(): void {
   if (driving) {
     // Во время записи не пересобираем все 3D-маршруты/светофоры/указатели/ёлку:
     // на остановках и развилках это давало заметный фриз. Только база + отложенный full render.
-    renderBaseLayers(true, true, true);
+    // Здания (buildings-fill) при этом всё же обновляем, когда пачка тайлов окружения
+    // успокоилась (раз в ~1.4 с): иначе в режиме рисования маршрута новые кварталы
+    // оставались без залитых полигонов зданий.
+    renderBaseLayers(false, true, true);
     prefetchHeavyPending = true;
     return;
   }
