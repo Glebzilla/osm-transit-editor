@@ -4332,6 +4332,11 @@ function applyRoadTagsLive(): void {
   const tags = roadTagsFromRows();
   node.tags = tags;
   if (node.id > 0) editedNodes.set(node.id, { ...tags });
+  // Живой ввод тегов сохраняем в локальный черновик сразу, не дожидаясь blur/change:
+  // иначе при быстром переключении на перенос точки или закрытии вкладки последний
+  // набранный тег мог не попасть в localStorage (хотя в памяти и экспорте он уже был).
+  updateExportButton();
+  scheduleLocalDraftSave();
 }
 function initRoadTagEditor(node: OsmNode): void {
   roadTagsTargetId = node.id;
