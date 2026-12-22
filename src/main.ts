@@ -27797,6 +27797,16 @@ window.addEventListener('pagehide', () => { if (localDraftReady) saveLocalDraftN
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && localDraftReady) saveLocalDraftNow();
 });
+// Предупреждение браузера при закрытии/перезагрузке вкладки с несохранёнными правками:
+// сначала сохраняем локальный черновик, затем просим подтверждение, если есть что терять.
+window.addEventListener('beforeunload', (event) => {
+  if (!localDraftReady) return;
+  saveLocalDraftNow();
+  if (totalPendingChangeCount() > 0) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
 
 map.on('load', () => {
   setSeasonForLatitude(map.getCenter().lat);
