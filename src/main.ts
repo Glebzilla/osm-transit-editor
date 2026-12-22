@@ -2178,9 +2178,9 @@ function applyViewLayers(): void {
   // Слежение за моделькой живёт только в режиме «Транспорт»: ушли с него — отпускаем.
   if (!fleetOn) releaseFleetFollow(false);
   fleet3d.setVisible(fleetOn);
-  // В «Остановках» выбранный маршрут показываем даже при выключенном чипе «Маршруты».
-  const forceStopsRoute = stopsForcedRouteGroup() !== null;
-  routes3d.setVisible((routesLayerOn || forceStopsRoute) && !fleetOn);
+  // В визуальном редактировании остановок маршрута показываем линию даже при выключенном чипе «Маршруты».
+  const forceStopsEditRoute = stopsEditForcedRouteGroup() !== null;
+  routes3d.setVisible((routesLayerOn || forceStopsEditRoute) && !fleetOn);
   if (!fleetOn && fleetPaused) {
     fleetPaused = false;
     fleet3d.setPaused(false);
@@ -2309,18 +2309,20 @@ function visibleGroups(): RouteGroup[] {
 }
 
 /**
- * В режиме «Остановки» выбранный маршрут подсвечивается принудительно, даже если его
- * тип выключен фильтром чипов или слой «Маршруты» выключен в настройках.
+ * В визуальном режиме «Добавить / убрать остановки» линия редактируемого маршрута
+ * показывается и подсвечивается принудительно, даже если её скрывают фильтры типов
+ * транспорта или выключенный слой «Маршруты».
  */
-function stopsForcedRouteGroup(): RouteGroup | null {
-  if (uiMode !== 'stops' || !selectedRouteKey) return null;
-  const found = allRouteGroups().find((group) => group.key === selectedRouteKey);
+function stopsEditForcedRouteGroup(): RouteGroup | null {
+  if (!routeStopsEdit) return null;
+  const relationId = routeStopsEdit.relationId;
+  const found = allRouteGroups().find((group) => group.relation.id === relationId);
   if (found) return found;
   // На случай, если маршрут есть в data, но ещё не попал в routeIds.
   const extra = groupRoutes(
     [...data.relations.values()].filter((rel) => rel.tags.type === 'route' && !deletedRelations.has(rel.id)),
   );
-  return extra.find((group) => group.key === selectedRouteKey) ?? null;
+  return extra.find((group) => group.relation.id === relationId) ?? null;
 }
 
 /** Маршруты ОТ (автобус/трамвай/троллейбус/ЖД) — только они попадают в список маршрутов. */
@@ -9070,10 +9072,8 @@ function updateRoutePanel(): void {
     && !groups.some((group) => group.key === selectedGroupItem.key)) {
     groups.unshift(selectedGroupItem);
   }
-  if (selectedInView && !allGroups.some((group) => group.key === selectedRouteKey)
-    && !(uiMode === 'stops' && stopsForcedRouteGroup() !== null)) {
-    // В «Остановках» выбранный маршрут не сбрасываем, даже если он скрыт фильтрами:
-    // его линия принудительно подсвечивается на карте.
+  const keepForStopsEdit = !!routeStopsEdit && stopsEditForcedRouteGroup() !== null;
+  if (selectedInView && !allGroups.some((group) => group.key === selectedRouteKey) && !keepForStopsEdit) {
     selectedRouteKey = null;
     selectedRouteRelationId = null;
     routes3d.setSelected(null, false);
@@ -9650,21 +9650,21 @@ function render(): void {
     const modKey = routeModification.group.key;
     drawGroups = allDrawGroups.filter((group) => group.relation.id === modId || group.key === modKey);
   }
-  // Режим «Остановки»: выбранный маршрут рисуем принудительно, даже если он скрыт
-  // фильтром типов транспорта или выключенным чипом «Маршруты».
-  const forcedStopsGroup = stopsForcedRouteGroup();
-  if (forcedStopsGroup) {
+  // Визуальное редактирование остановок маршрута: редактируемый маршрут рисуем
+  // принудительно, даже если он скрыт фильтром типов транспорта или чипом «Маршруты».
+  const forcedStopsEditGroup = stopsEditForcedRouteGroup();
+  if (forcedStopsEditGroup) {
     if (!routesLayerOn) {
-      drawGroups = [forcedStopsGroup];
-    } else if (!drawGroups.some((group) => group.key === forcedStopsGroup.key)) {
-      drawGroups = [...drawGroups, forcedStopsGroup];
+      drawGroups = [forcedStopsEditGroup];
+    } else if (!drawGroups.some((group) => group.key === forcedStopsEditGroup.key)) {
+      drawGroups = [...drawGroups, forcedStopsEditGroup];
     }
   }
   // подсвечиваем ровно один объект: либо выбранную платформу, либо ничего
   const activePlatform = selectedExistingPlatform
     ? { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id }
     : null;
-  const selectedGroup = forcedStopsGroup ?? (selectedRouteKey
+  const selectedGroup = forcedStopsEditGroup ?? (selectedRouteKey
     ? visibleGroups().find((group) => group.key === selectedRouteKey) ?? null
     : null);
   // Подсветка остановок выбранного маршрута — только для маршрутов ОТ.
@@ -16360,7 +16360,10 @@ function renderRouteStopsEdit(): void {
   const box = document.getElementById('route-stops-edit');
   if (!box) return;
   if (routeStopsEdit) {
-    const current = selectedGroup();
+    // Если маршрут скрыт фильтром/слоем, берём его из принудительно подсвечиваемой группы,
+    // чтобы визуальный режим остановок не закрывался.
+    const current = selectedGroup()
+      ?? (selectedRouteKey === routeStopsEdit.groupKey ? stopsEditForcedRouteGroup() : null);
     if (!current || current.relation.id !== routeStopsEdit.relationId) {
       routeStopsEdit = null;
       routeStopsEditAddPending = false;
@@ -16660,6 +16663,9 @@ function startRouteStopsEdit(): void {
   routeStopsEditAddPending = false;
   routeStopsNewStopName = '';
   map.getCanvas().style.cursor = 'crosshair';
+  // Сразу перерисовываем карту: линия редактируемого маршрута должна быть видна,
+  // даже если слой «Маршруты» или фильтр типа транспорта её скрывали.
+  render();
   updateRoutePanel();
   renderRouteStopsEdit();
   const msg = 'Визуальный режим остановок: кликайте по остановкам/платформам у линии маршрута (до '
@@ -16682,6 +16688,7 @@ function stopRouteStopsEdit(silent = false): void {
   clearRouteStopsEditDomes();
   renderRouteStopsEdit();
   updateRoutePanel();
+  render();
   if (!silent) {
     const msg = 'Визуальное редактирование остановок завершено';
     setDriveStatus(msg);
