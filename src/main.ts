@@ -22363,7 +22363,13 @@ function layoutMobileHistoryPanel(): void {
     history.style.right = '';
     history.style.bottom = '';
     history.style.maxHeight = '';
-    if (route) route.style.bottom = '';
+    if (route) {
+      // Сбрасываем и left/right: их выставлял мобильный layout, когда окно было узким
+      // (например, окно развернули на пол-экрана) — иначе «Списки» оставались слева поверх «Меню».
+      route.style.left = '';
+      route.style.right = '';
+      route.style.bottom = '';
+    }
     return;
   }
   history.style.left = '';
