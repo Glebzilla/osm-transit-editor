@@ -1853,11 +1853,12 @@ function landKindForTags(tags: Record<string, string>): 'water' | 'green' | 'pit
  */
 export function applyMapDetailStyle(
   map: MapLibreMap,
-  options: { simple: boolean; stopsMode: boolean; vector: boolean; topo?: boolean },
+  options: { simple: boolean; stopsMode: boolean; drawing?: boolean; vector: boolean; topo?: boolean },
 ): void {
   if ((map as unknown as { is2D?: boolean }).is2D) {
-    (map as unknown as { setDetailStyle(o: { simple: boolean; stopsMode: boolean; vector: boolean; topo: boolean }): void }).setDetailStyle({
-      simple: options.simple, stopsMode: options.stopsMode, vector: options.vector, topo: !!options.topo,
+    (map as unknown as { setDetailStyle(o: { simple: boolean; stopsMode: boolean; drawing?: boolean; vector: boolean; topo: boolean }): void }).setDetailStyle({
+      simple: options.simple, stopsMode: options.stopsMode, drawing: !!options.drawing,
+      vector: options.vector, topo: !!options.topo,
     });
     return;
   }
@@ -1888,7 +1889,7 @@ export function applyMapDetailStyle(
     return;
   }
   if (!options.simple) return;
-  const showAddresses = options.stopsMode;
+  const showAddresses = options.stopsMode || !!options.drawing;
   setVis('addresses', showAddresses);
   setVis('address-labels', showAddresses);
   if (options.vector) {
@@ -1899,8 +1900,8 @@ export function applyMapDetailStyle(
       map.setPaintProperty('buildings-fill', 'fill-color', '#2a3548');
       map.setPaintProperty('buildings-fill', 'fill-opacity', 0.92);
     }
-  } else if (options.stopsMode) {
-    // Спутник + «Остановки»: полупрозрачные залитые площадки, чтобы видеть адреса.
+  } else if (options.stopsMode || options.drawing) {
+    // Спутник + «Остановки»/рисование маршрута: полупрозрачные залитые площадки, чтобы видеть адреса и дома.
     setVis('buildings-fill', true);
     setVis('buildings-line', false);
     if (map.getLayer('buildings-fill')) {

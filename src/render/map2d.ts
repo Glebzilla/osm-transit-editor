@@ -240,7 +240,7 @@ export class Map2D {
   private anim: { start: number; duration: number; from: CameraTarget; to: CameraTarget } | null = null;
   private followed = new Set<number>();
   private basemap: 'satellite' | 'vector' | 'osm' | 'topo' = 'satellite';
-  private detailStyle = { simple: false, stopsMode: false, vector: false, topo: false };
+  private detailStyle = { simple: false, stopsMode: false, drawing: false, vector: false, topo: false };
   private groupVisibility: Record<string, boolean> = { roads: true, addresses: true, stops: true, routes: true, foot: false };
   private roadVerticesVisible = false;
   private featureBoundsCache = new WeakMap<object, [number, number, number, number]>();
@@ -970,8 +970,8 @@ export class Map2D {
     if (osm) osm.visibility = mode === 'osm' ? 'visible' : 'none';
     this.requestRender();
   }
-  setDetailStyle(options: { simple: boolean; stopsMode: boolean; vector: boolean; topo?: boolean }): void {
-    this.detailStyle = { ...this.detailStyle, ...options, topo: !!options.topo };
+  setDetailStyle(options: { simple: boolean; stopsMode: boolean; drawing?: boolean; vector: boolean; topo?: boolean }): void {
+    this.detailStyle = { ...this.detailStyle, ...options, drawing: !!options.drawing, topo: !!options.topo };
     this.requestRender();
   }
   setGroupVisibility(group: string, visible: boolean): void {
@@ -1487,8 +1487,9 @@ export class Map2D {
       const feats = visibleFeatures('buildings');
       const simple = this.detailStyle.simple;
       const stopsMode = this.detailStyle.stopsMode;
+      const drawing = this.detailStyle.drawing;
       const vector = this.basemap === 'vector' || topoStyle;
-      const show = topoStyle || !simple || vector || stopsMode;
+      const show = topoStyle || !simple || vector || stopsMode || drawing;
       if (show && this.sourceVisibleByLayer('buildings')) {
         for (const f of feats) {
           ctx.beginPath();
@@ -1505,7 +1506,7 @@ export class Map2D {
             ctx.strokeStyle = '#c7bca9';
             ctx.lineWidth = 1;
             ctx.stroke();
-          } else if (stopsMode) {
+          } else if (stopsMode || drawing) {
             ctx.fillStyle = 'rgba(241,234,216,0.18)';
             ctx.fill('evenodd');
           } else {
@@ -2403,7 +2404,7 @@ export class Map2D {
   private drawAddresses(ctx: CanvasRenderingContext2D): void {
     const topoLabels = this.basemap === 'topo';
     const visible = this.groupVisibility.addresses !== false || topoLabels;
-    const simpleAllows = !this.detailStyle.simple || this.detailStyle.stopsMode || topoLabels;
+    const simpleAllows = !this.detailStyle.simple || this.detailStyle.stopsMode || this.detailStyle.drawing || topoLabels;
     if (!visible || !simpleAllows || this.zoom < 17.6) return;
     if (!topoLabels && !this.sourceVisibleByLayer('addresses')) return;
     const feats = this.sources.get('addresses')?.data?.features ?? [];

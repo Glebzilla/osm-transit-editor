@@ -583,7 +583,8 @@
     "stop_position не включена в way (не на линии дороги)",
     "🛣 Включить в линию",
     "Вставить stop_position в ближайшую линию (way) в этой точке",
-    "Новое название"
+    "Новое название",
+    "Поставить stop_position?"
   ],
   "translations": {
     "en": {
@@ -1169,7 +1170,8 @@
       "stop_position не включена в way (не на линии дороги)": "stop_position is not included in a way (not on the road line)",
       "🛣 Включить в линию": "🛣 Include in line",
       "Вставить stop_position в ближайшую линию (way) в этой точке": "Insert stop_position into the nearest way at this point",
-      "Новое название": "New name"
+      "Новое название": "New name",
+      "Поставить stop_position?": "Place a stop_position?"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1754,7 +1756,8 @@
       "stop_position не включена в way (не на линии дороги)": "stop_position غير مدرجة في way (ليست على خط الطريق)",
       "🛣 Включить в линию": "🛣 تضمين في الخط",
       "Вставить stop_position в ближайшую линию (way) в этой точке": "إدراج stop_position في أقرب way عند هذه النقطة",
-      "Новое название": "اسم جديد"
+      "Новое название": "اسم جديد",
+      "Поставить stop_position?": "هل تريد وضع stop_position؟"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2339,7 +2342,8 @@
       "stop_position не включена в way (не на линии дороги)": "stop_position 未纳入 any way（不在道路线上）",
       "🛣 Включить в линию": "🛣 纳入线路",
       "Вставить stop_position в ближайшую линию (way) в этой точке": "在该点将 stop_position 插入最近的道路（way）",
-      "Новое название": "新名称"
+      "Новое название": "新名称",
+      "Поставить stop_position?": "放置 stop_position？"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2924,7 +2928,8 @@
       "stop_position не включена в way (не на линии дороги)": "stop_position n’est pas incluse dans un way (pas sur la ligne)",
       "🛣 Включить в линию": "🛣 Inclure dans la ligne",
       "Вставить stop_position в ближайшую линию (way) в этой точке": "Insérer stop_position dans le way le plus proche à ce point",
-      "Новое название": "Nouveau nom"
+      "Новое название": "Nouveau nom",
+      "Поставить stop_position?": "Placer un stop_position ?"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3509,7 +3514,8 @@
       "stop_position не включена в way (не на линии дороги)": "stop_position no está incluida en un way (no está en la línea)",
       "🛣 Включить в линию": "🛣 Incluir en la línea",
       "Вставить stop_position в ближайшую линию (way) в этой точке": "Insertar stop_position en el way más cercano en este punto",
-      "Новое название": "Nuevo nombre"
+      "Новое название": "Nuevo nombre",
+      "Поставить stop_position?": "¿Colocar un stop_position?"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",

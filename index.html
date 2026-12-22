@@ -1229,6 +1229,18 @@
         </div>
       </div>
     </div>
+    <div id="platform-stop-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="platform-stop-title">
+      <div class="split-card start-card auto-stop-card">
+        <h3 id="platform-stop-title">Поставить stop_position?</h3>
+        <div id="platform-stop-text" class="modify-info"></div>
+        <div class="modify-warning">stop_position появится в черновике и уйдёт в OSM только после экспорта или загрузки. Если она не нужна — выберите «Без stop_position».</div>
+        <div class="actions split-actions auto-stop-actions">
+          <button type="button" id="platform-stop-auto" class="primary">Автоматически</button>
+          <button type="button" id="platform-stop-manual">Вручную кликом по карте</button>
+          <button type="button" id="platform-stop-skip">Без stop_position</button>
+        </div>
+      </div>
+    </div>
     <div id="about-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="about-title">
       <div class="split-card start-card about-card">
         <h3 id="about-title">О программе</h3>
