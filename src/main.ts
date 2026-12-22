@@ -7051,7 +7051,30 @@ function stopGroupIssueText(issue: StopGroupIssue): string {
 function extractStopGroupsForValidation(relation: OsmRelation): StopGroupForModify[] {
   return pairStopMembers(relation.members, true);
 }
+/**
+ * Данные всех stop_position/platform членов отношения загружены (есть координаты и теги)?
+ * Нужно для валидатора списка маршрутов: после перезагрузки страницы отношения из
+ * списка могут быть без остановок вне загруженной области, и без этой проверки
+ * пары stop/platform не собирались — все платформы приклеивались к первой остановке,
+ * а у остальных ложно появлялось «только место остановки (нет платформы)».
+ */
+function relationStopMembersDataReady(relation: OsmRelation): boolean {
+  if (relation.id < 0 || fullRelations.has(relation.id) || locallyModifiedRelations.has(relation.id)) return true;
+  for (const member of relation.members) {
+    if (member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role))) {
+      if (liveNodePoint(member.ref) === null) return false;
+      const tags = editedNodes.get(member.ref) ?? data.nodes.get(member.ref)?.tags;
+      if (!tags || Object.keys(tags).length === 0) return false;
+    } else if (member.type === 'way' && isPlatformMemberRole(member.role)) {
+      if (!platformPoint(data, { type: 'way', id: member.ref })) return false;
+      const tags = editedWays.get(member.ref) ?? data.ways.get(member.ref)?.tags;
+      if (!tags || Object.keys(tags).length === 0) return false;
+    }
+  }
+  return true;
+}
 function routeStopProblemsForList(relation: OsmRelation): Array<{ group: StopGroupForModify; index: number; issue: StopGroupIssue }> {
+  if (!relationStopMembersDataReady(relation)) return [];
   const out: Array<{ group: StopGroupForModify; index: number; issue: StopGroupIssue }> = [];
   const groups = extractStopGroupsForValidation(relation).filter((group) => group.stop !== null || group.platforms.length > 0);
   groups.forEach((group, index) => {
