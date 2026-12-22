@@ -6189,9 +6189,10 @@ async function applyFullRouteRedraw(): Promise<void> {
     if (lastLabel) tags.to = lastLabel;
     tags.name = routeTagsNameAfterModify(tags.name ?? '', tags.from ?? '', tags.to ?? '');
     members = normalizeRelationStopAccess(relation, members, { circular: isCircularTags(tags) });
-    const newRelation: OsmRelation = isCopy
+    let newRelation: OsmRelation = isCopy
       ? { ...relation, id: nextTempCopyRelationId(), version: 0, members, tags }
       : { ...relation, members, tags };
+    newRelation = normalizeRelationStopOrder(newRelation);
     const otherRelations: OsmRelation[] = [];
     if (plan) {
       for (const rel of plan.relations) {
@@ -7014,6 +7015,17 @@ function reorderedRelationStopMembers(relation: OsmRelation): OsmMember[] | null
     next[positions[index]] = { ...member };
   });
   return next;
+}
+/**
+ * Автоматически привести пары stop_position/platform в отношении маршрута
+ * к стандартному порядку PTv2 (stop → platform). Нужно после любой сборки
+ * состава отношения (полная перерисовка, изменение участка, обрезка,
+ * визуальное добавление/исправление остановок), чтобы в OSM не уходили
+ * отношения с платформой перед своей остановкой.
+ */
+function normalizeRelationStopOrder(relation: OsmRelation): OsmRelation {
+  const next = reorderedRelationStopMembers(relation);
+  return next ? { ...relation, members: next } : relation;
 }
 function stopLabelForModify(ref: number): string {
   const created = createdStops.find((item) => item.tempId === ref);
@@ -8305,9 +8317,10 @@ async function applyRouteModification(): Promise<void> {
       resetAccessKeys.add(memberAccessGroupKey(oldAccessGroups[0]));
     }
     members = normalizeRelationStopAccess(relation, members, { circular: finalCircular, resetGroupKeys: resetAccessKeys });
-    const newRelation: OsmRelation = isCopy
+    let newRelation: OsmRelation = isCopy
       ? { ...relation, id: nextTempCopyRelationId(), version: 0, members, tags }
       : { ...relation, members, tags };
+    newRelation = normalizeRelationStopOrder(newRelation);
 
     // Сравнение «было / стало» собираем до подмены данных.
     const oldStops = groups.map((g) => g.stopId).filter((id): id is number => id !== null)
@@ -8522,9 +8535,10 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
     tags.name = routeTagsNameAfterModify(tags.name ?? '', tags.from ?? '', tags.to ?? '');
     // После обрезки новый конец/начало получает только выход/вход.
     members = normalizeRelationStopAccess(relation, members, { circular: isCircularTags(tags) });
-    const newRelation: OsmRelation = copyInfo
+    let newRelation: OsmRelation = copyInfo
       ? { ...relation, id: nextTempCopyRelationId(), version: 0, members, tags }
       : { ...relation, members, tags };
+    newRelation = normalizeRelationStopOrder(newRelation);
     const otherRelations: OsmRelation[] = [];
     if (plan) {
       for (const rel of plan.relations) {
@@ -17212,7 +17226,10 @@ function editRouteRelationMembers(relationId: number, nextMembers: OsmMember[], 
   const apply = (members: OsmMember[]): void => {
     const rel = data.relations.get(relationId);
     if (!rel) return;
-    rel.members = members.map((member) => ({ ...member }));
+    const normalizedRel = rel.tags.type === 'route'
+      ? normalizeRelationStopOrder({ ...rel, members: members.map((member) => ({ ...member })) })
+      : { ...rel, members: members.map((member) => ({ ...member })) };
+    rel.members = normalizedRel.members.map((member) => ({ ...member }));
     locallyModifiedRelations.set(relationId, rel);
     updatePendingRouteXmlForRelation(rel);
     render();
@@ -20010,6 +20027,16 @@ async function startDrive(): Promise<void> {
         );
       }
       modStartOptions = { heading, wayIds };
+    } else if (routeRedraw) {
+      // Полная перерисовка: стартуем именно с way этого маршрута и по его
+      // направлению, а не с соседней петли/примыкания, которая делит узел
+      // с первой остановкой (иначе в новый маршрут попадал лишний кусок).
+      const relation = data.relations.get(routeRedraw.relationId) ?? routeRedraw.group.relation;
+      const wayIds = relation.members
+        .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
+        .map((member) => member.ref);
+      const heading = !continueDraft ? routeTravelHeadingAt(relation, start, 'forward') : null;
+      if (wayIds.length > 0) modStartOptions = { heading, wayIds };
     }
     drive = new DriveController(graph, stopsForDrive, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
