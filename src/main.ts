@@ -7470,6 +7470,70 @@ interface ModifyCompareData {
 let modifyCompareData: ModifyCompareData | null = null;
 const modifyCompareView = { zoom: 1, panX: 0, panY: 0 };
 
+/** Колесо — масштаб, перетаскивание — сдвиг, двойной клик — сброс (общий для схем в окнах завершения). */
+function bindSchematicInteractions(
+  canvas: HTMLCanvasElement,
+  view: { zoom: number; panX: number; panY: number },
+  draw: () => void,
+): void {
+  const reset = (): void => {
+    view.zoom = 1;
+    view.panX = 0;
+    view.panY = 0;
+    draw();
+  };
+  const pointOf = (event: MouseEvent | WheelEvent): { x: number; y: number; sx: number; sy: number } => {
+    const rect = canvas.getBoundingClientRect();
+    const sx = canvas.width / Math.max(1, rect.width);
+    const sy = canvas.height / Math.max(1, rect.height);
+    return { x: (event.clientX - rect.left) * sx, y: (event.clientY - rect.top) * sy, sx, sy };
+  };
+  canvas.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    const pt = pointOf(event);
+    const W = canvas.width;
+    const H = canvas.height;
+    const oldZoom = view.zoom;
+    const factor = Math.exp(-event.deltaY * 0.0015);
+    const nextZoom = Math.max(0.5, Math.min(25, oldZoom * factor));
+    if (nextZoom === oldZoom) return;
+    const wx = (pt.x - W / 2 - view.panX) / oldZoom;
+    const wy = (pt.y - H / 2 - view.panY) / oldZoom;
+    view.zoom = nextZoom;
+    view.panX = pt.x - W / 2 - wx * nextZoom;
+    view.panY = pt.y - H / 2 - wy * nextZoom;
+    draw();
+  }, { passive: false });
+  let drag: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    const pt = pointOf(event);
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, sx: pt.sx, sy: pt.sy };
+    canvas.setPointerCapture(event.pointerId);
+    canvas.classList.add('dragging');
+    event.preventDefault();
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    view.panX += (event.clientX - drag.x) * drag.sx;
+    view.panY += (event.clientY - drag.y) * drag.sy;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    draw();
+  });
+  const endDrag = (event: PointerEvent): void => {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    canvas.classList.remove('dragging');
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('dblclick', (event) => {
+    event.preventDefault();
+    reset();
+  });
+}
+
 /** Отрисовка схемы «было/стало» в размере контейнера (с учётом DPR), чтобы не была мелкой/мыльной. */
 function drawModifyCompareCanvas(canvasId = 'modify-compare-canvas'): void {
   const compareData = modifyCompareData;
@@ -20654,42 +20718,83 @@ function routeKindWord(route: string | undefined, mode?: string): string {
   if (r === 'train' || r === 'rail' || md === 'train' || md === 'rail') return 'поезд';
   return 'автобус';
 }
-function pendingRouteCommentText(): string {
+function commentRouteDisplay(route: string, ref: string, name: string, electricBus = false): string {
+  const word = routeKindWord(route, electricBus ? 'ebus' : undefined);
+  const r = ref.trim();
+  const n = name.trim();
+  return word + (r ? ' ' + r : n ? ' «' + n + '»' : '');
+}
+
+/** Теги владельца pending-XML части (отношения маршрута) для комментария changeset. */
+function pendingXmlRouteTags(part: string): { route: string; ref: string; name: string; electricBus: boolean } {
+  const ownerId = pendingXmlPartOwnerId(part);
+  const relBlocks = [...part.matchAll(/<relation\b[^>]*\bid="(-?\d+)"[^>]*>([\s\S]*?)<\/relation>/g)];
+  const owner = relBlocks.find((match) => Number(match[1]) === ownerId) ?? relBlocks[relBlocks.length - 1];
+  const body = owner?.[2] ?? '';
+  const tag = (key: string): string => decodeXmlText(
+    new RegExp('<tag k="' + key + '" v="([^"]*)"').exec(body)?.[1] ?? '',
+  );
+  return {
+    route: tag('route') || 'bus',
+    ref: tag('ref'),
+    name: tag('name'),
+    electricBus: tag('electric_bus') === 'yes' || tag('bus') === 'electric',
+  };
+}
+
+/** Все изменённые/новые маршруты из текущего черновика, pending-XML и правок тегов. */
+function pendingRouteCommentParts(): { added: string[]; modified: string[] } {
+  const added: string[] = [];
+  const modified: string[] = [];
+  const seen = new Set<string>();
+  const add = (list: string[], text: string): void => {
+    const value = text.trim();
+    if (!value) return;
+    const key = value.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(value);
+  };
   if (draft && draft.ways.length > 0) {
     const ref = routeTagValue('ref') || routeFieldValue('ref') || '';
     const route = routeTagValue('route') || (draft.mode === 'rail' ? 'tram' : 'bus');
-    const mode = routeModification ? undefined : (newRouteKind ?? undefined);
-    const word = routeKindWord(route, mode === 'ebus' ? 'ebus' : mode);
-    return (routeModification ? 'изменён маршрут: ' : 'новый маршрут: ') + word + (ref ? ' ' + ref : '');
+    const eb = routeTagValue('electric_bus') === 'yes' || newRouteKind === 'ebus';
+    const text = commentRouteDisplay(route, ref, '', eb);
+    if (routeModification || routeRedraw) add(modified, text);
+    else add(added, text);
   }
-  if (routeModification) {
-    const relTags = routeModification.group.relation.tags;
-    const ref = relTags.ref || routeModification.group.ref || '';
-    const word = routeKindWord(relTags.route, routeModification.group.mode);
-    return 'изменён маршрут: ' + word + (ref ? ' ' + ref : '');
-  }
+  const pendingOwners = new Set<number>();
   for (const part of pendingModifiedRouteXmlParts) {
-    const route = /<tag k="route" v="([^"]*)"/.exec(part)?.[1];
-    if (!route) continue;
-    const ref = /<tag k="ref" v="([^"]*)"/.exec(part)?.[1] || '';
-    return 'изменён маршрут: ' + routeKindWord(route) + (ref ? ' ' + ref : '');
+    const info = pendingRouteEditInfo(part);
+    if (info.ownerId !== null) pendingOwners.add(info.ownerId);
+    const tags = pendingXmlRouteTags(part);
+    const text = commentRouteDisplay(tags.route, tags.ref, tags.name, tags.electricBus);
+    if (info.isNew) add(added, text);
+    else add(modified, text);
   }
   for (const [id, tags] of editedRelations) {
-    const original = data.relations.get(id)?.tags;
-    if ((tags.type === 'route' || original?.type === 'route') && tags.public_transport !== 'stop_area') {
-      const merged = { ...(original ?? {}), ...tags };
-      const route = merged.route || 'bus';
-      const ref = merged.ref || '';
-      return 'изменены теги маршрута: ' + routeKindWord(route) + (ref ? ' ' + ref : '');
-    }
+    if (deletedRelations.has(id) || pendingOwners.has(id)) continue;
+    const rel = data.relations.get(id);
+    const merged = { ...(rel?.tags ?? {}), ...tags };
+    if (merged.public_transport === 'stop_area') continue;
+    const isRoute = merged.type === 'route' || !!merged.route;
+    if (!isRoute) continue;
+    const text = commentRouteDisplay(
+      merged.route || 'bus', merged.ref || '', merged.name || '',
+      merged.electric_bus === 'yes' || merged.bus === 'electric',
+    );
+    add(modified, text);
   }
-  return '';
+  return { added, modified };
 }
 
 function buildAutoUploadComment(cityOverride?: string): string {
   const bits: string[] = [];
-  const routeText = pendingRouteCommentText();
-  if (routeText) bits.push(routeText);
+  const routeParts = pendingRouteCommentParts();
+  if (routeParts.added.length === 1) bits.push('новый маршрут: ' + routeParts.added[0]);
+  else if (routeParts.added.length > 1) bits.push('новые маршруты: ' + routeParts.added.join(', '));
+  if (routeParts.modified.length === 1) bits.push('изменён маршрут: ' + routeParts.modified[0]);
+  else if (routeParts.modified.length > 1) bits.push('изменены маршруты: ' + routeParts.modified.join(', '));
   const deletedRouteText = pendingDeletedRouteNames();
   if (deletedRouteText) bits.push('удалён маршрут: ' + deletedRouteText);
   let stopEditedNodes = 0;
@@ -20708,7 +20813,9 @@ function buildAutoUploadComment(cityOverride?: string): string {
   let otherRelations = 0;
   for (const [id, tags] of editedRelations) {
     const original = data.relations.get(id)?.tags;
-    if (tags.public_transport === 'stop_area' || original?.public_transport === 'stop_area') stopAreasEdited++;
+    const merged = { ...(original ?? {}), ...tags };
+    if (merged.public_transport === 'stop_area' || original?.public_transport === 'stop_area') stopAreasEdited++;
+    else if (merged.type === 'route' || merged.route) { /* маршрут уже перечислен выше */ }
     else otherRelations++;
   }
   const stopBits: string[] = [];
@@ -23830,63 +23937,11 @@ function bindUi(): void {
   });
   {
     const canvas = document.getElementById('finish-schematic') as HTMLCanvasElement | null;
-    if (canvas) {
-      const reset = (): void => {
-        finishSchematicView.zoom = 1;
-        finishSchematicView.panX = 0;
-        finishSchematicView.panY = 0;
-        drawFinishSchematic();
-      };
-      const pointOf = (event: MouseEvent | WheelEvent): { x: number; y: number; sx: number; sy: number } => {
-        const rect = canvas.getBoundingClientRect();
-        const sx = canvas.width / Math.max(1, rect.width);
-        const sy = canvas.height / Math.max(1, rect.height);
-        return { x: (event.clientX - rect.left) * sx, y: (event.clientY - rect.top) * sy, sx, sy };
-      };
-      canvas.addEventListener('wheel', (event) => {
-        event.preventDefault();
-        const pt = pointOf(event);
-        const W = canvas.width;
-        const H = canvas.height;
-        const oldZoom = finishSchematicView.zoom;
-        const factor = Math.exp(-event.deltaY * 0.0015);
-        const nextZoom = Math.max(0.5, Math.min(25, oldZoom * factor));
-        if (nextZoom === oldZoom) return;
-        const wx = (pt.x - W / 2 - finishSchematicView.panX) / oldZoom;
-        const wy = (pt.y - H / 2 - finishSchematicView.panY) / oldZoom;
-        finishSchematicView.zoom = nextZoom;
-        finishSchematicView.panX = pt.x - W / 2 - wx * nextZoom;
-        finishSchematicView.panY = pt.y - H / 2 - wy * nextZoom;
-        drawFinishSchematic();
-      }, { passive: false });
-      let drag: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
-      canvas.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0) return;
-        const pt = pointOf(event);
-        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, sx: pt.sx, sy: pt.sy };
-        canvas.setPointerCapture(event.pointerId);
-        canvas.classList.add('dragging');
-        event.preventDefault();
-      });
-      canvas.addEventListener('pointermove', (event) => {
-        if (!drag || event.pointerId !== drag.id) return;
-        finishSchematicView.panX += (event.clientX - drag.x) * drag.sx;
-        finishSchematicView.panY += (event.clientY - drag.y) * drag.sy;
-        drag.x = event.clientX;
-        drag.y = event.clientY;
-        drawFinishSchematic();
-      });
-      const endDrag = (event: PointerEvent): void => {
-        if (!drag || event.pointerId !== drag.id) return;
-        drag = null;
-        canvas.classList.remove('dragging');
-      };
-      canvas.addEventListener('pointerup', endDrag);
-      canvas.addEventListener('pointercancel', endDrag);
-      canvas.addEventListener('dblclick', (event) => {
-        event.preventDefault();
-        reset();
-      });
+    if (canvas) bindSchematicInteractions(canvas, finishSchematicView, drawFinishSchematic);
+    // Схема «было/стало» в окне изменения маршрута: тот же зум/сдвиг/сброс.
+    const compare = document.getElementById('finish-edit-compare') as HTMLCanvasElement | null;
+    if (compare) {
+      bindSchematicInteractions(compare, modifyCompareView, () => drawModifyCompareCanvas('finish-edit-compare'));
     }
   }
   document.getElementById('modify-compare-upload')?.addEventListener('click', () => void openUploadModal());
@@ -24084,7 +24139,10 @@ function bindUi(): void {
       requestAnimationFrame(() => drawModifyCompareCanvas());
     }
     if (!document.getElementById('finish-modal')?.classList.contains('hidden')) {
-      requestAnimationFrame(() => drawFinishSchematic());
+      requestAnimationFrame(() => {
+        if (finishContext.mode === 'edit') drawModifyCompareCanvas('finish-edit-compare');
+        else drawFinishSchematic();
+      });
     }
   });
   document.getElementById('modify-compare-close')?.addEventListener('click', () => {

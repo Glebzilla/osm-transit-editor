@@ -2970,6 +2970,11 @@ html[dir="rtl"] body { direction: rtl; }
 .finish-step { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 .finish-step.hidden { display: none !important; }
 #finish-step-preview { overflow: auto; }
+/* Шаг 3: схема занимает всё свободное место окна, а не маленькую полоску */
+#finish-step-preview .finish-top { flex: 1 1 auto; min-height: 260px; align-items: stretch; }
+#finish-step-preview .finish-scheme-wrap { min-height: 0; height: 100%; }
+#finish-step-preview .finish-schematic { flex: 1 1 0; height: auto; min-height: 260px; }
+#finish-step-preview .finish-preview-actions { flex: none; }
 .finish-step-hint { flex: none; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .finish-table-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; padding-right: 2px; }
 /* Таблица остановок без границ: 3 столбца вариантов справа */
