@@ -24971,28 +24971,40 @@ function bindUi(): void {
       setStatus(t('Открываю JOSM… (нужен включённый Remote control в JOSM)'), 'loading');
       window.open(url, '_blank', 'noopener');
     });
-    // Панорамы: Яндекс.Панорамы показываем только в России (там их использование в OSM
-    // подтверждено разрешением Яндекса); в остальных странах — лицензионно чистые
-    // Mapillary, KartaView и Panoramax, разрешённые для OSM.
-    if (detectedCountryCode === 'ru') {
-      mapMenuItem('Открыть Яндекс Панорамы здесь', 'Открыть панорамы Яндекса в этой точке карты (разрешено для OSM в России)', () => {
-        const point = lng.toFixed(6) + ',' + lat.toFixed(6);
-        const bearing = ((map.getBearing() % 360) + 360) % 360;
-        const params = 'll=' + point + '&z=18&l=stv%2Csta&panorama%5Bpoint%5D=' + point
-          + '&panorama%5Bdirection%5D=' + bearing.toFixed(1) + '%2C0&panorama%5Bspan%5D=120%2C60';
-        window.open('https://yandex.ru/maps/?' + params, '_blank', 'noopener');
-      });
-    }
+    // Панорамы: сначала самый полезный в стране лицензионно чистый источник.
+    // Яндекс.Панорамы — только в России (там их использование в OSM подтверждено
+    // разрешением Яндекса), Panoramax — первым во Франции (там лучшее покрытие),
+    // в остальных странах первым идёт глобальный Mapillary. Набор и порядок — по стране.
+    type PanoProvider = 'yandex' | 'mapillary' | 'kartaview' | 'panoramax';
+    const panoOrder: PanoProvider[] = detectedCountryCode === 'ru'
+      ? ['yandex', 'mapillary', 'kartaview', 'panoramax']
+      : detectedCountryCode === 'fr'
+        ? ['panoramax', 'mapillary', 'kartaview']
+        : ['mapillary', 'kartaview', 'panoramax'];
     const panoZoom = Math.round(zoom);
-    mapMenuItem('Открыть Mapillary здесь', 'Открыть панорамы Mapillary в этой точке (лицензия CC BY-SA, разрешено для OSM)', () => {
-      window.open('https://www.mapillary.com/app/?lat=' + latStr + '&lng=' + lngStr + '&z=' + panoZoom, '_blank', 'noopener');
-    });
-    mapMenuItem('Открыть KartaView здесь', 'Открыть панорамы KartaView в этой точке (лицензия CC BY-SA, разрешено для OSM)', () => {
-      window.open('https://kartaview.org/map/@' + latStr + ',' + lngStr + ',' + panoZoom + 'z', '_blank', 'noopener');
-    });
-    mapMenuItem('Открыть Panoramax здесь', 'Открыть панорамы Panoramax в этой точке (открытая федеративная платформа, свободные лицензии)', () => {
-      window.open('https://api.panoramax.xyz/#map=' + panoZoom + '/' + latStr + '/' + lngStr, '_blank', 'noopener');
-    });
+    for (const provider of panoOrder) {
+      if (provider === 'yandex') {
+        mapMenuItem('Открыть Яндекс Панорамы здесь', 'Открыть панорамы Яндекса в этой точке карты (разрешено для OSM в России)', () => {
+          const point = lng.toFixed(6) + ',' + lat.toFixed(6);
+          const bearing = ((map.getBearing() % 360) + 360) % 360;
+          const params = 'll=' + point + '&z=18&l=stv%2Csta&panorama%5Bpoint%5D=' + point
+            + '&panorama%5Bdirection%5D=' + bearing.toFixed(1) + '%2C0&panorama%5Bspan%5D=120%2C60';
+          window.open('https://yandex.ru/maps/?' + params, '_blank', 'noopener');
+        });
+      } else if (provider === 'mapillary') {
+        mapMenuItem('Открыть Mapillary здесь', 'Открыть панорамы Mapillary в этой точке (лицензия CC BY-SA, разрешено для OSM)', () => {
+          window.open('https://www.mapillary.com/app/?lat=' + latStr + '&lng=' + lngStr + '&z=' + panoZoom, '_blank', 'noopener');
+        });
+      } else if (provider === 'kartaview') {
+        mapMenuItem('Открыть KartaView здесь', 'Открыть панорамы KartaView в этой точке (лицензия CC BY-SA, разрешено для OSM)', () => {
+          window.open('https://kartaview.org/map/@' + latStr + ',' + lngStr + ',' + panoZoom + 'z', '_blank', 'noopener');
+        });
+      } else {
+        mapMenuItem('Открыть Panoramax здесь', 'Открыть панорамы Panoramax в этой точке (открытая федеративная платформа, свободные лицензии)', () => {
+          window.open('https://api.panoramax.xyz/#map=' + panoZoom + '/' + latStr + '/' + lngStr, '_blank', 'noopener');
+        });
+      }
+    }
     // На телефоне пункт меню — настоящая ссылка: на Android geo: открывает системный
     // выбор приложения карт (OsmAnd, Яндекс.Карты, 2ГИС, Google Maps…), на iPhone —
     // Apple Maps. Раньше здесь был button с location.href — мобильные браузеры его
