@@ -8986,6 +8986,139 @@ function selectStopListGroup(group: {
   });
 }
 
+/** Множество id узлов, входящих в какие-либо way (с учётом локальных правок геометрии). */
+function buildWayNodeIdSet(): Set<number> {
+  const ids = new Set<number>();
+  for (const way of data.ways.values()) for (const id of way.nodes) ids.add(id);
+  for (const list of editedWayNodes.values()) for (const id of list) ids.add(id);
+  return ids;
+}
+
+/** stop_position не включена ни в один way (новая — без attachWay). */
+function isStopPositionOffLine(stop: StopCandidate | null, wayNodeIds: Set<number>): boolean {
+  if (!stop) return false;
+  const id = stop.node.id;
+  const tags = liveTagsFor('node', id) ?? stop.node.tags ?? {};
+  if ((tags.public_transport ?? '').trim() !== 'stop_position') return false;
+  if (id <= 0) {
+    const created = createdStops.find((item) => item.tempId === id);
+    return !!created && !created.attachWay;
+  }
+  return !wayNodeIds.has(id);
+}
+
+/** Включить stop_position в ближайшую линию (way): существующий узел вставляется в way, новая — привязывается через attachWay. */
+function includeStopPositionInLine(stop: StopCandidate): void {
+  const id = stop.node.id;
+  if (deletedStops.has(id)) {
+    setDriveStatus('Остановка помечена на удаление — сначала верните её');
+    return;
+  }
+  const point = liveNodePoint(id) ?? stopCoords(stop);
+  const snap = snapToWay(data, point[0], point[1], 60);
+  if (!snap) {
+    setDriveStatus('Рядом нет дороги или линии (way) в радиусе 60 м — включать остановку некуда');
+    return;
+  }
+  const way = data.ways.get(snap.wayId);
+  if (!way || way.nodes.length < 2) {
+    setDriveStatus('Не найдена линия (way) для включения остановки');
+    return;
+  }
+  const targetPoint: LonLat = [snap.lon, snap.lat];
+  const attach = wayAttachInfo(snap.wayId, targetPoint);
+  if (!attach) {
+    setDriveStatus('Не удалось определить отрезок линии для вставки остановки');
+    return;
+  }
+  const name = stop.label || ('#' + id);
+  const attachedMsg = (wayId: number): void => {
+    setDriveStatus('Остановка «' + name + '» включена в линию (way #' + wayId + ') — уйдёт при экспорте/загрузке');
+  };
+  if (id < 0) {
+    const created = createdStops.find((item) => item.tempId === id);
+    if (!created) return;
+    const prevAttach = created.attachWay ? { ...created.attachWay } : undefined;
+    const prevLon = created.lon;
+    const prevLat = created.lat;
+    const nextAttach = { wayId: snap.wayId, nodeA: attach.nodeA, nodeB: attach.nodeB };
+    const apply = (att: CreatedStop['attachWay'] | undefined, lon: number, lat: number): void => {
+      if (att) created.attachWay = { ...att };
+      else delete created.attachWay;
+      created.lon = lon;
+      created.lat = lat;
+      refreshStopCandidates();
+      renderCreatedStops();
+      render();
+      if (uiMode === 'stops') { renderStopEdit(); updateStopsPanel(); }
+      updateExportButton();
+      scheduleLocalDraftSave();
+    };
+    apply(nextAttach, targetPoint[0], targetPoint[1]);
+    pushHistory('включение остановки «' + name + '» в линию',
+      () => apply(prevAttach, prevLon, prevLat),
+      () => apply(nextAttach, targetPoint[0], targetPoint[1]));
+    attachedMsg(snap.wayId);
+    return;
+  }
+  const node = data.nodes.get(id);
+  if (!node) return;
+  if (way.nodes.includes(id)) {
+    setDriveStatus('Остановка «' + name + '» уже входит в линию (way #' + way.id + ')');
+    return;
+  }
+  let segIndex = -1;
+  for (let i = 0; i < way.nodes.length - 1; i++) {
+    const a = way.nodes[i], b = way.nodes[i + 1];
+    if ((a === attach.nodeA && b === attach.nodeB) || (a === attach.nodeB && b === attach.nodeA)) { segIndex = i; break; }
+  }
+  if (segIndex < 0) {
+    setDriveStatus('Не удалось найти отрезок линии для вставки остановки');
+    return;
+  }
+  const prevPoint = { lon: node.lon, lat: node.lat };
+  const prevMoved = movedStops.has(id) ? { ...movedStops.get(id)! } : null;
+  const prevNodes = way.nodes.slice();
+  const prevEdited = editedWayNodes.has(way.id) ? editedWayNodes.get(way.id)!.slice() : null;
+  const prevOrig = originalWayNodes.has(way.id) ? originalWayNodes.get(way.id)!.slice() : null;
+  const newNodes = way.nodes.slice();
+  newNodes.splice(segIndex + 1, 0, id);
+  const apply = (): void => {
+    // ставим узел точно на линию и вставляем его в последовательность way
+    setNodeMovedPoint(id, { lon: targetPoint[0], lat: targetPoint[1] });
+    const w = data.ways.get(way.id);
+    if (w) w.nodes = newNodes.slice();
+    setWayNodesEdited(way.id, newNodes);
+    refreshStopCandidates();
+    render();
+    if (uiMode === 'stops') { renderStopEdit(); updateStopsPanel(); }
+    renderOutlines();
+    updateExportButton();
+    scheduleLocalDraftSave();
+  };
+  const revert = (): void => {
+    const n = data.nodes.get(id);
+    if (n) { n.lon = prevPoint.lon; n.lat = prevPoint.lat; }
+    if (prevMoved) movedStops.set(id, { ...prevMoved });
+    else movedStops.delete(id);
+    const w = data.ways.get(way.id);
+    if (w) w.nodes = prevNodes.slice();
+    if (prevEdited) editedWayNodes.set(way.id, prevEdited.slice());
+    else editedWayNodes.delete(way.id);
+    if (prevOrig) originalWayNodes.set(way.id, prevOrig.slice());
+    else originalWayNodes.delete(way.id);
+    refreshStopCandidates();
+    render();
+    if (uiMode === 'stops') { renderStopEdit(); updateStopsPanel(); }
+    renderOutlines();
+    updateExportButton();
+    scheduleLocalDraftSave();
+  };
+  apply();
+  pushHistory('включение остановки «' + name + '» в линию', revert, apply);
+  attachedMsg(way.id);
+}
+
 function updateStopsPanel(): void {
   const list = document.getElementById('stop-list') as HTMLDivElement | null;
   const countEl = document.getElementById('stop-list-count');
@@ -9165,6 +9298,8 @@ function updateStopsPanel(): void {
     draft: boolean;
     problems: string[];
     problemTitles: string[];
+    /** stop_position не входит ни в один way — можно включить в линию кнопкой. */
+    offLine: boolean;
     /** stop_area, где автоисправление проставит stop / platform участникам с пустыми ролями. */
     roleFixIds: number[];
     routes: RouteGroup[];
@@ -9176,6 +9311,7 @@ function updateStopsPanel(): void {
   const center = map.getCenter();
   const centerPoint: LonLat = [center.lng, center.lat];
   const groupList: StopListGroup[] = [];
+  const wayNodeIds = buildWayNodeIdSet();
   for (const temp of tempGroups) {
     const { stop, platforms } = temp;
     const stopName = stop ? stopListStopName(stop) : '';
@@ -9224,6 +9360,11 @@ function updateStopsPanel(): void {
       problemTitles.push('В stop_area у участников пустые роли — нужно stop / platform; нажмите «🔧 Исправить роли»');
     }
     if (routes.length === 0) { problems.push('нет маршрутов'); problemTitles.push('Не входит ни в один загруженный маршрут'); }
+    const offLine = isStopPositionOffLine(stop, wayNodeIds);
+    if (offLine) {
+      problems.push('не на линии дороги');
+      problemTitles.push('stop_position не включена в way (не на линии дороги)');
+    }
     const amenities = stopListAmenities(sourceTags);
     const searchParts = [
       name, ...altNames, ...problems, ...idList,
@@ -9242,6 +9383,7 @@ function updateStopsPanel(): void {
       draft,
       problems,
       problemTitles,
+      offLine,
       roleFixIds,
       routes,
       amenities,
@@ -9375,6 +9517,18 @@ function updateStopsPanel(): void {
         routesRow.appendChild(chip);
       }
       row.appendChild(routesRow);
+    }
+    if (group.offLine && group.stop) {
+      const lineBtn = document.createElement('button');
+      lineBtn.type = 'button';
+      lineBtn.className = 'stop-fix-btn';
+      lineBtn.textContent = t('🛣 Включить в линию');
+      lineBtn.title = t('Вставить stop_position в ближайшую линию (way) в этой точке');
+      lineBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        includeStopPositionInLine(group.stop!);
+      });
+      row.appendChild(lineBtn);
     }
     if (group.roleFixIds.length > 0) {
       const fixBtn = document.createElement('button');
@@ -12915,9 +13069,20 @@ function renderStopEditFields(): void {
   ];
   if (isMoved) parts.push('перемещена');
   if (isDeleted) parts.push('будет удалена');
+  const stopOffLine = isStopPositionOffLine(stop, buildWayNodeIdSet());
+  if (stopOffLine) parts.push('не на линии дороги');
   if (stopMoving) parts.push('режим перемещения: кликайте по карте, M или Esc — выключить');
   const metaEl = document.getElementById('stop-edit-meta') as HTMLElement;
   metaEl.textContent = parts.join(' · ');
+  if (stopOffLine && !isDeleted) {
+    const lineBtn = document.createElement('button');
+    lineBtn.type = 'button';
+    lineBtn.className = 'link-btn';
+    lineBtn.textContent = 'включить в линию';
+    lineBtn.title = 'Вставить stop_position в ближайшую линию (way) в этой точке';
+    lineBtn.addEventListener('click', () => includeStopPositionInLine(stop));
+    metaEl.append(' · ', lineBtn);
+  }
   if (stop.platform) {
     const point = livePlatformPoint(stop.platform);
     if (point) {

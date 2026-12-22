@@ -578,7 +578,11 @@
     "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})",
     "↓ новые",
     "↑ старые",
-    "Переключить порядок истории: новые / старые сверху"
+    "Переключить порядок истории: новые / старые сверху",
+    "не на линии дороги",
+    "stop_position не включена в way (не на линии дороги)",
+    "🛣 Включить в линию",
+    "Вставить stop_position в ближайшую линию (way) в этой точке"
   ],
   "translations": {
     "en": {
@@ -1159,7 +1163,11 @@
       "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "Zoom in to see the remaining routes (+{count})",
       "↓ новые": "↓ newest",
       "↑ старые": "↑ oldest",
-      "Переключить порядок истории: новые / старые сверху": "Toggle history order: newest / oldest first"
+      "Переключить порядок истории: новые / старые сверху": "Toggle history order: newest / oldest first",
+      "не на линии дороги": "not on the road line",
+      "stop_position не включена в way (не на линии дороги)": "stop_position is not included in a way (not on the road line)",
+      "🛣 Включить в линию": "🛣 Include in line",
+      "Вставить stop_position в ближайшую линию (way) в этой точке": "Insert stop_position into the nearest way at this point"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1739,7 +1747,11 @@
       "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "قرّب الخريطة لرؤية بقية المسارات (+{count})",
       "↓ новые": "↓ الأحدث",
       "↑ старые": "↑ الأقدم",
-      "Переключить порядок истории: новые / старые сверху": "تبديل ترتيب السجل: الأحدث / الأقدم أولاً"
+      "Переключить порядок истории: новые / старые сверху": "تبديل ترتيب السجل: الأحدث / الأقدم أولاً",
+      "не на линии дороги": "ليست على خط الطريق",
+      "stop_position не включена в way (не на линии дороги)": "stop_position غير مدرجة في way (ليست على خط الطريق)",
+      "🛣 Включить в линию": "🛣 تضمين في الخط",
+      "Вставить stop_position в ближайшую линию (way) в этой точке": "إدراج stop_position في أقرب way عند هذه النقطة"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2319,7 +2331,11 @@
       "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "放大地图以查看其余线路（+{count}）",
       "↓ новые": "↓ 最新",
       "↑ старые": "↑ 最早",
-      "Переключить порядок истории: новые / старые сверху": "切换历史顺序：最新 / 最早在前"
+      "Переключить порядок истории: новые / старые сверху": "切换历史顺序：最新 / 最早在前",
+      "не на линии дороги": "不在道路线上",
+      "stop_position не включена в way (не на линии дороги)": "stop_position 未纳入 any way（不在道路线上）",
+      "🛣 Включить в линию": "🛣 纳入线路",
+      "Вставить stop_position в ближайшую линию (way) в этой точке": "在该点将 stop_position 插入最近的道路（way）"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2899,7 +2915,11 @@
       "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "Zoomez pour voir les autres itinéraires (+{count})",
       "↓ новые": "↓ récents",
       "↑ старые": "↑ anciens",
-      "Переключить порядок истории: новые / старые сверху": "Changer l’ordre de l’historique : récents / anciens d’abord"
+      "Переключить порядок истории: новые / старые сверху": "Changer l’ordre de l’historique : récents / anciens d’abord",
+      "не на линии дороги": "pas sur la ligne de la chaussée",
+      "stop_position не включена в way (не на линии дороги)": "stop_position n’est pas incluse dans un way (pas sur la ligne)",
+      "🛣 Включить в линию": "🛣 Inclure dans la ligne",
+      "Вставить stop_position в ближайшую линию (way) в этой точке": "Insérer stop_position dans le way le plus proche à ce point"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3479,7 +3499,11 @@
       "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "Acerca el mapa para ver las demás rutas (+{count})",
       "↓ новые": "↓ recientes",
       "↑ старые": "↑ antiguos",
-      "Переключить порядок истории: новые / старые сверху": "Cambiar el orden del historial: recientes / antiguos primero"
+      "Переключить порядок истории: новые / старые сверху": "Cambiar el orden del historial: recientes / antiguos primero",
+      "не на линии дороги": "no está en la línea de la vía",
+      "stop_position не включена в way (не на линии дороги)": "stop_position no está incluida en un way (no está en la línea)",
+      "🛣 Включить в линию": "🛣 Incluir en la línea",
+      "Вставить stop_position в ближайшую линию (way) в этой точке": "Insertar stop_position en el way más cercano en este punto"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
