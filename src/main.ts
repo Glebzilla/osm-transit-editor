@@ -12156,19 +12156,29 @@ function commitStopTags(field: string): void {
   stopTagsBaseline = after;
   const name = target.name;
   const label = 'тег ' + field + ' у «' + name + '»';
+  const routeUpdates = terminalRouteTagUpdates(
+    target,
+    String(before.name ?? ''),
+    String(after.name ?? ''),
+  );
+  const undoRouteTags = routeUpdates.map((update) => ({ id: update.id, tags: update.before }));
+  const redoRouteTags = routeUpdates.map((update) => ({ id: update.id, tags: update.after }));
   pushHistory(label, () => {
     target.setTags({ ...before });
     stopTagsTargetKey = null;
     updateExportButton();
     updateAutoRouteTags();
+    applyTerminalRouteTagUpdates(undoRouteTags);
     renderStopTags();
   }, () => {
     target.setTags({ ...after });
     stopTagsTargetKey = null;
     updateExportButton();
     updateAutoRouteTags();
+    applyTerminalRouteTagUpdates(redoRouteTags);
     renderStopTags();
   });
+  applyTerminalRouteTagUpdates(redoRouteTags);
   renderStopVisualEditor();
 }
 
@@ -12224,6 +12234,127 @@ function pruneEmptyStopTags(tags: Record<string, string>): Record<string, string
     if (k && v) out[k] = v;
   }
   return out;
+}
+
+/** Название stop_position/платформы с учётом локальных правок тегов. */
+function stopMemberTagName(member: OsmMember): string {
+  const tags = member.type === 'node'
+    ? (editedNodes.get(member.ref) ?? data.nodes.get(member.ref)?.tags)
+    : (editedWays.get(member.ref) ?? data.ways.get(member.ref)?.tags);
+  return tags?.name?.trim() || tags?.ref?.trim() || '';
+}
+
+interface TerminalRouteTagUpdate {
+  id: number;
+  before: Record<string, string>;
+  after: Record<string, string>;
+}
+
+/**
+ * Если переименован конечный объект остановки (платформа или stop_position),
+ * подобрать маршруты, где он первый/последний, и обновить from/to/name.
+ * Возвращает снимки тегов маршрутов до/после — их можно положить в ту же
+ * запись истории, что и правку названия остановки.
+ */
+function terminalRouteTagUpdates(target: StopTagTarget, oldNameRaw: string, newNameRaw: string): TerminalRouteTagUpdate[] {
+  const oldName = oldNameRaw.trim();
+  const newName = newNameRaw.trim();
+  if (!oldName || !newName || oldName === newName) return [];
+  let refType: 'node' | 'way' | null = null;
+  let refId = NaN;
+  if (target.key.startsWith('platform-node:') || target.key.startsWith('stop-node:')) {
+    refType = 'node';
+    refId = Number(target.key.slice(target.key.indexOf(':') + 1));
+  } else if (target.key.startsWith('platform-way:')) {
+    refType = 'way';
+    refId = Number(target.key.slice(target.key.indexOf(':') + 1));
+  }
+  if (!refType || !Number.isFinite(refId)) return [];
+  const updates: TerminalRouteTagUpdate[] = [];
+  for (const rel of data.relations.values()) {
+    if (deletedRelations.has(rel.id) || rel.tags.type !== 'route') continue;
+    const hasStopMembers = rel.members.some((member) =>
+      (member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role)))
+      || (member.type === 'way' && isPlatformMemberRole(member.role)));
+    if (!hasStopMembers) continue;
+    const groups = extractStopGroupsForModify(rel).filter((group) => group.stop !== null || group.platforms.length > 0);
+    if (groups.length === 0) continue;
+    const groupHasTarget = (group: StopGroupForModify): boolean =>
+      (!!group.stop && group.stop.type === refType && group.stop.ref === refId)
+      || group.platforms.some((platform) => platform.type === refType && platform.ref === refId);
+    let inFirst = groupHasTarget(groups[0]);
+    let inLast = groupHasTarget(groups[groups.length - 1]);
+    if (!inFirst && !inLast) {
+      // Маршрут мог быть загружен не полностью (данных узлов для группировки нет) —
+      // крайние stop_position/platform и так стоят первыми/последними в членах отношения.
+      const seq = rel.members.filter((member) =>
+        (member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role)))
+        || (member.type === 'way' && isPlatformMemberRole(member.role)));
+      seq.forEach((member, index) => {
+        if (member.type !== refType || member.ref !== refId) return;
+        if (index <= 1) inFirst = true;
+        if (index >= seq.length - 2) inLast = true;
+      });
+    }
+    if (!inFirst && !inLast) continue;
+    const before = { ...(editedRelations.get(rel.id) ?? rel.tags) };
+    const oldFrom = (before.from ?? '').trim();
+    const oldTo = (before.to ?? '').trim();
+    const currentName = (before.name ?? '').trim();
+    const nameMentionsOld = !!oldName && currentName.includes(oldName);
+    const after: Record<string, string> = { ...before };
+    let nextFrom = oldFrom;
+    let nextTo = oldTo;
+    if (inFirst && (!oldFrom || oldFrom === oldName || nameMentionsOld)) {
+      nextFrom = newName;
+      if (nextFrom) after.from = nextFrom;
+    }
+    if (inLast && (!oldTo || oldTo === oldName || nameMentionsOld)) {
+      nextTo = newName;
+      if (nextTo) after.to = nextTo;
+    }
+    if (currentName && nameMentionsOld) {
+      const byTemplate = nextFrom && nextTo ? routeTagsNameAfterModify(currentName, nextFrom, nextTo) : currentName;
+      after.name = byTemplate !== currentName ? byTemplate : currentName.split(oldName).join(newName);
+    }
+    if (!sameTags(before, after)) updates.push({ id: rel.id, before, after });
+  }
+  return updates;
+}
+
+/** Применить снимки тегов маршрутов (автообновление названия после переименования конечной остановки). */
+function applyTerminalRouteTagUpdates(updates: Array<{ id: number; tags: Record<string, string> }>): void {
+  if (updates.length === 0) return;
+  let changed = false;
+  const changedIds = new Set<number>();
+  for (const update of updates) {
+    const rel = data.relations.get(update.id);
+    if (!rel) continue;
+    rel.tags = { ...update.tags };
+    locallyModifiedRelations.set(update.id, rel);
+    if (editedRelations.has(update.id)) editedRelations.set(update.id, { ...update.tags });
+    updatePendingRouteXmlForRelation(rel);
+    changedIds.add(update.id);
+    changed = true;
+  }
+  if (!changed) return;
+  if (selectedRouteKey) {
+    const selectedRelId = selectedRouteRelationId;
+    if (selectedRelId !== null && changedIds.has(selectedRelId)) {
+      const updatedGroup = allRouteGroups().find((group) => group.relation.id === selectedRelId);
+      if (updatedGroup) selectedRouteKey = updatedGroup.key;
+    }
+    if (routeStopsEdit && changedIds.has(routeStopsEdit.relationId)) {
+      const updatedGroup = allRouteGroups().find((group) => group.relation.id === routeStopsEdit!.relationId);
+      if (updatedGroup) routeStopsEdit.groupKey = updatedGroup.key;
+    }
+  }
+  syncRouteTagsView();
+  render();
+  updateRoutePanel();
+  updateMasterDock();
+  updateExportButton();
+  scheduleLocalDraftSave();
 }
 
 /** Живое обновление текстового поля визуального редактора (история — по change). */
