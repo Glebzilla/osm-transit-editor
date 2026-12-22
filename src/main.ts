@@ -21436,6 +21436,16 @@ function layoutMobileHistoryPanel(): void {
   const route = document.getElementById('route-panel');
   const history = document.getElementById('history-panel');
   if (!history) return;
+  if (window.innerWidth > 700) {
+    // На компьютере нижние панели не перекладываем: чистим только мобильные
+    // координаты и не сбрасываем max-height панели маршрутов, который выставил layoutPanels().
+    history.style.left = '';
+    history.style.right = '';
+    history.style.bottom = '';
+    history.style.maxHeight = '';
+    if (route) route.style.bottom = '';
+    return;
+  }
   history.style.left = '';
   history.style.right = '';
   history.style.bottom = '';
@@ -21444,7 +21454,6 @@ function layoutMobileHistoryPanel(): void {
     route.style.bottom = '';
     route.style.maxHeight = '';
   }
-  if (window.innerWidth > 700) return;
   const vh = window.innerHeight;
   const gap = 8;
   const safe = getSafeAreaInsets();
@@ -24241,6 +24250,8 @@ function bindUi(): void {
   if (typeof ResizeObserver !== 'undefined') {
     const infoEl = document.getElementById('info-panel');
     if (infoEl) new ResizeObserver(() => { layoutMobileHistoryPanel(); positionMasterDock(); }).observe(infoEl);
+    const historyEl = document.getElementById('history-panel');
+    if (historyEl) new ResizeObserver(() => { if (window.innerWidth > 700) layoutPanels(); }).observe(historyEl);
     const dockObserver = new ResizeObserver(() => positionMasterDock());
     for (const id of ['playback-bar', 'tip-panel', 'tip-toast', 'info-panel', 'history-panel', 'master-dock']) {
       const el = document.getElementById(id);
