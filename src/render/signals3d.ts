@@ -1061,6 +1061,16 @@ function checkerBandsFeatures(
   const rx = center.tz;
   const rz = -center.tx;
   const nearEdge = centerLength / 2 + gap;
+  // Тёмно-серая поверхность стола между двумя шахматными полосами — от внутреннего
+  // края одной полосы до другой (включая просветы 0,5 м у центральной части).
+  features.push({
+    type: 'Feature',
+    geometry: {
+      type: 'Polygon',
+      coordinates: [rectRing(center.x, center.z, center.tx, center.tz, centerLength + 2 * gap, cols * cellAcross)],
+    },
+    properties: { calm: 1, surface: 1, dark: 1 },
+  });
   for (const sign of [-1, 1]) {
     for (let r = 0; r < rows; r++) {
       const along = sign * (nearEdge + (r + 0.5) * cellAlong);
@@ -1270,7 +1280,10 @@ export class Signals3DLayer {
         minzoom: 17,
         layout: { visibility: 'none' },
         paint: {
-          'fill-color': ['case', ['==', ['get', 'dark'], 1], '#1b2028', '#f5f8fb'] as unknown as any,
+          'fill-color': ['case',
+            ['==', ['get', 'surface'], 1], '#3a4049',
+            ['==', ['get', 'dark'], 1], '#1b2028',
+            '#f5f8fb'] as unknown as any,
           'fill-opacity': 1,
         },
       });
