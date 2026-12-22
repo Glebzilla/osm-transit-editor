@@ -3912,3 +3912,19 @@ body:has(#route-panel.minimized) .activity-indicator { right: calc(12px + var(--
 .route-name-option-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .route-name-option-label { color: var(--muted); font-size: 10px; line-height: 1.3; }
 .route-name-option-value { color: var(--text); font-size: 12px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+
+/* Заголовки свёрнутых панелей («Меню», «Списки», «Данные», «Правки») — единый шрифт на телефоне и компьютере */
+#panel.minimized .mini-title,
+#route-panel.minimized .mini-title,
+#info-panel.collapsed .info-title,
+body #info-panel.collapsed .info-title,
+#history-panel.minimized h2 {
+  color: #dce6f7;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
