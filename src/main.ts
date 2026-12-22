@@ -10010,6 +10010,262 @@ function collectAmenityPlatforms(): AmenityPlatform[] {
   return out;
 }
 
+/** Цвет текста на плашке маршрута: тёмный на светлом фоне, белый на тёмном. */
+function stopBadgeTextColor(color: string): string {
+  const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
+  if (!match) return '#ffffff';
+  let hex = match[1];
+  if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? '#11151c' : '#ffffff';
+}
+
+interface StopRouteBadgeRoute { key: string; text: string; color: string; fg: string; title: string; }
+interface StopRouteBadgeAnchor { id: string; lon: number; lat: number; routes: StopRouteBadgeRoute[]; }
+interface StopRouteBadgeElement {
+  el: HTMLDivElement;
+  anchor: StopRouteBadgeAnchor;
+  side: 'right' | 'left' | 'bottom' | 'top';
+  w: number;
+  h: number;
+}
+
+let stopRouteBadgeAnchors: StopRouteBadgeAnchor[] = [];
+let stopRouteBadgeVersion = 0;
+let stopRouteBadgeRoot: HTMLDivElement | null = null;
+let stopRouteBadgeBound = false;
+let stopRouteBadgeBuilt = '';
+let stopRouteBadgeElements: StopRouteBadgeElement[] = [];
+let stopRouteBadgeRaf = 0;
+let stopRouteBadgePendingRebuild = false;
+
+/** Порог зума и число столбцов/строк для номеров маршрутов у платформ. */
+function stopRouteBadgeZones(): { maxCols: number; rows: number } {
+  const zoom = map.getZoom();
+  if (zoom < 15) return { maxCols: 0, rows: 5 };
+  return { maxCols: zoom >= 17 ? 3 : zoom >= 16 ? 2 : 1, rows: 5 };
+}
+
+/** Платформы и маршруты (из видимых по фильтрам), которые через них проходят. */
+function buildStopRouteBadgeAnchors(groups: RouteGroup[]): StopRouteBadgeAnchor[] {
+  const memberGroups = new Map<string, RouteGroup[]>();
+  for (const group of groups) {
+    for (const member of group.relation.members) {
+      if (member.type !== 'node' && member.type !== 'way') continue;
+      const key = member.type + ':' + member.ref;
+      let list = memberGroups.get(key);
+      if (!list) { list = []; memberGroups.set(key, list); }
+      if (!list.includes(group)) list.push(group);
+    }
+  }
+  // stop_position, относящиеся к платформе: пара из collectStops и отношение stop_area.
+  const stopNodeIds = new Set(stopCandidates.map((stop) => stop.node.id));
+  const stopsByPlatform = new Map<string, Set<number>>();
+  const addStopForPlatform = (key: string, stopId: number): void => {
+    let set = stopsByPlatform.get(key);
+    if (!set) { set = new Set(); stopsByPlatform.set(key, set); }
+    set.add(stopId);
+  };
+  for (const stop of stopCandidates) {
+    if (stop.platform) addStopForPlatform(stop.platform.type + ':' + stop.platform.id, stop.node.id);
+  }
+  for (const relation of data.relations.values()) {
+    if (relation.tags['public_transport'] !== 'stop_area' || deletedRelations.has(relation.id)) continue;
+    const platformKeys: string[] = [];
+    for (const member of relation.members) {
+      if (member.type !== 'node' && member.type !== 'way') continue;
+      const tags = member.type === 'node' ? data.nodes.get(member.ref)?.tags : data.ways.get(member.ref)?.tags;
+      const isPlatform = member.role === 'platform' || tags?.['public_transport'] === 'platform' || tags?.railway === 'platform';
+      if (isPlatform) platformKeys.push(member.type + ':' + member.ref);
+    }
+    if (platformKeys.length === 0) continue;
+    const stopIds = relation.members
+      .filter((member) => member.type === 'node' && stopNodeIds.has(member.ref))
+      .map((member) => member.ref);
+    for (const platformKey of platformKeys) for (const stopId of stopIds) addStopForPlatform(platformKey, stopId);
+  }
+  const anchors: StopRouteBadgeAnchor[] = [];
+  for (const platform of platformCandidates) {
+    const platformKey = platform.ref.type + ':' + platform.ref.id;
+    const found = new Map<string, RouteGroup>();
+    for (const group of memberGroups.get(platformKey) ?? []) found.set(group.key, group);
+    const extraStops = stopsByPlatform.get(platformKey);
+    if (extraStops) {
+      for (const stopId of extraStops) {
+        for (const group of memberGroups.get('node:' + stopId) ?? []) found.set(group.key, group);
+      }
+    }
+    if (found.size === 0) continue;
+    const routes: StopRouteBadgeRoute[] = [...found.values()]
+      .sort((a, b) => routeCollator.compare(a.ref || a.label, b.ref || b.label) || routeCollator.compare(a.label, b.label))
+      .map((group) => ({
+        key: group.key,
+        text: (group.ref || group.label).trim(),
+        color: group.color,
+        fg: stopBadgeTextColor(group.color),
+        title: group.label + ' · ' + group.name,
+      }));
+    anchors.push({ id: platformKey, lon: platform.lon, lat: platform.lat, routes });
+  }
+  return anchors;
+}
+
+function ensureStopRouteBadgeOverlay(): void {
+  if (!stopRouteBadgeRoot) {
+    const root = document.createElement('div');
+    root.className = 'stop-route-badges-layer';
+    root.style.display = 'none';
+    map.getContainer().appendChild(root);
+    stopRouteBadgeRoot = root;
+  }
+  if (!stopRouteBadgeBound) {
+    stopRouteBadgeBound = true;
+    map.on('move', () => scheduleStopRouteBadgeUpdate(false));
+    map.on('zoom', () => scheduleStopRouteBadgeUpdate(false));
+    map.on('moveend', () => scheduleStopRouteBadgeUpdate(true));
+    map.on('resize', () => scheduleStopRouteBadgeUpdate(true));
+  }
+}
+
+function stopRouteBadgeLayoutKey(): string {
+  const zones = stopRouteBadgeZones();
+  return zones.maxCols + '|' + zones.rows + '|' + stopRouteBadgeVersion + '|' + (selectedRouteKey ?? '');
+}
+
+function scheduleStopRouteBadgeUpdate(rebuild: boolean): void {
+  if (rebuild) stopRouteBadgePendingRebuild = true;
+  if (stopRouteBadgeRaf) return;
+  stopRouteBadgeRaf = requestAnimationFrame(() => {
+    stopRouteBadgeRaf = 0;
+    const force = stopRouteBadgePendingRebuild;
+    stopRouteBadgePendingRebuild = false;
+    if (force || stopRouteBadgeBuilt !== stopRouteBadgeLayoutKey()) updateStopRouteBadgesLayout(true);
+    else positionStopRouteBadges();
+  });
+}
+
+function positionStopRouteBadges(): void {
+  const root = stopRouteBadgeRoot;
+  if (!root || root.style.display === 'none') return;
+  const container = map.getContainer();
+  const viewW = container.clientWidth || window.innerWidth;
+  const viewH = container.clientHeight || window.innerHeight;
+  for (const item of stopRouteBadgeElements) {
+    const pt = map.project([item.anchor.lon, item.anchor.lat]);
+    let left = pt.x + 10;
+    let top = pt.y - Math.round(item.h / 2);
+    if (item.side === 'left') left = pt.x - 10 - item.w;
+    else if (item.side === 'bottom') { left = pt.x - Math.round(item.w / 2); top = pt.y + 10; }
+    else if (item.side === 'top') { left = pt.x - Math.round(item.w / 2); top = pt.y - 10 - item.h; }
+    const visible = left + item.w > -24 && top + item.h > -24 && left < viewW + 24 && top < viewH + 24;
+    item.el.style.visibility = visible ? 'visible' : 'hidden';
+    item.el.style.transform = 'translate3d(' + Math.round(left) + 'px,' + Math.round(top) + 'px,0)';
+  }
+}
+
+function updateStopRouteBadgesLayout(force: boolean): void {
+  const root = stopRouteBadgeRoot;
+  if (!root) return;
+  const active = uiMode === 'view' && routesLayerOn && !fleetActive();
+  const zones = stopRouteBadgeZones();
+  if (!active || zones.maxCols === 0 || stopRouteBadgeAnchors.length === 0) {
+    root.style.display = 'none';
+    if (stopRouteBadgeElements.length > 0 || root.childElementCount > 0) {
+      root.textContent = '';
+      stopRouteBadgeElements = [];
+    }
+    stopRouteBadgeBuilt = '';
+    return;
+  }
+  const key = stopRouteBadgeLayoutKey();
+  if (!force && stopRouteBadgeBuilt === key) { positionStopRouteBadges(); return; }
+  stopRouteBadgeBuilt = key;
+  root.style.display = '';
+  root.textContent = '';
+  stopRouteBadgeElements = [];
+  const container = map.getContainer();
+  const viewW = container.clientWidth || window.innerWidth;
+  const viewH = container.clientHeight || window.innerHeight;
+  const placed: Array<{ l: number; t: number; r: number; b: number }> = [];
+  const overlaps = (l: number, t: number, r: number, b: number): boolean =>
+    placed.some((p) => l < p.r + 2 && r + 2 > p.l && t < p.b + 2 && b + 2 > p.t);
+  // Сначала платформы с выбранным маршрутом и с большим числом маршрутов.
+  const ordered = [...stopRouteBadgeAnchors].sort((a, b) => {
+    const aSel = a.routes.some((route) => route.key === selectedRouteKey) ? 1 : 0;
+    const bSel = b.routes.some((route) => route.key === selectedRouteKey) ? 1 : 0;
+    return bSel - aSel || b.routes.length - a.routes.length;
+  });
+  const capacity = zones.maxCols * zones.rows;
+  for (const anchor of ordered) {
+    const pt = map.project([anchor.lon, anchor.lat]);
+    if (pt.x < -40 || pt.y < -40 || pt.x > viewW + 40 || pt.y > viewH + 40) continue;
+    const total = anchor.routes.length;
+    const shown = total > capacity ? anchor.routes.slice(0, capacity - 1) : anchor.routes;
+    const more = total > capacity ? total - shown.length : 0;
+    const count = shown.length + (more > 0 ? 1 : 0);
+    const cols = Math.max(1, Math.min(zones.maxCols, Math.ceil(count / zones.rows)));
+    const perCol = Math.ceil(count / cols);
+    const el = document.createElement('div');
+    el.className = 'stop-route-badges';
+    for (let c = 0; c < cols; c++) {
+      const colEl = document.createElement('div');
+      colEl.className = 'stop-route-badges-col';
+      for (const route of shown.slice(c * perCol, c * perCol + perCol)) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'stop-route-badge' + (route.key === selectedRouteKey ? ' active' : '');
+        btn.textContent = route.text;
+        btn.title = route.title;
+        btn.style.setProperty('--badge-bg', route.color);
+        btn.style.setProperty('--badge-fg', route.fg);
+        btn.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const label = route.title.split(' · ')[0];
+          selectRoute(route.key, false);
+          void ensureRelationLoaded(route.key);
+          setDriveStatus('Выбран маршрут «' + label + '»');
+        });
+        colEl.appendChild(btn);
+      }
+      if (more > 0 && c === cols - 1) {
+        const moreEl = document.createElement('span');
+        moreEl.className = 'stop-route-badge more';
+        moreEl.textContent = '+' + more;
+        moreEl.title = tFormat('Приблизьте карту, чтобы увидеть остальные маршруты (+{count})', { count: more });
+        colEl.appendChild(moreEl);
+      }
+      el.appendChild(colEl);
+    }
+    root.appendChild(el);
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const candidates: Array<{ side: StopRouteBadgeElement['side']; l: number; t: number }> = [
+      { side: 'right', l: pt.x + 10, t: pt.y - Math.round(h / 2) },
+      { side: 'left', l: pt.x - 10 - w, t: pt.y - Math.round(h / 2) },
+      { side: 'bottom', l: pt.x - Math.round(w / 2), t: pt.y + 10 },
+      { side: 'top', l: pt.x - Math.round(w / 2), t: pt.y - 10 - h },
+    ];
+    const choice = candidates.find((c) =>
+      c.l >= 2 && c.t >= 2 && c.l + w <= viewW - 2 && c.t + h <= viewH - 2
+      && !overlaps(c.l, c.t, c.l + w, c.t + h));
+    if (!choice) { el.remove(); continue; }
+    placed.push({ l: choice.l, t: choice.t, r: choice.l + w, b: choice.t + h });
+    el.style.transform = 'translate3d(' + Math.round(choice.l) + 'px,' + Math.round(choice.t) + 'px,0)';
+    stopRouteBadgeElements.push({ el, anchor, side: choice.side, w, h });
+  }
+}
+
+function refreshStopRouteBadges(groups: RouteGroup[], active: boolean): void {
+  ensureStopRouteBadgeOverlay();
+  stopRouteBadgeVersion++;
+  stopRouteBadgeAnchors = active ? buildStopRouteBadgeAnchors(groups) : [];
+  updateStopRouteBadgesLayout(true);
+}
+
 function render(): void {
   routeAtLinesCache.clear();
   routeAtScreenCache.clear();
@@ -10073,16 +10329,11 @@ function render(): void {
   }, { skipRoadVertices: !roadNodeEdit });
   updateNewStops(map, createdStops);
   renderOutlines();
-  // Если маршрут выбран, подписи остальных не засоряют карту (линии остаются приглушёнными).
   const referenceGroups = referenceGroupsList();
-  const labelKeys = new Set<string>();
-  if (selectedGroup) labelKeys.add(selectedGroup.key);
-  for (const group of referenceGroups) labelKeys.add(group.key);
-  if (uiMode === 'view') for (const key of viewPinnedRoutes) labelKeys.add(key);
-  const labelGroups = labelKeys.size > 0
-    ? drawGroups.filter((group) => labelKeys.has(group.key))
-    : drawGroups;
-  updateRouteLabels(map, data, labelGroups);
+  // Длинные названия маршрутов вдоль линий больше не рисуются: в режиме обзора
+  // вместо них у платформ показываются кликабельные цветные номера маршрутов.
+  updateRouteLabels(map, data, []);
+  refreshStopRouteBadges(allDrawGroups, uiMode === 'view' && routesLayerOn && !fleetActive());
   routes3d.setReferences(referenceGroups.map((group) => group.key));
   updateReferenceRouteStops(map, referenceRelationsList(), data);
   updateDraftReferenceUi();
