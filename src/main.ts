@@ -8782,7 +8782,9 @@ function renderRouteHistory(id: number, entries: OsmRelationHistoryEntry[] | nul
     box.appendChild(row);
     return;
   }
-  for (let i = 0; i < list.length; i++) {
+  // Показываем историю от нового к старому: последняя версия — сверху,
+  // самая первая (создание) — внизу. Список list отсортирован по возрастанию версии.
+  for (let i = list.length - 1; i >= 0; i--) {
     const entry = list[i];
     const prev = i > 0 ? list[i - 1] : null;
     const verb = i === 0
