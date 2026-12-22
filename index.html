@@ -819,6 +819,18 @@
       </div>
     </div>
   </div>
+  <div id="route-name-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="route-name-title">
+    <div class="split-card start-card route-name-card">
+      <h3 id="route-name-title">Обновить название маршрута?</h3>
+      <p id="route-name-hint" class="start-modal-hint">Текущее название не совпадает с автоназванием по шаблону. Выберите подходящий вариант:</p>
+      <div class="route-name-current"><span>Сейчас:</span> <b id="route-name-current-value"></b></div>
+      <div id="route-name-options" class="route-name-options" role="radiogroup" aria-label="Варианты названия"></div>
+      <div class="actions split-actions">
+        <button type="button" id="route-name-apply" class="primary">Применить название</button>
+        <button type="button" id="route-name-cancel">Оставить как есть</button>
+      </div>
+    </div>
+  </div>
   <div id="modify-compare-modal" class="split-modal hidden" role="dialog" aria-modal="true" aria-labelledby="modify-compare-title">
     <div class="split-card modify-compare-card">
       <h3 id="modify-compare-title">Что изменилось</h3>

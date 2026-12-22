@@ -26,6 +26,10 @@ interface RouteNameWords {
   bus: string;
   tram: string;
   trolleybus: string;
+  /** Дополнительные виды транспорта (если не заданы — используется слово для автобуса). */
+  ebus?: string;
+  rail?: string;
+  subway?: string;
   colon: string;
   /** Пометка кольцевого маршрута в автоназвании, например «кольцевой» / «circular». */
   circular: string;
@@ -33,13 +37,13 @@ interface RouteNameWords {
 
 /** Слова автоназвания маршрута по языкам (OSM-названия в стране). */
 const ROUTE_NAME_WORDS: Record<string, RouteNameWords> = {
-  ru: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', colon: ': ', circular: 'кольцевой' },
+  ru: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', ebus: 'Электробус', rail: 'Поезд', subway: 'Метро', colon: ': ', circular: 'кольцевой' },
   uk: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', colon: ': ', circular: 'кільцевий' },
   be: { bus: 'Аўтобус', tram: 'Трамвай', trolleybus: 'Тралейбус', colon: ': ', circular: 'кальцавы' },
-  en: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', colon: ': ', circular: 'circular' },
-  fr: { bus: 'Bus', tram: 'Tramway', trolleybus: 'Trolleybus', colon: ' : ', circular: 'circulaire' },
+  en: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'E-bus', rail: 'Train', subway: 'Subway', colon: ': ', circular: 'circular' },
+  fr: { bus: 'Bus', tram: 'Tramway', trolleybus: 'Trolleybus', ebus: 'Bus électrique', rail: 'Train', subway: 'Métro', colon: ' : ', circular: 'circulaire' },
   de: { bus: 'Bus', tram: 'Straßenbahn', trolleybus: 'Trolleybus', colon: ': ', circular: 'Ringlinie' },
-  es: { bus: 'Autobús', tram: 'Tranvía', trolleybus: 'Trolebús', colon: ': ', circular: 'circular' },
+  es: { bus: 'Autobús', tram: 'Tranvía', trolleybus: 'Trolebús', ebus: 'Autobús eléctrico', rail: 'Tren', subway: 'Metro', colon: ': ', circular: 'circular' },
   it: { bus: 'Autobus', tram: 'Tram', trolleybus: 'Filobus', colon: ': ', circular: 'circolare' },
   pt: { bus: 'Autocarro', tram: 'Elétrico', trolleybus: 'Trólei', colon: ': ', circular: 'circular' },
   nl: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', colon: ': ', circular: 'cirkellijn' },
@@ -62,8 +66,8 @@ const ROUTE_NAME_WORDS: Record<string, RouteNameWords> = {
   sr: { bus: 'Аутобус', tram: 'Трамвај', trolleybus: 'Тролејбус', colon: ': ', circular: 'кружни' },
   sl: { bus: 'Avtobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ', circular: 'krožni' },
   he: { bus: 'אוטובוס', tram: 'חשמלית', trolleybus: 'טרוליבוס', colon: ': ', circular: 'מעגלי' },
-  ar: { bus: 'حافلة', tram: 'ترام', trolleybus: 'ترولي باص', colon: ': ', circular: 'دائري' },
-  zh: { bus: '公交车', tram: '有轨电车', trolleybus: '无轨电车', colon: ': ', circular: '环线' },
+  ar: { bus: 'حافلة', tram: 'ترام', trolleybus: 'ترولي باص', ebus: 'حافلة كهربائية', rail: 'قطار', subway: 'مترو', colon: ': ', circular: 'دائري' },
+  zh: { bus: '公交车', tram: '有轨电车', trolleybus: '无轨电车', ebus: '电动公交车', rail: '列车', subway: '地铁', colon: ': ', circular: '环线' },
   ja: { bus: 'バス', tram: '路面電車', trolleybus: 'トロリーバス', colon: ': ', circular: '循環' },
   ko: { bus: '버스', tram: '트램', trolleybus: '트롤리버스', colon: ': ', circular: '순환' },
 };
@@ -95,19 +99,40 @@ export function routeNameLanguageForCountry(countryCode: string | null | undefin
 }
 
 /** Название по умолчанию: «Трамвай 5: откуда → куда» (или «Bus 5 : …» для подходящего языка/страны). */
-export function defaultRouteName(meta: RouteMeta, language?: string): string {
+export function defaultRouteName(
+  meta: RouteMeta,
+  language?: string,
+  options?: { includeKind?: boolean },
+): string {
   const lang = language && ROUTE_NAME_WORDS[language] ? language : 'ru';
   const words = ROUTE_NAME_WORDS[lang];
-  const kind = meta.route === 'tram' ? words.tram : meta.route === 'trolleybus' ? words.trolleybus : words.bus;
+  const routeTag = (meta.route ?? '').trim().toLowerCase();
+  const eb = (meta.tags?.electric_bus ?? '').trim().toLowerCase();
+  const kind = routeTag === 'tram' || routeTag === 'light_rail'
+    ? words.tram
+    : routeTag === 'trolleybus'
+      ? words.trolleybus
+      : routeTag === 'subway' || routeTag === 'metro'
+        ? (words.subway ?? words.bus)
+        : routeTag === 'train' || routeTag === 'rail' || routeTag === 'narrow_gauge'
+          ? (words.rail ?? words.bus)
+          : (eb === 'yes' || (meta.tags?.bus ?? '').trim().toLowerCase() === 'electric')
+            ? (words.ebus ?? words.bus)
+            : words.bus;
   const rt = (meta.tags?.roundtrip ?? '').trim().toLowerCase();
   const circular = rt === 'yes' || rt === 'true' || rt === '1';
-  const head = kind + (meta.ref ? ' ' + meta.ref : '');
-  const place = meta.from || meta.to ? words.colon + meta.from + ' → ' + meta.to : '';
+  const ref = (meta.ref ?? '').trim();
+  const includeKind = options?.includeKind !== false;
+  const head = [includeKind ? kind : '', ref].filter(Boolean).join(' ');
+  const colon = head ? words.colon : '';
+  const place = meta.from || meta.to ? colon + meta.from + ' → ' + meta.to : '';
   if (circular) {
     const mark = '(' + words.circular + ')';
     // У кольцевого маршрута from и to часто совпадают — не дублируем одну остановку.
-    if (meta.from && meta.to && meta.from === meta.to) return head + words.colon + meta.from + ' ' + mark;
-    return head + place + (place ? ' ' : '') + mark;
+    if (meta.from && meta.to && meta.from === meta.to) {
+      return head + (head ? words.colon : '') + meta.from + ' ' + mark;
+    }
+    return head + place + (head || place ? ' ' : '') + mark;
   }
   return head + place;
 }

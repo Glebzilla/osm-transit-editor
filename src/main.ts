@@ -1897,6 +1897,7 @@ function nearestJunctionCandidate(point: [number, number]): { candidate: Junctio
 function setMode(mode: UiMode): void {
   const wasFollowing = !!fleetFollow;
   const prevMode = uiMode;
+  let stopsEditNameRelationId: number | null = null;
   uiMode = mode;
   if (mode === 'stops') sideTab = 'stops';
   else if (prevMode === 'stops') sideTab = 'routes';
@@ -1928,7 +1929,10 @@ function setMode(mode: UiMode): void {
   }
   if (mode !== 'route') {
     if (addMemberMode) setAddMemberMode(false);
-    if (routeStopsEdit) stopRouteStopsEdit(true);
+    if (routeStopsEdit) {
+      if (routeStopsEditDirty) stopsEditNameRelationId = routeStopsEdit.relationId;
+      stopRouteStopsEdit(true);
+    }
     if (pickingDraftCut) discardDraftCutPick();
     if (driving) stopDrive();
   }
@@ -1949,6 +1953,9 @@ function setMode(mode: UiMode): void {
   syncPlaybackBar();
   syncStopAmenitiesVisibility();
   syncFlatChips();
+  if (stopsEditNameRelationId !== null) {
+    window.setTimeout(() => { void offerRouteNameSuggestion(stopsEditNameRelationId!); }, 0);
+  }
 }
 
 // Вид в режиме «Просмотр»: цветные линии всех маршрутов или модели транспорта.
@@ -5393,6 +5400,8 @@ interface RouteStopsEditState {
   relationId: number;
 }
 let routeStopsEdit: RouteStopsEditState | null = null;
+/** Были ли изменения состава остановок в текущей сессии визуального режима. */
+let routeStopsEditDirty = false;
 /** В визуальном режиме ожидаем клик по карте для создания новой остановки. */
 let routeStopsEditAddPending = false;
 /** Название, введённое для новой остановки в визуальном режиме. */
@@ -6085,6 +6094,7 @@ async function applyFullRouteRedraw(): Promise<void> {
       const line = wayCoords(way, data);
       if (line.length > 1) addedLines.push(line);
     }
+    await offerRouteNameSuggestion(newRelation.id);
     openEditResultWizard(newRelation.id, {
       oldRelation: relation,
       oldData,
@@ -7294,6 +7304,161 @@ function routeTagsNameAfterModify(oldName: string, from: string, to: string): st
   if (colon >= 0 && from && to) return oldName.slice(0, colon + 2) + from + ' → ' + to;
   return oldName;
 }
+
+interface RouteNameChoice { label: string; value: string }
+let routeNameModalResolve: ((value: string | null) => void) | null = null;
+let routeNameModalSelected: string | null = null;
+
+function normalizedRouteName(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+/** Актуальные «откуда → куда» для автоназвания: по крайним остановкам, иначе по тегам from/to. */
+function routeNamingEndpoints(relation: OsmRelation): { from: string; to: string } {
+  const entries = routeStopEntries(relation);
+  const first = entries[0]?.label?.trim() ?? '';
+  const last = entries[entries.length - 1]?.label?.trim() ?? '';
+  return {
+    from: first || (relation.tags.from ?? '').trim(),
+    to: last || (relation.tags.to ?? '').trim(),
+  };
+}
+
+function buildRouteNameChoices(
+  relation: OsmRelation,
+  from: string,
+  to: string,
+): { template: string; short: string; choices: RouteNameChoice[] } {
+  const lang = routeNameLanguage();
+  const tags = relation.tags ?? {};
+  const ref = (tags.ref ?? '').trim();
+  const meta: RouteMeta = {
+    ref,
+    name: '',
+    from,
+    to,
+    route: (tags.route ?? 'bus').trim().toLowerCase(),
+    operator: tags.operator ?? '',
+    network: tags.network ?? '',
+    nameLanguage: lang,
+    tags,
+  };
+  const template = defaultRouteName(meta, lang).trim();
+  const short = defaultRouteName(meta, lang, { includeKind: false }).trim();
+  const current = (tags.name ?? '').trim();
+  const norm = normalizedRouteName;
+  const choices: RouteNameChoice[] = [];
+  const add = (label: string, value: string): void => {
+    const v = value.trim();
+    if (!v) return;
+    if (norm(v) === norm(current)) return;
+    if (choices.some((item) => norm(item.value) === norm(v))) return;
+    choices.push({ label: t(label), value: v });
+  };
+  add('Полное название по шаблону', template);
+  add('Краткое: номер и конечные', short);
+  const colon = current.indexOf(': ');
+  if (colon > 0 && from && to) {
+    add('Старый заголовок + новые конечные', current.slice(0, colon) + ': ' + from + ' → ' + to);
+  }
+  return { template, short, choices };
+}
+
+function applyRouteNameToRelation(relationId: number, name: string, from: string, to: string): void {
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  const beforeTags = { ...relation.tags };
+  const afterTags: Record<string, string> = { ...beforeTags, name };
+  if (from) afterTags.from = from;
+  if (to) afterTags.to = to;
+  if (JSON.stringify(beforeTags) === JSON.stringify(afterTags)) return;
+  const apply = (tags: Record<string, string>): void => {
+    const rel = data.relations.get(relationId);
+    if (!rel) return;
+    rel.tags = { ...tags };
+    locallyModifiedRelations.set(relationId, rel);
+    if (editedRelations.has(relationId)) editedRelations.set(relationId, { ...tags });
+    updatePendingRouteXmlForRelation(rel);
+    const updatedGroup = allRouteGroups().find((group) => group.relation.id === relationId);
+    if (updatedGroup) {
+      if (selectedRouteKey) selectedRouteKey = updatedGroup.key;
+      if (routeStopsEdit && routeStopsEdit.relationId === relationId) routeStopsEdit.groupKey = updatedGroup.key;
+    }
+    syncRouteTagsView();
+    render();
+    updateRoutePanel();
+    updateMasterDock();
+    updateExportButton();
+    scheduleLocalDraftSave();
+  };
+  apply(afterTags);
+  pushHistory('название маршрута', () => apply(beforeTags), () => apply(afterTags));
+}
+
+function closeRouteNameModal(useSelection: boolean): void {
+  const modal = document.getElementById('route-name-modal');
+  if (!modal) return;
+  const resolve = routeNameModalResolve;
+  const value = useSelection ? routeNameModalSelected : null;
+  routeNameModalResolve = null;
+  routeNameModalSelected = null;
+  modal.classList.add('hidden');
+  resolve?.(value);
+}
+
+/**
+ * После выхода из редактирования маршрута: если текущее name не совпадает с
+ * автоназванием по шаблону, предложить новое название с вариантами на выбор.
+ */
+async function offerRouteNameSuggestion(relationId: number): Promise<boolean> {
+  const relation = data.relations.get(relationId);
+  if (!relation) return false;
+  const current = (relation.tags.name ?? '').trim();
+  const endpoints = routeNamingEndpoints(relation);
+  const { template, short, choices } = buildRouteNameChoices(relation, endpoints.from, endpoints.to);
+  if (!template) return false;
+  const norm = normalizedRouteName;
+  // Уже соответствует полному или краткому автошаблону — не предлагаем.
+  if (norm(current) === norm(template) || (short && norm(current) === norm(short))) return false;
+  if (choices.length === 0) return false;
+  const modal = document.getElementById('route-name-modal');
+  const list = document.getElementById('route-name-options');
+  const currentEl = document.getElementById('route-name-current-value');
+  if (!modal || !list) return false;
+  if (currentEl) currentEl.textContent = current || '—';
+  list.textContent = '';
+  routeNameModalSelected = choices[0].value;
+  choices.forEach((choice, index) => {
+    const label = document.createElement('label');
+    label.className = 'route-name-option';
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'route-name-choice';
+    input.value = choice.value;
+    input.checked = index === 0;
+    input.addEventListener('change', () => { if (input.checked) routeNameModalSelected = choice.value; });
+    const text = document.createElement('span');
+    text.className = 'route-name-option-text';
+    const lab = document.createElement('span');
+    lab.className = 'route-name-option-label';
+    lab.textContent = choice.label;
+    const val = document.createElement('span');
+    val.className = 'route-name-option-value';
+    val.textContent = choice.value;
+    text.append(lab, val);
+    label.append(input, text);
+    list.appendChild(label);
+  });
+  const selected = await new Promise<string | null>((resolve) => {
+    routeNameModalResolve = resolve;
+    modal.classList.remove('hidden');
+    list.querySelector<HTMLInputElement>('input[type="radio"]')?.focus();
+  });
+  if (!selected) return false;
+  applyRouteNameToRelation(relationId, selected, endpoints.from, endpoints.to);
+  setDriveStatus(tFormat('Название маршрута обновлено: «{value}»', { value: selected }));
+  return true;
+}
 interface ModifyCompareData {
   oldRelLines: LonLat[][];
   newRelLines: LonLat[][];
@@ -7985,6 +8150,7 @@ async function applyRouteModification(): Promise<void> {
       .filter((mem) => mem.type === 'way' && !isPlatformMemberRole(mem.role) && !oldPieceIds.has(mem.ref))
       .map((mem) => data.ways.get(mem.ref)).filter((w): w is OsmWay => !!w)
       .map((w) => wayCoords(w, data)).filter((line) => line.length > 1);
+    await offerRouteNameSuggestion(newRelation.id);
     openEditResultWizard(newRelation.id, {
       oldRelation: relation,
       oldData,
@@ -8170,6 +8336,7 @@ async function applyRouteTrim(mode: 'start' | 'finish'): Promise<void> {
         : 'Конец маршрута обрезан: теперь заканчивается на «' + label + '»';
     setStatus(message);
     setDriveStatus(message);
+    await offerRouteNameSuggestion(newRelation.id);
     openEditResultWizard(newRelation.id, {
       oldRelation: relation,
       oldData,
@@ -16147,6 +16314,7 @@ function updatePendingRouteXmlForRelation(relation: OsmRelation): void {
 function editRouteRelationMembers(relationId: number, nextMembers: OsmMember[], historyLabel: string): void {
   const relation = data.relations.get(relationId);
   if (!relation) return;
+  if (routeStopsEdit?.relationId === relationId) routeStopsEditDirty = true;
   const prevMembers = relation.members.map((member) => ({ ...member }));
   if (relationId > 0 && !relationPendingBaseline.has(relationId)
       && !locallyModifiedRelations.has(relationId)
@@ -16660,6 +16828,7 @@ function startRouteStopsEdit(): void {
   }
   closeModifyModal();
   routeStopsEdit = { groupKey: group.key, relationId: group.relation.id };
+  routeStopsEditDirty = false;
   routeStopsEditAddPending = false;
   routeStopsNewStopName = '';
   map.getCanvas().style.cursor = 'crosshair';
@@ -16678,7 +16847,10 @@ function startRouteStopsEdit(): void {
 
 function stopRouteStopsEdit(silent = false): void {
   if (!routeStopsEdit) return;
+  const stoppedRelationId = routeStopsEdit.relationId;
+  const hadChanges = routeStopsEditDirty;
   routeStopsEdit = null;
+  routeStopsEditDirty = false;
   routeStopsEditAddPending = false;
   if (routeNewStopDraft) {
     routeNewStopDraft = null;
@@ -16693,6 +16865,7 @@ function stopRouteStopsEdit(silent = false): void {
     const msg = 'Визуальное редактирование остановок завершено';
     setDriveStatus(msg);
     setStatus(msg);
+    if (hadChanges) void offerRouteNameSuggestion(stoppedRelationId);
   }
 }
 
@@ -23594,6 +23767,11 @@ function bindUi(): void {
     routeNewStopBoard = btn.dataset.routeNewStopBoard ?? '';
     syncRouteNewStopBoardButtons();
   });
+  document.getElementById('route-name-apply')?.addEventListener('click', () => closeRouteNameModal(true));
+  document.getElementById('route-name-cancel')?.addEventListener('click', () => closeRouteNameModal(false));
+  document.getElementById('route-name-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeRouteNameModal(false);
+  });
   document.getElementById('finish-close')?.addEventListener('click', () => closeFinishModal());
   document.getElementById('finish-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeFinishModal();
@@ -25721,6 +25899,11 @@ function bindUi(): void {
       }
     }
     if (event.code === 'Escape' || event.key === 'Escape') {
+      if (!document.getElementById('route-name-modal')?.classList.contains('hidden')) {
+        event.preventDefault();
+        closeRouteNameModal(false);
+        return;
+      }
       if (!document.getElementById('route-new-stop-modal')?.classList.contains('hidden')) {
         event.preventDefault();
         cancelRouteNewStopModal();
