@@ -10045,8 +10045,10 @@ let stopRouteBadgePendingRebuild = false;
 /** Порог зума и число столбцов/строк для номеров маршрутов у платформ. */
 function stopRouteBadgeZones(): { maxCols: number; rows: number } {
   const zoom = map.getZoom();
-  if (zoom < 15) return { maxCols: 0, rows: 5 };
-  return { maxCols: zoom >= 17 ? 3 : zoom >= 16 ? 2 : 1, rows: 5 };
+  // На отдалении (до 16) списки не показываем — только цветные линии; ближе
+  // раскрываем 1 → 2 → 3 столбика, чтобы плашки не занимали пол-экрана.
+  if (zoom < 16) return { maxCols: 0, rows: 4 };
+  return { maxCols: zoom >= 18 ? 3 : zoom >= 17 ? 2 : 1, rows: 4 };
 }
 
 /** Платформы и маршруты (из видимых по фильтрам), которые через них проходят. */
