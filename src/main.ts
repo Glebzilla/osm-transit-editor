@@ -8736,6 +8736,9 @@ function updateRouteEditHint(reason: string): void {
 const routeHistoryCache = new Map<number, OsmRelationHistoryEntry[]>();
 let routeHistoryRenderedId: number | null = null;
 let routeHistorySeq = 0;
+/** Порядок истории: true — новые сверху, false — старые сверху. */
+let routeHistoryNewestFirst = true;
+try { routeHistoryNewestFirst = localStorage.getItem('otc.routeHistoryNewestFirst') !== '0'; } catch { /* не критично */ }
 
 function formatRouteHistoryDate(timestamp: string): string {
   const d = new Date(timestamp);
@@ -8753,12 +8756,28 @@ function renderRouteHistory(id: number, entries: OsmRelationHistoryEntry[] | nul
   head.className = 'route-history-head';
   const title = document.createElement('span');
   title.textContent = 'История изменений';
+  const actions = document.createElement('span');
+  actions.className = 'route-history-head-actions';
+  const orderBtn = document.createElement('button');
+  orderBtn.type = 'button';
+  orderBtn.className = 'route-history-order';
+  orderBtn.textContent = routeHistoryNewestFirst ? t('↓ новые') : t('↑ старые');
+  orderBtn.title = t('Переключить порядок истории: новые / старые сверху');
+  orderBtn.setAttribute('aria-label', orderBtn.title);
+  orderBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    routeHistoryNewestFirst = !routeHistoryNewestFirst;
+    try { localStorage.setItem('otc.routeHistoryNewestFirst', routeHistoryNewestFirst ? '1' : '0'); } catch { /* не критично */ }
+    renderRouteHistory(id, entries, loading, error);
+  });
   const full = document.createElement('a');
   full.href = 'https://www.openstreetmap.org/relation/' + id + '/history';
   full.target = '_blank';
   full.rel = 'noopener';
   full.textContent = 'вся история →';
-  head.append(title, full);
+  actions.append(orderBtn, full);
+  head.append(title, actions);
   box.appendChild(head);
   if (loading) {
     const row = document.createElement('div');
@@ -8782,9 +8801,9 @@ function renderRouteHistory(id: number, entries: OsmRelationHistoryEntry[] | nul
     box.appendChild(row);
     return;
   }
-  // Показываем историю от нового к старому: последняя версия — сверху,
-  // самая первая (создание) — внизу. Список list отсортирован по возрастанию версии.
-  for (let i = list.length - 1; i >= 0; i--) {
+  // list отсортирован по возрастанию версии. Показываем либо от новых к старым,
+  // либо от старых к новым — по переключателю в заголовке; подписи всегда по хронологии.
+  const appendRow = (i: number): void => {
     const entry = list[i];
     const prev = i > 0 ? list[i - 1] : null;
     const verb = i === 0
@@ -8807,6 +8826,11 @@ function renderRouteHistory(id: number, entries: OsmRelationHistoryEntry[] | nul
       row.appendChild(link);
     }
     box.appendChild(row);
+  };
+  if (routeHistoryNewestFirst) {
+    for (let i = list.length - 1; i >= 0; i--) appendRow(i);
+  } else {
+    for (let i = 0; i < list.length; i++) appendRow(i);
   }
 }
 

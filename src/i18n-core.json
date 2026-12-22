@@ -575,7 +575,10 @@
     "Открыть панорамы KartaView в этой точке (лицензия CC BY-SA, разрешено для OSM)",
     "Открыть Panoramax здесь",
     "Открыть панорамы Panoramax в этой точке (открытая федеративная платформа, свободные лицензии)",
-    "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})"
+    "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})",
+    "↓ новые",
+    "↑ старые",
+    "Переключить порядок истории: новые / старые сверху"
   ],
   "translations": {
     "en": {
@@ -1153,7 +1156,10 @@
       "Открыть панорамы KartaView в этой точке (лицензия CC BY-SA, разрешено для OSM)": "Open KartaView panoramas at this point (CC BY-SA license, permitted for OSM)",
       "Открыть Panoramax здесь": "Open Panoramax here",
       "Открыть панорамы Panoramax в этой точке (открытая федеративная платформа, свободные лицензии)": "Open Panoramax panoramas at this point (open federated platform, free licenses)",
-      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "Zoom in to see the remaining routes (+{count})"
+      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "Zoom in to see the remaining routes (+{count})",
+      "↓ новые": "↓ newest",
+      "↑ старые": "↑ oldest",
+      "Переключить порядок истории: новые / старые сверху": "Toggle history order: newest / oldest first"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1730,7 +1736,10 @@
       "Открыть панорамы KartaView в этой точке (лицензия CC BY-SA, разрешено для OSM)": "فتح صور KartaView البانورامية عند هذه النقطة (رخصة CC BY-SA، مسموح به لـ OSM)",
       "Открыть Panoramax здесь": "فتح Panoramax هنا",
       "Открыть панорамы Panoramax в этой точке (открытая федеративная платформа, свободные лицензии)": "فتح صور Panoramax البانورامية عند هذه النقطة (منصة فيدرالية مفتوحة، رخص حرة)",
-      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "قرّب الخريطة لرؤية بقية المسارات (+{count})"
+      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "قرّب الخريطة لرؤية بقية المسارات (+{count})",
+      "↓ новые": "↓ الأحدث",
+      "↑ старые": "↑ الأقدم",
+      "Переключить порядок истории: новые / старые сверху": "تبديل ترتيب السجل: الأحدث / الأقدم أولاً"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2307,7 +2316,10 @@
       "Открыть панорамы KartaView в этой точке (лицензия CC BY-SA, разрешено для OSM)": "在该点打开 KartaView 街景（CC BY-SA 许可，允许用于 OSM）",
       "Открыть Panoramax здесь": "在此处打开 Panoramax",
       "Открыть панорамы Panoramax в этой точке (открытая федеративная платформа, свободные лицензии)": "在该点打开 Panoramax 街景（开放联邦平台，自由许可）",
-      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "放大地图以查看其余线路（+{count}）"
+      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "放大地图以查看其余线路（+{count}）",
+      "↓ новые": "↓ 最新",
+      "↑ старые": "↑ 最早",
+      "Переключить порядок истории: новые / старые сверху": "切换历史顺序：最新 / 最早在前"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2884,7 +2896,10 @@
       "Открыть панорамы KartaView в этой точке (лицензия CC BY-SA, разрешено для OSM)": "Ouvrir les panoramas KartaView à ce point (licence CC BY-SA, autorisé pour OSM)",
       "Открыть Panoramax здесь": "Ouvrir Panoramax ici",
       "Открыть панорамы Panoramax в этой точке (открытая федеративная платформа, свободные лицензии)": "Ouvrir les panoramas Panoramax à ce point (plateforme fédérée ouverte, licences libres)",
-      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "Zoomez pour voir les autres itinéraires (+{count})"
+      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "Zoomez pour voir les autres itinéraires (+{count})",
+      "↓ новые": "↓ récents",
+      "↑ старые": "↑ anciens",
+      "Переключить порядок истории: новые / старые сверху": "Changer l’ordre de l’historique : récents / anciens d’abord"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3461,7 +3476,10 @@
       "Открыть панорамы KartaView в этой точке (лицензия CC BY-SA, разрешено для OSM)": "Abrir las panorámicas de KartaView en este punto (licencia CC BY-SA, permitido para OSM)",
       "Открыть Panoramax здесь": "Abrir Panoramax aquí",
       "Открыть панорамы Panoramax в этой точке (открытая федеративная платформа, свободные лицензии)": "Abrir las panorámicas de Panoramax en este punto (plataforma federada abierta, licencias libres)",
-      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "Acerca el mapa para ver las demás rutas (+{count})"
+      "Приблизьте карту, чтобы увидеть остальные маршруты (+{count})": "Acerca el mapa para ver las demás rutas (+{count})",
+      "↓ новые": "↓ recientes",
+      "↑ старые": "↑ antiguos",
+      "Переключить порядок истории: новые / старые сверху": "Cambiar el orden del historial: recientes / antiguos primero"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",

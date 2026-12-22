@@ -2270,7 +2270,10 @@ body:not(.pro-ui) #panel header h1 { font-size: 17px; line-height: 1.1; letter-s
 
 /* Название выбранного маршрута в простом режиме (не уезжает со списком) */
 .route-history { margin: 6px 0 2px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: #0d1523; color: var(--muted); font-size: 10.5px; line-height: 1.4; max-height: 140px; overflow: auto; }
-.route-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 3px; color: var(--text); font-size: 10.5px; font-weight: 600; }
+.route-history-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; color: var(--text); font-size: 10.5px; font-weight: 600; flex-wrap: wrap; }
+.route-history-head-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-weight: 400; }
+.route-history-order { padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: #1a2232; color: var(--muted); font-size: 9.5px; line-height: 1.35; cursor: pointer; white-space: nowrap; touch-action: manipulation; }
+.route-history-order:hover { color: var(--text); border-color: #465066; }
 .route-history-head a, .route-history-row a { color: #8fb8ff; text-decoration: none; font-weight: 400; }
 .route-history-head a:hover, .route-history-row a:hover { text-decoration: underline; }
 .route-history-row { padding: 1px 0; overflow-wrap: anywhere; }
