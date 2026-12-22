@@ -1843,7 +1843,7 @@ export class Map2D {
   }
 
   private drawFlatSymbols(ctx: CanvasRenderingContext2D): void {
-    for (const layerId of ['flat-base-icons', 'flat-high-tall', 'flat-high-lamps', 'flat-veg-forest', 'flat-veg-trees', 'flat-veg-bushes']) {
+    for (const layerId of ['flat-high-tall', 'flat-high-lamps', 'flat-veg-forest', 'flat-veg-trees', 'flat-veg-bushes']) {
       this.drawFlatSymbolLayer(ctx, layerId);
     }
   }

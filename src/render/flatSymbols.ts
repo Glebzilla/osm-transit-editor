@@ -12,7 +12,7 @@ import { CURRENT_SEASON, type Season } from '../season';
  * или типовое значение) через масштаб 2^zoom / cos(широта).
  */
 
-export type FlatSymbolGroup = 'high' | 'veg' | 'base';
+export type FlatSymbolGroup = 'high' | 'veg';
 
 const PIXEL_RATIO = 2;
 const LOGICAL_H = 64;
@@ -561,7 +561,6 @@ function treeIconFor(tags: Record<string, string>, hash: number, season: Season,
 export interface FlatSymbolData {
   high: FeatureCollection;
   veg: FeatureCollection;
-  base: FeatureCollection;
 }
 
 function emptyFC(): FeatureCollection {
@@ -571,7 +570,6 @@ function emptyFC(): FeatureCollection {
 export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolData {
   const high: Feature[] = [];
   const veg: Feature[] = [];
-  const base: Feature[] = [];
   const pushPoint = (arr: Feature[], lon: number, lat: number, props: FlatProps): void => {
     arr.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: props });
   };
@@ -603,7 +601,8 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
       const icon = (t.material ?? '').toLowerCase() === 'wood' ? 'flat-power-pole-wood' : 'flat-power-pole';
       pushPoint(high, node.lon, node.lat, { icon, h: parseHeightTag(t, 9, 3, 30), cat: 'tall' });
     } else if (t.man_made === 'water_tower') {
-      pushPoint(base, node.lon, node.lat, { icon: 'flat-water-tower', h: parseHeightTag(t, 22, 6, 100), cat: 'tower' });
+      // Водонапорные башни — вместе с вышками/ЛЭП в группе «Фонари и вышки» (по умолчанию выключена).
+      pushPoint(high, node.lon, node.lat, { icon: 'flat-water-tower', h: parseHeightTag(t, 22, 6, 100), cat: 'tower' });
     }
 
     // Растительность (точечные объекты)
@@ -691,7 +690,6 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
   return {
     high: { type: 'FeatureCollection', features: high },
     veg: { type: 'FeatureCollection', features: veg },
-    base: { type: 'FeatureCollection', features: base },
   };
 }
 
@@ -699,14 +697,13 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
 
 interface FlatLayerDef {
   id: string;
-  source: 'flat-base' | 'flat-high' | 'flat-veg';
+  source: 'flat-high' | 'flat-veg';
   group: FlatSymbolGroup;
   minzoom: number;
   filter?: unknown;
 }
 
 export const FLAT_LAYER_DEFS: FlatLayerDef[] = [
-  { id: 'flat-base-icons', source: 'flat-base', group: 'base', minzoom: 12 },
   { id: 'flat-high-tall', source: 'flat-high', group: 'high', minzoom: 13, filter: ['!=', ['get', 'cat'], 'lamp'] },
   { id: 'flat-high-lamps', source: 'flat-high', group: 'high', minzoom: 16, filter: ['==', ['get', 'cat'], 'lamp'] },
   { id: 'flat-veg-forest', source: 'flat-veg', group: 'veg', minzoom: 13, filter: ['in', ['get', 'cat'], ['literal', ['forest', 'tree_row']]] },
@@ -728,7 +725,7 @@ type MapLike = Pick<MapLibreMap, 'getSource' | 'addSource' | 'getLayer' | 'addLa
 
 export class FlatSymbolsManager {
   private attached = false;
-  private groups: Record<FlatSymbolGroup, boolean> = { high: false, veg: false, base: true };
+  private groups: Record<FlatSymbolGroup, boolean> = { high: false, veg: false };
   private sizeLat: number | null = null;
   private failed = false;
   private pendingData: OsmData | null = null;
@@ -747,7 +744,7 @@ export class FlatSymbolsManager {
         if (map.hasImage(icon.id)) continue;
         map.addImage(icon.id, icon.image, { pixelRatio: PIXEL_RATIO });
       }
-      for (const source of ['flat-base', 'flat-high', 'flat-veg'] as const) {
+      for (const source of ['flat-high', 'flat-veg'] as const) {
         if (!map.getSource(source)) {
           map.addSource(source, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
         }
@@ -800,7 +797,7 @@ export class FlatSymbolsManager {
       }
       const built = buildFlatSymbolData(data, season);
       const map = this.map;
-      for (const [source, fc] of [['flat-base', built.base], ['flat-high', built.high], ['flat-veg', built.veg]] as const) {
+      for (const [source, fc] of [['flat-high', built.high], ['flat-veg', built.veg]] as const) {
         const src = map.getSource(source) as { setData?: (value: unknown) => void } | undefined;
         src?.setData?.(fc);
       }

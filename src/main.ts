@@ -378,7 +378,7 @@ function setBasemapPreference(mode: BasemapMode): void {
   }
 }
 
-// ── Плоские фигурки: отдельные флажки «Фонари и вышки» и «Растительность» ─────
+// ── Плоские фигурки: отдельные флажки «Фонари и вышки» (ЛЭП, вышки, водонапорные башни) и «Растительность» ─────
 type FlatGroup = 'high' | 'veg';
 const FLAT_PREFS_KEY = 'otc.flatSymbols';
 const flatExplicit: Partial<Record<FlatGroup, boolean>> = {};
@@ -405,9 +405,6 @@ function syncFlatChips(): void {
     btn?.setAttribute('aria-pressed', String(on));
     flatSymbols.setGroupVisible(g, on);
   }
-  // Водонапорные башни — в базовом стиле вместе со светофорами (чип «Дороги и рельсы»).
-  const roadsChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="roads"]');
-  flatSymbols.setGroupVisible('base', !roadsChip || roadsChip.classList.contains('active'));
 }
 function setupFlatChips(): void {
   for (const g of ['high', 'veg'] as const) {
