@@ -618,6 +618,17 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
   }
   setPaint('global-water', 'fill-color', topo ? '#a9d6ea' : '#163a55');
   setPaint('global-water', 'fill-opacity', topo ? 1 : 0.92);
+  // В «Топокарте» глобальные тайлы OpenFreeMap работают до zoom 14 (в векторе — только на отдалении).
+  const setZoomRange = (id: string, minzoom: number, maxzoom: number): void => {
+    if (map.getLayer(id)) {
+      try { map.setLayerZoomRange(id, minzoom, maxzoom); } catch { /* ignore */ }
+    }
+  };
+  setZoomRange('global-boundary', 0, topo ? 14 : 10);
+  setZoomRange('global-water', 0, topo ? 14 : 11);
+  setZoomRange('place-city-capital-labels', 1, topo ? 14 : 11);
+  setZoomRange('place-city-labels', 2, topo ? 14 : 12);
+  setZoomRange('place-town-village-labels', 5, topo ? 14 : 12);
   if (map.getLayer('global-boundary')) {
     setPaint('global-boundary', 'line-color', topo
       ? ['match', ['to-number', ['coalesce', ['get', 'admin_level'], 0]], 2, '#b08a6a', '#c9b79a']
@@ -672,6 +683,10 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
   const setVis = (id: string, visible: boolean): void => {
     if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
   };
+  setVis('global-landcover', topo);
+  setVis('global-landuse', topo);
+  setVis('global-park', topo);
+  setVis('topo-boundary-detail', topo);
   setVis('vector-land-lines', topo);
   setVis('topo-swamp-pattern', topo);
   setVis('topo-waterlines', topo);
@@ -699,6 +714,67 @@ export function initLayers(map: MapLibreMap): void {
     type: 'background',
     layout: { visibility: 'none' },
     paint: { 'background-color': '#101722' },
+  });
+  // Глобальный топографический фон из тайлов OpenFreeMap (видны только в «Топокарте»):
+  // те же сезонные цвета, что у локальных заливок, — визуал топостиля не меняется,
+  // просто вне загруженного куска OSM больше не остаётся пустой бумаги.
+  const season = CURRENT_SEASON;
+  const globalWood = season === 'winter' ? '#c3cbb0' : season === 'autumn' ? '#cdc888' : season === 'spring' ? '#b7d6a6' : '#9cc98c';
+  const globalGrass = season === 'winter' ? '#ece7da' : season === 'autumn' ? '#ece3bd' : season === 'spring' ? '#edf3d6' : '#e6efc9';
+  const globalPark = season === 'winter' ? '#e3e3d2' : season === 'autumn' ? '#e7dca8' : '#cfe3b0';
+  map.addLayer({
+    id: 'global-landcover',
+    type: 'fill',
+    source: 'place-labels',
+    'source-layer': 'landcover',
+    maxzoom: 14,
+    layout: { visibility: 'none' },
+    paint: {
+      'fill-color': ['match', ['get', 'class'],
+        'wood', globalWood,
+        'grass', globalGrass,
+        'farmland', '#f1ead6',
+        'wetland', '#b9dcec',
+        'sand', '#f2e5b8',
+        'ice', '#eef3f5',
+        'rock', '#e8e4dc',
+        '#f1ead6'] as unknown as any,
+      'fill-opacity': 1,
+    },
+  });
+  map.addLayer({
+    id: 'global-landuse',
+    type: 'fill',
+    source: 'place-labels',
+    'source-layer': 'landuse',
+    maxzoom: 14,
+    layout: { visibility: 'none' },
+    paint: {
+      'fill-color': ['match', ['get', 'class'],
+        'cemetery', '#dbe0cc',
+        'pitch', '#d6e8c6',
+        'stadium', '#d6e8c6',
+        'hospital', '#f3ead8',
+        'school', '#f3ead8',
+        'residential', '#efe6d2',
+        'commercial', '#efe6d2',
+        'industrial', '#efe6d2',
+        'retail', '#efe6d2',
+        'construction', '#efe6d2',
+        'military', '#efe6d2',
+        '#efe6d2'] as unknown as any,
+      'fill-opacity': 0.85,
+    },
+  });
+  map.addLayer({
+    id: 'global-park',
+    type: 'fill',
+    source: 'place-labels',
+    'source-layer': 'park',
+    maxzoom: 14,
+    layout: { visibility: 'none' },
+    filter: ['match', ['geometry-type'], ['MultiPolygon', 'Polygon'], true, false] as unknown as any,
+    paint: { 'fill-color': globalPark, 'fill-opacity': 1 },
   });
   map.addLayer({
     id: 'vector-land',
@@ -843,6 +919,31 @@ export function initLayers(map: MapLibreMap): void {
         3, 1,
         6, 1.6] as unknown as any,
       'line-opacity': 0.8,
+    },
+  });
+  // Границы районов и сельских поселений (admin_level 5–8) для «Топокарты» на отдалении.
+  map.addLayer({
+    id: 'topo-boundary-detail',
+    type: 'line',
+    source: 'place-labels',
+    'source-layer': 'boundary',
+    minzoom: 8,
+    maxzoom: 14,
+    layout: { visibility: 'none', 'line-join': 'round' },
+    filter: ['all',
+      ['has', 'admin_level'],
+      ['>=', ['to-number', ['coalesce', ['get', 'admin_level'], 0]], 5],
+      ['<=', ['to-number', ['coalesce', ['get', 'admin_level'], 0]], 8],
+      ['!=', ['to-number', ['coalesce', ['get', 'maritime'], 0]], 1],
+    ] as unknown as any,
+    paint: {
+      'line-color': '#b6a184',
+      'line-width': ['interpolate', ['linear'], ['zoom'],
+        8, 0.5,
+        12, 1,
+        14, 1.4] as unknown as any,
+      'line-dasharray': [4, 3],
+      'line-opacity': 0.75,
     },
   });
   map.addLayer({
