@@ -1043,10 +1043,61 @@ function zebraFeatures(zebras: Zebra[]): Feature[] {
   return features;
 }
 
-/** Шахматная разметка «лежачего полицейского»: клетки поперёк дороги, чередуя светлые и тёмные. */
+/**
+ * Две шахматные полосы (по 2 ряда клеток 0,5 м вдоль оси дороги) по обе стороны
+ * от центральной части стола или приподнятой зебры. Между центром и полосами —
+ * просвет 0,5 м; ближний к центру ряд белый в промежутках, внешний — под полосами.
+ */
+function checkerBandsFeatures(
+  center: { x: number; z: number; tx: number; tz: number },
+  centerLength: number,
+  cols: number,
+  cellAcross: number,
+): Feature[] {
+  const features: Feature[] = [];
+  const cellAlong = ZEBRA_STRIPE_WIDTH;
+  const gap = cellAlong;
+  const rows = 2;
+  const rx = center.tz;
+  const rz = -center.tx;
+  const nearEdge = centerLength / 2 + gap;
+  for (const sign of [-1, 1]) {
+    for (let r = 0; r < rows; r++) {
+      const along = sign * (nearEdge + (r + 0.5) * cellAlong);
+      for (let k = 0; k < cols; k++) {
+        const lateral = (k - (cols - 1) / 2) * cellAcross;
+        const cx = center.x + center.tx * along + rx * lateral;
+        const cz = center.z + center.tz * along + rz * lateral;
+        features.push({
+          type: 'Feature',
+          geometry: {
+            type: 'Polygon',
+            coordinates: [rectRing(cx, cz, center.tx, center.tz, cellAlong, cellAcross)],
+          },
+          properties: { calm: 1, dark: (r + k) % 2 === 0 ? 1 : 0 },
+        });
+      }
+    }
+  }
+  return features;
+}
+
+/**
+ * Шахматная разметка «лежачих полицейских» (traffic_calming):
+ * - bump/hump — одна шахматная полоса поперёк дороги по центру;
+ * - table («стол») — как приподнятая зебра, но без белых полос: две шахматные
+ *   полосы по обе стороны вдоль оси дороги, между ними ровная центральная часть.
+ */
 function calmingFeatures(calmings: Calming[]): Feature[] {
   const features: Feature[] = [];
   for (const c of calmings) {
+    if (c.kind === 'table') {
+      const cols = Math.max(2, Math.round(c.width / ZEBRA_STRIPE_WIDTH));
+      features.push(
+        ...checkerBandsFeatures(c, CALMING_LENGTHS.table ?? 3.6, cols, c.width / cols),
+      );
+      continue;
+    }
     const rx = c.tz;
     const rz = -c.tx;
     const length = CALMING_LENGTHS[c.kind] ?? 2.4;
@@ -1082,34 +1133,11 @@ function calmingFeatures(calmings: Calming[]): Feature[] {
  */
 function raisedZebraCalmingFeatures(zebras: Zebra[]): Feature[] {
   const features: Feature[] = [];
-  const cell = ZEBRA_STRIPE_WIDTH;
-  const gap = cell;
-  const rows = 2;
   for (const zebra of zebras) {
     if (!zebra.raisedTable) continue;
     const count = zebraStripeCount(zebra.width);
     const cols = count * 2 - 1;
-    const rx = zebra.tz;
-    const rz = -zebra.tx;
-    const nearEdge = ZEBRA_STRIPE_LENGTH / 2 + gap;
-    for (const sign of [-1, 1]) {
-      for (let r = 0; r < rows; r++) {
-        const along = sign * (nearEdge + (r + 0.5) * cell);
-        for (let k = 0; k < cols; k++) {
-          const lateral = (k - (cols - 1) / 2) * cell;
-          const cx = zebra.x + zebra.tx * along + rx * lateral;
-          const cz = zebra.z + zebra.tz * along + rz * lateral;
-          features.push({
-            type: 'Feature',
-            geometry: {
-              type: 'Polygon',
-              coordinates: [rectRing(cx, cz, zebra.tx, zebra.tz, cell, cell)],
-            },
-            properties: { calm: 1, dark: (r + k) % 2 === 0 ? 1 : 0 },
-          });
-        }
-      }
-    }
+    features.push(...checkerBandsFeatures(zebra, ZEBRA_STRIPE_LENGTH, cols, ZEBRA_STRIPE_WIDTH));
   }
   return features;
 }

@@ -4541,6 +4541,20 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
     ctx.fillStyle = color;
     ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
   };
+  // Шахматные полосы стола по бокам вдоль оси дороги (2 клетки в длину, 9 клеток поперёк).
+  const drawTableCheckers = (): void => {
+    for (const side of [0, 1]) {
+      const x0 = side === 0 ? 54 : 98;
+      for (let col = 0; col < 2; col++) {
+        // col=0 — клетки ближе к центру; во внутренней колонке белые клетки в промежутках
+        const cx = side === 0 ? x0 + (1 - col) * 4 : x0 + col * 4;
+        for (let row = 0; row < 9; row++) {
+          const white = (col + row) % 2 === 1;
+          px(cx, 24 + row * 4, 4, 4, white ? '#f2f5fa' : '#1b1f27');
+        }
+      }
+    }
+  };
   // фон: ночное небо и земля
   px(0, 0, W, H, '#0d1524');
   px(0, 0, W, 22, '#111d33');
@@ -4589,8 +4603,8 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
       px(54, 24, 2, 36, '#d9a92f');
       px(104, 24, 2, 36, '#d9a92f');
       if (kind === 'calming') {
-        px(78, 24, 4, 36, '#d9a92f');
-        px(84, 24, 4, 36, '#1b1f27');
+        // стол без зебры: шахматные полосы по бокам, между ними — ровная центральная часть
+        drawTableCheckers();
       }
     }
   }
@@ -4601,19 +4615,7 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
       // зебра: полосы вдоль оси дороги (по горизонтали), поперёк всей проезжей части
       for (let y = 24; y <= 56; y += 8) px(66, y, 28, 4, '#f2f5fa');
       // приподнятая зебра: шахматные полосы (2 клетки вдоль дороги) по обе стороны от зебры
-      if (raised) {
-        for (const side of [0, 1]) {
-          const x0 = side === 0 ? 54 : 98;
-          for (let col = 0; col < 2; col++) {
-            // col=0 — клетки ближе к зебре; во внутренней колонке белые клетки в промежутках
-            const cx = side === 0 ? x0 + (1 - col) * 4 : x0 + col * 4;
-            for (let row = 0; row < 9; row++) {
-              const white = (col + row) % 2 === 1;
-              px(cx, 24 + row * 4, 4, 4, white ? '#f2f5fa' : '#1b1f27');
-            }
-          }
-        }
-      }
+      if (raised) drawTableCheckers();
     } else {
       // неразмеченный переход: пунктир по краям вдоль оси дороги
       for (let x = 66; x <= 90; x += 8) px(x, 25, 4, 2, '#b8c3d6');
