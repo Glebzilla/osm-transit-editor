@@ -1200,7 +1200,9 @@ footer {
   backdrop-filter: blur(10px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
-.map-menu button {
+.map-menu button,
+.map-menu a {
+  display: block;
   padding: 7px 10px;
   border: 0;
   border-radius: 7px;
@@ -1208,14 +1210,17 @@ footer {
   color: var(--text);
   font-size: 12px;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
 }
-.map-menu button:hover { background: #2b4a86; color: #fff; }
+.map-menu button:hover,
+.map-menu a:hover { background: #2b4a86; color: #fff; }
 @media (pointer: coarse) {
   /* На телефоне пункты меню крупнее и удобнее для пальца */
   .map-menu { min-width: min(230px, calc(100vw - 24px)); }
-  .map-menu button { padding: 11px 12px; font-size: 14px; }
+  .map-menu button,
+  .map-menu a { padding: 11px 12px; font-size: 14px; }
 }
 #map canvas { -webkit-touch-callout: none; }
 

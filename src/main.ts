@@ -10651,8 +10651,8 @@ function wayAttachInfo(wayId: number, point: LonLat): CreatedStop['attachWay'] |
 }
 
 const PRO_TIPS = [
-  '🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, «Скопировать ссылку на место», «Поделиться» и «Открыть в картах».',
-  '📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: скопировать geo-ссылку, поделиться местом или открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone).',
+  '🖱️ Правый клик по карте на компьютере (на телефоне — долгое нажатие) открывает меню точки: iD, JOSM, панорамы Яндекса, «Скопировать ссылку на место» и «Поделиться».',
+  '📱 Долгое нажатие по карте на телефоне (≈0,5 с) открывает компактное меню: «Открыть в приложении карт» (на Android появится выбор приложения, например OsmAnd или Яндекс.Карты), скопировать geo-ссылку или поделиться местом.',
   '🔗 На телефоне geo-ссылка вида geo:широта,долгота?z=15 открывается в Яндекс.Картах, 2ГИС или Google Maps, а на компьютере вместо неё копируется обычная https-ссылка openstreetmap.org — она работает в любом браузере и чате.',
   '🏷️ Правый клик по строке тега открывает OSM Wiki, Tag History и Taginfo для этого ключа.',
   '🗺️ В «Данных» есть подложка «Топокарта»: схематичные значки фонарей, вышек, растительности и POI, сезонные цвета и подписи в стиле топографической карты.',
@@ -24906,6 +24906,25 @@ function bindUi(): void {
     });
     mapMenuEl.appendChild(button);
   };
+  // Настоящая ссылка <a>: нужна для geo:-ссылок на Android — браузер сам показывает
+  // системный выбор приложения (OsmAnd, Яндекс.Карты, 2ГИС и т. д.), тогда как
+  // переход через location.href многие мобильные браузеры игнорируют.
+  const mapMenuLink = (text: string, title: string, href: string, newTab = false): void => {
+    const link = document.createElement('a');
+    link.href = href;
+    link.textContent = t(text);
+    link.title = t(title);
+    if (newTab) {
+      link.target = '_blank';
+      link.rel = 'noopener';
+    }
+    link.addEventListener('click', (event) => {
+      event.stopPropagation();
+      // Не отменяем переход по ссылке — только закрываем меню чуть позже.
+      window.setTimeout(hideMapMenu, 400);
+    });
+    mapMenuEl.appendChild(link);
+  };
   const copyTextToClipboard = async (text: string): Promise<boolean> => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -24959,20 +24978,20 @@ function bindUi(): void {
         + '&panorama%5Bdirection%5D=' + bearing.toFixed(1) + '%2C0&panorama%5Bspan%5D=120%2C60';
       window.open('https://yandex.ru/maps/?' + params, '_blank', 'noopener');
     });
-    // На телефоне «Открыть в картах» сразу передаёт точку в приложение карт:
-    // Android понимает geo:, iPhone — ссылку Apple Maps.
+    // На телефоне пункт меню — настоящая ссылка: на Android geo: открывает системный
+    // выбор приложения карт (OsmAnd, Яндекс.Карты, 2ГИС, Google Maps…), на iPhone —
+    // Apple Maps. Раньше здесь был button с location.href — мобильные браузеры его
+    // часто игнорировали, и пункт выглядел «ничего не делает».
     if (mobileMapMenu) {
-      mapMenuItem('Открыть в картах', 'Открыть точку в приложении карт (geo: на Android, Apple Maps на iPhone)', () => {
-        const isApple = /iPhone|iPad|iPod/i.test(navigator.userAgent)
-          || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-        if (isApple) {
-          const appleUrl = 'https://maps.apple.com/?ll=' + latStr + ',' + lngStr
-            + '&q=' + latStr + ',' + lngStr + '&z=' + Math.round(zoom);
-          window.open(appleUrl, '_blank', 'noopener');
-        } else {
-          window.location.href = geoUri;
-        }
-      });
+      const isApple = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (isApple) {
+        const appleUrl = 'https://maps.apple.com/?ll=' + latStr + ',' + lngStr
+          + '&q=' + latStr + ',' + lngStr + '&z=' + Math.round(zoom);
+        mapMenuLink('Открыть в приложении карт', 'Открыть точку в Apple Maps', appleUrl, true);
+      } else {
+        mapMenuLink('Открыть в приложении карт', 'Открыть точку в приложении карт: Android предложит выбрать приложение (OsmAnd, Яндекс.Карты, 2ГИС и др.)', geoUri);
+      }
     }
     // На телефоне полезна geo-ссылка (её открывают приложения карт), а на компьютере —
     // обычная https-ссылка OSM: она кликабельна в браузере и чатах на любом устройстве.
