@@ -11623,7 +11623,8 @@ function collectOutlineGroups(): OutlineGroup[] {
   for (const relation of data.relations.values()) {
     if (relation.tags['public_transport'] !== 'stop_area' || deletedRelations.has(relation.id)) continue;
     const points: [number, number][] = [];
-    let active = false;
+    // Выбранное в панели отношение тоже должно подсвечиваться (не только когда выбран его участник).
+    let active = selectedArea?.kind === 'existing' && selectedArea.id === relation.id;
     for (const member of relation.members) {
       if (member.type === 'node') {
         const node = data.nodes.get(member.ref);
@@ -11675,7 +11676,8 @@ function collectOutlineGroups(): OutlineGroup[] {
     if (stop.platform) {
       groups.push({
         points: [[stop.lon, stop.lat], [stop.platform.lon, stop.platform.lat]],
-        active: isAreaActive(stop.tempId, 'node', stop.platform.tempId),
+        active: isAreaActive(stop.tempId, 'node', stop.platform.tempId)
+          || (selectedArea?.kind === 'new' && selectedArea.id === stop.areaId),
         kind: 'new',
         id: stop.areaId,
         name: stop.name,
@@ -11716,7 +11718,8 @@ function collectOutlineGroups(): OutlineGroup[] {
     groups.push({
       points: [stopPoint, platformPointValue, ...extraPoints],
       active: isAreaActive(area.stopId, area.platformType, area.platformId)
-        || (area.extraStopIds ?? []).some((id) => selectedNodeIds.has(id)),
+        || (area.extraStopIds ?? []).some((id) => selectedNodeIds.has(id))
+        || (selectedArea?.kind === 'new' && selectedArea.id === area.id),
       kind: 'new',
       id: area.id,
       name: area.name,

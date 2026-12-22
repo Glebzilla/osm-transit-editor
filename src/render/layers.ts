@@ -1295,10 +1295,11 @@ export function initLayers(map: MapLibreMap): void {
     source: 'stop-area-outline',
     paint: {
       'fill-color': ['case',
+        ['==', ['get', 'active'], true], '#ffe27a',
         ['==', ['get', 'kind'], 'new'], '#6ee7a8',
         ['==', ['get', 'kind'], 'pair'], '#9aa4b5',
         '#8fb8ff'],
-      'fill-opacity': ['case', ['==', ['get', 'active'], true], 0.2, 0.05],
+      'fill-opacity': ['case', ['==', ['get', 'active'], true], 0.22, 0.05],
     },
   });
   const outline = (id: string, kind: string, color: string, width: number, dash: number[]): void => {
@@ -1309,8 +1310,8 @@ export function initLayers(map: MapLibreMap): void {
       filter: ['==', ['get', 'kind'], kind],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': color,
-        'line-width': ['case', ['==', ['get', 'active'], true], 4, width],
+        'line-color': ['case', ['==', ['get', 'active'], true], '#ffe27a', color] as unknown as any,
+        'line-width': ['case', ['==', ['get', 'active'], true], 5, width],
         'line-opacity': ['case', ['==', ['get', 'active'], true], 1, 0.75],
         'line-dasharray': dash,
       },

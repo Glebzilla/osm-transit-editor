@@ -1559,13 +1559,13 @@ export class Map2D {
       for (const f of visibleFeatures('stop-area-outline')) {
         const props = (f.properties ?? {}) as { active?: boolean; kind?: string };
         const active = props.active === true;
-        const color = props.kind === 'pair' ? '#f59e0b' : props.kind === 'new' ? '#22c55e' : '#3b82f6';
+        const color = active ? '#ffe27a' : (props.kind === 'pair' ? '#f59e0b' : props.kind === 'new' ? '#22c55e' : '#3b82f6');
         ctx.beginPath();
         tracePath(featureCoordinates(f.geometry), true);
-        ctx.fillStyle = color + (active ? '40' : '22');
+        ctx.fillStyle = color + (active ? '44' : '22');
         ctx.fill('evenodd');
         ctx.strokeStyle = color;
-        ctx.lineWidth = active ? 2.5 : 1.5;
+        ctx.lineWidth = active ? 3.5 : 1.5;
         ctx.setLineDash(active ? [] : [6, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
