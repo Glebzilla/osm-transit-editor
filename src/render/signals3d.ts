@@ -140,6 +140,8 @@ interface Zebra {
   width: number;
   /** Переход размечен старой схемой crossing=* без новых ключей. */
   legacy: boolean;
+  /** Приподнятая зебра (traffic_calming=table на узле перехода): шахматные полосы идут по бокам. */
+  raisedTable?: boolean;
 }
 
 /** Лежачий полицейский / приподнятая площадка (traffic_calming): шахматная разметка поперёк дороги. */
@@ -591,7 +593,11 @@ function resolveZebra(node: OsmNode, grid: WayGrid): Zebra | null {
   const oldCrossing = (node.tags.crossing ?? '').trim().toLowerCase();
   const legacy = !!oldCrossing && oldCrossing !== 'no' && oldCrossing !== 'informal'
     && (!node.tags['crossing:signals'] || !node.tags['crossing:markings']);
-  return { x: primary.qx, z: primary.qz, tx: primary.tx, tz: primary.tz, width: primary.way.width, legacy };
+  const raisedTable = (node.tags.traffic_calming ?? '').trim().toLowerCase() === 'table';
+  return {
+    x: primary.qx, z: primary.qz, tx: primary.tx, tz: primary.tz, width: primary.way.width, legacy,
+    ...(raisedTable ? { raisedTable: true } : {}),
+  };
 }
 
 /** Шахматная разметка неровности по ближайшему road-way: центр — проекция ноды на ось дороги. */
@@ -728,10 +734,13 @@ function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[];
   // Зебры строим для всех переходов с разметкой (включая переходы со светофором;
   // нода попадает сюда один раз, даже если у неё есть и светофор, и разметка).
   const zebras: Zebra[] = [];
+  const zebraByNodeId = new Map<number, Zebra>();
   for (const node of otherCrossings) {
     if (zebras.length >= MAX_ZEBRAS) break;
     const zebra = resolveZebra(node, roads);
-    if (zebra) zebras.push(zebra);
+    if (!zebra) continue;
+    zebras.push(zebra);
+    zebraByNodeId.set(node.id, zebra);
   }
   let zebraStripes = 0;
   for (const zebra of zebras) zebraStripes += zebraStripeCount(zebra.width);
@@ -740,6 +749,9 @@ function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[];
   calmingNodes.sort((a, b) => a.id - b.id);
   const calmings: Calming[] = [];
   for (const node of calmingNodes) {
+    // У приподнятой зебры (traffic_calming=table на том же узле) шахматные полосы
+    // строятся не под зеброй, а по обе стороны от неё вдоль оси дороги.
+    if (zebraByNodeId.get(node.id)?.raisedTable) continue;
     const calming = resolveCalming(node, roads);
     if (calming) calmings.push(calming);
   }
@@ -809,7 +821,7 @@ function fixtureSignature(fixtures: Fixture[], zebras: Zebra[], calmings: Calmin
     ].join(':'));
   }
   const zebraParts = zebras.map((z) =>
-    [z.x.toFixed(2), z.z.toFixed(2), z.tx.toFixed(3), z.tz.toFixed(3), z.width.toFixed(2), z.legacy ? 'old' : 'new'].join(','),
+    [z.x.toFixed(2), z.z.toFixed(2), z.tx.toFixed(3), z.tz.toFixed(3), z.width.toFixed(2), z.legacy ? 'old' : 'new', z.raisedTable ? 'table' : 'flat'].join(','),
   );
   const calmingParts = calmings.map((c) =>
     [c.kind, c.x.toFixed(2), c.z.toFixed(2), c.tx.toFixed(3), c.tz.toFixed(3), c.width.toFixed(2)].join(','),
@@ -1062,6 +1074,46 @@ function calmingFeatures(calmings: Calming[]): Feature[] {
   return features;
 }
 
+/**
+ * Шахматная разметка приподнятой зебры: две полосы (по 2 ряда клеток 0,5×0,5 м)
+ * по обе стороны от зебры вдоль оси дороги. Сетка клеток совпадает с полосами
+ * зебры (0,5 м полоса / 0,5 м промежуток): ближний к зебре ряд белый в промежутках,
+ * внешний — под полосами. Между зеброй и шахматной полосой просвет 0,5 м.
+ */
+function raisedZebraCalmingFeatures(zebras: Zebra[]): Feature[] {
+  const features: Feature[] = [];
+  const cell = ZEBRA_STRIPE_WIDTH;
+  const gap = cell;
+  const rows = 2;
+  for (const zebra of zebras) {
+    if (!zebra.raisedTable) continue;
+    const count = zebraStripeCount(zebra.width);
+    const cols = count * 2 - 1;
+    const rx = zebra.tz;
+    const rz = -zebra.tx;
+    const nearEdge = ZEBRA_STRIPE_LENGTH / 2 + gap;
+    for (const sign of [-1, 1]) {
+      for (let r = 0; r < rows; r++) {
+        const along = sign * (nearEdge + (r + 0.5) * cell);
+        for (let k = 0; k < cols; k++) {
+          const lateral = (k - (cols - 1) / 2) * cell;
+          const cx = zebra.x + zebra.tx * along + rx * lateral;
+          const cz = zebra.z + zebra.tz * along + rz * lateral;
+          features.push({
+            type: 'Feature',
+            geometry: {
+              type: 'Polygon',
+              coordinates: [rectRing(cx, cz, zebra.tx, zebra.tz, cell, cell)],
+            },
+            properties: { calm: 1, dark: (r + k) % 2 === 0 ? 1 : 0 },
+          });
+        }
+      }
+    }
+  }
+  return features;
+}
+
 /** Ряд белых треугольников «акульи зубы»: вершины смотрят навстречу движению. */
 function toothCount(length: number): number {
   return Math.max(1, Math.floor((length - 0.05) / TOOTH_STEP));
@@ -1103,7 +1155,7 @@ function buildCollections(
 ): { points: FeatureCollection; stopLines: FeatureCollection; calming: FeatureCollection } {
   const points: Feature[] = [];
   const stopLines: Feature[] = [...zebraFeatures(zebras)];
-  const calming: Feature[] = calmingFeatures(calmings);
+  const calming: Feature[] = [...calmingFeatures(calmings), ...raisedZebraCalmingFeatures(zebras)];
   for (const f of fixtures) {
     const [lon, lat] = toGeo(f.x, f.z);
     points.push({

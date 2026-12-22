@@ -4598,13 +4598,26 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
   if (kind === 'crossing') {
     const marked = (tags?.['crossing:markings'] ?? 'yes') !== 'no';
     if (marked) {
-      // зебра: белые полосы поперёк дороги
-      for (let x = 58; x <= 100; x += 8) px(x, 26, 4, 32, '#f2f5fa');
-      px(58, 26, 4, 32, '#ffffff');
+      // зебра: полосы вдоль оси дороги (по горизонтали), поперёк всей проезжей части
+      for (let y = 24; y <= 56; y += 8) px(66, y, 28, 4, '#f2f5fa');
+      // приподнятая зебра: шахматные полосы (2 клетки вдоль дороги) по обе стороны от зебры
+      if (raised) {
+        for (const side of [0, 1]) {
+          const x0 = side === 0 ? 54 : 98;
+          for (let col = 0; col < 2; col++) {
+            // col=0 — клетки ближе к зебре; во внутренней колонке белые клетки в промежутках
+            const cx = side === 0 ? x0 + (1 - col) * 4 : x0 + col * 4;
+            for (let row = 0; row < 9; row++) {
+              const white = (col + row) % 2 === 1;
+              px(cx, 24 + row * 4, 4, 4, white ? '#f2f5fa' : '#1b1f27');
+            }
+          }
+        }
+      }
     } else {
-      // неразмеченный переход: пунктир по краям
-      for (let x = 58; x <= 100; x += 8) px(x, 25, 4, 2, '#b8c3d6');
-      for (let x = 58; x <= 100; x += 8) px(x, 57, 4, 2, '#b8c3d6');
+      // неразмеченный переход: пунктир по краям вдоль оси дороги
+      for (let x = 66; x <= 90; x += 8) px(x, 25, 4, 2, '#b8c3d6');
+      for (let x = 66; x <= 90; x += 8) px(x, 57, 4, 2, '#b8c3d6');
     }
   }
 
