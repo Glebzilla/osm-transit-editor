@@ -376,8 +376,9 @@ function insertStopsIntoWayNodes(
       }
     }
     if (segIndex < 0) continue;
-    // Не вставляем дублирующую вершину, если точка остановки совпадает с концом сегмента
-    // (иначе в way появляются два узла в одних координатах).
+    // Пропускаем только почти точное совпадение с концом сегмента (< 5 см). Раньше порог
+    // был 0,75 м, и новая stop_position рядом со старой вершиной (например, замена старой
+    // остановки, которую затем удаляют) не вставлялась в way и оставалась висеть вне линии.
     const a = nodes.get(baseNodes[segIndex]);
     const b = nodes.get(baseNodes[segIndex + 1]);
     if (a && b) {
@@ -385,7 +386,7 @@ function insertStopsIntoWayNodes(
       const ky = 110540;
       const dA = Math.hypot((a.lon - item.stop.lon) * kx, (a.lat - item.stop.lat) * ky);
       const dB = Math.hypot((b.lon - item.stop.lon) * kx, (b.lat - item.stop.lat) * ky);
-      if (Math.min(dA, dB) < 0.75) continue;
+      if (Math.min(dA, dB) < 0.05) continue;
     }
     const t = waySegmentFraction(nodes, baseNodes[segIndex], baseNodes[segIndex + 1], [item.stop.lon, item.stop.lat]);
     let list = bySegment.get(segIndex);

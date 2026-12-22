@@ -13184,6 +13184,35 @@ function createStopPositionForPlatform(
  * где она состоит, иначе на ближайшую дорогу/рельсы; при наличии маршрута добавить stop
  * в отношение маршрута перед платформой.
  */
+/** Добавить только что созданную stop_position в маршруты, обслуживающие платформу (перед её платформой). */
+function addCreatedStopToServingRoutes(
+  created: CreatedStop,
+  target: ExistingPlatformSel,
+  point: LonLat,
+  serving: RouteGroup[],
+): number {
+  let addedRelations = 0;
+  for (const group of serving) {
+    const rel = data.relations.get(group.relation.id);
+    if (!rel || deletedRelations.has(rel.id)) continue;
+    const chain = orientedRelationChain(rel);
+    if (chain.length === 0) continue;
+    const proj = projectPointOnChainDetailed(chain, point);
+    if (!proj || proj.dist > 20) continue;
+    const platformMember = rel.members.find((member) =>
+      member.type === target.type && member.ref === target.id && isPlatformMemberRole(member.role));
+    if (!platformMember) continue;
+    const access = stopAccessFromRole(platformMember.role);
+    const next = rel.members.map((member) => ({ ...member }));
+    const idx = next.findIndex((member) => sameOsmMember(member, platformMember));
+    if (idx < 0) continue;
+    next.splice(idx, 0, { type: 'node', ref: created.tempId, role: roleWithStopAccess('stop', access) });
+    editRouteRelationMembersWithAccess(rel.id, next, 'добавлена остановка «' + target.name + '» (stop_position) в маршрут');
+    addedRelations++;
+  }
+  return addedRelations;
+}
+
 function autoPlaceStopForPlatform(): void {
   const target = selectedExistingPlatform;
   if (!target) return;
@@ -13226,25 +13255,7 @@ function autoPlaceStopForPlatform(): void {
   const attachWay = wayId !== null ? wayAttachInfo(wayId, point) : undefined;
   const created = createStopPositionForPlatform(target, point, { attachWay, mode });
   if (!created) return;
-  let addedRelations = 0;
-  for (const group of serving) {
-    const rel = data.relations.get(group.relation.id);
-    if (!rel || deletedRelations.has(rel.id)) continue;
-    const chain = orientedRelationChain(rel);
-    if (chain.length === 0) continue;
-    const proj = projectPointOnChainDetailed(chain, point);
-    if (!proj || proj.dist > 20) continue;
-    const platformMember = rel.members.find((member) =>
-      member.type === target.type && member.ref === target.id && isPlatformMemberRole(member.role));
-    if (!platformMember) continue;
-    const access = stopAccessFromRole(platformMember.role);
-    const next = rel.members.map((member) => ({ ...member }));
-    const idx = next.findIndex((member) => sameOsmMember(member, platformMember));
-    if (idx < 0) continue;
-    next.splice(idx, 0, { type: 'node', ref: created.tempId, role: roleWithStopAccess('stop', access) });
-    editRouteRelationMembersWithAccess(rel.id, next, 'добавлена остановка «' + target.name + '» (stop_position) в маршрут');
-    addedRelations++;
-  }
+  const addedRelations = addCreatedStopToServingRoutes(created, target, point, serving);
   const where = best ? ' на линии маршрута' : ' на ближайшей дороге';
   setDriveStatus('Stop_position «' + target.name + '» создана автоматически' + where
     + (addedRelations > 0 ? ' и добавлена в маршрут' : ''));
@@ -21440,12 +21451,14 @@ function buildAutoUploadComment(cityOverride?: string): string {
   let stopEditedNodes = 0;
   let otherEditedNodes = 0;
   for (const [id, tags] of editedNodes) {
+    if (deletedStops.has(id) || deletedRoadNodes.has(id) || !data.nodes.has(id)) continue;
     if (isStopChangeTags(tags) || isStopChangeTags(data.nodes.get(id)?.tags)) stopEditedNodes++;
     else otherEditedNodes++;
   }
   let stopEditedWays = 0;
   let otherEditedWays = 0;
   for (const [id, tags] of editedWays) {
+    if (!data.ways.has(id)) continue;
     if (isStopChangeTags(tags) || isStopChangeTags(data.ways.get(id)?.tags)) stopEditedWays++;
     else otherEditedWays++;
   }
@@ -21459,9 +21472,21 @@ function buildAutoUploadComment(cityOverride?: string): string {
     else otherRelations++;
   }
   const stopBits: string[] = [];
+  let movedStopCount = 0;
+  let movedRoadCount = 0;
+  for (const id of movedStops.keys()) {
+    if (deletedStops.has(id) || deletedRoadNodes.has(id)) continue;
+    const node = data.nodes.get(id);
+    if (!node) continue;
+    const tags = editedNodes.get(id) ?? node.tags;
+    const isStopLike = tags.public_transport === 'stop_position' || tags.public_transport === 'platform'
+      || tags.highway === 'bus_stop' || tags.railway === 'tram_stop' || tags.railway === 'platform';
+    if (isStopLike) movedStopCount++;
+    else movedRoadCount++;
+  }
   if (createdPlatforms.length) stopBits.push('платформ +' + createdPlatforms.length);
   if (createdStops.length) stopBits.push('stop_position +' + createdStops.length);
-  if (movedStops.size) stopBits.push('перенесено ' + movedStops.size);
+  if (movedStopCount) stopBits.push('перенесено ' + movedStopCount);
   if (deletedStops.size) stopBits.push('удалено ' + deletedStops.size);
   const editedStops = stopEditedNodes + stopEditedWays + stopAreasEdited;
   if (editedStops) stopBits.push('изменено ' + editedStops);
@@ -21475,7 +21500,7 @@ function buildAutoUploadComment(cityOverride?: string): string {
   if (otherTagEdits) otherBits.push('изменено тегов: ' + otherTagEdits);
   if (otherRelations) otherBits.push('изменено отношений: ' + otherRelations);
   if (deletedRelations.size) otherBits.push('удалено отношений: ' + deletedRelations.size);
-  const roadEdits = createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size;
+  const roadEdits = createdRoadNodes.length + editedWayNodes.size + deletedRoadNodes.size + movedRoadCount;
   if (roadEdits) otherBits.push('точек дорог: ' + roadEdits);
   if (createdXmas.length) otherBits.push('xmas: ' + createdXmas.length);
   const masterEdits = pendingMasterCreates.filter((item) => item.routeIds.length > 0).length
@@ -25959,9 +25984,19 @@ function bindUi(): void {
       const existedArea = stopAreaRelationsForPlatform(target)[0] ?? stopAreaDraftsForPlatform(target)[0] ?? null;
       const created = createStopPositionForPlatform(target, point, { attachWay, mode: snap?.mode });
       if (created) {
-        setDriveStatus(existedArea
+        // Ручной режим тоже добавляет новую остановку в маршруты платформы (если точка рядом с их линией) —
+        // иначе после удаления старой stop_position в маршруте оставалась бы платформа без остановки.
+        const serving = stopServingGroups(new Set([target.type + ':' + target.id]));
+        const addedRelations = addCreatedStopToServingRoutes(created, target, point, serving);
+        if (addedRelations > 0) {
+          render();
+          updateRoutePanel();
+          if (sideTab === 'stops') updateStopsPanel();
+        }
+        setDriveStatus((existedArea
           ? 'Stop_position «' + target.name + '» добавлена в отношение остановки платформы'
-          : 'Остановка и отношение остановки для платформы «' + target.name + '» добавлены');
+          : 'Остановка и отношение остановки для платформы «' + target.name + '» добавлены')
+          + (addedRelations > 0 ? ' и в маршрут' : ' · рядом нет линии обслуживающего маршрута — в маршрут не добавлена'));
       }
       return;
     }
