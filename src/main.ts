@@ -23098,7 +23098,77 @@ function updateSplitWarning(): void {
 
 let exporting = false;
 
+/**
+ * Локальный черновик после перезагрузки/смены области может ссылаться на существующие
+ * узлы/way/отношения, которых нет в загруженной области (перенесённая остановка,
+ * правленая геометрия way и т.п.). Догружаем их из OSM API, иначе buildStopsOsm
+ * молча пропустит объекты и пакет правок окажется пустым.
+ */
+async function ensureLocalEditObjectsLoaded(): Promise<boolean> {
+  applyLocalDataModifications(data);
+  const nodeIds = new Set<number>();
+  const wayIds = new Set<number>();
+  const relationIds = new Set<number>();
+  for (const id of movedStops.keys()) if (id > 0) nodeIds.add(id);
+  for (const id of editedNodes.keys()) if (id > 0) nodeIds.add(id);
+  for (const id of deletedStops) if (id > 0) nodeIds.add(id);
+  for (const id of deletedRoadNodes) if (id > 0) nodeIds.add(id);
+  for (const id of editedWayNodes.keys()) if (id > 0) wayIds.add(id);
+  for (const id of originalWayNodes.keys()) if (id > 0) wayIds.add(id);
+  for (const id of editedWays.keys()) if (id > 0) wayIds.add(id);
+  for (const stop of createdStops) {
+    const wayId = stop.attachWay?.wayId;
+    if (wayId && wayId > 0) wayIds.add(wayId);
+  }
+  for (const id of editedRelations.keys()) if (id > 0) relationIds.add(id);
+  for (const id of deletedRelations) if (id > 0) relationIds.add(id);
+  for (const id of addedAreaStops.keys()) if (id > 0) relationIds.add(id);
+  const missingNodes = [...nodeIds].filter((id) => !data.nodes.has(id));
+  const missingWays = [...wayIds].filter((id) => !data.ways.has(id));
+  const missingRelations = [...relationIds].filter((id) => !data.relations.has(id));
+  if (missingNodes.length === 0 && missingWays.length === 0 && missingRelations.length === 0) return true;
+  setStatus('Догружаем объекты локального черновика из OSM…', 'loading');
+  try {
+    await Promise.all([
+      ...missingNodes.map(async (id) => {
+        const loaded = await fetchElement('node', id);
+        const node = loaded.nodes.get(id);
+        if (!node) throw new Error('node ' + id);
+        data.nodes.set(id, { ...node, tags: { ...node.tags } });
+      }),
+      ...missingWays.map(async (id) => {
+        const loaded = await fetchElement('way', id);
+        const way = loaded.ways.get(id);
+        if (!way) throw new Error('way ' + id);
+        data.ways.set(id, { ...way, nodes: way.nodes.slice(), tags: { ...way.tags } });
+      }),
+      ...missingRelations.map(async (id) => {
+        const loaded = await fetchElement('relation', id);
+        const relation = loaded.relations.get(id);
+        if (!relation) throw new Error('relation ' + id);
+        data.relations.set(id, { ...relation, members: relation.members.map((member) => ({ ...member })), tags: { ...relation.tags } });
+      }),
+    ]);
+  } catch (error) {
+    const msg = 'Не удалось догрузить объекты локального черновика из OSM: '
+      + (error instanceof Error ? error.message : String(error)) + '. Проверьте интернет и повторите.';
+    setStatus(msg, 'error');
+    setDriveStatus(msg);
+    return false;
+  }
+  reapplyRoadEdits();
+  refreshStopCandidates();
+  render();
+  updateRoutePanel();
+  if (sideTab === 'stops') updateStopsPanel();
+  renderStopEdit();
+  updateExportButton();
+  renderHistory();
+  return true;
+}
+
 async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): Promise<string | null> {
+  if (!(await ensureLocalEditObjectsLoaded())) return null;
   // Страховка: не отправлять в OSM ссылки на несуществующие черновые узлы (бывает после удаления
   // созданной stop_position, успевшей попасть в маршруты или черновик stop_area).
   if (sanitizeOrphanedDraftReferences()) {
