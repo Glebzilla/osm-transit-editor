@@ -232,7 +232,7 @@
 
       <div id="deleted-stop-alert" class="deleted-stop-alert hidden" role="alert" data-modes="stops"></div>
 
-      <section id="road-node-edit" class="road-node-edit pro-only" data-modes="stops">
+      <section id="road-node-edit" class="road-node-edit" data-modes="stops">
         <label>Точки дорог</label>
         <div class="actions">
           <button id="road-edit-toggle" type="button" title="Редактирование вершин дорог: перемещение, вставка, удаление, типы (только Pro и режим «Остановки»)">Редактировать точки</button>
@@ -300,9 +300,9 @@
               </tr>
             </tbody>
           </table>
-          <div class="road-node-types-title">Теги</div>
+          <div class="road-node-types-title road-node-raw-title">Теги</div>
           <div id="road-node-tag-table" class="road-node-tag-table route-tags-list"></div>
-          <div class="stop-tags-actions">
+          <div class="stop-tags-actions road-node-raw-actions">
             <button type="button" id="road-node-tag-add">+ добавить тег</button>
           </div>
           <div class="road-legacy-legend"><i></i> оранжевая вершина — переход со старой схемой тегов</div>
@@ -1048,7 +1048,8 @@
         </section>
 
         <section id="finish-step-tags" class="finish-step hidden">
-          <div class="finish-step-hint">Теги маршрута: меняйте значения, удаляйте лишние и добавляйте новые.</div>
+          <div class="finish-step-hint">Параметры и теги маршрута: меняйте значения, удаляйте лишние и добавляйте новые.</div>
+          <div id="finish-route-visual" class="route-visual-params"></div>
           <div class="finish-interval-row">
             <label for="finish-interval" id="finish-interval-label">Интервал движения, минут (interval)</label>
             <input id="finish-interval" type="text" inputmode="numeric" autocomplete="off" placeholder="10" />
@@ -1059,11 +1060,11 @@
             <span>Похоже, маршрут кольцевой — отметить как кольцевой?</span>
             <small>(roundtrip=yes)</small>
           </label>
-          <div class="finish-tags-header"><span>Ключ</span><span>Значение</span><span></span></div>
-          <div class="finish-table-wrap">
+          <div class="finish-tags-header finish-raw-tags"><span>Ключ</span><span>Значение</span><span></span></div>
+          <div class="finish-table-wrap finish-raw-tags">
             <div id="finish-tags" class="route-tags-list finish-tags-list"></div>
           </div>
-          <div class="actions finish-tag-actions">
+          <div class="actions finish-tag-actions finish-raw-tags">
             <button type="button" id="finish-tag-add">+ добавить тег</button>
           </div>
         </section>

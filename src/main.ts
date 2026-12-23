@@ -4794,9 +4794,9 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
 function updateRoadNodeUi(): void {
   const section = document.getElementById('road-node-edit');
   if (!section) return;
-  const active = proUi && uiMode === 'stops' && roadNodeEdit;
-  // Старые переходы подсвечиваются оранжевым во всём режиме «Остановки» (Pro), не только при редактировании точек.
-  signals3d.setCrossingHighlight(proUi && uiMode === 'stops');
+  const active = uiMode === 'stops' && roadNodeEdit;
+  // Старые переходы подсвечиваются оранжевым в режиме «Остановки» при редактировании точек (и в Pro — всегда).
+  signals3d.setCrossingHighlight(uiMode === 'stops' && (proUi || roadNodeEdit));
   // Шахматная разметка лежачих полицейских видна в режиме «Остановки».
   signals3d.setCalmingVisible(uiMode === 'stops');
   const toggle = document.getElementById('road-edit-toggle') as HTMLButtonElement | null;
@@ -4868,17 +4868,27 @@ function updateRoadNodeUi(): void {
   const isNew = createdRoadNodes.includes(node);
   if (title) title.textContent = 'Точка #' + node.id + (isNew ? ' · новая' : '');
   const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(node.id)[0];
+  const kind = roadNodeKind(node.tags);
+  const kindLabel = kind === 'crossing' ? 'переход'
+    : kind === 'traffic_signals' ? 'светофор'
+      : kind === 'give_way' ? 'уступить дорогу'
+        : kind === 'stop' ? 'STOP'
+          : kind === 'calming' ? 'лежачий полицейский'
+            : kind === 'stop_position' ? 'стоп-позиция'
+              : 'обычная точка';
   const tagPairs = Object.entries(node.tags).filter(([k]) => k !== 'type');
   const deleteBlock = roadNodeDeleteBlockReason(node.id);
   const nodeTagCount = roadNodeTagEntries(node.id).length;
   if (meta) {
     meta.textContent = (way ? 'way #' + way.id + (way.tags.name ? ' «' + way.tags.name + '»' : '') : 'вне way')
-      + (tagPairs.length ? ' · ' + tagPairs.map(([k, v]) => k + '=' + v).join(' ') : ' · без тегов')
-      + (deleteBlock
-        ? ' · удаление запрещено: ' + deleteBlock
-        : nodeTagCount > 0
-          ? ' · есть теги: Delete сначала снесёт все теги'
-          : '');
+      + (proUi
+        ? (tagPairs.length ? ' · ' + tagPairs.map(([k, v]) => k + '=' + v).join(' ') : ' · без тегов')
+          + (deleteBlock
+            ? ' · удаление запрещено: ' + deleteBlock
+            : nodeTagCount > 0
+              ? ' · есть теги: Delete сначала снесёт все теги'
+              : '')
+        : ' · ' + kindLabel);
   }
   if (moveBtn) {
     const moving = moveTargetRoadNode === node.id;
@@ -4901,7 +4911,6 @@ function updateRoadNodeUi(): void {
         ? 'Удалить точку (Delete): сначала предложит удалить все теги (' + nodeTagCount + ')'
         : 'Удалить точку (Delete) — пустая точка удаляется без подтверждения';
   }
-  const kind = roadNodeKind(node.tags);
   const setRow = (rowKey: string, visible: boolean): void => {
     const row = document.querySelector<HTMLElement>('#road-preset-table tr[data-road-row="' + rowKey + '"]');
     if (row) row.classList.toggle('hidden', !visible);
@@ -5245,14 +5254,16 @@ function deleteRoadNode(id: number): void {
   setDriveStatus('Точка #' + id + ' удалена');
 }
 function handleRoadNodeMapClick(event: any): boolean {
-  if (!(proUi && uiMode === 'stops' && roadNodeEdit)) return false;
+  if (!(uiMode === 'stops' && roadNodeEdit)) return false;
   if (moveTargetRoadNode !== null) {
-    moveRoadNodeTo(moveTargetRoadNode, event.lngLat.lng, event.lngLat.lat);
+    if (proUi) moveRoadNodeTo(moveTargetRoadNode, event.lngLat.lng, event.lngLat.lat);
     return true;
   }
   if (roadInsertMode) {
-    const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, 30);
-    if (hit) insertRoadNodeAt(hit);
+    if (proUi) {
+      const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, 30);
+      if (hit) insertRoadNodeAt(hit);
+    }
     return true;
   }
   const R = 12;
@@ -11079,10 +11090,10 @@ function render(): void {
   updateDeletedStopAlertsUi();
   renderDraftMembers();
   if (uiMode === 'stops') renderStopRoutes();
-  setRoadVerticesVisible(map, proUi && uiMode === 'stops' && roadNodeEdit);
+  setRoadVerticesVisible(map, uiMode === 'stops' && roadNodeEdit);
   // В Pro-режиме «Остановки» старые переходы подсвечиваются оранжевым по всей карте,
-  // даже без включённого редактирования точек.
-  signals3d.setCrossingHighlight(proUi && uiMode === 'stops');
+  // даже без включённого редактирования точек; в простом — при редактировании точек.
+  signals3d.setCrossingHighlight(uiMode === 'stops' && (proUi || roadNodeEdit));
   signals3d.setCalmingVisible(uiMode === 'stops');
   updateRoadNodeUi();
   updateExportButton();
@@ -17060,12 +17071,14 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
       value.placeholder = routeTagPlaceholder(row.key.trim());
       applyFinishEditRelationTags();
       syncFinishIntervalInput();
+      renderFinishRouteVisual();
     });
     value.addEventListener('input', () => {
       row.value = value.value;
       value.title = value.value;
       applyFinishEditRelationTags();
       syncFinishIntervalInput();
+      renderFinishRouteVisual();
     });
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -17077,6 +17090,7 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
       if (index >= 0) editFinishTagRows.splice(index, 1);
       applyFinishEditRelationTags();
       renderFinishEditTags();
+      renderFinishRouteVisual();
     });
     applyLockedTagRow(line, key, value, remove, isLockedRouteTag(row));
     line.append(key, value, remove);
@@ -17284,16 +17298,165 @@ function updateFinishRoundtripSuggestion(): void {
   if (show) toggle.checked = isRoundtripTags({ roundtrip: routeTagValue('roundtrip') });
 }
 
-function renderFinishTags(focusRow?: RouteTagRow): void {
+function finishTagRowsList(): RouteTagRow[] {
+  return finishContext.mode === 'edit' ? editFinishTagRows : routeTags;
+}
+function finishTagMap(): Record<string, string> {
+  const tags: Record<string, string> = {};
+  for (const row of finishTagRowsList()) {
+    const key = row.key.trim();
+    const value = row.value.trim();
+    if (key && value) tags[key] = value;
+  }
+  return tags;
+}
+function applyFinishTagEdits(updates: Array<[string, string]>): string[] {
+  const rows = finishTagRowsList();
+  const keys: string[] = [];
+  for (const [key, value] of updates) {
+    keys.push(key);
+    const index = rows.findIndex((row) => row.key.trim() === key);
+    const clean = value.trim();
+    if (clean) {
+      if (index >= 0) rows[index].value = clean;
+      else rows.push({ key, value: clean });
+    } else if (index >= 0) {
+      rows.splice(index, 1);
+    }
+  }
+  return keys;
+}
+function afterFinishVisualMutation(keys: string[]): void {
+  if (finishContext.mode === 'edit') {
+    applyFinishEditRelationTags();
+    renderFinishEditTags();
+    syncFinishIntervalInput();
+    updateFinishHeader();
+    scheduleLocalDraftSave();
+    return;
+  }
+  if (keys.includes('route') || keys.includes('electric_bus')) routeTagAuto = false;
+  if (keys.includes('from')) autoFromTag = false;
+  if (keys.includes('to')) autoToTag = false;
+  for (const key of keys) {
+    const field = routeFieldInput(key);
+    const row = finishTagRowsList().find((entry) => entry.key.trim() === key);
+    if (field && row && field.value !== row.value) field.value = row.value;
+  }
+  renderRouteTags();
+  refreshRouteTagPlaceholders();
+  renderFinishRawTags();
+  syncFinishIntervalInput();
+  updateFinishHeader();
+  scheduleLocalDraftSave();
+}
+function applyFinishVisualKind(kind: RoutePropKind): void {
+  const tags = finishTagMap();
+  const updates: Array<[string, string]> = [];
+  if (kind === 'ebus') {
+    updates.push(['route', 'bus'], ['electric_bus', 'yes'], ['electric_bus:type', tags['electric_bus:type'] || 'OC']);
+  } else {
+    updates.push(['route', kind], ['electric_bus', ''], ['electric_bus:type', '']);
+  }
+  const keys = applyFinishTagEdits(updates);
+  afterFinishVisualMutation(keys);
+  renderFinishRouteVisual();
+}
+function applyFinishVisualRoundtrip(on: boolean): void {
+  const keys = applyFinishTagEdits([['roundtrip', on ? 'yes' : '']]);
+  if (finishContext.mode === 'new' && draft) {
+    normalizeCurrentDraftAccess(on ? true : undefined);
+    refreshAfterDraftStops();
+    renderFinishAccessTable();
+    renderFinishMembers();
+  }
+  afterFinishVisualMutation(keys);
+  renderFinishRouteVisual();
+  updateFinishRoundtripSuggestion();
+  updateFinishHeader();
+}
+function renderFinishRouteVisual(): void {
+  const box = document.getElementById('finish-route-visual');
+  if (!box) return;
+  box.textContent = '';
+  const tags = finishTagMap();
+  const kind = routeKindFromTags(tags);
+  const addGroup = (labelText: string): HTMLDivElement => {
+    const group = document.createElement('div');
+    group.className = 'route-visual-group';
+    const label = document.createElement('div');
+    label.className = 'route-visual-label';
+    label.textContent = labelText;
+    group.appendChild(label);
+    box.appendChild(group);
+    return group;
+  };
+  const typeGroup = addGroup('Тип транспорта');
+  const typeSeg = document.createElement('div');
+  typeSeg.className = 'route-visual-seg';
+  const kinds: Array<[RoutePropKind, string]> = [
+    ['bus', '🚌 Автобус'],
+    ['ebus', '⚡ Электробус'],
+    ['trolleybus', '🚎 Троллейбус'],
+    ['tram', '🚋 Трамвай'],
+    ['rail', '🚆 Поезд'],
+    ['subway', '🚇 Метро'],
+  ];
+  for (const [value, label] of kinds) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    if (kind === value) btn.classList.add('active');
+    btn.addEventListener('click', () => applyFinishVisualKind(value));
+    typeSeg.appendChild(btn);
+  }
+  typeGroup.appendChild(typeSeg);
+
+  const fieldsGroup = addGroup('Маршрут');
+  const fields = document.createElement('div');
+  fields.className = 'route-visual-fields';
+  for (const [key, labelText, placeholder] of [
+    ['ref', 'Номер', 'например 6'],
+    ['from', 'Откуда', 'начальная остановка'],
+    ['to', 'Куда', 'конечная остановка'],
+  ] as Array<[string, string, string]>) {
+    const label = document.createElement('label');
+    const span = document.createElement('span');
+    span.textContent = labelText;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = tags[key] ?? '';
+    input.placeholder = placeholder;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.addEventListener('input', () => {
+      const keys = applyFinishTagEdits([[key, input.value]]);
+      afterFinishVisualMutation(keys);
+    });
+    label.append(span, input);
+    fields.appendChild(label);
+  }
+  fieldsGroup.appendChild(fields);
+
+  const roundGroup = addGroup('Кольцевой маршрут');
+  const roundSeg = document.createElement('div');
+  roundSeg.className = 'route-visual-seg';
+  const roundtrip = isRoundtripTags(tags);
+  for (const [on, label] of [[false, 'Обычный'], [true, '🔁 Кольцевой']] as Array<[boolean, string]>) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    if (roundtrip === on) btn.classList.add('active');
+    btn.addEventListener('click', () => applyFinishVisualRoundtrip(on));
+    roundSeg.appendChild(btn);
+  }
+  roundGroup.appendChild(roundSeg);
+}
+
+function renderFinishRawTags(focusRow?: RouteTagRow): void {
   const list = document.getElementById('finish-tags');
   if (!list) return;
   list.textContent = '';
-  updateFinishRoundtripSuggestion();
-  if (finishContext.mode === 'edit') {
-    renderFinishEditTags(focusRow);
-    syncFinishIntervalInput();
-    return;
-  }
   let focusTarget: HTMLInputElement | null = null;
   for (const row of routeTags) {
     const line = document.createElement('div');
@@ -17320,6 +17483,7 @@ function renderFinishTags(focusRow?: RouteTagRow): void {
       if (field && row.value.trim() && field.value !== row.value) field.value = row.value;
       syncFinishTagToLeftPanel(row);
       syncFinishIntervalInput();
+      renderFinishRouteVisual();
       updateFinishHeader();
       scheduleLocalDraftSave();
     });
@@ -17335,6 +17499,7 @@ function renderFinishTags(focusRow?: RouteTagRow): void {
       refreshRouteTagPlaceholders();
       syncFinishTagToLeftPanel(row);
       syncFinishIntervalInput();
+      renderFinishRouteVisual();
       updateFinishHeader();
       scheduleLocalDraftSave();
     });
@@ -17357,7 +17522,16 @@ function renderFinishTags(focusRow?: RouteTagRow): void {
     if (focusRow === row) focusTarget = key;
   }
   if (focusTarget) focusTarget.focus();
+}
+
+function renderFinishTags(focusRow?: RouteTagRow): void {
+  const list = document.getElementById('finish-tags');
+  if (!list) return;
+  updateFinishRoundtripSuggestion();
+  if (finishContext.mode === 'edit') renderFinishEditTags(focusRow);
+  else renderFinishRawTags(focusRow);
   syncFinishIntervalInput();
+  renderFinishRouteVisual();
 }
 
 function renderFinishMembers(): void {
@@ -26599,10 +26773,6 @@ function bindUi(): void {
     }
     if (event.key === '2' && !modalOpen && !driving && !routeModification && !routeRedraw && uiMode === 'stops') {
       event.preventDefault();
-      if (!proUi) {
-        setDriveStatus(t('Создание точки на дороге доступно в Pro-режиме'));
-        return;
-      }
       if (!roadNodeEdit) {
         roadNodeEdit = true;
         selectedRoadNodeId = null;
@@ -26611,7 +26781,7 @@ function bindUi(): void {
         render();
         updateRoadNodeUi();
       }
-      toggleRoadInsertMode();
+      if (proUi) toggleRoadInsertMode();
       return;
     }
   });
@@ -26867,7 +27037,7 @@ function bindUi(): void {
     if ((event as KeyboardEvent).key === 'Escape') closeFeedbackModal();
   });
   (document.getElementById('road-edit-toggle') as HTMLButtonElement).addEventListener('click', () => {
-    if (!proUi || uiMode !== 'stops') return;
+    if (uiMode !== 'stops') return;
     if (roadNodeEdit) {
       resetRoadNodeEditor();
       render();
@@ -28328,7 +28498,7 @@ function bindUi(): void {
       return;
     }
     const isMoveKey = event.code === 'KeyM' || event.key.toLowerCase() === 'm';
-    if (roadNodeEdit && selectedRoadNodeId !== null && isMoveKey
+    if (roadNodeEdit && proUi && selectedRoadNodeId !== null && isMoveKey
         && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       toggleRoadNodeMoveMode();
