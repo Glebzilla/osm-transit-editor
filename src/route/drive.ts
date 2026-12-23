@@ -476,7 +476,6 @@ export class DriveController {
     let last = end;
     const seen = new Set<string>([this.edge.id]);
     while (left > 0) {
-      const maxDelta = this.edge.mode === 'rail' ? RAIL_MAX_TURN_DEG : 70;
       const candidates = node.edges
         .filter((edge) => !seen.has(edge.id) && edge.mode === this.edge.mode)
         .map((edge) => ({
@@ -484,7 +483,7 @@ export class DriveController {
           delta: Math.abs(angleDelta(heading, edge.heading)),
           other: edge.wayId === wayId ? 0 : 1,
         }))
-        .filter((item) => item.delta < maxDelta)
+        .filter((item) => item.delta < 70)
         .sort((a, b) => a.other - b.other || a.delta - b.delta);
       if (candidates.length === 0) break;
       const next = candidates[0].edge;
@@ -961,7 +960,7 @@ export class DriveController {
       if (item.depth >= 4) continue;
       for (const next of item.node.edges) {
         if (next.mode !== mode || seen.has(next.id)) continue;
-        if (Math.abs(angleDelta(item.heading, next.heading)) > (mode === 'rail' ? RAIL_MAX_TURN_DEG : 55)) continue;
+        if (Math.abs(angleDelta(item.heading, next.heading)) > 55) continue;
         queue.push({ edge: next, node: next.to, heading: next.heading, depth: item.depth + 1 });
       }
     }
