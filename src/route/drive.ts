@@ -259,6 +259,10 @@ export class DriveController {
   /** Пропущенные вручную объекты у текущей остановки (чтобы можно было сбросить решение). */
   private visitSkipped = new Set<NearStop>();
   private readonly draft: RouteDraft;
+  private manualMode = false;
+  private holdForward = false;
+  private holdLeft = false;
+  private holdRight = false;
   private readonly history: SegmentRecord[] = [];
   /** Продолжаем существующий черновик, а не начинаем с нуля. */
   private readonly resumedFromDraft: boolean;
@@ -315,6 +319,40 @@ export class DriveController {
       : { mode, ways: [], stops: [], path: [] };
     this.callbacks.onEdge(first);
     this.callbacks.onPose(this.position(), first.heading, 0);
+    this.callbacks.onDraft(this.snapshot());
+  }
+
+  /** Переключить ручной режим: движение только пока зажат W/A/D, отпустил — остановился. */
+  setManualMode(on: boolean): void {
+    this.manualMode = on;
+    if (!on) {
+      this.holdForward = false;
+      this.holdLeft = false;
+      this.holdRight = false;
+    }
+  }
+  isManualMode(): boolean { return this.manualMode; }
+  setManualForward(held: boolean): void { this.holdForward = held; }
+  setManualTurn(direction: 'left' | 'right' | null): void {
+    this.holdLeft = direction === 'left';
+    this.holdRight = direction === 'right';
+  }
+  /** Стоит ли автобус (можно добавлять остановку мышкой). */
+  isStandingForAddStop(): boolean {
+    if (!this.active) return false;
+    if (this.state === 'start') return true;
+    if (this.manualMode) {
+      if (this.state === 'moving') return !this.holdForward;
+      return this.state === 'junction' || this.state === 'stop' || this.state === 'waiting';
+    }
+    return this.state === 'junction' || this.state === 'stop' || this.state === 'waiting';
+  }
+  appendStops(members: RouteStop[]): void {
+    for (const member of members) this.draft.stops.push({ ...member });
+    this.callbacks.onDraft(this.snapshot());
+  }
+  replaceDraftStops(stops: RouteStop[]): void {
+    this.draft.stops = stops.map((stop) => ({ ...stop }));
     this.callbacks.onDraft(this.snapshot());
   }
 
@@ -450,7 +488,9 @@ export class DriveController {
       const coords = this.edge.coords;
       const end = this.direction === 1 ? coords[coords.length - 1] : coords[0];
       const position = this.position();
-      this.draft.path = distanceMeters(position, end) > 0.05 ? [position, end] : [position];
+      this.draft.path = this.manualMode
+        ? [position]
+        : (distanceMeters(position, end) > 0.05 ? [position, end] : [position]);
       this.history.push({
         edge: this.edge, wayAdded: true, pathStart: 0, stopsStart: 0,
         direction: this.direction, startProgress: this.progress, endProgress,
@@ -465,8 +505,12 @@ export class DriveController {
       const coords = this.edge.coords;
       const end = this.direction === 1 ? coords[coords.length - 1] : coords[0];
       const position = this.position();
-      const appended = distanceMeters(position, end) > 0.5;
+      const appended = !this.manualMode && distanceMeters(position, end) > 0.5;
       if (appended) this.draft.path.push(end);
+      else if (this.manualMode) {
+        const lastPoint = this.draft.path[this.draft.path.length - 1];
+        if (!lastPoint || distanceMeters(lastPoint, position) > 0.5) this.draft.path.push(position);
+      }
       // Старт ровно в конце последнего way без нового пути — не плодим пустой
       // сегмент: задний ход сразу начнёт стирать хвост черновика.
       const noopStart = !appended && !wayAdded && this.direction === 1 && this.progress >= 0.999;
@@ -974,8 +1018,48 @@ export class DriveController {
 
   update(dt: number): void {
     if (!this.active || this.state === 'start' || this.state === 'idle'
-        || this.state === 'junction' || this.state === 'stop'
         || this.state === 'waiting' || this.state === 'checking') return;
+    if (this.state === 'junction') {
+      if (this.manualMode) {
+        if (this.holdLeft) this.choose('left');
+        else if (this.holdRight) this.choose('right');
+        else if (this.holdForward) this.choose('straight');
+      }
+      return;
+    }
+    if (this.state === 'stop') return;
+
+    if (this.state === 'moving' && this.manualMode) {
+      if (!this.holdForward) return;
+      const metersPerSec = ROUTE_SPEED_BASE * this.speedFactor;
+      const delta = (dt * metersPerSec) / Math.max(0.5, this.edge.length);
+      const from = this.progress;
+      const to = Math.max(0, Math.min(1, from + delta * this.direction));
+      const travelMeters = Math.abs(to - from) * Math.max(1, this.edge.length);
+      const steps = Math.min(32, Math.max(1, Math.ceil(travelMeters / 4)));
+      const appendPoint = (point: LonLat): void => {
+        const last = this.draft.path[this.draft.path.length - 1];
+        if (!last || distanceMeters(last, point) > 0.5) this.draft.path.push(point);
+      };
+      for (let k = 1; k <= steps; k++) {
+        this.progress = from + (to - from) * (k / steps);
+        const stepPos = this.position();
+        appendPoint(stepPos);
+        this.checkStops(stepPos);
+        if (this.state !== 'moving') {
+          this.snapToNear();
+          appendPoint(this.position());
+          this.callbacks.onDraft(this.snapshot());
+          this.pose();
+          return;
+        }
+      }
+      this.progress = to;
+      this.callbacks.onDraft(this.snapshot());
+      this.pose();
+      if (to >= 1 || to <= 0) this.arrive();
+      return;
+    }
 
     if (this.state === 'moving') {
       const from = this.progress;
@@ -1019,6 +1103,37 @@ export class DriveController {
     const travelHeading = forward ? this.edge.heading : (this.edge.heading + 180) % 360;
     const prevNodeId = forward ? this.edge.from.id : this.edge.to.id;
     const options = this.graph.options(node, this.edge, travelHeading, prevNodeId);
+    if (this.manualMode && !this.pendingTarget && !this.pendingDouble) {
+      if (options.length > 0) {
+        const choice = this.holdLeft ? 'left' : this.holdRight ? 'right' : this.holdForward ? 'straight' : null;
+        if (choice) {
+          let selected: GraphEdge;
+          if (choice === 'straight') {
+            selected = options.reduce((best, option) => Math.abs(option.delta) < Math.abs(best.delta) ? option : best).edge;
+          } else if (choice === 'left') {
+            selected = options[0].edge;
+          } else {
+            selected = options[options.length - 1].edge;
+          }
+          this.enter(selected);
+          return;
+        }
+        if (options.length > 1) {
+          this.state = 'junction';
+          this.junction = options;
+          this.callbacks.onJunction(options);
+          this.callbacks.onPose(this.position(), this.heading(), 0);
+          this.checkStops(this.position());
+          return;
+        }
+        this.pendingEdge = options[0].edge;
+        this.state = 'waiting';
+        this.callbacks.onJunction(null);
+        this.callbacks.onPose(this.position(), this.heading(), 0);
+        this.checkStops(this.position());
+        return;
+      }
+    }
     if (this.pendingTarget && options.length > 0) {
       const target = this.pendingTarget;
       this.pendingTarget = null;
@@ -1096,9 +1211,15 @@ export class DriveController {
     if (wayAdded) this.draft.ways.push(edge.wayId);
     const pathStart = this.draft.path.length;
     const stopsStart = this.draft.stops.length;
-    for (const coord of edge.coords) {
+    if (this.manualMode) {
+      const pos = this.position();
       const last = this.draft.path[this.draft.path.length - 1];
-      if (!last || distanceMeters(last, coord) > 0.5) this.draft.path.push(coord);
+      if (!last || distanceMeters(last, pos) > 0.5) this.draft.path.push(pos);
+    } else {
+      for (const coord of edge.coords) {
+        const last = this.draft.path[this.draft.path.length - 1];
+        if (!last || distanceMeters(last, coord) > 0.5) this.draft.path.push(coord);
+      }
     }
     this.history.push({ edge, wayAdded, pathStart, stopsStart, direction: 1, startProgress: 0, endProgress: 1 });
     this.callbacks.onDraft(this.snapshot());

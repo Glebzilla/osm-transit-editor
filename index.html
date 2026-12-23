@@ -606,6 +606,8 @@
     <div id="playback-bar" class="playback-bar" role="toolbar" aria-label="Управление воспроизведением">
     <button id="pb-pause" type="button" class="pb-btn pb-pause" title="Пауза / продолжить">⏸</button>
     <button id="pb-stop" type="button" class="pb-btn pb-stop" title="Закончить запись / просмотр">⏹</button>
+    <button id="drive-manual-toggle" type="button" class="pb-btn hidden" title="Переключить автоматическое движение и движение с зажатыми W/A/S/D">Ручн.</button>
+    <button id="drive-add-stop-btn" type="button" class="pb-btn hidden" title="Пока автобус стоит: добавить новую платформу и stop_position">➕ Остановка</button>
     <span class="pb-sep" aria-hidden="true"></span>
     <button type="button" class="pb-btn pb-speed" data-speed="1" title="Скорость ×1">×1</button>
     <button type="button" class="pb-btn pb-speed active" data-speed="4" title="Скорость ×4">×4</button>
@@ -624,7 +626,7 @@
   </div>
   <div id="junction-actions" class="junction-actions hidden"></div>
     <div id="stop-actions" class="stop-actions hidden"></div>
-    <button id="modify-return-btn" type="button" class="modify-return-btn hidden" title="Закончить запись после места внесения изменений и выбрать остановку возврата">⏹ Закончить участок</button>
+    <button id="modify-return-btn" type="button" class="modify-return-btn hidden" title="Завершить редактирование маршрута и показать итог">⏹ Завершить редактирование</button>
     <div id="route-tooltip" class="route-tooltip hidden"></div>
     <div id="master-dock" class="master-dock hidden" role="region" aria-label="Мастер маршрута">
     <button id="master-dock-close" type="button" class="master-dock-close" title="Скрыть окошко мастера" aria-label="Скрыть окошко мастера">✕</button>
@@ -745,18 +747,18 @@
         </div>
       </details>
       <div class="modify-warning">⚠ Перед изменением проверьте, что все недостающие остановки уже нарисованы в режиме «Остановки».</div>
-      <div class="modify-hint">Новый участок записывается до выбранной остановки возврата. Заканчивайте поездку («Закончить участок» / Esc) <b>ПОСЛЕ</b> места внесения изменений.</div>
+      <div class="modify-hint">Свободный старт с любой дороги, остановки или платформы и свободный финиш в любой точке. Маршрут обрезается по крайним остановкам. Во время стоянки можно добавить платформу и stop_position. Завершение — кнопкой «⏹ Завершить редактирование».</div>
       <div class="gpx-track-bar modify-gpx-bar" title="GPX-трек — дополнительная объёмная линия-ориентир при изменении маршрута; не переносится в OSM и не экспортируется">
         <button type="button" id="modify-gpx-load" title="Добавить один или несколько GPX-треков в ориентиры (можно несколько файлов сразу)">📁 Добавить GPX-треки</button>
         <button type="button" id="modify-gpx-clear" class="hidden" title="Убрать все ориентиры (маршруты и GPX-треки) с карты">✖ Очистить ориентиры</button>
         <span id="modify-gpx-info" class="gpx-inline-info">Ориентир: маршруты и GPX-треки (необязательно)</span>
       </div>
-      <label class="feedback-label" for="modify-start-stop">С какой остановки меняем маршрут?</label>
+      <label class="feedback-label" for="modify-start-stop">С чего начать редактирование?</label>
       <select id="modify-start-stop"></select>
       <div id="modify-error" class="feedback-status error"></div>
       <div class="actions split-actions">
         <button type="button" id="modify-copy-save" class="primary hidden" title="Создать новый маршрут-копию с этими свойствами без изменения геометрии; исходный маршрут не изменится">💾 Создать копию</button>
-        <button type="button" id="modify-start" class="primary">Начать изменение</button>
+        <button type="button" id="modify-start" class="primary">Начать редактирование</button>
         <button type="button" id="modify-cancel">Отмена</button>
       </div>
       <div class="modify-trim">
@@ -766,14 +768,6 @@
           <button type="button" id="modify-trim-start" title="Сделать выбранную остановку началом маршрута; всё до неё убирается">Начать маршрут с этой</button>
           <button type="button" id="modify-trim-end" title="Сделать выбранную остановку концом маршрута; всё после неё убирается">Закончить на этой</button>
         </div>
-      </div>
-      <div class="modify-trim">
-        <div class="modify-trim-title">Или продлить маршрут:</div>
-        <div class="actions split-actions">
-          <button type="button" id="modify-extend-start" title="Выбрать остановку вне маршрута (или новую точку) и доехать до первой остановки маршрута — маршрут продлится в начало">⬅ Начать с другой остановки</button>
-          <button type="button" id="modify-extend-end" title="Начать с последней остановки маршрута и проехать дальше — маршрут продлится в конец">Продлить в конец ➡</button>
-        </div>
-        <div class="modify-hint">«Начать с другой остановки» — старт вне маршрута, доезжаем до первой остановки; «Продлить в конец» — едем от последней остановки дальше.</div>
       </div>
       <div class="modify-trim">
         <div class="modify-trim-title">Или изменить только остановки (без изменения линии):</div>
@@ -1234,6 +1228,7 @@
         <h3 id="platform-stop-title">Поставить stop_position?</h3>
         <div id="platform-stop-text" class="modify-info"></div>
         <div class="modify-warning">stop_position появится в черновике и уйдёт в OSM только после экспорта или загрузки. Если она не нужна — выберите «Без stop_position».</div>
+        <div id="platform-stop-existing-list" class="platform-stop-existing-list"></div>
         <div class="actions split-actions auto-stop-actions">
           <button type="button" id="platform-stop-auto" class="primary">Автоматически</button>
           <button type="button" id="platform-stop-manual">Вручную кликом по карте</button>
