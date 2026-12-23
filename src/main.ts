@@ -7684,6 +7684,18 @@ function openModifyFinishModal(): void {
     if (routeModification) setStatus('Новый участок пуст — проедьте его до возврата на маршрут', 'error');
     return;
   }
+  if (mod.extension === 'start' && draft) {
+    const firstStop = draftEndpointStop(draft, 'first');
+    if (firstStop) {
+      const trimmedStart = truncatedDraftAfterPoint(draft, firstStop.point, data, 35);
+      if (trimmedStart) {
+        draft = trimmedStart;
+        updateDraftLine(draft.path);
+        refreshDraftStops();
+        drawModifyMinimap();
+      }
+    }
+  }
   const relation = data.relations.get(mod.relationId) ?? mod.group.relation;
   const groups = extractStopGroupsForModify(relation);
   const extension = mod.extension ?? null;
@@ -8509,13 +8521,18 @@ async function applyRouteModification(): Promise<void> {
     // и в старый suffix, а соединитель создаст дубль улицы.
     let effectiveDraft = draft;
     if (extension === 'start') {
-      const pathProjStart = projectPointOnPathDetailed(draft.path, modStartPoint);
+      const firstDraftStop = draftEndpointStop(effectiveDraft, 'first');
+      if (firstDraftStop) {
+        const trimmedStart = truncatedDraftAfterPoint(effectiveDraft, firstDraftStop.point, oldData, 35);
+        if (trimmedStart) effectiveDraft = trimmedStart;
+      }
+      const pathProjStart = projectPointOnPathDetailed(effectiveDraft.path, modStartPoint);
       const overshootStart = !!pathProjStart
         && pathProjStart.distance <= 30
         && pathProjStart.s < pathProjStart.total - 0.5
-        && distanceMeters(modStartPoint, draft.path[draft.path.length - 1]) > 0.5;
+        && distanceMeters(modStartPoint, effectiveDraft.path[effectiveDraft.path.length - 1]) > 0.5;
       if (overshootStart) {
-        const trimmed = truncatedDraftBeforePoint(draft, modStartPoint, oldData);
+        const trimmed = truncatedDraftBeforePoint(effectiveDraft, modStartPoint, oldData);
         if (trimmed) effectiveDraft = trimmed;
       }
     }
@@ -20181,21 +20198,33 @@ function draftEndpointStop(next: RouteDraft, which: 'first' | 'last'): { point: 
 function alignNewRouteToStops(next: RouteDraft): boolean {
   if (next.ways.length === 0 || next.path.length < 2) return false;
   if (!next.path[0] || !next.path[next.path.length - 1]) return false;
-  const entries = orientedRouteWaysAlongPath(next.ways, data, next.path);
-  if (entries.length === 0) return false;
   let changed = false;
-  // Старт: нормальная проекция первой остановки на первый way.
+  // Старт: если запись начали с дороги раньше первой остановки, отрезаем
+  // префикс записи до нормальной проекции stop_position на путь.
   const first = draftEndpointStop(next, 'first');
   if (first) {
-    const projS = projectPointOnChainDetailed([entries[0]], first.point);
-    if (projS && projS.dist <= 35) {
-      const nearStart = distanceMeters(next.path[0], projS.nearest) <= 45;
-      if (nearStart && distanceMeters(next.path[0], projS.nearest) > 0.25) {
-        next.path[0] = projS.nearest;
-        changed = true;
+    const trimmedStart = truncatedDraftAfterPoint(next, first.point, data, 35);
+    if (trimmedStart) {
+      next.path = trimmedStart.path;
+      next.ways = trimmedStart.ways;
+      next.stops = trimmedStart.stops;
+      changed = true;
+    } else {
+      const entriesStart = orientedRouteWaysAlongPath(next.ways, data, next.path);
+      if (entriesStart.length > 0) {
+        const projS = projectPointOnChainDetailed([entriesStart[0]], first.point);
+        if (projS && projS.dist <= 35) {
+          const nearStart = distanceMeters(next.path[0], projS.nearest) <= 45;
+          if (nearStart && distanceMeters(next.path[0], projS.nearest) > 0.25) {
+            next.path[0] = projS.nearest;
+            changed = true;
+          }
+        }
       }
     }
   }
+  const entries = orientedRouteWaysAlongPath(next.ways, data, next.path);
+  if (entries.length === 0) return changed;
   // Финиш: если последняя остановка на пути раньше конца записи — обрезаем,
   // если дальше по последнему way — дорисовываем до её нормальной проекции.
   const last = draftEndpointStop(next, 'last');
@@ -20680,6 +20709,69 @@ function truncatedDraftBeforePoint(sourceDraft: RouteDraft, point: LonLat, sourc
     return memberProj.s <= cutS + 1.5;
   });
   return { mode: sourceDraft.mode, ways: usedWays, stops: keptStops, path: prefix };
+}
+
+/**
+ * Вернуть копию черновика, обрезанную по точке на пути с начала: всё до
+ * проекции точки отбрасывается. Нужно, когда запись начали с дороги до первой
+ * остановки (например, «Продление в начало» или «С дороги»): маршрут должен
+ * начинаться в точке stop_position, а не в месте клика по дороге.
+ */
+function truncatedDraftAfterPoint(sourceDraft: RouteDraft, point: LonLat, source: OsmData, maxDist = 35): RouteDraft | null {
+  if (sourceDraft.ways.length === 0 || sourceDraft.path.length < 2) return null;
+  const proj = projectPointOnPathDetailed(sourceDraft.path, point, false);
+  if (!proj || proj.distance > maxDist) return null;
+  const fullPath = sourceDraft.path;
+  const total = proj.total;
+  const cutS = Math.max(0, Math.min(total, proj.s));
+  if (cutS < 0.5 || total - cutS <= 0.5) return null;
+  const suffix: LonLat[] = [[proj.point[0], proj.point[1]]];
+  let acc = 0;
+  for (let i = 1; i < fullPath.length; i++) {
+    const a = fullPath[i - 1];
+    const b = fullPath[i];
+    const segLen = distanceMeters(a, b);
+    acc += segLen;
+    if (acc > cutS + 1e-6) {
+      if (distanceMeters(suffix[suffix.length - 1], b) > 0.05) suffix.push([b[0], b[1]]);
+    }
+  }
+  if (suffix.length < 2) return null;
+  const usedWays: number[] = [];
+  let cursor = 0;
+  let segStart = 0;
+  for (let i = 1; i < fullPath.length; i++) {
+    const a = fullPath[i - 1];
+    const b = fullPath[i];
+    const segLen = distanceMeters(a, b);
+    const segEnd = segStart + segLen;
+    if (segEnd <= cutS + 0.01) { segStart = segEnd; continue; }
+    let start = a;
+    if (segStart < cutS) {
+      const t = segLen > 0 ? Math.max(0, Math.min(1, (cutS - segStart) / segLen)) : 0;
+      start = lerpLonLat(a, b, t);
+    }
+    let matched = -1;
+    for (let j = cursor; j < sourceDraft.ways.length; j++) {
+      if (draftWayHasSegment(sourceDraft.ways[j], start, b, source)) { matched = j; break; }
+    }
+    if (matched < 0) {
+      for (let j = 0; j < sourceDraft.ways.length; j++) {
+        if (draftWayHasSegment(sourceDraft.ways[j], start, b, source)) { matched = j; break; }
+      }
+    }
+    if (matched >= 0) {
+      cursor = matched;
+      const wayId = sourceDraft.ways[matched];
+      if (usedWays.length === 0 || usedWays[usedWays.length - 1] !== wayId) usedWays.push(wayId);
+    }
+    segStart = segEnd;
+  }
+  if (usedWays.length === 0) return null;
+  // Остановки не выбрасываем: платформа/stop_position могут стоять в паре у самой
+  // точки отреза, а остановок до первой в черновике быть не должно.
+  const keptStops = sourceDraft.stops.map((member) => ({ ...member }));
+  return { mode: sourceDraft.mode, ways: usedWays, stops: keptStops, path: suffix };
 }
 
 /** Проекция клика на линию черновика для режима обрезки. */
