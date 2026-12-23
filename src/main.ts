@@ -6790,7 +6790,7 @@ function orientedRouteWaysFromIds(ids: number[], source: OsmData, startAnchor?: 
 }
 type RouteWayChainEntry = { id: number; coords: LonLat[]; start: number; end: number };
 
-function projectPointOnChainDetailed(entries: RouteWayChainEntry[], point: LonLat): { distance: number; wayId: number; dist: number; nearest: LonLat; entryIndex: number } | null {
+function projectPointOnChainDetailed(entries: RouteWayChainEntry[], point: LonLat, preferLast = false): { distance: number; wayId: number; dist: number; nearest: LonLat; entryIndex: number } | null {
   let best: { distance: number; wayId: number; dist: number; nearest: LonLat; entryIndex: number } | null = null;
   entries.forEach((entry, entryIndex) => {
     let along = entry.start;
@@ -6801,7 +6801,13 @@ function projectPointOnChainDetailed(entries: RouteWayChainEntry[], point: LonLa
       const p = projectOnSegmentLonLat(point[0], point[1], a, b);
       const d = distanceMeters(point, p);
       const alongPoint = along + distanceMeters(a, p);
-      if (!best || d < best.dist) best = { distance: alongPoint, wayId: entry.id, dist: d, nearest: p, entryIndex };
+      if (!best || d < best.dist) {
+        best = { distance: alongPoint, wayId: entry.id, dist: d, nearest: p, entryIndex };
+      } else if (preferLast && d <= best.dist + 1.5 && alongPoint > best.distance) {
+        // Кольцо/петля: остановка может встретиться на линии несколько раз.
+        // Для финиша нужна последняя близкая точка, а не первая.
+        best = { distance: alongPoint, wayId: entry.id, dist: best.dist, nearest: p, entryIndex };
+      }
       along += segLen;
     }
   });
@@ -8871,7 +8877,7 @@ async function applyRouteModification(): Promise<void> {
       // Обрезаем линию по крайним остановкам: всё до первой и после последней убираем.
       const finalChain = orientedChainFromWayIds(newWays, workData);
       const pFirst = projectPointOnChainDetailed(finalChain, freeFirstStopPoint);
-      const pLast = projectPointOnChainDetailed(finalChain, freeLastStopPoint);
+      const pLast = projectPointOnChainDetailed(finalChain, freeLastStopPoint, true);
       if (pFirst && pLast && pLast.distance > pFirst.distance + 0.5) {
         const keptIds = finalChain
           .filter((entry) => entry.end > pFirst.distance + 0.5 && entry.start < pLast.distance - 0.5)
@@ -20101,7 +20107,7 @@ function pathProjection(path: [number, number][], point: [number, number]): { s:
 }
 
 /** Проекция точки на ломаную пути: расстояние вдоль пути, удаление и сама точка проекции. */
-function projectPointOnPathDetailed(path: LonLat[], point: LonLat): { s: number; distance: number; point: LonLat; total: number } | null {
+function projectPointOnPathDetailed(path: LonLat[], point: LonLat, preferLast = false): { s: number; distance: number; point: LonLat; total: number } | null {
   if (path.length < 2) return null;
   let bestDist = Infinity;
   let bestS = 0;
@@ -20113,9 +20119,13 @@ function projectPointOnPathDetailed(path: LonLat[], point: LonLat): { s: number;
     const segLen = distanceMeters(a, b);
     const p = projectOnSegmentLonLat(point[0], point[1], a, b);
     const d = distanceMeters(point, p);
+    const along = s + distanceMeters(a, p);
     if (d < bestDist) {
       bestDist = d;
-      bestS = s + distanceMeters(a, p);
+      bestS = along;
+      bestPoint = p;
+    } else if (preferLast && d <= bestDist + 1.5 && along > bestS) {
+      bestS = along;
       bestPoint = p;
     }
     s += segLen;
@@ -20179,9 +20189,11 @@ function alignNewRouteToStops(next: RouteDraft): boolean {
   // если дальше по последнему way — дорисовываем до её нормальной проекции.
   const last = draftEndpointStop(next, 'last');
   if (last) {
-    const chainProj = projectPointOnChainDetailed(entries, last.point);
+    // Финиш на петле/кольце может встретиться несколько раз: берём последнее
+    // вхождение вдоль маршрута, иначе конец маршрута обрежется на первом.
+    const chainProj = projectPointOnChainDetailed(entries, last.point, true);
     if (chainProj && chainProj.dist <= 35) {
-      const pathProj = projectPointOnPathDetailed(next.path, last.point);
+      const pathProj = projectPointOnPathDetailed(next.path, last.point, true);
       if (pathProj && pathProj.distance <= 35 && pathProj.s < pathProj.total - 0.5) {
         // Переехали последнюю остановку — обрезаем запись по нормальной проекции на путь.
         const newPath: LonLat[] = [next.path[0]];
@@ -20209,7 +20221,7 @@ function alignNewRouteToStops(next: RouteDraft): boolean {
       } else {
         // Не доехали до последней остановки (или она в конце way) — дорисовываем по линии way.
         const endPoint = next.path[next.path.length - 1];
-        const endProj = projectPointOnChainDetailed(entries, endPoint);
+        const endProj = projectPointOnChainDetailed(entries, endPoint, true);
         if (endProj && chainProj.distance > endProj.distance + 0.3) {
           const ext = coordsAlongChain(entries, endProj.distance, chainProj.distance, undefined, chainProj.nearest);
           const merged = next.path.slice();
