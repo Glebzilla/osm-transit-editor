@@ -17435,11 +17435,7 @@ function isCircularTags(tags: Record<string, string>): boolean {
 function isDraftAccessCircular(next: RouteDraft, override?: boolean): boolean {
   if (override !== undefined) return override;
   if (isRoundtripTags({ roundtrip: routeTagValue('roundtrip') })) return true;
-  if (routeRedraw) {
-    if (routeRedraw.props?.roundtrip) return true;
-    const rel = data.relations.get(routeRedraw.relationId);
-    if (rel && isCircularRouteRelation(rel)) return true;
-  }
+  if (routeRedraw && routeRedraw.props?.roundtrip) return true;
   return draftLikeCircularRoute(next);
 }
 
@@ -21851,26 +21847,10 @@ async function startDrive(): Promise<void> {
         if (proj && proj.dist <= 20) heading = routeTravelHeadingAt(relation, start, 'forward');
       }
       modStartOptions = { heading, wayIds };
-    } else if (routeRedraw) {
-      // Полная перерисовка: если старт выбран на линии старого маршрута, стартуем
-      // именно с его way и по его направлению (чтобы не уехать на соседнюю петлю,
-      // делящую узел с первой остановкой). Но старт с нуля может быть в любой
-      // точке города — тогда way старого маршрута не навязываем, иначе ближайшее
-      // ребро старого маршрута утащит камеру и автобус в чужие координаты.
-      const relation = data.relations.get(routeRedraw.relationId) ?? routeRedraw.group.relation;
-      const wayIds = relation.members
-        .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
-        .map((member) => member.ref);
-      const chain = orientedRelationChain(relation);
-      const routeProj = chain.length > 0 ? projectPointOnChainDetailed(chain, start) : null;
-      const nearestRoad = snapToWay(data, start[0], start[1], 80);
-      const preferRouteWays = !!routeProj && !!nearestRoad
-        && routeProj.dist <= nearestRoad.distance + 2;
-      if (wayIds.length > 0 && preferRouteWays) {
-        const heading = !continueDraft ? routeTravelHeadingAt(relation, start, 'forward') : null;
-        modStartOptions = { heading, wayIds };
-      }
     }
+    // Полная перерисовка (routeRedraw): старый маршрут — только визуальная линия
+    // и конусы остановок, его way/направление не участвуют в выборе стартового ребра.
+    // Старт с нуля берём по ближайшей дороге к выбранной точке, как у нового маршрута.
     drive = new DriveController(graph, stopsForDrive, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
         const applyDrivePose = (pos: LonLat, hdg: number): void => {
