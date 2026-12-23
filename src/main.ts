@@ -2023,7 +2023,7 @@ const VIEW_SPEED_KEY = 'otc.viewSpeed';
 let viewSpeed = 4;
 try {
   const stored = Number(localStorage.getItem(VIEW_SPEED_KEY));
-  if (stored === 1 || stored === 4 || stored === 10) viewSpeed = stored;
+  if (stored === 1 || stored === 4 || stored === 10 || stored === 25 || stored === 100 || stored === Infinity) viewSpeed = stored;
 } catch { /* приватный режим */ }
 
 /** Скорость просмотра: ×1 — медленно, ×4 — средне (по умолчанию), ×10 — быстро. */
@@ -2032,8 +2032,9 @@ function applyViewSpeed(): void {
     chip.classList.toggle('active', Number(chip.dataset.speed) === viewSpeed);
   }
   driveSpeed = viewSpeed;
-  if (routeRun) routeRun.speed = ROUTE_SPEED_BASE * viewSpeed;
-  fleet3d.setSpeedFactor(viewSpeed / 10);
+  const finiteView = Number.isFinite(viewSpeed) ? viewSpeed : 100;
+  if (routeRun) routeRun.speed = ROUTE_SPEED_BASE * finiteView;
+  fleet3d.setSpeedFactor(finiteView / 10);
   drive?.setSpeedFactor(viewSpeed);
   syncPlaybackBar();
 }
@@ -2095,7 +2096,8 @@ function currentPlaybackSpeedMps(): number | null {
   if (fleetActive()) {
     if (fleetPaused) return 0;
     const layer = fleet3d as unknown as { currentSpeedMps?: () => number };
-    return typeof layer.currentSpeedMps === 'function' ? layer.currentSpeedMps() : 16 * (viewSpeed / 10);
+    const finiteView = Number.isFinite(viewSpeed) ? viewSpeed : 100;
+    return typeof layer.currentSpeedMps === 'function' ? layer.currentSpeedMps() : 16 * (finiteView / 10);
   }
   return null;
 }
@@ -2108,10 +2110,12 @@ function updateSpeedometer(): void {
   box.classList.toggle('active', mps !== null);
   const speed = Math.max(0, mps ?? 0);
   const mph = usesMilesPerHour();
+  const infinite = mps !== null && !Number.isFinite(mps) && mps > 0;
   const converted = mph ? speed * 2.2369362920544 : speed * 3.6;
   const value = Math.round(converted);
   const valueEl = document.getElementById('pb-speedo-value');
-  if (valueEl && valueEl.textContent !== String(value)) valueEl.textContent = String(value);
+  const valueText = infinite ? '∞' : String(value);
+  if (valueEl && valueEl.textContent !== valueText) valueEl.textContent = valueText;
   const unitEl = document.getElementById('pb-speedo-unit');
   const unitRaw = mph ? 'миль/ч' : 'км/ч';
   if (unitEl && lastSpeedoUnit !== unitRaw) {
@@ -2121,7 +2125,7 @@ function updateSpeedometer(): void {
   const needle = document.getElementById('pb-speedo-needle');
   if (needle) {
     const maxRef = mph ? 600 : 1000;
-    const norm = converted <= 0 ? 0 : Math.min(1, Math.log10(1 + converted) / Math.log10(1 + maxRef));
+    const norm = infinite ? 1 : converted <= 0 ? 0 : Math.min(1, Math.log10(1 + converted) / Math.log10(1 + maxRef));
     const angle = -90 + 180 * norm;
     needle.setAttribute('transform', 'rotate(' + angle.toFixed(1) + ' 17 19)');
   }

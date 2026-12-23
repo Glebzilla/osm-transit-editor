@@ -249,6 +249,8 @@ export class DriveController {
   private duration = 1;
   private state: 'start' | 'moving' | 'junction' | 'stop' | 'waiting' | 'checking' | 'rollback' | 'idle' = 'start';
   private speedFactor = 10;
+  /** Бесконечная скорость: не плавно ехать, а сразу прыгать к концу ребра/следующей развилке. */
+  private teleport = false;
   private junction: TurnOption[] | null = null;
   private near: NearStop | null = null;
   private wrongWay = false;
@@ -417,7 +419,8 @@ export class DriveController {
   }
 
   setSpeedFactor(factor: number): void {
-    this.speedFactor = Math.max(0.5, Math.min(200, factor));
+    this.teleport = !Number.isFinite(factor);
+    this.speedFactor = this.teleport ? 1 : Math.max(0.5, Math.min(200, factor));
     // Скорость меняется сразу, а не только на следующем сегменте: пересчитываем
     // длительность текущего движения с сохранением уже пройденной позиции.
     if (this.state === 'moving') {
@@ -1229,7 +1232,9 @@ export class DriveController {
       const metersPerSec = ROUTE_SPEED_BASE * this.speedFactor;
       const delta = (dt * metersPerSec) / Math.max(0.5, this.edge.length);
       const from = this.progress;
-      const to = Math.max(0, Math.min(1, from + delta * this.direction));
+      const to = this.teleport
+        ? (this.direction === 1 ? 1 : 0)
+        : Math.max(0, Math.min(1, from + delta * this.direction));
       const travelMeters = Math.abs(to - from) * Math.max(1, this.edge.length);
       const steps = Math.min(32, Math.max(1, Math.ceil(travelMeters / 4)));
       const appendPoint = (point: LonLat): void => {
@@ -1258,7 +1263,9 @@ export class DriveController {
 
     if (this.state === 'moving') {
       const from = this.progress;
-      const to = from + (dt / this.duration) * this.direction;
+      const to = this.teleport
+        ? (this.direction === 1 ? 1 : 0)
+        : from + (dt / this.duration) * this.direction;
       const clamped = Math.max(0, Math.min(1, to));
       // Остановку ищем на всём отрезке кадра: на большой скорости автобус
       // проскакивал её между кадрами и «улетал» дальше по дороге.
@@ -1282,6 +1289,12 @@ export class DriveController {
       return;
     }
 
+    if (this.teleport) {
+      this.progress = this.rollbackTarget;
+      this.pose();
+      this.finishRollback();
+      return;
+    }
     const step = dt / this.duration;
     if (this.progress < this.rollbackTarget) {
       this.progress = Math.min(this.rollbackTarget, this.progress + step);
