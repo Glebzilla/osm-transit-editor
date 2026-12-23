@@ -17073,6 +17073,7 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
       syncFinishIntervalInput();
       renderFinishRouteVisual();
     });
+    key.addEventListener('change', () => commitFinishEditTagHistory(row.key.trim() || 'ключ'));
     value.addEventListener('input', () => {
       row.value = value.value;
       value.title = value.value;
@@ -17080,6 +17081,7 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
       syncFinishIntervalInput();
       renderFinishRouteVisual();
     });
+    value.addEventListener('change', () => commitFinishEditTagHistory(row.key.trim() || 'значение'));
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'stop-remove';
@@ -17089,6 +17091,7 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
       const index = editFinishTagRows.indexOf(row);
       if (index >= 0) editFinishTagRows.splice(index, 1);
       applyFinishEditRelationTags();
+      commitFinishEditTagHistory(row.key.trim() || 'значение');
       renderFinishEditTags();
       renderFinishRouteVisual();
     });
@@ -17361,6 +17364,8 @@ function applyFinishVisualKind(kind: RoutePropKind): void {
   const keys = applyFinishTagEdits(updates);
   afterFinishVisualMutation(keys);
   renderFinishRouteVisual();
+  if (finishContext.mode === 'edit') commitFinishEditTagHistory('тип транспорта');
+  else commitFinishDraftTagHistory('тип транспорта');
 }
 function applyFinishVisualRoundtrip(on: boolean): void {
   const keys = applyFinishTagEdits([['roundtrip', on ? 'yes' : '']]);
@@ -17374,6 +17379,8 @@ function applyFinishVisualRoundtrip(on: boolean): void {
   renderFinishRouteVisual();
   updateFinishRoundtripSuggestion();
   updateFinishHeader();
+  if (finishContext.mode === 'edit') commitFinishEditTagHistory('roundtrip');
+  else commitFinishDraftTagHistory('roundtrip');
 }
 function renderFinishRouteVisual(): void {
   const box = document.getElementById('finish-route-visual');
@@ -17433,6 +17440,10 @@ function renderFinishRouteVisual(): void {
       const keys = applyFinishTagEdits([[key, input.value]]);
       afterFinishVisualMutation(keys);
     });
+    input.addEventListener('change', () => {
+      if (finishContext.mode === 'edit') commitFinishEditTagHistory(labelText.toLowerCase());
+      else commitFinishDraftTagHistory(labelText.toLowerCase());
+    });
     label.append(span, input);
     fields.appendChild(label);
   }
@@ -17487,6 +17498,8 @@ function renderFinishRawTags(focusRow?: RouteTagRow): void {
       updateFinishHeader();
       scheduleLocalDraftSave();
     });
+    key.addEventListener('change', () => commitFinishDraftTagHistory(row.key.trim() || 'ключ'));
+    value.addEventListener('change', () => commitFinishDraftTagHistory(row.key.trim() || 'значение'));
     value.addEventListener('input', () => {
       row.value = value.value;
       value.title = value.value;
@@ -17511,6 +17524,7 @@ function renderFinishRawTags(focusRow?: RouteTagRow): void {
     remove.addEventListener('click', () => {
       const index = routeTags.indexOf(row);
       if (index >= 0) routeTags.splice(index, 1);
+      commitFinishDraftTagHistory(row.key.trim() || 'значение');
       renderFinishTags();
       renderRouteTags();
       updateFinishHeader();
@@ -17577,6 +17591,89 @@ type FinishContext =
   | { mode: 'edit'; relationId: number; title: string; copy?: boolean };
 let finishContext: FinishContext = { mode: 'new' };
 let editFinishTagRows: RouteTagRow[] = [];
+/** Снимки тегов для истории правок финального экрана. */
+let finishEditTagBaseline: Record<string, string> = {};
+interface FinishDraftTagSnapshot {
+  rows: RouteTagRow[];
+  routeTagAuto: boolean;
+  autoFromTag: boolean;
+  autoToTag: boolean;
+  access: Array<{ access?: StopAccess; accessAuto?: boolean }>;
+}
+let finishDraftTagBaseline: FinishDraftTagSnapshot | null = null;
+
+function snapshotFinishDraftTags(): FinishDraftTagSnapshot {
+  return {
+    rows: routeTags.map((row) => ({ ...row })),
+    routeTagAuto,
+    autoFromTag,
+    autoToTag,
+    access: (draft?.stops ?? []).map((member) => ({ access: member.access, accessAuto: member.accessAuto })),
+  };
+}
+function restoreFinishDraftTags(snap: FinishDraftTagSnapshot): void {
+  routeTags.splice(0, routeTags.length, ...snap.rows.map((row) => ({ ...row })));
+  routeTagAuto = snap.routeTagAuto;
+  autoFromTag = snap.autoFromTag;
+  autoToTag = snap.autoToTag;
+  if (draft && snap.access.length === draft.stops.length) {
+    draft.stops.forEach((member, index) => {
+      member.access = snap.access[index].access;
+      member.accessAuto = snap.access[index].accessAuto;
+    });
+    drive?.syncStopAccess(draft.stops);
+  }
+  for (const key of ['ref', 'from', 'to'] as Array<'ref' | 'from' | 'to'>) {
+    const row = routeTags.find((entry) => entry.key.trim() === key);
+    const field = routeFieldInput(key);
+    if (field && field.value !== (row?.value.trim() ?? '')) field.value = row?.value.trim() ?? '';
+  }
+  renderRouteTags();
+  refreshRouteTagPlaceholders();
+  renderFinishTags();
+  updateFinishHeader();
+  if (finishContext.mode === 'new') renderFinishAccessTable();
+  scheduleLocalDraftSave();
+}
+function commitFinishDraftTagHistory(label: string): void {
+  if (finishContext.mode !== 'new') return;
+  const after = snapshotFinishDraftTags();
+  const before = finishDraftTagBaseline ?? after;
+  const same = JSON.stringify(before.rows) === JSON.stringify(after.rows)
+    && before.routeTagAuto === after.routeTagAuto
+    && before.autoFromTag === after.autoFromTag
+    && before.autoToTag === after.autoToTag
+    && JSON.stringify(before.access) === JSON.stringify(after.access);
+  if (same) return;
+  finishDraftTagBaseline = after;
+  pushHistory('тег ' + label + ' маршрута', () => restoreFinishDraftTags(before), () => restoreFinishDraftTags(after));
+}
+function applyFinishEditRelationTagState(tags: Record<string, string>): void {
+  if (finishContext.mode !== 'edit') return;
+  const relation = data.relations.get(finishContext.relationId);
+  if (!relation) return;
+  relation.tags = { ...tags };
+  locallyModifiedRelations.set(relation.id, relation);
+  if (editedRelations.has(relation.id)) editedRelations.set(relation.id, { ...tags });
+  editFinishTagRows = Object.entries(tags).map(([key, value]) => ({ key, value }));
+  updatePendingRouteXmlForRelation(relation);
+  updateExportButton();
+  renderFinishTags();
+  updateFinishHeader();
+  scheduleLocalDraftSave();
+}
+function commitFinishEditTagHistory(label: string): void {
+  if (finishContext.mode !== 'edit') return;
+  const relation = data.relations.get(finishContext.relationId);
+  if (!relation) return;
+  const after = { ...relation.tags };
+  const before = { ...finishEditTagBaseline };
+  if (sameTags(before, after)) return;
+  finishEditTagBaseline = after;
+  pushHistory('тег ' + label + ' у маршрута #' + relation.id,
+    () => applyFinishEditRelationTagState(before),
+    () => applyFinishEditRelationTagState(after));
+}
 
 interface FinishAccessGroup {
   members: RouteStop[];
@@ -17935,6 +18032,7 @@ function openEditResultWizard(relationId: number, options: {
   modifyCompareView.panY = 0;
   finishContext = { mode: 'edit', relationId, title: options.title ?? 'Маршрут изменён', copy: !!options.copy };
   editFinishTagRows = Object.entries(relation.tags).map(([key, value]) => ({ key, value }));
+  finishEditTagBaseline = { ...relation.tags };
   finishStep = 1;
   finishSchematicView.zoom = 1;
   finishSchematicView.panX = 0;
@@ -17958,6 +18056,7 @@ function openFinishModal(): void {
   wizardShowTitle = true;
   finishContext = { mode: 'new' };
   editFinishTagRows = [];
+  finishDraftTagBaseline = snapshotFinishDraftTags();
   finishStep = 1;
   normalizeCurrentDraftAccess();
   updateFinishPreviewLayout();
@@ -26295,6 +26394,7 @@ function bindUi(): void {
     renderFinishTags();
     updateFinishHeader();
     scheduleLocalDraftSave();
+    commitFinishDraftTagHistory('roundtrip');
   });
   document.getElementById('finish-next')?.addEventListener('click', () => {
     if (finishStep < 3) {
@@ -26330,6 +26430,10 @@ function bindUi(): void {
     const cleaned = input.value.replace(/[^0-9]/g, '').slice(0, 4);
     if (input.value !== cleaned) input.value = cleaned;
     setFinishTagValue('interval', cleaned);
+  });
+  document.getElementById('finish-interval')?.addEventListener('change', () => {
+    if (finishContext.mode === 'edit') commitFinishEditTagHistory('interval');
+    else commitFinishDraftTagHistory('interval');
   });
   {
     const canvas = document.getElementById('finish-schematic') as HTMLCanvasElement | null;
