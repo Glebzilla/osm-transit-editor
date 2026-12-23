@@ -483,17 +483,17 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
 
     // Табло — фиолетовая стойка; экран рисуется с обеих сторон (двустороннее).
     // Электронные (realtime/delay) — чёрный фон с цветными LED-строками.
-    // Расписание (timetable и старое yes/другое) — светлое табло с сеткой, повёрнутое
-    // на 90° вокруг стойки лицом к людям на платформе (двустороннее).
+    // Расписание (timetable и старое yes/другое) — светлое табло с сеткой.
+    // Все табло повёрнуты на 90° вокруг стойки лицом к людям на платформе и двусторонние.
     const board = boardValue(tags);
     if (board) {
       const kind = boardKind(board);
-      const isSchedule = kind === 'timetable' || kind === 'generic';
       const g = new THREE.Group();
       g.position.set(-3.0, 0, 0.3);
       // Люди на платформе стоят правее (к центру остановки, локальный +X), поэтому
-      // табло расписания разворачиваем на 90° вокруг стойки к ним лицом.
-      if (isSchedule) g.rotation.y = Math.PI / 2;
+      // все табло разворачиваем на 90° вокруг стойки к ним лицом (плоскость табло
+      // становится вдоль платформы, экран — к людям; он двусторонний).
+      g.rotation.y = Math.PI / 2;
       local.add(g);
       const purple = this.lambert(0xb36bff);
       this.box(g, 0.18, 2.9, 0.18, 0, 1.45, 0, purple);

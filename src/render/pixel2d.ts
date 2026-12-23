@@ -1316,10 +1316,10 @@ export class PixelAmenitiesLayer {
           }
           ctx.fillRect(bx + Math.round(bw / 2), by + s / 2, Math.max(1, Math.round(s / 2)), bh - s);
         } else {
-          const bw = s * 4;
-          const bh = s * 3;
+          const bw = s * 3;
+          const bh = s * 4;
           const bx = x + s * 3;
-          const by = y - s * 5;
+          const by = y - s * 6;
           ctx.fillStyle = '#111827';
           ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
           ctx.fillStyle = '#05070a';
