@@ -10120,7 +10120,7 @@ function updateRoutePanel(): void {
   }
   const pinsBar = document.getElementById('route-pins-bar');
   if (pinsBar) {
-    const showPins = uiMode === 'view' && groups.length > 0;
+    const showPins = uiMode === 'view' && groups.length > 0 && !fleetActive();
     pinsBar.classList.toggle('hidden', !showPins);
     const info = document.getElementById('route-pins-info');
     if (info) {
@@ -10932,7 +10932,10 @@ function render(): void {
   const allDrawGroups = groups.filter((group) => !disabledRoutes.has(group.relation.id));
   // В режиме просмотра рисуем только выбранные (можно несколько) маршруты;
   // если ничего не выбрано — все. В редактировании все видны приглушённо.
-  const isolateSelected = uiMode === 'view' && viewPinnedRoutes.size > 0;
+  // В режиме «Транспорт» модели едут по всем видимым маршрутам, даже если в списке
+  // выбран/закреплён один маршрут (раньше выбор метро оставлял только подземные
+  // проекции и казалось, что транспорт не родился).
+  const isolateSelected = uiMode === 'view' && viewPinnedRoutes.size > 0 && !fleetActive();
   let drawGroups = isolateSelected
     ? allDrawGroups.filter((group) => viewPinnedRoutes.has(group.key))
     : allDrawGroups;
