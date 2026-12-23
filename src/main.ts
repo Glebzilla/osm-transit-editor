@@ -20436,7 +20436,7 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
   setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
 }
 
-type AutoStopChoice = 'create' | 'existing' | 'without' | 'cancel';
+type AutoStopChoice = 'create' | 'existing' | 'manual' | 'without' | 'cancel';
 let autoStopResolve: ((choice: AutoStopChoice) => void) | null = null;
 let autoStopCanCancel = true;
 let autoStopHasExisting = false;
@@ -20472,6 +20472,24 @@ function closeAutoStopModal(choice: AutoStopChoice): void {
   const resolve = autoStopResolve;
   autoStopResolve = null;
   resolve?.(choice);
+}
+
+/** Ручная постановка stop_position для выбранной платформы: ждём клик по карте. */
+let manualAutoStopResolve: ((point: LonLat | null) => void) | null = null;
+function pickManualAutoStopPoint(item: NearStop): Promise<LonLat | null> {
+  return new Promise((resolve) => {
+    manualAutoStopResolve = resolve;
+    map.getCanvas().style.cursor = 'crosshair';
+    setDriveStatus('Кликните по линии/дороге — куда поставить stop_position для платформы «' + item.label + '» · Esc — отмена');
+  });
+}
+function finishManualAutoStopPoint(point: LonLat | null): void {
+  if (!manualAutoStopResolve) return;
+  const resolve = manualAutoStopResolve;
+  manualAutoStopResolve = null;
+  map.getCanvas().style.cursor = '';
+  updateActiveStop(map, null, null);
+  resolve(point);
 }
 
 interface AutoStopPlan {
@@ -20590,6 +20608,38 @@ async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'
         });
         if (!drive) return;
         if (choice === 'cancel') {
+          if (activeNear) showStop(activeNear);
+          return;
+        }
+        if (choice === 'manual') {
+          const picked = await pickManualAutoStopPoint(item);
+          if (!drive) return;
+          if (!picked) {
+            if (activeNear) showStop(activeNear);
+            return;
+          }
+          const manualProj = drive.projectOnCurrentOrContinuation(picked);
+          if (!manualProj || manualProj.dist > 40) {
+            setDriveStatus('Точка далеко от линии маршрута — stop_position не создан');
+            if (activeNear) showStop(activeNear);
+            return;
+          }
+          drive.includeNear(item);
+          if (!wasIncluded) recordStopDecision(item);
+          const record = createAutoStopForPlatform(item.ref, item.label, manualProj.point, {
+            wayId: manualProj.wayId, nodeA: manualProj.nodeA, nodeB: manualProj.nodeB,
+          });
+          if (record) {
+            drive.addCompanionStop(item, {
+              stopId: record.created.tempId,
+              role: 'stop',
+              label: record.created.name,
+              created: record.created,
+            });
+            const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
+            updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
+            setDriveStatus('Стоп «' + record.created.name + '» поставлен вручную у платформы');
+          }
           if (activeNear) showStop(activeNear);
           return;
         }
@@ -26726,6 +26776,7 @@ function bindUi(): void {
     if (event.target === event.currentTarget) closePlatformStopModal('skip');
   });
   document.getElementById('auto-stop-create')?.addEventListener('click', () => closeAutoStopModal('create'));
+  document.getElementById('auto-stop-manual')?.addEventListener('click', () => closeAutoStopModal('manual'));
   document.getElementById('auto-stop-existing')?.addEventListener('click', () => closeAutoStopModal('existing'));
   document.getElementById('auto-stop-without')?.addEventListener('click', () => closeAutoStopModal('without'));
   document.getElementById('auto-stop-cancel')?.addEventListener('click', () => closeAutoStopModal('cancel'));
@@ -27362,6 +27413,17 @@ function bindUi(): void {
           return;
         }
       }
+    }
+
+    if (manualAutoStopResolve) {
+      const clickPoint: LonLat = [event.lngLat.lng, event.lngLat.lat];
+      const proj = drive?.projectOnCurrentOrContinuation(clickPoint);
+      if (!proj || proj.dist > 40) {
+        setDriveStatus('Кликните ближе к линии/дороге — куда поставить stop_position · Esc — отмена');
+        return;
+      }
+      finishManualAutoStopPoint(proj.point);
+      return;
     }
 
     if (driving && drive?.stoppedAtStop()) {
@@ -28043,6 +28105,10 @@ function bindUi(): void {
       else if (event.key === 'Escape') { event.preventDefault(); closeRoadTagsDeleteModal(false); }
       return;
     }
+    if (manualAutoStopResolve) {
+      if (event.key === 'Escape') { event.preventDefault(); finishManualAutoStopPoint(null); }
+      return;
+    }
     if (autoStopResolve) {
       if (event.key === 'Escape') { event.preventDefault(); closeAutoStopModal(autoStopCanCancel ? 'cancel' : 'without'); }
       else if (event.key === 'Enter') { event.preventDefault(); closeAutoStopModal(autoStopHasExisting ? 'existing' : 'create'); }
@@ -28363,7 +28429,8 @@ function bindUi(): void {
     }
     if (!driving || !drive) return;
     if (event.target instanceof HTMLInputElement) return;
-    if (!document.getElementById('route-new-stop-modal')?.classList.contains('hidden')
+    if (manualAutoStopResolve
+        || !document.getElementById('route-new-stop-modal')?.classList.contains('hidden')
         || !document.getElementById('platform-stop-modal')?.classList.contains('hidden')) return;
     // event.code не зависит от раскладки: WASD работает и в русской.
     const code = event.code;
