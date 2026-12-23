@@ -20900,7 +20900,7 @@ function cleanupAutoStopForPlatform(ref: PlatformRef): void {
   updateExportButton();
 }
 
-function ensureAutoStopForPlatformVisit(item: NearStop): void {
+function ensureAutoStopForPlatformVisit(item: NearStop, forceCreate = false): void {
   if (!drive || item.kind !== 'platform' || !item.ref) return;
   const key = platformRefKey(item.ref);
   if (autoStopsByPlatform.has(key)) return;
@@ -20909,7 +20909,9 @@ function ensureAutoStopForPlatformVisit(item: NearStop): void {
     setDriveStatus('Платформа «' + item.label + '» далеко от дороги — stop_position не создан');
     return;
   }
-  if (platformHasStopNear(item.ref, proj.point, drive)) return;
+  // В Pro-режиме пользователь может явно выбрать «Создать новый stop_position»,
+  // даже если рядом уже есть существующая — тогда не выходим из-за проверки рядом.
+  if (!forceCreate && platformHasStopNear(item.ref, proj.point, drive)) return;
   const record = createAutoStopForPlatform(item.ref, item.label, proj.point, { wayId: proj.wayId, nodeA: proj.nodeA, nodeB: proj.nodeB });
   if (!record) return;
   const stopMember: RouteStop = {
@@ -21143,7 +21145,7 @@ async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'
           });
           setDriveStatus('Использован существующий stop_position #' + plan.existingStop.node.id + ' «' + plan.existingStop.label + '»');
         } else if (choice === 'create') {
-          ensureAutoStopForPlatformVisit(item);
+          ensureAutoStopForPlatformVisit(item, true);
         }
         if (activeNear) showStop(activeNear);
         return;
