@@ -1772,11 +1772,14 @@ export class DriveController {
   }
 
   private snapshot(): RouteDraft {
+    // Путь может быть очень длинным: не копируем его целиком на каждом кадре.
+    // Наружу отдаём тот же массив (он обновляется вместе с внутренним состоянием),
+    // а снимок для сохранения/экспорта при необходимости копируется отдельно.
     return {
       mode: this.draft.mode,
       ways: [...this.draft.ways],
       stops: this.draft.stops.map((stop) => ({ ...stop })),
-      path: this.draft.path.map((coord) => [coord[0], coord[1]] as LonLat),
+      path: this.draft.path,
     };
   }
 }

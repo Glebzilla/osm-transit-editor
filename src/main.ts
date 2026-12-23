@@ -29286,12 +29286,12 @@ function localDraftDb(): Promise<IDBDatabase | null> {
   });
   return localDraftDbPromise;
 }
-function saveLocalDraftToIdb(serialized: string): void {
+function saveLocalDraftToIdb(snapshot: LocalDraftV1): void {
   void localDraftDb().then((db) => {
     if (!db) return;
     try {
       const tx = db.transaction(LOCAL_DRAFT_STORE, 'readwrite');
-      tx.objectStore(LOCAL_DRAFT_STORE).put(serialized, LOCAL_DRAFT_KEY);
+      tx.objectStore(LOCAL_DRAFT_STORE).put(snapshot, LOCAL_DRAFT_KEY);
     } catch { /* ignore */ }
   });
 }
@@ -29313,9 +29313,9 @@ async function loadLocalDraftFromIdb(): Promise<LocalDraftV1 | null> {
       const req = tx.objectStore(LOCAL_DRAFT_STORE).get(LOCAL_DRAFT_KEY);
       req.onsuccess = () => {
         const raw = req.result;
-        if (typeof raw !== 'string') { resolve(null); return; }
+        if (!raw) { resolve(null); return; }
         try {
-          const parsed = JSON.parse(raw) as LocalDraftV1;
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) as LocalDraftV1 : raw as LocalDraftV1;
           resolve(parsed && parsed.version === 1 ? parsed : null);
         } catch { resolve(null); }
       };
@@ -29435,22 +29435,34 @@ function saveLocalDraftNow(): void {
       localDraftQuotaWarned = false;
       return;
     }
-    const serialized = JSON.stringify(snapshot);
     lastLocalDraftSaveAt = Date.now();
-    // Всегда дублируем в IndexedDB (большая квота), localStorage — для быстрого синхронного чтения.
-    saveLocalDraftToIdb(serialized);
-    // Крупные черновики (длинная запись/перерисовка) в localStorage заведомо не влезают —
-    // не пытаемся каждый раз ловить QuotaExceededError, а храним их только в IndexedDB.
-    if (serialized.length <= 2_000_000) {
-      try {
-        localStorage.setItem(LOCAL_DRAFT_KEY, serialized);
-        localDraftQuotaWarned = false;
-      } catch (error) {
+    // Всегда дублируем в IndexedDB (большая квота) ОБЪЕКТОМ — без тяжёлого JSON.stringify
+    // на главном потоке; localStorage — только для заведомо небольших черновиков.
+    saveLocalDraftToIdb(snapshot);
+    const approxChars = (draft?.path.length ?? 0) * 30
+      + (draft?.stops.length ?? 0) * 120
+      + importedOsmParts.reduce((sum, part) => sum + part.length, 0)
+      + pendingModifiedRouteXmlParts.reduce((sum, part) => sum + part.length, 0)
+      + locallyModifiedRelations.size * 4000;
+    if (approxChars <= 1_500_000) {
+      const serialized = JSON.stringify(snapshot);
+      if (serialized.length <= 2_000_000) {
+        try {
+          localStorage.setItem(LOCAL_DRAFT_KEY, serialized);
+          localDraftQuotaWarned = false;
+        } catch (error) {
+          try { localStorage.removeItem(LOCAL_DRAFT_KEY); } catch { /* ignore */ }
+          if (!localDraftQuotaWarned) {
+            localDraftQuotaWarned = true;
+            console.warn('localStorage переполнен — черновик сохраняется в IndexedDB', error);
+            setStatus('Черновик сохранён в IndexedDB (localStorage переполнен)', 'info');
+          }
+        }
+      } else {
         try { localStorage.removeItem(LOCAL_DRAFT_KEY); } catch { /* ignore */ }
         if (!localDraftQuotaWarned) {
           localDraftQuotaWarned = true;
-          console.warn('localStorage переполнен — черновик сохраняется в IndexedDB', error);
-          setStatus('Черновик сохранён в IndexedDB (localStorage переполнен)', 'info');
+          setStatus('Черновик сохранён в IndexedDB (слишком большой для localStorage)', 'info');
         }
       }
     } else {
@@ -29475,7 +29487,9 @@ function scheduleLocalDraftSave(): void {
   // Большие черновики сохраняем реже (не чаще раза в ~1.2 с), чтобы не тормозить
   // сериализацией/записью на каждом кадре; при уходе со страницы сохраняем сразу.
   const elapsed = Date.now() - lastLocalDraftSaveAt;
-  const wait = Math.max(350, 1200 - elapsed);
+  const draftLen = draft?.path.length ?? 0;
+  const minGap = draftLen > 50000 ? 5000 : draftLen > 10000 ? 2500 : 1200;
+  const wait = Math.max(350, minGap - elapsed);
   localDraftTimer = window.setTimeout(() => {
     localDraftTimer = undefined;
     saveLocalDraftNow();
