@@ -21852,15 +21852,24 @@ async function startDrive(): Promise<void> {
       }
       modStartOptions = { heading, wayIds };
     } else if (routeRedraw) {
-      // Полная перерисовка: стартуем именно с way этого маршрута и по его
-      // направлению, а не с соседней петли/примыкания, которая делит узел
-      // с первой остановкой (иначе в новый маршрут попадал лишний кусок).
+      // Полная перерисовка: если старт выбран на линии старого маршрута, стартуем
+      // именно с его way и по его направлению (чтобы не уехать на соседнюю петлю,
+      // делящую узел с первой остановкой). Но старт с нуля может быть в любой
+      // точке города — тогда way старого маршрута не навязываем, иначе ближайшее
+      // ребро старого маршрута утащит камеру и автобус в чужие координаты.
       const relation = data.relations.get(routeRedraw.relationId) ?? routeRedraw.group.relation;
       const wayIds = relation.members
         .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
         .map((member) => member.ref);
-      const heading = !continueDraft ? routeTravelHeadingAt(relation, start, 'forward') : null;
-      if (wayIds.length > 0) modStartOptions = { heading, wayIds };
+      const chain = orientedRelationChain(relation);
+      const routeProj = chain.length > 0 ? projectPointOnChainDetailed(chain, start) : null;
+      const nearestRoad = snapToWay(data, start[0], start[1], 80);
+      const preferRouteWays = !!routeProj && !!nearestRoad
+        && routeProj.dist <= nearestRoad.distance + 2;
+      if (wayIds.length > 0 && preferRouteWays) {
+        const heading = !continueDraft ? routeTravelHeadingAt(relation, start, 'forward') : null;
+        modStartOptions = { heading, wayIds };
+      }
     }
     drive = new DriveController(graph, stopsForDrive, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
