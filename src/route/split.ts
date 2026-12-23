@@ -421,7 +421,12 @@ export async function buildSplitPlan(
     const piece = best.piece;
     const projection = best.projection;
     let cutNode = request.cutNode;
-    if (cutNode) {
+    // Если нода-остановка уже стоит в этом way (даже если точка запроса промахнулась
+    // на метр), режем строго по существующей вершине — не создаём рядом новую ноду
+    // и не оставляем метровый огрызок way. Порог offWay ниже нужен только для
+    // вставки остановки в way, где её ещё нет.
+    const cutNodeAlreadyInWay = cutNode ? piece.nodes.indexOf(cutNode.id) >= 0 : false;
+    if (cutNode && !cutNodeAlreadyInWay) {
       // Если остановка стоит в стороне от дороги (или на другой дороге), НЕ вставляем
       // её ноду в way — иначе геометрия улицы изгибается к остановке. Режем в проекции новым узлом.
       const offWay = distanceMeters([cutNode.lon, cutNode.lat], [projection.lon, projection.lat]);

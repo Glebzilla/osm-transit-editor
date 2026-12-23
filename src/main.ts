@@ -21870,9 +21870,10 @@ const splitLoader: RelationLoader = {
 function nearestDraftStopCutNode(point: LonLat): SplitRequest['cutNode'] {
   if (!draft) return undefined;
   let best: SplitRequest['cutNode'] = undefined;
-  // Только если остановка реально стоит на линии way; иначе режем way в проекции новым узлом,
-  // чтобы не изгибать дорогу к остановке, стоящей в стороне.
-  let bestDist = 0.5;
+  // Допуск 2 м: путь/точка старта может слегка «не попасть» в ноду остановки
+  // (1–2 м из-за snapping/обрезки). Если остановка уже вершина way, buildSplitPlan
+  // разрежет строго по ней; если она в стороне — там всё равно режем по проекции.
+  let bestDist = 2.0;
   for (const member of draft.stops) {
     if ((member.role ?? 'stop') === 'platform') continue;
     let id: number;
