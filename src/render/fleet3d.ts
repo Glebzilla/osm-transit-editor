@@ -1397,23 +1397,44 @@ export class Fleet3DLayer implements CustomLayerInterface {
     const py = clientY - rect.top;
     this.updatePoses(performance.now());
     let best: FleetPick | null = null;
+    const viewW = rect.width;
+    const viewH = rect.height;
     for (const v of this.vehicles) {
       if (!v.root.visible) continue;
+      if (!Number.isFinite(v.lon) || !Number.isFinite(v.lat)) continue;
       const center = map.project([v.lon, v.lat]);
+      if (!Number.isFinite(center.x) || !Number.isFinite(center.y)) continue;
+      // Модель за камерой/далеко за экраном при pitch может проецироваться в огромные
+      // координаты; её отрезок «перед-зад» растягивался на тысячи пикселей, и клик
+      // в любом месте экрана «попадал» в случайный маршрут.
+      const margin = 140;
+      if (center.x < -margin || center.y < -margin || center.x > viewW + margin || center.y > viewH + margin) continue;
       const h = (v.heading * Math.PI) / 180;
+      if (!Number.isFinite(h)) continue;
       const cosLat = Math.cos((v.lat * Math.PI) / 180);
-      const half = v.halfLength;
+      const half = Math.max(1, Math.min(80, v.halfLength));
       const dLat = (Math.cos(h) * half) / 111320;
       const dLon = (Math.sin(h) * half) / (111320 * Math.max(0.05, cosLat));
       const front = map.project([v.lon + dLon, v.lat + dLat]);
       const back = map.project([v.lon - dLon, v.lat - dLat]);
-      const halfLen = Math.hypot(front.x - back.x, front.y - back.y) / 2;
-      const radius = Math.max(radiusPx, halfLen + 10);
-      const d = Math.min(
-        pointSegmentDistance(px, py, front.x, front.y, back.x, back.y),
-        Math.hypot(px - center.x, py - center.y),
-      );
-      if (d > radius) continue;
+      let radius = Math.max(radiusPx, 26);
+      let d: number;
+      if (Number.isFinite(front.x) && Number.isFinite(front.y)
+          && Number.isFinite(back.x) && Number.isFinite(back.y)) {
+        const halfLen = Math.hypot(front.x - back.x, front.y - back.y) / 2;
+        if (Number.isFinite(halfLen) && halfLen <= 120) {
+          radius = Math.max(radiusPx, halfLen + 10);
+          d = Math.min(
+            pointSegmentDistance(px, py, front.x, front.y, back.x, back.y),
+            Math.hypot(px - center.x, py - center.y),
+          );
+        } else {
+          d = Math.hypot(px - center.x, py - center.y);
+        }
+      } else {
+        d = Math.hypot(px - center.x, py - center.y);
+      }
+      if (!Number.isFinite(d) || d > radius) continue;
       if (!best || d < best.distancePx) {
         best = { id: v.id, key: v.key, index: v.index, distancePx: d };
       }
