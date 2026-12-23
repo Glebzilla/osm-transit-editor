@@ -950,6 +950,8 @@ interface FleetPath {
   total: number;
   /** Сколько единиц Mercator приходится на 1 метр на широте маршрута. */
   unit: number;
+  /** Расстояния вдоль пути до остановок маршрута, м (отсортированы). */
+  stops: number[];
 }
 
 interface FleetVehicle {
@@ -973,9 +975,15 @@ interface FleetVehicle {
   ringScale: number;
   ring: THREE.Mesh;
   path: FleetPath;
-  /** Начальное смещение по маршруту, м. */
+  /** Текущее смещение по маршруту, м. */
   offset: number;
   speed: number;
+  /** Текущая скорость движения (м/с, с плавным разгоном/торможением). */
+  currentSpeed: number;
+  /** Оставшееся время стоянки на остановке, с. */
+  dwellLeft: number;
+  /** Индекс следующей остановки в path.stops. */
+  nextStopIndex: number;
   /** Плоская проекция на земле для подземных участков (мосты/тоннели/метро). */
   projection?: THREE.Group;
   projectionMat?: THREE.MeshBasicMaterial;
@@ -1014,6 +1022,34 @@ function nearestDistanceOnPath(path: FleetPath, x: number, y: number): number | 
     }
   }
   return Number.isFinite(best) ? bestDist : null;
+}
+
+/** Ближайшая точка пути к локальной Mercator-точке: расстояние вдоль пути и отклонение в метрах. */
+function nearestPointOnPathProjection(path: FleetPath, x: number, y: number): { along: number; distanceMeters: number } | null {
+  const n = Math.min(path.xs.length, path.ys.length, path.cum.length);
+  if (n < 2) return null;
+  let best = Infinity;
+  let bestAlong = 0;
+  for (let i = 1; i < n; i++) {
+    const ax = path.xs[i - 1];
+    const ay = path.ys[i - 1];
+    const bx = path.xs[i];
+    const by = path.ys[i];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const px = ax + dx * t;
+    const py = ay + dy * t;
+    const d = Math.hypot(x - px, y - py);
+    if (d < best) {
+      best = d;
+      bestAlong = path.cum[i - 1] + (path.cum[i] - path.cum[i - 1]) * t;
+    }
+  }
+  if (!Number.isFinite(best)) return null;
+  return { along: bestAlong, distanceMeters: best / Math.max(1e-12, path.unit) };
 }
 
 export interface FleetPick {
@@ -1196,7 +1232,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
   /** Пересобирает модели только если изменились маршруты, их геометрия или цвета из OSM. */
   setData(data: OsmData, groups: RouteGroup[]): void {
     const sigParts: string[] = [];
-    const candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[] = [];
+    const candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null; stops: LonLat[] }[] = [];
     for (const group of groups) {
       const lines = routeLinesDetailed(group.relation, data);
       let lineCount = 0;
@@ -1210,6 +1246,28 @@ export class Fleet3DLayer implements CustomLayerInterface {
         for (let i = 1; i < coords.length; i++) length += distanceMeters(coords[i - 1], coords[i]);
       }
       const osmColors = group.osmColors ?? [];
+      const stopPointsAll: LonLat[] = [];
+      for (const member of group.relation.members) {
+        if (member.type !== 'node') continue;
+        if (!/^stop($|_)/.test(member.role)) continue;
+        const node = data.nodes.get(member.ref);
+        if (!node) continue;
+        stopPointsAll.push([node.lon, node.lat]);
+      }
+      if (stopPointsAll.length === 0) {
+        for (const member of group.relation.members) {
+          if (member.type !== 'node') continue;
+          if (!/^platform($|_)/.test(member.role)) continue;
+          const node = data.nodes.get(member.ref);
+          if (node) stopPointsAll.push([node.lon, node.lat]);
+        }
+      }
+      const stopHash = stopPointsAll.reduce((acc, point) => {
+        let h = acc;
+        h = Math.imul(h ^ Math.round(point[0] * 1e5), 16777619) >>> 0;
+        h = Math.imul(h ^ Math.round(point[1] * 1e5), 16777619) >>> 0;
+        return h;
+      }, 2166136261);
       const best = longestLine(lines);
       const livery = liveryForGroup(group, best?.coords[0] ?? lines[0]?.coords[0] ?? null);
       // Мосты (layer>0): транспорт поднимается на высоту моста с плавными рампами.
@@ -1231,10 +1289,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
         osmColors.join(','), (group.bulbColors ?? []).join('|'),
         livery.body, livery.roof ?? '', lineCount, points, Math.round(length),
         group.mode === 'rail' ? railTrainKind(group, data) ?? '' : '', elevationKey,
+        stopPointsAll.length + ':' + stopHash,
       ].join(':'));
       if (best && best.length >= MIN_PATH_METERS && elevatedCoords && elevations) {
         const railKind = group.mode === 'rail' ? railTrainKind(group, data) : null;
-        candidates.push({ group, coords: elevatedCoords, elevations, length: best.length, livery, railKind });
+        candidates.push({ group, coords: elevatedCoords, elevations, length: best.length, livery, railKind, stops: stopPointsAll });
       }
     }
     const signature = sigParts.join('|');
@@ -1244,7 +1303,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  private buildPath(coords: LonLat[], elevations: number[]): FleetPath | null {
+  private buildPath(coords: LonLat[], elevations: number[], stops: LonLat[] = []): FleetPath | null {
     const n = coords.length;
     const xs = new Float64Array(n);
     const ys = new Float64Array(n);
@@ -1261,7 +1320,22 @@ export class Fleet3DLayer implements CustomLayerInterface {
     }
     if (total < MIN_PATH_METERS) return null;
     const m0 = MercatorCoordinate.fromLngLat(coords[0] as [number, number], 0);
-    return { xs, ys, alts, cum, total, unit: m0.meterInMercatorCoordinateUnits() };
+    const path: FleetPath = { xs, ys, alts, cum, total, unit: m0.meterInMercatorCoordinateUnits(), stops: [] };
+    // Остановки маршрута проецируем на путь и храним расстояния вдоль него.
+    const stopDistances: number[] = [];
+    for (const stop of stops) {
+      const sm = MercatorCoordinate.fromLngLat(stop as [number, number], 0);
+      const nearest = nearestPointOnPathProjection(path, sm.x - this.origin.x, sm.y - this.origin.y);
+      if (!nearest) continue;
+      if (nearest.distanceMeters > 80) continue;
+      let d = nearest.along;
+      if (d >= total - 0.5) d = 0;
+      if (stopDistances.some((existing) => Math.abs(existing - d) < 3 || Math.abs(existing - d + total) < 3 || Math.abs(existing - d - total) < 3)) continue;
+      stopDistances.push(d);
+    }
+    stopDistances.sort((a, b) => a - b);
+    path.stops = stopDistances;
+    return path;
   }
 
   /** Подсветить ведомую модельку кольцом; null — снять подсветку. */
@@ -1347,7 +1421,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     return best;
   }
 
-  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null }[]): void {
+  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null; stops: LonLat[] }[]): void {
     const now = performance.now();
     // Запоминаем, где были модельки до пересборки: ведомая не должна «прыгать» на старт.
     this.updatePoses(now);
@@ -1362,7 +1436,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.clearVehicles();
     this.startTime = now;
     for (const candidate of candidates) {
-      const path = this.buildPath(candidate.coords, candidate.elevations);
+      const path = this.buildPath(candidate.coords, candidate.elevations, candidate.stops);
       if (!path) continue;
       const firstKind = vehicleKindForGroup(candidate.group, 0, candidate.railKind);
       const step = countStepForKind(firstKind);
@@ -1501,6 +1575,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
           const projected = nearestDistanceOnPath(path, pm.x - this.origin.x, pm.y - this.origin.y);
           if (projected !== null) offset = projected;
         }
+        let nextStopIndex = 0;
+        if (path.stops.length > 0) {
+          const found = path.stops.findIndex((stopDist) => stopDist > offset + 0.5);
+          nextStopIndex = found < 0 ? 0 : found;
+        }
         this.vehicles.push({
           id,
           key: candidate.group.key,
@@ -1521,6 +1600,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
           path,
           offset,
           speed,
+          currentSpeed: 0,
+          dwellLeft: 0,
+          nextStopIndex,
           dist: offset,
           heading: 0,
           lon: 0,
@@ -1626,9 +1708,46 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.lastPoseTime = now;
     for (const vehicle of this.vehicles) {
       const { path } = vehicle;
-      let d = (vehicle.offset + vehicle.speed * this.speedFactor * dt) % path.total;
-      if (d < 0) d += path.total;
-      vehicle.offset = d;
+      let d = vehicle.offset;
+      const cruise = vehicle.speed * this.speedFactor;
+      const accel = 2.2 * Math.max(1, this.speedFactor);
+      const decel = 3.0 * Math.max(1, this.speedFactor);
+      const stops = path.stops;
+      if (dt > 0) {
+        if (vehicle.dwellLeft > 0) {
+          vehicle.dwellLeft = Math.max(0, vehicle.dwellLeft - dt);
+          vehicle.currentSpeed = 0;
+        } else {
+          let targetIdx = vehicle.nextStopIndex;
+          let gap = Infinity;
+          if (stops.length > 0) {
+            targetIdx = ((targetIdx % stops.length) + stops.length) % stops.length;
+            gap = stops[targetIdx] - d;
+            if (gap <= 0.05) gap += path.total;
+          }
+          const brakeSpeed = stops.length > 0 ? Math.sqrt(2 * decel * Math.max(0, gap - 0.8)) : cruise;
+          const targetSpeed = Math.min(cruise, brakeSpeed);
+          if (vehicle.currentSpeed < targetSpeed) {
+            vehicle.currentSpeed = Math.min(targetSpeed, vehicle.currentSpeed + accel * dt);
+          } else {
+            vehicle.currentSpeed = Math.max(targetSpeed, vehicle.currentSpeed - decel * dt);
+          }
+          let step = vehicle.currentSpeed * dt;
+          if (stops.length > 0 && step >= gap - 0.05) {
+            step = Math.max(0, gap);
+            d = (d + step) % path.total;
+            // Детерминированная стоянка 0.8–1.2 с на каждой остановке.
+            const dwellHash = hashString(vehicle.id + '@stop@' + targetIdx);
+            vehicle.dwellLeft = 0.8 + ((dwellHash % 401) / 1000);
+            vehicle.currentSpeed = 0;
+            vehicle.nextStopIndex = (targetIdx + 1) % stops.length;
+            if (d > path.total - 0.05) d = 0;
+          } else {
+            d = (d + step) % path.total;
+          }
+        }
+        vehicle.offset = d;
+      }
       // Двоичный поиск сегмента по накопленной длине.
       let lo = 1;
       let hi = path.cum.length - 1;
