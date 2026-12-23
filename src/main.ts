@@ -28717,6 +28717,17 @@ function bindUi(): void {
         openNewStartStopForm(snap);
         return;
       }
+      if (startPickKind === 'road') {
+        // Явно выбран старт «С дороги» — не перебиваем его ближайшей остановкой/платформой
+        // в радиусе 45 м (иначе на петле у платформы старт уезжал на соседнюю улицу).
+        startStopCandidate = null;
+        startPlatformCandidate = null;
+        const snap = snapToWay(data, lng, lat, 60);
+        if (snap) setStart([snap.lon, snap.lat], 'точка на дороге');
+        else setStart([lng, lat], 'точка на дороге');
+        finishStartPick();
+        return;
+      }
       const pick = startPickAt(lng, lat);
       if (pick?.kind === 'stop' && pick.stop) {
         startStopCandidate = pick.stop;
@@ -28727,19 +28738,24 @@ function bindUi(): void {
         return;
       }
       if (pick?.kind === 'platform' && pick.platform) {
-        startStopCandidate = null;
-        startPlatformCandidate = pick.platform;
-        lastStartPickMode = 'existing';
-        setStart([pick.lon, pick.lat], pick.label);
-        finishStartPick();
-        return;
-      }
-      if (startPickKind === 'road') {
-        startStopCandidate = null;
-        startPlatformCandidate = null;
-        const snap = snapToWay(data, lng, lat, 60);
-        if (snap) setStart([snap.lon, snap.lat], 'точка на дороге');
-        else setStart([lng, lat], 'точка на дороге');
+        // У платформы может быть парная stop_position (через stop_area/пару):
+        // стартуем с дороги именно в её точке, иначе платформа в 5 м от двух улиц
+        // может выбрать не ту дорогу (например, главную вместо петли).
+        const pairedId = pairedStopForPlatformVisual(pick.platform.ref);
+        const pairedStop = pairedId !== null
+          ? stopCandidates.find((candidate) => candidate.node.id === pairedId) ?? null
+          : null;
+        if (pairedStop && stopAllowedForKind(pairedStop, recordingKind())) {
+          startStopCandidate = pairedStop;
+          startPlatformCandidate = pick.platform;
+          lastStartPickMode = 'existing';
+          setStart([pairedStop.lon, pairedStop.lat], pick.label);
+        } else {
+          startStopCandidate = null;
+          startPlatformCandidate = pick.platform;
+          lastStartPickMode = 'existing';
+          setStart([pick.lon, pick.lat], pick.label);
+        }
         finishStartPick();
         return;
       }
