@@ -1294,14 +1294,36 @@ export class PixelAmenitiesLayer {
         ctx.fillStyle = '#64748b';
         ctx.fillRect(x - s * 5, y - s * 3, s, s * 4);
       }
-      // Табло
-      const board = tags.departures_board || tags.departure_board || '';
+      // Табло: электронные — чёрный экран с цветными строками, расписание — светлое с сеткой.
+      const board = (tags.departures_board || tags.departure_board || '').trim().toLowerCase();
       if (board && board !== 'no') {
+        const isTimetable = board === 'timetable' || board === 'schedule';
+        const isDelay = board === 'delay' || board === 'delays';
+        const isRealtime = board === 'realtime' || board === 'real-time' || board === 'live';
+        const bx = x + s * 3;
+        const by = y - s * 5;
+        const bw = s * 4;
+        const bh = s * 3;
         ctx.fillStyle = '#111827';
-        ctx.fillRect(x + s * 3, y - s * 5, s * 4, s * 3);
-        ctx.fillStyle = board === 'realtime' ? '#22c55e' : '#fbbf24';
-        ctx.fillRect(x + s * 4, y - s * 4, s, s);
-        ctx.fillRect(x + s * 5, y - s * 4, s, s);
+        ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+        if (isTimetable) {
+          ctx.fillStyle = '#cfe8ff';
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.fillStyle = '#1d5fd0';
+          for (let r = 0; r < 3; r++) ctx.fillRect(bx + s / 2, by + s / 2 + r * s, bw - s, Math.max(1, s / 2));
+          ctx.fillRect(bx + Math.round(bw / 2), by + s / 2, Math.max(1, Math.round(s / 2)), bh - s);
+        } else {
+          ctx.fillStyle = '#05070a';
+          ctx.fillRect(bx, by, bw, bh);
+          const rows = isRealtime
+            ? ['#35ff7a', '#ffe14d', '#4dd8ff']
+            : isDelay ? ['#ffa53d', '#ff5a4d', '#ffe14d'] : ['#ffe14d', '#6fe6ff', '#4f8dff'];
+          const rowH = Math.max(1, Math.round(s * 0.6));
+          for (let r = 0; r < rows.length; r++) {
+            ctx.fillStyle = rows[r];
+            ctx.fillRect(bx + s / 2, by + s / 2 + r * (rowH + Math.max(1, Math.round(s / 2))), bw - s, rowH);
+          }
+        }
       }
       // Детерминированные пиксельные человечки у платформы
       const count = (tags.shelter === 'yes' || tags.shelter === 'shelter') ? 1 + (seed % 2) : (seed % 2);
