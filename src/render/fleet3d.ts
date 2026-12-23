@@ -28,18 +28,18 @@ const SPEED_FOOT = 4.2;
 const SPEED_HORSE = 8;
 const SPEED_SKI = 6;
 /** Шаг расстановки моделек по длине маршрута, м: 1 — короткий, 2 — средний, 3 — длинный. */
-const COUNT_STEP = 1500;
+const COUNT_STEP = 300;
 /** Метро: поездов на линии больше и они чаще, чтобы их было видно в обзоре транспорта. */
-const COUNT_STEP_SUBWAY = 600;
+const COUNT_STEP_SUBWAY = 250;
 /** Для пеших маршрутов шаг меньше — фигурок на маршруте больше. */
-const COUNT_STEP_FOOT = 250;
-const COUNT_STEP_BICYCLE = 450;
-const COUNT_STEP_HORSE = 600;
-const COUNT_STEP_SKI = 700;
-const MAX_VEHICLES_PER_ROUTE = 3;
-const MAX_SUBWAY_PER_ROUTE = 8;
+const COUNT_STEP_FOOT = 200;
+const COUNT_STEP_BICYCLE = 350;
+const COUNT_STEP_HORSE = 450;
+const COUNT_STEP_SKI = 500;
+const MAX_VEHICLES_PER_ROUTE = 24;
+const MAX_SUBWAY_PER_ROUTE = 24;
 /** Для вело/пеших/конных — побольше, чтобы фигурки были видны на маршруте. */
-const MAX_FIGURES_PER_ROUTE = 12;
+const MAX_FIGURES_PER_ROUTE = 18;
 const MIN_PATH_METERS = 25;
 const BALL_RADIUS = 0.62;
 /** Длина кузова, м (от -6 до +6 по Z). */
@@ -1368,6 +1368,9 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const step = countStepForKind(firstKind);
       const maxCount = isFigureKind(firstKind) ? MAX_FIGURES_PER_ROUTE : firstKind === 'subway' ? MAX_SUBWAY_PER_ROUTE : MAX_VEHICLES_PER_ROUTE;
       const count = Math.max(1, Math.min(maxCount, Math.ceil(path.total / step)));
+      // Детерминированная фаза по ключу маршрута: разные маршруты с общим стартом
+      // (или совпадающим путём) не рождают модели в одной и той же точке.
+      const phase = (hashString(candidate.group.key) % 10007) / 10007;
       for (let k = 0; k < count; k++) {
         const id = candidate.group.key + '#' + k;
         const kind = vehicleKindForGroup(candidate.group, k, candidate.railKind);
@@ -1491,7 +1494,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
         ring.visible = id === this.followedId;
         root.add(ring);
         this.scene.add(root);
-        let offset = (path.total * k) / count;
+        let offset = path.total * ((k + phase) / count);
         const oldPos = prevPositions.get(id);
         if (oldPos) {
           const pm = MercatorCoordinate.fromLngLat([oldPos.lon, oldPos.lat], 0);
