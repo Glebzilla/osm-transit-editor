@@ -150,25 +150,6 @@ function buildExplicitPlatformLinks(data: OsmData): Map<number, Map<string, { re
   return links;
 }
 
-/** Совместимость платформы с видом транспорта stop_position (1 — свой, -1 — чужой, 0 — неясно). */
-function platformModeCompatibility(stopTags: Record<string, string>, platformTags: Record<string, string>): number {
-  const stopBus = stopTags.bus === 'yes' || stopTags.trolleybus === 'yes'
-    || stopTags.highway === 'bus_stop';
-  const stopTram = stopTags.tram === 'yes' || stopTags.railway === 'tram_stop';
-  const stopRail = stopTags.train === 'yes' || stopTags.railway === 'rail' || stopTags.railway === 'station';
-  const platformTram = platformTags.railway === 'platform' || platformTags.railway === 'tram_stop' || platformTags.tram === 'yes';
-  const platformBus = platformTags.highway === 'bus_stop' || platformTags.bus === 'yes' || platformTags.trolleybus === 'yes';
-  if (stopTram || stopRail) {
-    if (platformTram) return 1;
-    if (platformBus) return -1;
-  }
-  if (stopBus) {
-    if (platformBus) return 1;
-    if (platformTram && !platformBus) return -1;
-  }
-  return 0;
-}
-
 function platformForIndexed(
   node: OsmNode,
   nodePoint: LonLat,
@@ -183,40 +164,33 @@ function platformForIndexed(
     const found = index.ways.find((item) => item.id === ref.id);
     return found ? nearestPointOnPlatformGeom(found.coords, nodePoint, found.closed) : null;
   };
-  const platformTagsOf = (ref: PlatformRef): Record<string, string> => {
-    if (ref.type === 'node') return index.nodes.find((item) => item.id === ref.id)?.tags ?? {};
-    return index.ways.find((item) => item.id === ref.id)?.tags ?? {};
-  };
   // 1) Явная связь из stop_area/маршрутов важнее простой близости: на крупных
-  // остановках трамвайная платформа может быть чуть ближе автобусной, но относиться
-  // к другой stop_position.
+  // остановках чужая платформа может быть чуть ближе, но относиться к другой
+  // stop_position. Тип транспорта платформы не ограничиваем — платформы бывают
+  // универсальными (одна платформа и автобус, и трамвай), а в stop_area у неё
+  // может быть несколько stop_position.
   if (explicit && explicit.size > 0) {
     const ranked = [...explicit.values()].map((item) => {
       const pt = platformPointOf(item.ref);
       return {
         ref: item.ref,
         score: item.score,
-        compat: platformModeCompatibility(node.tags, platformTagsOf(item.ref)),
         dist: pt ? distanceMeters(nodePoint, pt) : Infinity,
       };
-    }).filter((item) => Number.isFinite(item.dist) && item.dist <= 120);
+    }).filter((item) => Number.isFinite(item.dist));
     if (ranked.length > 0) {
-      ranked.sort((a, b) => b.score - a.score || b.compat - a.compat || a.dist - b.dist);
+      ranked.sort((a, b) => b.score - a.score || a.dist - b.dist);
       return ranked[0].ref;
     }
   }
-  // 2) Иначе — ближайшая совместимая по виду транспорта платформа в радиусе 80 м.
+  // 2) Иначе — ближайшая платформа в радиусе 80 м, без фильтра по виду транспорта.
   let best: PlatformRef | undefined;
-  let bestCompat = -Infinity;
   let bestDistance = 80;
   for (const other of index.nodes) {
     if (other.id === node.id) continue;
     const d = distanceMeters(nodePoint, [other.lon, other.lat]);
-    if (d > 80) continue;
-    const compat = platformModeCompatibility(node.tags, other.tags);
-    if (compat > bestCompat || (compat === bestCompat && d < bestDistance)) {
+    if (d < bestDistance) {
       bestDistance = d;
-      bestCompat = compat;
       best = { type: 'node', id: other.id };
     }
   }
@@ -224,11 +198,8 @@ function platformForIndexed(
     // Для линии/полигона ищем ближайшую к остановке точку на геометрии, а не среднее вершин.
     const nearest = nearestPointOnPlatformGeom(way.coords, nodePoint, way.closed);
     const d = distanceMeters(nodePoint, nearest);
-    if (d > 80) continue;
-    const compat = platformModeCompatibility(node.tags, way.tags);
-    if (compat > bestCompat || (compat === bestCompat && d < bestDistance)) {
+    if (d < bestDistance) {
       bestDistance = d;
-      bestCompat = compat;
       best = { type: 'way', id: way.id };
     }
   }
