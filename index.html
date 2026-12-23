@@ -382,7 +382,7 @@
         <div id="draft-members"></div>
       </section>
 
-      <section class="route-tags" data-modes="route">
+      <section id="route-tags-section" class="route-tags" data-modes="route">
         <label>Параметры маршрута</label>
         <div id="route-visual-params" class="route-visual-params"></div>
         <label>Теги маршрута</label>
@@ -438,6 +438,12 @@
         <div class="actions">
           <button id="route-tag-add" type="button">+ добавить тег</button>
         </div>
+      </section>
+
+      <section id="route-relations-section" class="route-relations hidden" data-modes="route">
+        <label>Отношения · мастер-маршруты</label>
+        <div id="route-master-warning" class="route-master-warning hidden"></div>
+        <div id="route-relations-body" class="route-relations-body"></div>
       </section>
 
     </aside>
@@ -535,7 +541,6 @@
         <div id="route-old-scheme" class="route-old-scheme hidden"></div>
         <div id="route-stops-edit" class="route-stops-edit hidden"></div>
         <div id="route-gaps" class="route-gaps hidden"></div>
-        <div id="route-master-warning" class="route-master-warning hidden"></div>
         <div id="route-meta" class="pro-only"></div>
         <div id="route-stops" class="route-stops"></div>
         <div id="route-history" class="route-history hidden"></div>
@@ -630,10 +635,6 @@
     <div id="stop-actions" class="stop-actions hidden"></div>
     <button id="modify-return-btn" type="button" class="modify-return-btn hidden" title="Завершить редактирование маршрута и показать итог">⏹ Завершить редактирование</button>
     <div id="route-tooltip" class="route-tooltip hidden"></div>
-    <div id="master-dock" class="master-dock hidden" role="region" aria-label="Мастер маршрута">
-    <button id="master-dock-close" type="button" class="master-dock-close" title="Скрыть окошко мастера" aria-label="Скрыть окошко мастера">✕</button>
-    <div id="master-dock-body" class="master-dock-body"></div>
-  </div>
   <div id="tip-toast" class="tip-toast hidden" role="status" aria-live="polite">
       <div class="tip-icon" aria-hidden="true">💡</div>
       <div class="tip-body">

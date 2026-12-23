@@ -2856,6 +2856,13 @@ let nextMasterTempId = -7001;
 /** Открытая форма «добавить по номеру relation» переживает перерисовку окошка. */
 let masterAddFormOpenKey: string | null = null;
 let masterAddFormValue = '';
+/** Выбранный мастер-маршрут для редактирования его тегов/состава. */
+let selectedMasterId: number | null = null;
+const masterOriginalTags = new Map<number, Record<string, string>>();
+const pendingMasterTagEdits = new Set<number>();
+let masterTagTargetId: number | null = null;
+let masterTagRows: RouteTagRow[] = [];
+let masterTagBaseline: Record<string, string> = {};
 
 function isRouteMaster(rel: OsmRelation): boolean {
   return rel.tags.type === 'route_master' || !!rel.tags.route_master;
@@ -3464,7 +3471,12 @@ function renderMasterValidator(
   openBtn.type = 'button';
   openBtn.textContent = t('Мастер…');
   openBtn.title = 'Открыть окошко мастера маршрута (подробнее: состав, добавить/убрать направление)';
-  openBtn.addEventListener('click', (event) => { event.stopPropagation(); masterDockOpenFor = selectedId; updateMasterDock(); });
+  openBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    masterDockOpenFor = selectedId;
+    updateMasterDock();
+    document.getElementById('route-relations-section')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
   el.appendChild(openBtn);
   if (siblingsLoading && candidateMasters.size === 0) {
     const note = document.createElement('span');
@@ -3474,19 +3486,146 @@ function renderMasterValidator(
   }
 }
 
+function masterById(id: number): OsmRelation | null {
+  return masterRelations.get(id) ?? data.relations.get(id) ?? masterChildRelations.get(id) ?? null;
+}
+function masterRowsObject(): Record<string, string> {
+  const tags: Record<string, string> = {};
+  for (const row of masterTagRows) {
+    const key = row.key.trim();
+    const value = row.value.trim();
+    if (key && value) tags[key] = value;
+  }
+  return tags;
+}
+function applyMasterTagsLive(id: number): void {
+  const master = masterById(id);
+  if (!master) return;
+  if (!masterOriginalTags.has(id)) masterOriginalTags.set(id, { ...master.tags });
+  const tags = masterRowsObject();
+  master.tags = { ...tags };
+  masterRelations.set(id, master);
+  if (data.relations.has(id)) data.relations.set(id, master);
+  locallyModifiedRelations.set(id, master);
+  const original = masterOriginalTags.get(id)!;
+  if (sameTags(original, tags)) pendingMasterTagEdits.delete(id);
+  else pendingMasterTagEdits.add(id);
+  updateExportButton();
+  scheduleLocalDraftSave();
+}
+function applyMasterTagsState(id: number, tags: Record<string, string>): void {
+  const master = masterById(id);
+  if (!master) return;
+  if (!masterOriginalTags.has(id)) masterOriginalTags.set(id, { ...master.tags });
+  master.tags = { ...tags };
+  masterRelations.set(id, master);
+  if (data.relations.has(id)) data.relations.set(id, master);
+  locallyModifiedRelations.set(id, master);
+  const original = masterOriginalTags.get(id)!;
+  if (sameTags(original, tags)) pendingMasterTagEdits.delete(id);
+  else pendingMasterTagEdits.add(id);
+  if (masterTagTargetId === id) {
+    masterTagRows = Object.entries(tags).map(([key, value]) => ({ key, value }));
+    masterTagBaseline = { ...tags };
+  }
+  render();
+  updateRoutePanel();
+  updateMasterDock();
+  updateExportButton();
+  scheduleLocalDraftSave();
+}
+function commitMasterTagEdit(id: number, field: string): void {
+  const master = masterById(id);
+  if (!master) return;
+  const after = { ...master.tags };
+  const before = { ...masterTagBaseline };
+  if (sameTags(before, after)) return;
+  masterTagBaseline = { ...after };
+  pushHistory('тег ' + field + ' у мастера #' + id,
+    () => applyMasterTagsState(id, before),
+    () => applyMasterTagsState(id, after));
+}
+function renderMasterTagEditor(master: OsmRelation): HTMLElement {
+  const id = master.id;
+  if (masterTagTargetId !== id) {
+    masterTagTargetId = id;
+    masterTagRows = Object.entries(master.tags).map(([key, value]) => ({ key, value }));
+    if (!masterOriginalTags.has(id)) masterOriginalTags.set(id, { ...master.tags });
+    masterTagBaseline = { ...master.tags };
+  }
+  const wrap = document.createElement('div');
+  wrap.className = 'master-tag-editor';
+  const title = document.createElement('div');
+  title.className = 'master-tag-editor-title';
+  title.textContent = 'Теги мастера #' + id;
+  wrap.appendChild(title);
+  for (const row of masterTagRows) {
+    const line = document.createElement('div');
+    line.className = 'tag-row';
+    const key = document.createElement('input');
+    key.className = 'tag-key';
+    key.value = row.key;
+    key.placeholder = 'ключ';
+    key.spellcheck = false;
+    key.setAttribute('list', 'route-tag-keys');
+    const value = document.createElement('input');
+    value.className = 'tag-value';
+    value.value = row.value;
+    value.placeholder = routeTagPlaceholder(row.key.trim());
+    value.spellcheck = false;
+    key.addEventListener('input', () => {
+      row.key = key.value;
+      value.placeholder = routeTagPlaceholder(row.key.trim());
+      applyMasterTagsLive(id);
+    });
+    key.addEventListener('change', () => commitMasterTagEdit(id, row.key.trim() || 'ключ'));
+    value.addEventListener('input', () => {
+      row.value = value.value;
+      applyMasterTagsLive(id);
+    });
+    value.addEventListener('change', () => commitMasterTagEdit(id, row.key.trim() || 'значение'));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'stop-remove';
+    remove.textContent = '×';
+    remove.title = 'Удалить тег';
+    remove.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const idx = masterTagRows.indexOf(row);
+      if (idx >= 0) masterTagRows.splice(idx, 1);
+      applyMasterTagsLive(id);
+      commitMasterTagEdit(id, row.key.trim() || 'значение');
+      updateMasterDock();
+    });
+    line.append(key, value, remove);
+    wrap.appendChild(line);
+  }
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.textContent = '+ добавить тег';
+  add.title = 'Добавить тег в отношение master';
+  add.addEventListener('click', (event) => {
+    event.stopPropagation();
+    masterTagRows.push({ key: '', value: '' });
+    updateMasterDock();
+  });
+  wrap.appendChild(add);
+  return wrap;
+}
+
 function updateMasterDock(): void {
   scheduleLocalDraftSave();
-  const dock = document.getElementById('master-dock');
-  const body = document.getElementById('master-dock-body');
-  if (!dock || !body) return;
+  const section = document.getElementById('route-relations-section');
+  const body = document.getElementById('route-relations-body');
+  if (!section || !body) return;
   const group = selectedGroup();
   if (!group || !isTransitGroup(group)) {
-    // Окошко мастера показывается только по запросу и исчезает при снятии выбора.
-    dock.classList.add('hidden');
+    section.classList.add('hidden');
     body.textContent = '';
     hideMasterValidator();
     return;
   }
+  section.classList.remove('hidden');
   const selected = group.relation;
   const selectedId = selected.id;
   if (isCircularRouteRelation(selected)) {
@@ -3506,11 +3645,8 @@ function updateMasterDock(): void {
       || !!pendingMasterCreateForRoute(selectedId)
       || pendingJoinMasterIdsForRoute(selectedId).length > 0;
     if (isCircularRouteRelation(selected)) hideMasterValidator();
-    if (!hasMasterOrPending && masterDockOpenFor !== selectedId) {
+    if (!hasMasterOrPending) {
       hideMasterValidator();
-      dock.classList.add('hidden');
-      body.textContent = '';
-      return;
     }
   } else {
     ensureMastersForRoute(selected);
@@ -3555,15 +3691,8 @@ function updateMasterDock(): void {
   if (isCircularRouteRelation(selected)) hideMasterValidator();
   else renderMasterValidator(group, masters, pendingCreate, pendingJoinMasters, loading, uncertain, failed, candidateMasters, siblingsLoading);
 
-  if (masterDockOpenFor !== selectedId) {
-    dock.classList.add('hidden');
-    body.textContent = '';
-    return;
-  }
-  dock.classList.remove('hidden');
-  dock.classList.toggle('no-master', masters.length === 0 && !pendingCreate && pendingJoinMasters.length === 0);
+  section.classList.toggle('no-master', masters.length === 0 && !pendingCreate && pendingJoinMasters.length === 0);
   body.textContent = '';
-  positionMasterDock();
 
   const cardForMaster = (
     master: OsmRelation | null,
@@ -3595,6 +3724,7 @@ function updateMasterDock(): void {
       sub,
       '#7fd6a0',
     );
+    if (!createSpec && master && selectedMasterId === master.id) card.classList.add('selected');
     const list = document.createElement('div');
     list.className = 'master-members';
     for (const id of shownIds) {
@@ -3623,7 +3753,7 @@ function updateMasterDock(): void {
       idEl.className = 'master-member-id';
       idEl.textContent = 'relation ' + id;
       row.appendChild(idEl);
-      if (proUi) {
+      {
         const minus = document.createElement('button');
         minus.type = 'button';
         minus.className = 'master-member-btn minus';
@@ -3692,7 +3822,7 @@ function updateMasterDock(): void {
       }
       card.appendChild(chips);
     }
-    if (proUi) {
+    {
       const addWrap = document.createElement('div');
       addWrap.className = 'master-add-id';
       const toggle = document.createElement('button');
@@ -3786,6 +3916,23 @@ function updateMasterDock(): void {
       form.append(input, ok);
       addWrap.append(toggle, form, err);
       card.appendChild(addWrap);
+    }
+    if (!createSpec && master) {
+      const actions = document.createElement('div');
+      actions.className = 'master-card-actions';
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'master-action-btn edit';
+      editBtn.textContent = selectedMasterId === master.id ? '✓ Мастер выбран' : '✏️ Редактировать мастер';
+      editBtn.title = 'Выбрать мастер-маршрут и редактировать его теги/состав';
+      editBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        selectedMasterId = selectedMasterId === master.id ? null : master.id;
+        updateMasterDock();
+      });
+      actions.appendChild(editBtn);
+      card.appendChild(actions);
+      if (selectedMasterId === master.id) card.appendChild(renderMasterTagEditor(master));
     }
     return card;
   };
@@ -3882,8 +4029,10 @@ function toggleViewPinnedRoute(key: string, fit = false): void {
 
 function selectRoute(key: string | null, fit = false): void {
   // Выбрали другой маршрут (или сняли выбор) — слежение за прежней моделькой отпускаем,
-  // а окошко мастера (если было открыто по запросу) закрываем.
+  // выбранный мастер сбрасываем.
   masterDockOpenFor = null;
+  selectedMasterId = null;
+  masterTagTargetId = null;
   if (fleetFollow && fleetFollow.key !== key) releaseFleetFollow(false);
   selectedRouteKey = key;
   selectedRouteRelationId = key
@@ -22320,6 +22469,9 @@ function syncRouteTagsView(force = false): void {
   const list = document.getElementById('route-tags');
   const addBtn = document.getElementById('route-tag-add') as HTMLButtonElement | null;
   if (!list) return;
+  const tagsSection = document.getElementById('route-tags-section');
+  const showTags = selectedMode || hasDraft || driving || !!routeModification || !!routeRedraw;
+  tagsSection?.classList.toggle('hidden', !showTags);
   if (selectedMode) {
     routeTagsViewState = state;
     addBtn?.classList.remove('hidden');
@@ -22878,7 +23030,7 @@ async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): 
   for (const xml of pendingModifiedRouteXmlParts) parts.push(xml);
   for (const xml of importedOsmParts) parts.push(xml);
   // Черновики мастеров: новые route_master и добавление маршрутов в существующие.
-  if (pendingMasterCreates.length > 0 || pendingMasterJoins.size > 0 || pendingMasterRemovals.size > 0) {
+  if (pendingMasterCreates.length > 0 || pendingMasterJoins.size > 0 || pendingMasterRemovals.size > 0 || pendingMasterTagEdits.size > 0) {
     const creates = pendingMasterCreates
       .filter((create) => create.routeIds.length > 0)
       .map((create) => ({
@@ -22888,8 +23040,8 @@ async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): 
         name: create.name,
         routeIds: create.routeIds.slice(),
       }));
-    const updateIds = new Set<number>([...pendingMasterJoins.keys(), ...pendingMasterRemovals.keys()]);
-    const updates: Array<{ relation: OsmRelation; addRouteIds: number[]; removeRouteIds: number[] }> = [];
+    const updateIds = new Set<number>([...pendingMasterJoins.keys(), ...pendingMasterRemovals.keys(), ...pendingMasterTagEdits]);
+    const updates: Array<{ relation: OsmRelation; addRouteIds: number[]; removeRouteIds: number[]; tagsChanged?: boolean }> = [];
     for (const mid of updateIds) {
       const relation = masterRelations.get(mid) ?? data.relations.get(mid);
       if (!relation || !isRouteMaster(relation)) continue;
@@ -22898,7 +23050,8 @@ async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): 
       const memberIds = new Set(relation.members.filter((member) => member.type === 'relation').map((member) => member.ref));
       const addRouteIds = [...adds].filter((id) => !memberIds.has(id) && !removes.has(id));
       const removeRouteIds = [...removes].filter((id) => memberIds.has(id) && !adds.has(id));
-      if (addRouteIds.length > 0 || removeRouteIds.length > 0) updates.push({ relation, addRouteIds, removeRouteIds });
+      const tagsChanged = pendingMasterTagEdits.has(mid);
+      if (addRouteIds.length > 0 || removeRouteIds.length > 0 || tagsChanged) updates.push({ relation, addRouteIds, removeRouteIds, tagsChanged });
     }
     const masterXml = buildMastersOsm(creates, updates);
     if (masterXml) parts.push(masterXml);
@@ -23211,6 +23364,10 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   pendingMasterCreates.length = 0;
   pendingMasterJoins.clear();
   pendingMasterRemovals.clear();
+  pendingMasterTagEdits.clear();
+  masterOriginalTags.clear();
+  selectedMasterId = null;
+  masterTagTargetId = null;
   for (const id of affectedMasterRoutes) {
     masterParents.delete(id);
     masterChildrenLoaded.delete(id);

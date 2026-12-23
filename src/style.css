@@ -4046,3 +4046,16 @@ body:not(.pro-ui) .finish-interval-row input { min-height: 44px; padding: 9px 10
 body:not(.pro-ui) #road-insert-toggle, body:not(.pro-ui) #road-node-move, body:not(.pro-ui) #road-node-delete { display: none !important; }
 
 #route-visual-params { margin-bottom: 8px; }
+
+.route-relations { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.route-relations > label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.route-relations-body { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.route-relations-body .master-card { box-shadow: none; }
+.master-card.selected { border-color: #ffd45c; box-shadow: 0 0 0 1px rgba(255, 212, 92, 0.25) inset; }
+.master-card-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.master-tag-editor { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #2d3c55; display: flex; flex-direction: column; gap: 4px; }
+.master-tag-editor-title { color: #dbe7ff; font-size: 11px; font-weight: 600; }
+.master-tag-editor .tag-row { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto; }
+body:not(.pro-ui) .master-dock-body,
+body:not(.pro-ui) .route-relations-body .master-member-btn.minus { min-height: 34px; }
+body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height: 40px; padding: 7px 10px; border-radius: 9px; font-size: 12px; font-weight: 700; }
