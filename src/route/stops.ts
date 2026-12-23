@@ -37,40 +37,186 @@ function privatePoint(data: OsmData, id: number, resolve?: NodePointResolver): L
 }
 
 interface PlatformLookupIndex {
-  nodes: Array<{ id: number; lon: number; lat: number }>;
-  ways: Array<{ id: number; coords: LonLat[]; closed: boolean }>;
+  nodes: Array<{ id: number; lon: number; lat: number; tags: Record<string, string> }>;
+  ways: Array<{ id: number; coords: LonLat[]; closed: boolean; tags: Record<string, string> }>;
+  nodeIds: Set<number>;
+  wayIds: Set<number>;
 }
 
 /** Один раз собрать платформы области, чтобы не перебирать все nodes/ways для каждой остановки. */
-function buildPlatformLookupIndex(data: OsmData, resolve?: NodePointResolver): PlatformLookupIndex {
+function buildPlatformLookupIndex(data: OsmData, resolve?: NodePointResolver, refined = false): PlatformLookupIndex {
   const nodes: PlatformLookupIndex['nodes'] = [];
+  const nodeIds = new Set<number>();
   for (const node of data.nodes.values()) {
-    if (node.tags['public_transport'] !== 'platform' && node.tags.railway !== 'platform') continue;
+    if (node.tags['public_transport'] !== 'platform' && node.tags.railway !== 'platform'
+        && (refined || !isOldSchemeBusStop(node.tags))) continue;
     const point = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
-    nodes.push({ id: node.id, lon: point[0], lat: point[1] });
+    nodes.push({ id: node.id, lon: point[0], lat: point[1], tags: node.tags });
+    nodeIds.add(node.id);
   }
   const ways: PlatformLookupIndex['ways'] = [];
+  const wayIds = new Set<number>();
   for (const way of data.ways.values()) {
     if (way.tags['public_transport'] !== 'platform' && way.tags.railway !== 'platform') continue;
     const coords = wayCoords(way, data);
     if (coords.length === 0) continue;
-    ways.push({ id: way.id, coords, closed: isClosedCoords(coords) });
+    ways.push({ id: way.id, coords, closed: isClosedCoords(coords), tags: way.tags });
+    wayIds.add(way.id);
   }
-  return { nodes, ways };
+  return { nodes, ways, nodeIds, wayIds };
+}
+
+function refKey(ref: PlatformRef): string {
+  return ref.type + ':' + ref.id;
+}
+
+function stopAreaRoleKind(role: string): 'stop' | 'platform' | null {
+  if (role === 'stop' || role === 'stop_entry_only' || role === 'stop_exit_only') return 'stop';
+  if (role === 'platform' || role === 'platform_entry_only' || role === 'platform_exit_only') return 'platform';
+  return null;
+}
+
+/** Явные связи stop_position ↔ платформа из stop_area и соседних пар в отношениях маршрутов. */
+function buildExplicitPlatformLinks(data: OsmData): Map<number, Map<string, { ref: PlatformRef; score: number }>> {
+  const links = new Map<number, Map<string, { ref: PlatformRef; score: number }>>();
+  const add = (stopId: number, ref: PlatformRef, score: number): void => {
+    if (!Number.isFinite(stopId) || stopId <= 0) return;
+    let map = links.get(stopId);
+    if (!map) { map = new Map(); links.set(stopId, map); }
+    const key = refKey(ref);
+    const cur = map.get(key);
+    if (cur) cur.score += score;
+    else map.set(key, { ref, score });
+  };
+  for (const rel of data.relations.values()) {
+    if (rel.tags.type === 'public_transport' && rel.tags.public_transport === 'stop_area') {
+      const stopIds: number[] = [];
+      const platforms: PlatformRef[] = [];
+      for (const member of rel.members) {
+        if (member.type === 'way') {
+          const kind = stopAreaRoleKind(member.role);
+          const tags = data.ways.get(member.ref)?.tags;
+          const isPlatform = kind === 'platform' || (kind === null && !!tags
+            && (tags['public_transport'] === 'platform' || tags.railway === 'platform'));
+          if (isPlatform) platforms.push({ type: 'way', id: member.ref });
+          continue;
+        }
+        if (member.type !== 'node') continue;
+        const tags = data.nodes.get(member.ref)?.tags;
+        const kind = stopAreaRoleKind(member.role);
+        const isPlatform = kind === 'platform' || (kind === null && !!tags
+          && (tags['public_transport'] === 'platform' || tags.railway === 'platform' || isOldSchemeBusStop(tags)));
+        if (isPlatform) {
+          platforms.push({ type: 'node', id: member.ref });
+        } else if (kind === 'stop' || (kind === null && !!tags
+          && (tags['public_transport'] === 'stop_position' || tags.highway === 'bus_stop' || tags.railway === 'tram_stop'))) {
+          stopIds.push(member.ref);
+        }
+      }
+      for (const stopId of stopIds) for (const ref of platforms) add(stopId, ref, 8);
+      continue;
+    }
+    if (rel.tags.type !== 'route') continue;
+    const members = rel.members;
+    for (let i = 0; i < members.length; i++) {
+      const member = members[i];
+      if (member.type !== 'node' || stopAreaRoleKind(member.role) !== 'stop') continue;
+      // PTv2: платформа стоит рядом со своей stop_position (обычно следующей, иногда предыдущей).
+      const tryPlatform = (other: typeof member): boolean => {
+        if (other.type === 'way') {
+          if (stopAreaRoleKind(other.role) !== 'platform') return false;
+          add(member.ref, { type: 'way', id: other.ref }, 1);
+          return true;
+        }
+        if (other.type === 'node' && stopAreaRoleKind(other.role) === 'platform') {
+          add(member.ref, { type: 'node', id: other.ref }, 1);
+          return true;
+        }
+        return false;
+      };
+      let paired = false;
+      for (let j = i + 1; j < Math.min(members.length, i + 3); j++) {
+        if (members[j].type === 'node' && stopAreaRoleKind(members[j].role) === 'stop') break;
+        if (tryPlatform(members[j])) { paired = true; break; }
+      }
+      if (!paired) {
+        for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
+          if (members[j].type === 'node' && stopAreaRoleKind(members[j].role) === 'stop') break;
+          if (tryPlatform(members[j])) break;
+        }
+      }
+    }
+  }
+  return links;
+}
+
+/** Совместимость платформы с видом транспорта stop_position (1 — свой, -1 — чужой, 0 — неясно). */
+function platformModeCompatibility(stopTags: Record<string, string>, platformTags: Record<string, string>): number {
+  const stopBus = stopTags.bus === 'yes' || stopTags.trolleybus === 'yes'
+    || stopTags.highway === 'bus_stop';
+  const stopTram = stopTags.tram === 'yes' || stopTags.railway === 'tram_stop';
+  const stopRail = stopTags.train === 'yes' || stopTags.railway === 'rail' || stopTags.railway === 'station';
+  const platformTram = platformTags.railway === 'platform' || platformTags.railway === 'tram_stop' || platformTags.tram === 'yes';
+  const platformBus = platformTags.highway === 'bus_stop' || platformTags.bus === 'yes' || platformTags.trolleybus === 'yes';
+  if (stopTram || stopRail) {
+    if (platformTram) return 1;
+    if (platformBus) return -1;
+  }
+  if (stopBus) {
+    if (platformBus) return 1;
+    if (platformTram && !platformBus) return -1;
+  }
+  return 0;
 }
 
 function platformForIndexed(
   node: OsmNode,
   nodePoint: LonLat,
   index: PlatformLookupIndex,
+  explicit?: Map<string, { ref: PlatformRef; score: number }>,
 ): PlatformRef | undefined {
+  const platformPointOf = (ref: PlatformRef): LonLat | null => {
+    if (ref.type === 'node') {
+      const found = index.nodes.find((item) => item.id === ref.id);
+      return found ? [found.lon, found.lat] : null;
+    }
+    const found = index.ways.find((item) => item.id === ref.id);
+    return found ? nearestPointOnPlatformGeom(found.coords, nodePoint, found.closed) : null;
+  };
+  const platformTagsOf = (ref: PlatformRef): Record<string, string> => {
+    if (ref.type === 'node') return index.nodes.find((item) => item.id === ref.id)?.tags ?? {};
+    return index.ways.find((item) => item.id === ref.id)?.tags ?? {};
+  };
+  // 1) Явная связь из stop_area/маршрутов важнее простой близости: на крупных
+  // остановках трамвайная платформа может быть чуть ближе автобусной, но относиться
+  // к другой stop_position.
+  if (explicit && explicit.size > 0) {
+    const ranked = [...explicit.values()].map((item) => {
+      const pt = platformPointOf(item.ref);
+      return {
+        ref: item.ref,
+        score: item.score,
+        compat: platformModeCompatibility(node.tags, platformTagsOf(item.ref)),
+        dist: pt ? distanceMeters(nodePoint, pt) : Infinity,
+      };
+    }).filter((item) => Number.isFinite(item.dist) && item.dist <= 120);
+    if (ranked.length > 0) {
+      ranked.sort((a, b) => b.score - a.score || b.compat - a.compat || a.dist - b.dist);
+      return ranked[0].ref;
+    }
+  }
+  // 2) Иначе — ближайшая совместимая по виду транспорта платформа в радиусе 80 м.
   let best: PlatformRef | undefined;
+  let bestCompat = -Infinity;
   let bestDistance = 80;
   for (const other of index.nodes) {
     if (other.id === node.id) continue;
     const d = distanceMeters(nodePoint, [other.lon, other.lat]);
-    if (d < bestDistance) {
+    if (d > 80) continue;
+    const compat = platformModeCompatibility(node.tags, other.tags);
+    if (compat > bestCompat || (compat === bestCompat && d < bestDistance)) {
       bestDistance = d;
+      bestCompat = compat;
       best = { type: 'node', id: other.id };
     }
   }
@@ -78,8 +224,11 @@ function platformForIndexed(
     // Для линии/полигона ищем ближайшую к остановке точку на геометрии, а не среднее вершин.
     const nearest = nearestPointOnPlatformGeom(way.coords, nodePoint, way.closed);
     const d = distanceMeters(nodePoint, nearest);
-    if (d < bestDistance) {
+    if (d > 80) continue;
+    const compat = platformModeCompatibility(node.tags, way.tags);
+    if (compat > bestCompat || (compat === bestCompat && d < bestDistance)) {
       bestDistance = d;
+      bestCompat = compat;
       best = { type: 'way', id: way.id };
     }
   }
@@ -167,7 +316,8 @@ function isOldSchemeBusStop(tags: Record<string, string>): boolean {
 
 export function collectStops(data: OsmData, resolve?: NodePointResolver, refined = false): StopCandidate[] {
   const out: StopCandidate[] = [];
-  const platformIndex = buildPlatformLookupIndex(data, resolve);
+  const platformIndex = buildPlatformLookupIndex(data, resolve, refined);
+  const explicitLinks = buildExplicitPlatformLinks(data);
   for (const node of data.nodes.values()) {
     const pt = node.tags['public_transport'];
     const isPlatform = pt === 'platform' || node.tags.railway === 'platform'
@@ -180,7 +330,7 @@ export function collectStops(data: OsmData, resolve?: NodePointResolver, refined
     const point = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
     out.push({
       node,
-      platform: platformForIndexed(node, point, platformIndex),
+      platform: platformForIndexed(node, point, platformIndex, explicitLinks.get(node.id)),
       label: node.tags.name || node.tags.ref || ('Остановка ' + node.id),
       lon: point[0],
       lat: point[1],
