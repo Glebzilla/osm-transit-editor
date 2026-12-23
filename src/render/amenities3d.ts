@@ -481,52 +481,62 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       frontZ = Math.max(frontZ, 0.64);
     }
 
-    // Табло — фиолетовая стойка; вариант из departures_board различается экраном:
-    // электронные (realtime/delay/старое yes) — чёрный фон с цветными строками,
-    // timetable — светлое табло с синей сеткой, повёрнутое на 90° лицом к людям на остановке.
+    // Табло — фиолетовая стойка; экран рисуется с обеих сторон (двустороннее).
+    // Электронные (realtime/delay) — чёрный фон с цветными LED-строками.
+    // Расписание (timetable и старое yes/другое) — светлое табло с сеткой, повёрнутое
+    // на 90° вокруг стойки лицом к людям на платформе (двустороннее).
     const board = boardValue(tags);
     if (board) {
       const kind = boardKind(board);
+      const isSchedule = kind === 'timetable' || kind === 'generic';
       const g = new THREE.Group();
       g.position.set(-3.0, 0, 0.3);
       // Люди на платформе стоят правее (к центру остановки, локальный +X), поэтому
       // табло расписания разворачиваем на 90° вокруг стойки к ним лицом.
-      if (kind === 'timetable') g.rotation.y = Math.PI / 2;
+      if (isSchedule) g.rotation.y = Math.PI / 2;
       local.add(g);
       const purple = this.lambert(0xb36bff);
       this.box(g, 0.18, 2.9, 0.18, 0, 1.45, 0, purple);
       this.box(g, 1.75, 1.0, 0.2, 0, 3.15, 0, purple);
       const screenZ = 0.13;
       const rowZ = 0.14;
-      if (kind === 'realtime') {
-        // «Реальное время»: чёрный экран, цветные LED-строки и красный LIVE-огонёк.
-        this.box(g, 1.48, 0.76, 0.05, 0, 3.15, screenZ, this.lambert(0x05070a));
-        this.box(g, 0.88, 0.11, 0.07, -0.20, 3.36, rowZ, this.glow(0x35ff7a));
-        this.box(g, 1.02, 0.10, 0.07, -0.13, 3.15, rowZ, this.glow(0xffe14d));
-        this.box(g, 0.72, 0.09, 0.07, -0.28, 2.95, rowZ, this.glow(0x4dd8ff));
-        this.box(g, 0.16, 0.16, 0.09, 0.56, 3.36, 0.15, this.glow(0xff3b30));
-      } else if (kind === 'delay') {
-        // «Задержки»: чёрный экран с оранжевой, красной и жёлтой строками.
-        this.box(g, 1.48, 0.76, 0.05, 0, 3.15, screenZ, this.lambert(0x05070a));
-        this.box(g, 1.04, 0.12, 0.07, -0.14, 3.36, rowZ, this.glow(0xffa53d));
-        this.box(g, 0.90, 0.10, 0.07, -0.21, 3.15, rowZ, this.glow(0xff5a4d));
-        this.box(g, 0.66, 0.09, 0.07, -0.33, 2.95, rowZ, this.glow(0xffe14d));
-        this.box(g, 0.16, 0.24, 0.09, 0.56, 3.04, 0.15, this.glow(0xff3b30));
-      } else if (kind === 'timetable') {
-        // «Расписание»: светлое табло с синей сеткой строк/колонок.
-        this.box(g, 1.48, 0.76, 0.05, 0, 3.15, screenZ, this.glow(0xcfe8ff));
-        this.box(g, 1.34, 0.12, 0.07, 0, 3.42, rowZ, this.glow(0x1d5fd0));
-        for (let row = 0; row < 3; row++) {
-          this.box(g, 1.24, 0.055, 0.07, 0, 3.22 - row * 0.16, rowZ, this.glow(0x1d5fd0));
+      const faceZ = 0.15;
+      for (const side of [1, -1]) {
+        const sz = side * screenZ;
+        const rz = side * rowZ;
+        const fz = side * faceZ;
+        if (kind === 'realtime') {
+          // «Реальное время»: чёрный экран, цветные LED-строки и красный LIVE-огонёк.
+          this.box(g, 1.48, 0.76, 0.05, 0, 3.15, sz, this.lambert(0x05070a));
+          this.box(g, 0.88, 0.11, 0.07, -0.20, 3.36, rz, this.glow(0x35ff7a));
+          this.box(g, 1.02, 0.10, 0.07, -0.13, 3.15, rz, this.glow(0xffe14d));
+          this.box(g, 0.72, 0.09, 0.07, -0.28, 2.95, rz, this.glow(0x4dd8ff));
+          this.box(g, 0.16, 0.16, 0.09, 0.56, 3.36, fz, this.glow(0xff3b30));
+        } else if (kind === 'delay') {
+          // «Задержки»: чёрный экран с оранжевой, красной и жёлтой строками.
+          this.box(g, 1.48, 0.76, 0.05, 0, 3.15, sz, this.lambert(0x05070a));
+          this.box(g, 1.04, 0.12, 0.07, -0.14, 3.36, rz, this.glow(0xffa53d));
+          this.box(g, 0.90, 0.10, 0.07, -0.21, 3.15, rz, this.glow(0xff5a4d));
+          this.box(g, 0.66, 0.09, 0.07, -0.33, 2.95, rz, this.glow(0xffe14d));
+          this.box(g, 0.16, 0.24, 0.09, 0.56, 3.04, fz, this.glow(0xff3b30));
+        } else if (kind === 'timetable') {
+          // «Расписание»: светлое табло с синей сеткой строк/колонок.
+          this.box(g, 1.48, 0.76, 0.05, 0, 3.15, sz, this.glow(0xcfe8ff));
+          this.box(g, 1.34, 0.12, 0.07, 0, 3.42, rz, this.glow(0x1d5fd0));
+          for (let row = 0; row < 3; row++) {
+            this.box(g, 1.24, 0.055, 0.07, 0, 3.22 - row * 0.16, rz, this.glow(0x1d5fd0));
+          }
+          this.box(g, 0.06, 0.54, 0.07, -0.28, 3.12, fz, this.glow(0x1d5fd0));
+          this.box(g, 0.06, 0.54, 0.07, 0.28, 3.12, fz, this.glow(0x1d5fd0));
+        } else {
+          // Старое departure_board=yes / другое: светло-жёлтое табло с синими строками.
+          this.box(g, 1.48, 0.76, 0.05, 0, 3.15, sz, this.glow(0xfff06a));
+          this.box(g, 1.34, 0.12, 0.07, 0, 3.42, rz, this.glow(0x1a6dff));
+          this.box(g, 1.1, 0.08, 0.07, -0.06, 3.20, rz, this.glow(0x1a6dff));
+          this.box(g, 0.95, 0.08, 0.07, -0.13, 3.00, rz, this.glow(0x1a6dff));
+          this.box(g, 0.06, 0.54, 0.07, -0.28, 3.12, fz, this.glow(0x1a6dff));
+          this.box(g, 0.06, 0.54, 0.07, 0.28, 3.12, fz, this.glow(0x1a6dff));
         }
-        this.box(g, 0.06, 0.54, 0.07, -0.28, 3.12, 0.15, this.glow(0x1d5fd0));
-        this.box(g, 0.06, 0.54, 0.07, 0.28, 3.12, 0.15, this.glow(0x1d5fd0));
-      } else {
-        // Старое departure_board=yes / другое: чёрный экран с жёлтой, голубой и синей строками.
-        this.box(g, 1.48, 0.76, 0.05, 0, 3.15, screenZ, this.lambert(0x05070a));
-        this.box(g, 1.0, 0.10, 0.07, -0.16, 3.36, rowZ, this.glow(0xffe14d));
-        this.box(g, 0.86, 0.09, 0.07, -0.23, 3.15, rowZ, this.glow(0x6fe6ff));
-        this.box(g, 0.68, 0.08, 0.07, -0.32, 2.95, rowZ, this.glow(0x4f8dff));
       }
       frontZ = Math.max(frontZ, 0.46);
     }

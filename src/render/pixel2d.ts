@@ -1294,30 +1294,39 @@ export class PixelAmenitiesLayer {
         ctx.fillStyle = '#64748b';
         ctx.fillRect(x - s * 5, y - s * 3, s, s * 4);
       }
-      // Табло: электронные — чёрный экран с цветными строками, расписание — светлое с сеткой.
+      // Табло: электронные — чёрный экран с цветными строками; расписание — светлое с сеткой, вертикально.
       const board = (tags.departures_board || tags.departure_board || '').trim().toLowerCase();
       if (board && board !== 'no') {
-        const isTimetable = board === 'timetable' || board === 'schedule';
-        const isDelay = board === 'delay' || board === 'delays';
         const isRealtime = board === 'realtime' || board === 'real-time' || board === 'live';
-        const bx = x + s * 3;
-        const by = y - s * 5;
-        const bw = s * 4;
-        const bh = s * 3;
-        ctx.fillStyle = '#111827';
-        ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
-        if (isTimetable) {
-          ctx.fillStyle = '#cfe8ff';
+        const isDelay = board === 'delay' || board === 'delays';
+        const isElectronic = isRealtime || isDelay;
+        if (!isElectronic) {
+          const bw = s * 3;
+          const bh = s * 4;
+          const bx = x + s * 3;
+          const by = y - s * 6;
+          ctx.fillStyle = '#111827';
+          ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+          ctx.fillStyle = board === 'timetable' || board === 'schedule' ? '#cfe8ff' : '#fff06a';
           ctx.fillRect(bx, by, bw, bh);
-          ctx.fillStyle = '#1d5fd0';
-          for (let r = 0; r < 3; r++) ctx.fillRect(bx + s / 2, by + s / 2 + r * s, bw - s, Math.max(1, s / 2));
+          ctx.fillStyle = board === 'timetable' || board === 'schedule' ? '#1d5fd0' : '#1a6dff';
+          ctx.fillRect(bx + s / 2, by + s / 2, bw - s, Math.max(1, Math.round(s / 2)));
+          for (let r = 1; r < 4; r++) {
+            ctx.fillRect(bx + s / 2, by + s / 2 + r * s, bw - s, Math.max(1, Math.round(s / 2)));
+          }
           ctx.fillRect(bx + Math.round(bw / 2), by + s / 2, Math.max(1, Math.round(s / 2)), bh - s);
         } else {
+          const bw = s * 4;
+          const bh = s * 3;
+          const bx = x + s * 3;
+          const by = y - s * 5;
+          ctx.fillStyle = '#111827';
+          ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
           ctx.fillStyle = '#05070a';
           ctx.fillRect(bx, by, bw, bh);
           const rows = isRealtime
             ? ['#35ff7a', '#ffe14d', '#4dd8ff']
-            : isDelay ? ['#ffa53d', '#ff5a4d', '#ffe14d'] : ['#ffe14d', '#6fe6ff', '#4f8dff'];
+            : ['#ffa53d', '#ff5a4d', '#ffe14d'];
           const rowH = Math.max(1, Math.round(s * 0.6));
           for (let r = 0; r < rows.length; r++) {
             ctx.fillStyle = rows[r];
