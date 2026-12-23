@@ -22085,6 +22085,128 @@ function selectedRouteTagsFromRows(): Record<string, string> {
   }
   return tags;
 }
+function renderRoutePanelVisualParams(): void {
+  const box = document.getElementById('route-visual-params');
+  if (!box) return;
+  box.textContent = '';
+  if (selectedRouteTagTargetId === null) return;
+  const rows = selectedRouteTagRows;
+  const tags: Record<string, string> = {};
+  for (const row of rows) {
+    const key = row.key.trim();
+    const value = row.value.trim();
+    if (key && value) tags[key] = value;
+  }
+  const kind = routeKindFromTags(tags);
+  const mutateRow = (key: string, value: string): void => {
+    const index = rows.findIndex((row) => row.key.trim() === key);
+    const clean = value.trim();
+    if (clean) {
+      if (index >= 0) rows[index].value = clean;
+      else rows.push({ key, value: clean });
+    } else if (index >= 0) {
+      rows.splice(index, 1);
+    }
+  };
+  const addGroup = (labelText: string): HTMLDivElement => {
+    const group = document.createElement('div');
+    group.className = 'route-visual-group';
+    const label = document.createElement('div');
+    label.className = 'route-visual-label';
+    label.textContent = labelText;
+    group.appendChild(label);
+    box.appendChild(group);
+    return group;
+  };
+  const typeGroup = addGroup('Тип транспорта');
+  const typeSeg = document.createElement('div');
+  typeSeg.className = 'route-visual-seg';
+  const kinds: Array<[RoutePropKind, string]> = [
+    ['bus', '🚌 Автобус'],
+    ['ebus', '⚡ Электробус'],
+    ['trolleybus', '🚎 Троллейбус'],
+    ['tram', '🚋 Трамвай'],
+    ['rail', '🚆 Поезд'],
+    ['subway', '🚇 Метро'],
+  ];
+  for (const [value, label] of kinds) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    if (kind === value) btn.classList.add('active');
+    btn.addEventListener('click', () => {
+      if (value === 'ebus') {
+        mutateRow('route', 'bus');
+        mutateRow('electric_bus', 'yes');
+        mutateRow('electric_bus:type', tags['electric_bus:type'] || 'OC');
+      } else {
+        mutateRow('route', value);
+        mutateRow('electric_bus', '');
+        mutateRow('electric_bus:type', '');
+      }
+      applySelectedRouteTagsLive();
+      commitSelectedRouteTagEdit('тип транспорта');
+      renderSelectedRouteTagRows();
+      renderRoutePanelVisualParams();
+      updateRoutePanel();
+    });
+    typeSeg.appendChild(btn);
+  }
+  typeGroup.appendChild(typeSeg);
+
+  const fieldsGroup = addGroup('Маршрут');
+  const fields = document.createElement('div');
+  fields.className = 'route-visual-fields';
+  for (const [key, labelText, placeholder] of [
+    ['ref', 'Номер', 'например 6'],
+    ['from', 'Откуда', 'начальная остановка'],
+    ['to', 'Куда', 'конечная остановка'],
+  ] as Array<[string, string, string]>) {
+    const label = document.createElement('label');
+    const span = document.createElement('span');
+    span.textContent = labelText;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = tags[key] ?? '';
+    input.placeholder = placeholder;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.addEventListener('input', () => {
+      mutateRow(key, input.value);
+      applySelectedRouteTagsLive();
+      renderSelectedRouteTagRows();
+    });
+    input.addEventListener('change', () => {
+      commitSelectedRouteTagEdit(labelText.toLowerCase());
+      renderRoutePanelVisualParams();
+    });
+    label.append(span, input);
+    fields.appendChild(label);
+  }
+  fieldsGroup.appendChild(fields);
+
+  const roundGroup = addGroup('Кольцевой маршрут');
+  const roundSeg = document.createElement('div');
+  roundSeg.className = 'route-visual-seg';
+  const roundtrip = isRoundtripTags(tags);
+  for (const [on, label] of [[false, 'Обычный'], [true, '🔁 Кольцевой']] as Array<[boolean, string]>) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    if (roundtrip === on) btn.classList.add('active');
+    btn.addEventListener('click', () => {
+      mutateRow('roundtrip', on ? 'yes' : '');
+      applySelectedRouteTagsLive();
+      commitSelectedRouteTagEdit('roundtrip');
+      renderSelectedRouteTagRows();
+      renderRoutePanelVisualParams();
+      updateRoutePanel();
+    });
+    roundSeg.appendChild(btn);
+  }
+  roundGroup.appendChild(roundSeg);
+}
+
 function applySelectedRouteTagsLive(): void {
   if (selectedRouteTagTargetId === null) return;
   const relation = data.relations.get(selectedRouteTagTargetId);
@@ -22099,6 +22221,7 @@ function initSelectedRouteTagEditor(relation: OsmRelation): void {
   selectedRouteTagEditedBaseline = editedRelations.has(relation.id) ? { ...editedRelations.get(relation.id)! } : undefined;
   selectedRouteTagRows = Object.entries(relation.tags).map(([key, value]) => ({ key, value }));
   renderSelectedRouteTagRows();
+  renderRoutePanelVisualParams();
 }
 function renderSelectedRouteTagRows(): void {
   const list = document.getElementById('route-tags');
@@ -22179,6 +22302,7 @@ function commitSelectedRouteTagEdit(field: string): void {
   });
   render();
   updateRoutePanel();
+  renderRoutePanelVisualParams();
 }
 function addSelectedRouteTag(): void {
   selectedRouteTagRows.push({ key: '', value: '' });
@@ -22210,6 +22334,7 @@ function syncRouteTagsView(force = false): void {
   selectedRouteTagRows = [];
   addBtn?.classList.remove('hidden');
   renderRouteTags();
+  renderRoutePanelVisualParams();
 }
 function addRouteTag(): void {
   const row: RouteTagRow = { key: '', value: '' };

@@ -4022,7 +4022,6 @@ body:not(.pro-ui) #road-node-edit .road-node-panel .actions { gap: 8px; }
 body:not(.pro-ui) #road-node-edit .road-node-art { max-width: 100%; height: auto; border-radius: 10px; }
 
 /* Простой режим: графический редактор параметров маршрута на финальном экране */
-body:not(.pro-ui) .finish-raw-tags { display: none !important; }
 .route-visual-params { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 6px; }
 .route-visual-group { display: flex; flex-direction: column; gap: 4px; }
 .route-visual-label { color: var(--muted); font-size: 10px; }
@@ -4045,3 +4044,5 @@ body:not(.pro-ui) .route-visual-fields input { min-height: 44px; padding: 9px 10
 body:not(.pro-ui) .finish-interval-row { grid-template-columns: 1fr 130px; font-size: 12px; color: #aebbd2; }
 body:not(.pro-ui) .finish-interval-row input { min-height: 44px; padding: 9px 10px; border-radius: 10px; border-width: 2px; font-size: 14px; font-weight: 600; border-color: #334764; background: #101b2c; }
 body:not(.pro-ui) #road-insert-toggle, body:not(.pro-ui) #road-node-move, body:not(.pro-ui) #road-node-delete { display: none !important; }
+
+#route-visual-params { margin-bottom: 8px; }
