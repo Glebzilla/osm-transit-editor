@@ -11344,12 +11344,18 @@ function render(): void {
 }
 
 async function loadArea(bbox: BBox, auto = false): Promise<void> {
+  // Во время записи/редактирования граф уже используется DriveController: подмена
+  // data и refreshGraph(true) оставили бы контроллер со старым графом, и новые
+  // улицы (загруженные префетчем/ensureRoads) не появлялись бы на развилках.
+  if (driving) return;
   const seq = ++loadSeq;
   loading = true;
   setStatus(auto ? 'Авто-загрузка области…' : 'Загрузка области из OSM…', 'loading');
   try {
     const loaded = await fetchBBox(bbox);
     if (seq !== loadSeq) return;
+    // Загрузка могла начаться до старта записи — пока едем, граф не подменяем.
+    if (driving) return;
     data = loaded;
     maybeResolveCityForView((bbox.south + bbox.north) / 2, (bbox.west + bbox.east) / 2);
     const loadedRelationIds = new Set(loaded.relations.keys());
@@ -11501,6 +11507,7 @@ function sameBBox(a: BBox, b: BBox): boolean {
 }
 
 function scheduleAutoLoad(): void {
+  if (driving) return;
   if (!followEl.checked) return;
   // пока идёт загрузка (на медленном интернете это долго) — не теряем запрос,
   // а повторим его сразу после завершения текущего
@@ -11511,6 +11518,7 @@ function scheduleAutoLoad(): void {
   if (autoTimer !== undefined) window.clearTimeout(autoTimer);
   autoTimer = window.setTimeout(() => {
     autoTimer = undefined;
+    if (driving) return;
     if (!followEl.checked) return;
     const bbox = bboxFromInputs();
     if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
