@@ -251,6 +251,11 @@ export class DriveController {
   private speedFactor = 10;
   /** Бесконечная скорость: не плавно ехать, а сразу прыгать к концу ребра/следующей развилке. */
   private teleport = false;
+  /** Кэш продолжения текущей дороги и ближайших расстояний до дорог (иначе перебор всех рёбер на каждый кадр). */
+  private continuationCacheKey = '';
+  private continuationCacheEdges: GraphEdge[] = [];
+  private nearestRoadCache = new Map<string, number>();
+  private nearestRoadCacheGraphSize = -1;
   private junction: TurnOption[] | null = null;
   private near: NearStop | null = null;
   private wrongWay = false;
@@ -948,6 +953,8 @@ export class DriveController {
    * подсвечивались бы ещё до поворота.
    */
   private continuationEdges(): GraphEdge[] {
+    const cacheKey = this.edge.id + '|' + this.direction + '|' + this.graph.edges.length;
+    if (cacheKey === this.continuationCacheKey) return this.continuationCacheEdges;
     const out: GraphEdge[] = [];
     const seen = new Set<string>();
     const mode = this.edge.mode;
@@ -967,7 +974,29 @@ export class DriveController {
         queue.push({ edge: next, node: next.to, heading: next.heading, depth: item.depth + 1 });
       }
     }
+    this.continuationCacheKey = cacheKey;
+    this.continuationCacheEdges = out;
     return out;
+  }
+
+  /** Расстояние до ближайшей дороги вообще (с кэшем по точке и размеру графа). */
+  private nearestRoadEdgeDistance(point: LonLat): number {
+    const graphSize = this.graph.edges.length;
+    if (graphSize !== this.nearestRoadCacheGraphSize) {
+      this.nearestRoadCache.clear();
+      this.nearestRoadCacheGraphSize = graphSize;
+    }
+    const key = Math.round(point[0] * 1e7) + ',' + Math.round(point[1] * 1e7);
+    const cached = this.nearestRoadCache.get(key);
+    if (cached !== undefined) return cached;
+    let nearest = Infinity;
+    for (const edge of this.graph.edges) {
+      if (edge.mode !== this.edge.mode) continue;
+      const d = distanceToSegment(point, edge.coords[0], edge.coords[edge.coords.length - 1]);
+      if (d < nearest) nearest = d;
+    }
+    this.nearestRoadCache.set(key, nearest);
+    return nearest;
   }
 
   /** Расстояние от точки до ближайшего ребра из набора (в метрах). */
@@ -991,12 +1020,7 @@ export class DriveController {
     const roads = this.continuationEdges();
     const own = this.distanceToEdges(point, roads);
     if (!Number.isFinite(own)) return false;
-    let nearest = Infinity;
-    for (const edge of this.graph.edges) {
-      if (edge.mode !== this.edge.mode) continue;
-      const d = distanceToSegment(point, edge.coords[0], edge.coords[edge.coords.length - 1]);
-      if (d < nearest) nearest = d;
-    }
+    const nearest = this.nearestRoadEdgeDistance(point);
     return own <= nearest + tolerance;
   }
 
@@ -1691,22 +1715,24 @@ export class DriveController {
     }
     for (const platform of this.platforms) {
       if (this.passed.has(platformKey(platform.ref))) continue;
+      // Дешёвый префильтр по расстоянию до платформы: не проверяем принадлежность
+      // дороге для сотен платформ по всему городу на каждом шаге движения.
+      if (quickDist([platform.lon, platform.lat]) > PLATFORM_RADIUS + 120) continue;
+      // Для линейной/площадной платформы берём ближайшую к автобусу точку на её геометрии.
+      const platformPoint = nearestPointOnPlatformCandidate(platform, position);
+      const dist = distanceMeters(position, platformPoint);
+      if (dist > PLATFORM_RADIUS || !onCurrentEdge(platformPoint)) continue;
       // Платформа должна относиться к текущей проезжей части: проверяем по её
       // центру/ноде, а не только по проекции на продолжение нашего ребра.
       // Иначе платформа с боковой улицы за перекрёстком подсвечивается до поворота.
       if (!this.pointBelongsToCurrentRoad([platform.lon, platform.lat], 2.5)) continue;
-      // Для линейной/площадной платформы берём ближайшую к автобусу точку на её геометрии.
-      const platformPoint = nearestPointOnPlatformCandidate(platform, position);
-      const dist = distanceMeters(position, platformPoint);
-      if (dist <= PLATFORM_RADIUS && onCurrentEdge(platformPoint)) {
-        addNear({
-          kind: 'platform',
-          label: platform.label,
-          lon: platformPoint[0],
-          lat: platformPoint[1],
-          ref: platform.ref,
-        }, dist);
-      }
+      addNear({
+        kind: 'platform',
+        label: platform.label,
+        lon: platformPoint[0],
+        lat: platformPoint[1],
+        ref: platform.ref,
+      }, dist);
     }
     // Пара stop_position + платформа всегда предлагаются вместе, даже если платформа
     // оказалась чуть за концом текущего ребра/на следующем way у перекрёстка.
