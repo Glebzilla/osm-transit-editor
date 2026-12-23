@@ -20503,6 +20503,16 @@ async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'
       const anchor: LonLat = [item.lon, item.lat];
       const plan = planAutoStopForPlatform(item.ref, anchor);
       if (plan) {
+        // Если stop_position для этой платформы уже выбран пользователем на этой стоянке
+        // (например, сначала выбрал «Стоп», потом платформу), не спрашиваем повторно
+        // про stop_position — просто включаем платформу.
+        if (plan.existingStop && drive.includedStopIds().has(plan.existingStop.node.id)) {
+          drive.includeNear(item);
+          if (!wasIncluded) recordStopDecision(item);
+          setDriveStatus('Платформа «' + item.label + '» включена — stop_position #' + plan.existingStop.node.id + ' уже выбран');
+          if (activeNear) showStop(activeNear);
+          return;
+        }
         // В простом режиме не плодим новый stop, если рядом есть существующий.
         if (!proUi) {
           drive.includeNear(item);

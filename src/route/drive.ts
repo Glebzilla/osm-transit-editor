@@ -645,6 +645,15 @@ export class DriveController {
     return this.visitIncluded.has(near) || !!this.companionStopMemberForStopNear(near);
   }
 
+  /** ID уже включённых в черновик stop_position (для согласованного выбора пары стоп+платформа). */
+  includedStopIds(): Set<number> {
+    const ids = new Set<number>();
+    for (const member of this.draft.stops) {
+      if ((member.role ?? 'stop') !== 'platform') ids.add(member.stopId);
+    }
+    return ids;
+  }
+
   /** stop_position, автоматически добавленный на этой стоянке к платформе. */
   private companionStopMemberForStopNear(near: NearStop): RouteStop | null {
     if (near.kind !== 'stop' || !near.node) return null;
