@@ -929,25 +929,63 @@ export class DriveController {
    * ребро, соединённое с текущим и с тем же направлением). Нужна у перекрёстка, когда
    * платформа/остановка фактически лежит на следующем way, а автобус ещё на предыдущем.
    */
-  /** Текущее ребро и несколько следующих рёбер той же проезжей части (общий узел, то же направление). */
+  /**
+   * Текущее ребро и следующие рёбра той же проезжей части ПО ХОДУ движения:
+   * общий узел, тот же режим и небольшой угол поворота. Крутой поворот на другую
+   * улицу сюда не попадает — иначе остановки/платформы с соседней улицы
+   * подсвечивались бы ещё до поворота.
+   */
   private continuationEdges(): GraphEdge[] {
     const out: GraphEdge[] = [];
-    const seen = new Set<GraphEdge>();
-    const queue: Array<{ edge: GraphEdge; depth: number }> = [{ edge: this.edge, depth: 0 }];
+    const seen = new Set<string>();
     const mode = this.edge.mode;
+    const startNode = this.direction === 1 ? this.edge.to : this.edge.from;
+    const queue: Array<{ edge: GraphEdge; node: GraphNode; heading: number; depth: number }> = [
+      { edge: this.edge, node: startNode, heading: this.heading(), depth: 0 },
+    ];
     while (queue.length > 0) {
       const item = queue.shift()!;
-      if (seen.has(item.edge)) continue;
-      seen.add(item.edge);
+      if (seen.has(item.edge.id)) continue;
+      seen.add(item.edge.id);
       out.push(item.edge);
       if (item.depth >= 4) continue;
-      for (const next of item.edge.to.edges) {
-        if (next.mode !== mode || seen.has(next)) continue;
-        if (Math.abs(angleDelta(item.edge.heading, next.heading)) > 60) continue;
-        queue.push({ edge: next, depth: item.depth + 1 });
+      for (const next of item.node.edges) {
+        if (next.mode !== mode || seen.has(next.id)) continue;
+        if (Math.abs(angleDelta(item.heading, next.heading)) > 55) continue;
+        queue.push({ edge: next, node: next.to, heading: next.heading, depth: item.depth + 1 });
       }
     }
     return out;
+  }
+
+  /** Расстояние от точки до ближайшего ребра из набора (в метрах). */
+  private distanceToEdges(point: LonLat, edges: GraphEdge[]): number {
+    let best = Infinity;
+    for (const edge of edges) {
+      const d = distanceToSegment(point, edge.coords[0], edge.coords[edge.coords.length - 1]);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  /**
+   * Принадлежит ли точка (остановка/центр платформы) именно текущей проезжей части,
+   * а не соседней улице, даже если та проходит рядом с перекрёстком.
+   * Сравниваем расстояние до текущей дороги с расстоянием до ближайшей дороги вообще:
+   * у остановки на боковой улице ближайшая дорога — эта боковая улица, поэтому не наша.
+   * tolerance — запас на платформу, стоящую в стороне от своей проезжей части.
+   */
+  private pointBelongsToCurrentRoad(point: LonLat, tolerance: number): boolean {
+    const roads = this.continuationEdges();
+    const own = this.distanceToEdges(point, roads);
+    if (!Number.isFinite(own)) return false;
+    let nearest = Infinity;
+    for (const edge of this.graph.edges) {
+      if (edge.mode !== this.edge.mode) continue;
+      const d = distanceToSegment(point, edge.coords[0], edge.coords[edge.coords.length - 1]);
+      if (d < nearest) nearest = d;
+    }
+    return own <= nearest + tolerance;
   }
 
   projectOnCurrentOrContinuation(point: LonLat): { point: LonLat; dist: number; wayId: number; nodeA: number; nodeB: number } | null {
@@ -971,24 +1009,10 @@ export class DriveController {
    * дорога того же типа; иначе стоп остался на старой проезжей части.
    */
   isStopOnCurrentRoad(point: LonLat): boolean {
-    const own = this.projectOnCurrentEdge(point);
-    if (!own) return false;
-    if (own.dist <= 2) return true;
-    let nearest = Infinity;
-    for (const edge of this.graph.edges) {
-      if (edge.mode !== this.edge.mode) continue;
-      const d = distanceToSegment(point, edge.coords[0], edge.coords[1]);
-      if (d < nearest) nearest = d;
-    }
-    if (own.dist <= nearest + 0.5) return true;
-    // Стоп стоит на продолжении той же проезжей части (следующие way с общим узлом и
-    // тем же направлением), а не на параллельной полосе или другой улице.
-    for (const edge of this.continuationEdges()) {
-      for (let i = 1; i < edge.coords.length; i++) {
-        if (distanceToSegment(point, edge.coords[i - 1], edge.coords[i]) <= 2) return true;
-      }
-    }
-    return false;
+    // Недостаточно «в пределах 2 м от линии»: на перекрёстке остановка с боковой
+    // улицы может быть в метре от нашей проезжей части. Проверяем, что ближайшая
+    // к ней дорога — именно текущая (или её прямое продолжение).
+    return this.pointBelongsToCurrentRoad(point, 0.75);
   }
 
   /** Закончить выбор у остановки («Ехать далее»): все объекты считаются пройденными, едем. */
@@ -1645,11 +1669,14 @@ export class DriveController {
     }
     for (const platform of this.platforms) {
       if (this.passed.has(platformKey(platform.ref))) continue;
+      // Платформа должна относиться к текущей проезжей части: проверяем по её
+      // центру/ноде, а не только по проекции на продолжение нашего ребра.
+      // Иначе платформа с боковой улицы за перекрёстком подсвечивается до поворота.
+      if (!this.pointBelongsToCurrentRoad([platform.lon, platform.lat], 2.5)) continue;
       // Для линейной/площадной платформы берём ближайшую к автобусу точку на её геометрии.
       const platformPoint = nearestPointOnPlatformCandidate(platform, position);
-      if (!onCurrentEdge(platformPoint)) continue;
       const dist = distanceMeters(position, platformPoint);
-      if (dist <= PLATFORM_RADIUS) {
+      if (dist <= PLATFORM_RADIUS && onCurrentEdge(platformPoint)) {
         addNear({
           kind: 'platform',
           label: platform.label,
@@ -1690,7 +1717,7 @@ export class DriveController {
         && stop.platform && stop.platform.type === ref.type && stop.platform.id === ref.id);
       if (!linkedStop) continue;
       const dist = distanceMeters(position, [linkedStop.lon, linkedStop.lat]);
-      if (dist <= 80) {
+      if (dist <= 80 && this.isStopOnCurrentRoad([linkedStop.lon, linkedStop.lat])) {
         addNear({
           kind: 'stop',
           label: linkedStop.label,
