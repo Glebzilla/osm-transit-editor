@@ -45,6 +45,8 @@ const MAX_SUBWAY_PER_ROUTE = 18;
 const MAX_FIGURES_PER_ROUTE = 14;
 const MIN_PATH_METERS = 25;
 const BALL_RADIUS = 0.62;
+/** Смещение модельки вправо (или влево при левостороннем движении) от оси двухсторонней улицы, м. */
+const LANE_OFFSET_M = 1.75;
 /** Длина кузова, м (от -6 до +6 по Z). */
 const BODY_HALF_LENGTH = 6;
 /** Подъём ступней/колёс фигурки над землёй, м (чтобы не тонули в подложке). */
@@ -960,6 +962,8 @@ interface FleetPath {
   unit: number;
   /** Расстояния вдоль пути до остановок маршрута, м (отсортированы). */
   stops: number[];
+  /** 1 — отрезок по двухсторонней улице (модельку нужно смещать к своей стороне), 0 — oneway. */
+  segmentTwoWay: Uint8Array;
 }
 
 interface FleetVehicle {
@@ -1091,7 +1095,7 @@ function pointSegmentDistance(px: number, py: number, ax: number, ay: number, bx
   return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
 }
 
-function longestLine(lines: RouteLineDetailed[]): { coords: LonLat[]; segmentLevels: number[]; length: number } | null {
+function longestLine(lines: RouteLineDetailed[]): { coords: LonLat[]; segmentLevels: number[]; segmentOneway: boolean[]; length: number } | null {
   let best: RouteLineDetailed | null = null;
   let bestLen = 0;
   for (const line of lines) {
@@ -1104,7 +1108,7 @@ function longestLine(lines: RouteLineDetailed[]): { coords: LonLat[]; segmentLev
       best = line;
     }
   }
-  return best ? { coords: best.coords, segmentLevels: best.segmentLevels, length: bestLen } : null;
+  return best ? { coords: best.coords, segmentLevels: best.segmentLevels, segmentOneway: best.segmentOneway ?? [], length: bestLen } : null;
 }
 
 /**
@@ -1132,6 +1136,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private rafLastTs = 0;
   private rafFrameCount = 0;
   private startTime = 0;
+  /** Левостороннее движение в стране: на двухсторонних улицах смещаем модельки влево. */
+  private leftHandTraffic = false;
   /** Множитель скорости из чипов «Просмотра» (1 = обычная). */
   private speedFactor = 1;
   private lastPoseTime = 0;
@@ -1240,7 +1246,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
   /** Пересобирает модели только если изменились маршруты, их геометрия или цвета из OSM. */
   setData(data: OsmData, groups: RouteGroup[]): void {
     const sigParts: string[] = [];
-    const candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null; stops: LonLat[] }[] = [];
+    const candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; segmentOneway: boolean[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null; stops: LonLat[] }[] = [];
     for (const group of groups) {
       const lines = routeLinesDetailed(group.relation, data);
       let lineCount = 0;
@@ -1281,11 +1287,13 @@ export class Fleet3DLayer implements CustomLayerInterface {
       // Мосты (layer>0): транспорт поднимается на высоту моста с плавными рампами.
       let elevatedCoords: LonLat[] | null = null;
       let elevations: number[] | null = null;
+      let elevatedOneway: boolean[] = [];
       let elevationKey = '';
       if (best) {
         const elevated = elevateRouteLine(best.coords, best.segmentLevels);
         elevatedCoords = elevated.coords;
         elevations = elevated.elevations;
+        elevatedOneway = elevated.segmentSources.map((src) => best.segmentOneway?.[src] === true);
         if (elevated.maxElevation > 0 || elevated.minElevation < 0) {
           elevationKey = Math.round(elevated.maxElevation * 10) + ':'
             + Math.round(elevated.minElevation * 10) + ':' + elevated.coords.length;
@@ -1298,10 +1306,11 @@ export class Fleet3DLayer implements CustomLayerInterface {
         livery.body, livery.roof ?? '', lineCount, points, Math.round(length),
         group.mode === 'rail' ? railTrainKind(group, data) ?? '' : '', elevationKey,
         stopPointsAll.length + ':' + stopHash,
+        (best?.segmentOneway ?? []).map((flag) => flag ? '1' : '0').join(''),
       ].join(':'));
       if (best && best.length >= MIN_PATH_METERS && elevatedCoords && elevations) {
         const railKind = group.mode === 'rail' ? railTrainKind(group, data) : null;
-        candidates.push({ group, coords: elevatedCoords, elevations, length: best.length, livery, railKind, stops: stopPointsAll });
+        candidates.push({ group, coords: elevatedCoords, elevations, segmentOneway: elevatedOneway, length: best.length, livery, railKind, stops: stopPointsAll });
       }
     }
     const signature = sigParts.join('|');
@@ -1311,24 +1320,28 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
-  private buildPath(coords: LonLat[], elevations: number[], stops: LonLat[] = []): FleetPath | null {
+  private buildPath(coords: LonLat[], elevations: number[], stops: LonLat[] = [], segmentOneway: boolean[] = []): FleetPath | null {
     const n = coords.length;
     const xs = new Float64Array(n);
     const ys = new Float64Array(n);
     const alts = new Float64Array(n);
     const cum = new Float64Array(n);
+    const segmentTwoWay = new Uint8Array(Math.max(0, n - 1));
     let total = 0;
     for (let i = 0; i < n; i++) {
       const m = MercatorCoordinate.fromLngLat(coords[i] as [number, number], 0);
       xs[i] = m.x - this.origin.x;
       ys[i] = m.y - this.origin.y;
       alts[i] = elevations[i] ?? 0;
-      if (i > 0) total += distanceMeters(coords[i - 1], coords[i]);
+      if (i > 0) {
+        total += distanceMeters(coords[i - 1], coords[i]);
+        segmentTwoWay[i - 1] = segmentOneway[i - 1] === true ? 0 : 1;
+      }
       cum[i] = total;
     }
     if (total < MIN_PATH_METERS) return null;
     const m0 = MercatorCoordinate.fromLngLat(coords[0] as [number, number], 0);
-    const path: FleetPath = { xs, ys, alts, cum, total, unit: m0.meterInMercatorCoordinateUnits(), stops: [] };
+    const path: FleetPath = { xs, ys, alts, cum, total, unit: m0.meterInMercatorCoordinateUnits(), stops: [], segmentTwoWay };
     // Остановки маршрута проецируем на путь и храним расстояния вдоль него.
     const stopDistances: number[] = [];
     for (const stop of stops) {
@@ -1450,7 +1463,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     return best;
   }
 
-  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null; stops: LonLat[] }[]): void {
+  private rebuild(candidates: { group: RouteGroup; coords: LonLat[]; elevations: number[]; segmentOneway: boolean[]; length: number; livery: VehicleLivery; railKind: RailTrainKind | null; stops: LonLat[] }[]): void {
     const now = performance.now();
     // Запоминаем, где были модельки до пересборки: ведомая не должна «прыгать» на старт.
     this.updatePoses(now);
@@ -1465,7 +1478,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.clearVehicles();
     this.startTime = now;
     for (const candidate of candidates) {
-      const path = this.buildPath(candidate.coords, candidate.elevations, candidate.stops);
+      const path = this.buildPath(candidate.coords, candidate.elevations, candidate.stops, candidate.segmentOneway);
       if (!path) continue;
       const firstKind = vehicleKindForGroup(candidate.group, 0, candidate.railKind);
       const railTrain = isRailTrainKind(firstKind);
@@ -1728,6 +1741,15 @@ export class Fleet3DLayer implements CustomLayerInterface {
     this.speedFactor = Math.max(0.05, factor);
   }
 
+  /** Страна с левосторонним движением: смещение на двухсторонних улицах влево. */
+  setLeftHandTraffic(on: boolean): void {
+    if (this.leftHandTraffic === on) return;
+    this.leftHandTraffic = on;
+    this.lastPoseTime = performance.now();
+    this.updatePoses(this.lastPoseTime);
+    this.map?.triggerRepaint();
+  }
+
   /** Пауза общего слоя транспорта (кнопка ⏸ внизу). */
   setPaused(on: boolean): void {
     if (this.paused === on) return;
@@ -1797,8 +1819,23 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const f = seg > 1e-9 ? Math.max(0, Math.min(1, (d - path.cum[i - 1]) / seg)) : 0;
       const dx = path.xs[i] - path.xs[i - 1];
       const dy = path.ys[i] - path.ys[i - 1];
-      const gx = path.xs[i - 1] + dx * f;
-      const gy = path.ys[i - 1] + dy * f;
+      let gx = path.xs[i - 1] + dx * f;
+      let gy = path.ys[i - 1] + dy * f;
+      // На двухсторонней улице (не oneway) разводим встречные потоки по своим
+      // сторонам: в правостороннем движении — правее курса, в левостороннем — левее.
+      const isRoadVehicle = vehicle.kind === 'bus' || vehicle.kind === 'trolleybus';
+      if (isRoadVehicle && path.segmentTwoWay[i - 1] === 1 && seg > 1e-9) {
+        const len = Math.hypot(dx, dy);
+        if (len > 1e-12) {
+          const side = this.leftHandTraffic ? -1 : 1;
+          // В Mercator Y растёт на юг; правая нормаль к (dx,dy) — (-dy, dx).
+          const nx = (-dy / len) * side;
+          const ny = (dx / len) * side;
+          const shift = LANE_OFFSET_M * path.unit;
+          gx += nx * shift;
+          gy += ny * shift;
+        }
+      }
       // Высота над землёй: мосты >0, тоннели/подземные уровни <0 (рампа сглажена в профиле пути).
       const alt0 = path.alts[i - 1] ?? 0;
       const alt1 = path.alts[i] ?? 0;

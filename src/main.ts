@@ -222,11 +222,14 @@ const stopAmenities3d = (pixelLayers ? pixelLayers.amenities : new modules3d!.am
 const stopDomes3d = (pixelLayers ? pixelLayers.domes : new modules3d!.domes.StopDomes3DLayer()) as unknown as StopDomes3DLayer;
 // Плоские фигурки (фонари/вышки/ЛЭП, растительность, водонапорные башни) — общие для 3D и 2D.
 const flatSymbols = new FlatSymbolsManager(map as never);
-// В 2D-режиме полосы маршрутов зеркальны для стран с левосторонним движением.
-if (pixelLayers) {
+// Страны с левосторонним движением: полосы 2D-линий и смещение моделек
+// на двухсторонних улицах зеркальны (влево вместо вправо).
+{
   let storedCountry = '';
   try { storedCountry = (localStorage.getItem('otc.countryCode') ?? '').trim().toLowerCase(); } catch { /* ignore */ }
-  pixelLayers.routes.setLeftHandTraffic(isLeftHandTrafficCountry(storedCountry));
+  const leftHand = isLeftHandTrafficCountry(storedCountry);
+  pixelLayers?.routes.setLeftHandTraffic(leftHand);
+  fleet3d.setLeftHandTraffic(leftHand);
 }
 let activeDomePoints: StopDomePoint[] = [];
 let draftDomePoints: StopDomePoint[] = [];
@@ -1118,7 +1121,9 @@ function setDetectedCountry(code: string | null | undefined): void {
   if (!/^[a-z]{2}$/.test(cc) || cc === detectedCountryCode) return;
   detectedCountryCode = cc;
   try { localStorage.setItem(COUNTRY_KEY, cc); } catch { /* не критично */ }
-  pixelLayers?.routes.setLeftHandTraffic(isLeftHandTrafficCountry(cc));
+  const leftHand = isLeftHandTrafficCountry(cc);
+  pixelLayers?.routes.setLeftHandTraffic(leftHand);
+  fleet3d.setLeftHandTraffic(leftHand);
   refreshRouteTagPlaceholders();
   drawRouteFace();
   const nameBox = document.getElementById('finish-name');

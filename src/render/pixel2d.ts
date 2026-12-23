@@ -1,11 +1,13 @@
 import type { LonLat, OsmData, OsmRelation } from '../osm/types';
 import { localizedName } from '../maplang';
 import { distanceMeters, wayCoords } from '../osm/types';
-import { railTrainKind, routeLines, type RailTrainKind, type RouteGroup } from '../osm/geo';
+import { railTrainKind, routeLines, routeLinesDetailed, type RailTrainKind, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
 import { liveryForGroup } from './livery';
 import type { Map2D } from './map2d';
 
 function clamp(v: number, min: number, max: number): number { return Math.max(min, Math.min(max, v)); }
+/** Смещение модельки от оси двухсторонней улицы к своей стороне движения, м. */
+const LANE_OFFSET_M = 1.75;
 function hexColor(value: number): string {
   return '#' + (value & 0xffffff).toString(16).padStart(6, '0');
 }
@@ -52,6 +54,15 @@ function longestLine(lines: LonLat[][]): LonLat[] | null {
   for (const line of lines) {
     if (!line || line.length < 2) continue;
     const { total } = cumulative(line);
+    if (total > bestLen) { bestLen = total; best = line; }
+  }
+  return best;
+}
+function longestDetailedLine(lines: RouteLineDetailed[]): RouteLineDetailed | null {
+  let best: RouteLineDetailed | null = null; let bestLen = -1;
+  for (const line of lines) {
+    if (!line || line.coords.length < 2) continue;
+    const { total } = cumulative(line.coords);
     if (total > bestLen) { bestLen = total; best = line; }
   }
   return best;
@@ -843,6 +854,7 @@ interface FleetVehicle2D {
   ref: string;
   bulbs: string[];
   railKind: RailTrainKind | null;
+  segmentOneway: boolean[];
 }
 
 export class PixelFleetLayer {
@@ -855,19 +867,26 @@ export class PixelFleetLayer {
   private speedFactor = 0.4;
   private vehicles: FleetVehicle2D[] = [];
   private followedId: string | null = null;
+  private leftHandTraffic = false;
 
   constructor(map: Map2D) { this.map = map; }
   setVisible(on: boolean): void { this.visible = on; this.map.requestRender(); }
   setPaused(on: boolean): void { this.paused = on; this.map.requestRender(); }
   setSpeedFactor(factor: number): void { this.speedFactor = clamp(factor, 0.05, 20); }
   setFollowed(id: string | null): void { this.followedId = id; this.map.requestRender(); }
+  setLeftHandTraffic(on: boolean): void {
+    if (this.leftHandTraffic === on) return;
+    this.leftHandTraffic = on;
+    this.map.requestRender();
+  }
   setData(data: OsmData, groups: RouteGroup[]): void {
     const prevDistances = new Map(this.vehicles.map((v) => [v.id, v.distance]));
     this.vehicles = [];
     for (const group of groups) {
-      const lines = routeLines(group.relation, data);
-      const line = longestLine(lines);
-      if (!line) continue;
+      const detailed = longestDetailedLine(routeLinesDetailed(group.relation, data));
+      if (!detailed) continue;
+      const line = detailed.coords;
+      const segmentOneway = detailed.segmentOneway ?? [];
       const { cum, total } = cumulative(line);
       if (total < 30) continue;
       const count = total > 3500 ? 2 : 1;
@@ -904,6 +923,7 @@ export class PixelFleetLayer {
           ref,
           bulbs,
           railKind,
+          segmentOneway,
         });
       }
     }
@@ -916,11 +936,42 @@ export class PixelFleetLayer {
     }
     return true;
   }
+  /** Положение модельки с боковым смещением на двухсторонней улице (кроме oneway). */
+  private fleetPose(v: FleetVehicle2D): { lon: number; lat: number; heading: number } {
+    const base = pointOnPolyline(v.coords, v.cum, v.distance);
+    const isRoad = v.kind === 'bus' || v.kind === 'trolleybus';
+    if (!isRoad || v.coords.length < 2 || v.total <= 0) return base;
+    const d = ((v.distance % v.total) + v.total) % v.total;
+    let lo = 0; let hi = v.cum.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (v.cum[mid] <= d) lo = mid; else hi = mid;
+    }
+    if (v.segmentOneway[lo] === true) return base;
+    const a = v.coords[lo]; const b = v.coords[hi];
+    if (!a || !b) return base;
+    const latRad = ((a[1] + b[1]) / 2) * Math.PI / 180;
+    const kx = 111320 * Math.cos(latRad);
+    const ky = 110540;
+    const dx = (b[0] - a[0]) * kx;
+    const dy = (b[1] - a[1]) * ky;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) return base;
+    const side = this.leftHandTraffic ? -1 : 1;
+    // В географических координатах (X восток, Y север) правая нормаль к курсу — (dy, -dx).
+    const rx = (dy / len) * side;
+    const ry = (-dx / len) * side;
+    return {
+      lon: base.lon + (rx * LANE_OFFSET_M) / Math.max(1, kx),
+      lat: base.lat + (ry * LANE_OFFSET_M) / ky,
+      heading: base.heading,
+    };
+  }
   followState(): { id: string; key: string; index: number; lon: number; lat: number; heading: number; distance: number; total: number } | null {
     if (!this.followedId) return null;
     const v = this.vehicles.find((item) => item.id === this.followedId);
     if (!v) return null;
-    const pose = pointOnPolyline(v.coords, v.cum, v.distance);
+    const pose = this.fleetPose(v);
     return { id: v.id, key: v.key, index: v.index, lon: pose.lon, lat: pose.lat, heading: pose.heading, distance: v.distance, total: v.total };
   }
   pickVehicle(clientX: number, clientY: number, radiusPx = 24): { id: string; key: string; index: number; distancePx: number } | null {
@@ -930,7 +981,7 @@ export class PixelFleetLayer {
     const py = clientY - rect.top;
     let best: { id: string; key: string; index: number; distancePx: number } | null = null;
     for (const v of this.vehicles) {
-      const pose = pointOnPolyline(v.coords, v.cum, v.distance);
+      const pose = this.fleetPose(v);
       const pt = this.map.project([pose.lon, pose.lat]);
       const d = Math.hypot(pt.x - px, pt.y - py);
       if (d > Math.max(radiusPx, 14)) continue;
@@ -946,7 +997,7 @@ export class PixelFleetLayer {
     const prevSmooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
     for (const v of this.vehicles) {
-      const pose = pointOnPolyline(v.coords, v.cum, v.distance);
+      const pose = this.fleetPose(v);
       const pt = map.project([pose.lon, pose.lat]);
       const transit = v.kind === 'bus' || v.kind === 'trolleybus' || v.kind === 'tram' || v.kind === 'rail' || v.kind === 'subway';
       if (!transit) {

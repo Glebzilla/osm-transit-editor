@@ -77,6 +77,18 @@ export interface RouteLineDetailed {
   coords: LonLat[];
   /** Уровень OSM layer для каждого отрезка coords[i] → coords[i+1] (длина = coords.length - 1). */
   segmentLevels: number[];
+  /** Односторонний ли way у каждого отрезка (true — oneway, смещать модельки не нужно). */
+  segmentOneway: boolean[];
+}
+
+/** Является ли way односторонним по тегам OSM (включая неявные oneway). */
+export function isOneWayRoadTags(tags: Record<string, string>): boolean {
+  const raw = (tags.oneway ?? '').trim().toLowerCase();
+  if (raw === 'no' || raw === 'false' || raw === '0') return false;
+  if (raw === 'yes' || raw === '1' || raw === 'true' || raw === '-1' || raw === 'reverse') return true;
+  if ((tags.junction ?? '').trim().toLowerCase() === 'roundabout') return true;
+  if (tags.highway === 'motorway' || tags.highway === 'motorway_link') return true;
+  return false;
 }
 
 /** Линии маршрута вместе с уровнями (мосты/тоннели) по каждому отрезку. */
@@ -84,11 +96,13 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
   const lines: RouteLineDetailed[] = [];
   let currentCoords: LonLat[] = [];
   let currentLevels: number[] = [];
+  let currentOneway: boolean[] = [];
 
   const flush = () => {
-    if (currentCoords.length > 1) lines.push({ coords: currentCoords, segmentLevels: currentLevels });
+    if (currentCoords.length > 1) lines.push({ coords: currentCoords, segmentLevels: currentLevels, segmentOneway: currentOneway });
     currentCoords = [];
     currentLevels = [];
+    currentOneway = [];
   };
 
   const firstStop = relation.members.find((member) =>
@@ -122,12 +136,14 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
     }
 
     const level = wayElevationLevel(way.tags);
+    const oneway = isOneWayRoadTags(way.tags);
     for (const coord of coords) {
       if (currentCoords.length === 0) {
         currentCoords.push(coord);
       } else {
         currentCoords.push(coord);
         currentLevels.push(level);
+        currentOneway.push(oneway);
       }
     }
   }

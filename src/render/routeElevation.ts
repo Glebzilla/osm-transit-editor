@@ -25,6 +25,8 @@ export interface ElevatedRouteLine {
   maxElevation: number;
   /** Самая глубокая точка профиля (отрицательная или 0). */
   minElevation: number;
+  /** Для каждого отрезка coords[k]→coords[k+1] — индекс исходного отрезка маршрута. */
+  segmentSources: number[];
 }
 
 function smoothstep(t: number): number {
@@ -68,6 +70,7 @@ export function elevateRouteLine(coords: LonLat[], segmentLevels: number[]): Ele
     elevations: new Array(n).fill(0),
     maxElevation: 0,
     minElevation: 0,
+    segmentSources: Array.from({ length: Math.max(0, n - 1) }, (_, i) => i),
   });
   if (n < 2) return flat();
   const cum = new Array<number>(n).fill(0);
@@ -119,9 +122,10 @@ export function elevateRouteLine(coords: LonLat[], segmentLevels: number[]): Ele
 
   const outCoords: LonLat[] = [];
   const outElevations: number[] = [];
+  const outSegmentSources: number[] = [];
   let maxElevation = 0;
   let minElevation = 0;
-  const pushPoint = (coord: LonLat, elevation: number): void => {
+  const pushPoint = (coord: LonLat, elevation: number, sourceSegment?: number): void => {
     const last = outCoords[outCoords.length - 1];
     if (last && distanceMeters(last, coord) < 1e-4) {
       outElevations[outElevations.length - 1] = elevation;
@@ -129,6 +133,7 @@ export function elevateRouteLine(coords: LonLat[], segmentLevels: number[]): Ele
       if (elevation < minElevation) minElevation = elevation;
       return;
     }
+    if (sourceSegment !== undefined && outCoords.length > 0) outSegmentSources.push(sourceSegment);
     outCoords.push(coord);
     outElevations.push(elevation);
     if (elevation > maxElevation) maxElevation = elevation;
@@ -143,7 +148,7 @@ export function elevateRouteLine(coords: LonLat[], segmentLevels: number[]): Ele
     const b = coords[i + 1];
     if (i === 0) pushPoint([a[0], a[1]], heightAt(0));
     if (len < 1e-6) {
-      pushPoint([b[0], b[1]], heightAt(s1));
+      pushPoint([b[0], b[1]], heightAt(s1), i);
       continue;
     }
     const level = segmentLevels[i] ?? 0;
@@ -162,12 +167,12 @@ export function elevateRouteLine(coords: LonLat[], segmentLevels: number[]): Ele
       for (const s of sorted) {
         if (s <= s0 + 1e-6) continue;
         const t = (s - s0) / len;
-        pushPoint(interpolateCoord(a, b, t), heightAt(s));
+        pushPoint(interpolateCoord(a, b, t), heightAt(s), i);
       }
     } else {
       const elevation = isStructure ? heightAt(s1) : 0;
-      pushPoint([b[0], b[1]], elevation);
+      pushPoint([b[0], b[1]], elevation, i);
     }
   }
-  return { coords: outCoords, elevations: outElevations, maxElevation, minElevation };
+  return { coords: outCoords, elevations: outElevations, maxElevation, minElevation, segmentSources: outSegmentSources };
 }
