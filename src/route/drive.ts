@@ -926,8 +926,7 @@ export class DriveController {
 
   /** way и два соседних узла текущего ребра — куда вставить автосозданную остановку. */
   currentEdgeAttachInfo(): { wayId: number; nodeA: number; nodeB: number } {
-    const parse = (id: string): number => Number(id.replace(/^n/, ''));
-    return { wayId: this.edge.wayId, nodeA: parse(this.edge.from.id), nodeB: parse(this.edge.to.id) };
+    return { wayId: this.edge.wayId, nodeA: this.edge.wayNodeA, nodeB: this.edge.wayNodeB };
   }
 
   /** Нормальная проекция точки на текущее ребро дороги, по которому едем. */
@@ -1025,13 +1024,12 @@ export class DriveController {
   }
 
   projectOnCurrentOrContinuation(point: LonLat): { point: LonLat; dist: number; wayId: number; nodeA: number; nodeB: number } | null {
-    const parseId = (id: string): number => Number(id.replace(/^n/, ''));
     let best: { point: LonLat; dist: number; wayId: number; nodeA: number; nodeB: number } | null = null;
     for (const edge of this.continuationEdges()) {
       for (let i = 1; i < edge.coords.length; i++) {
         const hit = nearestPointOnSegment(point, edge.coords[i - 1], edge.coords[i]);
         if (!best || hit.dist < best.dist) {
-          best = { point: hit.point, dist: hit.dist, wayId: edge.wayId, nodeA: parseId(edge.from.id), nodeB: parseId(edge.to.id) };
+          best = { point: hit.point, dist: hit.dist, wayId: edge.wayId, nodeA: edge.wayNodeA, nodeB: edge.wayNodeB };
         }
       }
     }

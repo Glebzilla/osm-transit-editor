@@ -358,14 +358,36 @@ function waySegmentFraction(nodes: Map<number, OsmNode>, aId: number, bId: numbe
   return Math.max(0, Math.min(1, (px * bx + py * by) / len2));
 }
 
-/** Вставить узлы остановок в список узлов way (между соседними nodeA и nodeB). */
+/** Вставить узлы остановок в список узлов way (между соседними nodeA и nodeB или в ближайший сегмент way). */
 function insertStopsIntoWayNodes(
   baseNodes: number[],
   nodes: Map<number, OsmNode>,
   items: Array<{ stop: CreatedStop; nodeA: number; nodeB: number }>,
 ): number[] | null {
   const bySegment = new Map<number, Array<{ t: number; stop: CreatedStop }>>();
+  const nearestSegmentFor = (point: LonLat): { segIndex: number; t: number; dist: number } | null => {
+    const kx = 111320 * Math.cos((point[1] * Math.PI) / 180);
+    const ky = 110540;
+    let best: { segIndex: number; t: number; dist: number } | null = null;
+    for (let i = 0; i < baseNodes.length - 1; i++) {
+      const a = nodes.get(baseNodes[i]);
+      const b = nodes.get(baseNodes[i + 1]);
+      if (!a || !b) continue;
+      const ax = (a.lon - point[0]) * kx;
+      const ay = (a.lat - point[1]) * ky;
+      const bx = (b.lon - point[0]) * kx;
+      const by = (b.lat - point[1]) * ky;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+      const dist = Math.hypot(ax + t * dx, ay + t * dy);
+      if (!best || dist < best.dist) best = { segIndex: i, t, dist };
+    }
+    return best;
+  };
   for (const item of items) {
+    if (baseNodes.includes(item.stop.tempId)) continue;
     let segIndex = -1;
     for (let i = 0; i < baseNodes.length - 1; i++) {
       const n1 = baseNodes[i];
@@ -374,6 +396,12 @@ function insertStopsIntoWayNodes(
         segIndex = i;
         break;
       }
+    }
+    // Если way уже разрезан (например, виртуальным пересечением или другой остановкой),
+    // исходной пары nodeA-nodeB может не быть — вставляем в ближайший сегмент этого way.
+    if (segIndex < 0) {
+      const near = nearestSegmentFor([item.stop.lon, item.stop.lat]);
+      if (near && near.dist <= 20) segIndex = near.segIndex;
     }
     if (segIndex < 0) continue;
     // Пропускаем только почти точное совпадение с концом сегмента (< 5 см). Раньше порог
@@ -409,6 +437,8 @@ function insertStopsIntoWayNodes(
 /**
  * Привязать автосозданные остановки к дороге: вставить их узлы в way между
  * соседними узлами ребра (включая кусок разрезанного way, если он найден).
+ * Если attachWay потерялся/устарел после резки way, остановка всё равно вставляется
+ * в ближайший подходящий way, если лежит на его линии (в пределах 2,5 м).
  * Мутирует переданные maps (вызывающий передаёт копию, если нельзя менять оригинал).
  */
 export function attachCreatedStopsToWays(target: OsmData, stops: CreatedStop[]): Set<number> {
@@ -419,14 +449,75 @@ export function attachCreatedStopsToWays(target: OsmData, stops: CreatedStop[]):
     }
     return false;
   };
+  const distanceToWay = (way: OsmWay, point: LonLat): number => {
+    const kx = 111320 * Math.cos((point[1] * Math.PI) / 180);
+    const ky = 110540;
+    let best = Infinity;
+    for (let i = 0; i < way.nodes.length - 1; i++) {
+      const na = target.nodes.get(way.nodes[i]);
+      const nb = target.nodes.get(way.nodes[i + 1]);
+      if (!na || !nb) continue;
+      const ax = (na.lon - point[0]) * kx;
+      const ay = (na.lat - point[1]) * ky;
+      const bx = (nb.lon - point[0]) * kx;
+      const by = (nb.lat - point[1]) * ky;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+      const d = Math.hypot(ax + t * dx, ay + t * dy);
+      if (d < best) best = d;
+    }
+    return best;
+  };
   const snapshot = [...target.ways.values()];
   const byWay = new Map<number, Array<{ stop: CreatedStop; nodeA: number; nodeB: number }>>();
   for (const stop of stops) {
     const att = stop.attachWay;
-    if (!att) continue;
-    let targetWay = target.ways.get(att.wayId);
-    if (!targetWay || !adjacent(targetWay, att.nodeA, att.nodeB)) {
-      targetWay = snapshot.find((way) => adjacent(way, att.nodeA, att.nodeB));
+    const point: LonLat = [stop.lon, stop.lat];
+    let targetWay: OsmWay | undefined;
+    let nodeA = att?.nodeA ?? NaN;
+    let nodeB = att?.nodeB ?? NaN;
+    if (att) {
+      const direct = target.ways.get(att.wayId);
+      if (direct && adjacent(direct, att.nodeA, att.nodeB)) targetWay = direct;
+      else targetWay = snapshot.find((way) => adjacent(way, att.nodeA, att.nodeB));
+    }
+    if (!targetWay) {
+      // Кандидаты: исходный way и куски разрезанного way, содержащие узлы исходного ребра.
+      const candidates: Array<{ way: OsmWay; limit: number }> = [];
+      if (att) {
+        const direct = target.ways.get(att.wayId);
+        if (direct) candidates.push({ way: direct, limit: 25 });
+        if (Number.isFinite(att.nodeA) && Number.isFinite(att.nodeB)) {
+          for (const way of snapshot) {
+            if (way === direct) continue;
+            if (way.nodes.includes(att.nodeA) || way.nodes.includes(att.nodeB)) candidates.push({ way, limit: 25 });
+          }
+        }
+      }
+      let best: { way: OsmWay; dist: number } | null = null;
+      for (const cand of candidates) {
+        const dist = distanceToWay(cand.way, point);
+        if (dist <= cand.limit && (!best || dist < best.dist)) best = { way: cand.way, dist };
+      }
+      // Если привязка была потеряна/битая — ищем way, на линии которого остановка лежит почти точно.
+      if (!best) {
+        for (const way of snapshot) {
+          if (!way.tags || way.nodes.length < 2) continue;
+          if (!way.tags.highway && !way.tags.railway) continue;
+          const dist = distanceToWay(way, point);
+          if (dist <= 2.5 && (!best || dist < best.dist)) best = { way, dist };
+        }
+      }
+      if (best) {
+        targetWay = best.way;
+        if (att) {
+          // Для ближайшего сегмента nodeA/nodeB будут найдены по проекции внутри insertStopsIntoWayNodes.
+          nodeA = NaN;
+          nodeB = NaN;
+        }
+      }
     }
     if (!targetWay) continue;
     if (!target.nodes.has(stop.tempId)) {
@@ -441,7 +532,7 @@ export function attachCreatedStopsToWays(target: OsmData, stops: CreatedStop[]):
     }
     let list = byWay.get(targetWay.id);
     if (!list) { list = []; byWay.set(targetWay.id, list); }
-    list.push({ stop, nodeA: att.nodeA, nodeB: att.nodeB });
+    list.push({ stop, nodeA, nodeB });
   }
   for (const [wayId, list] of byWay) {
     const way = target.ways.get(wayId);
@@ -809,7 +900,7 @@ export function buildStopsOsm(changes: StopChanges, data: OsmData): string {
 
   // Автосозданные остановки привязываем к их way: вставляем узел остановки в линию.
   const attachedWayNodes = new Map<number, number[]>();
-  const attachedStops = changes.created.filter((stop) => !!stop.attachWay);
+  const attachedStops = changes.created;
   if (attachedStops.length > 0) {
     const tempData: OsmData = {
       nodes: new Map(data.nodes),

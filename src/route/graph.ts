@@ -13,6 +13,9 @@ export interface GraphNode {
 export interface GraphEdge {
   id: string;
   wayId: number;
+  /** Узлы исходного сегмента way (соседние nd), между которыми вставляется остановка. */
+  wayNodeA: number;
+  wayNodeB: number;
   from: GraphNode;
   to: GraphNode;
   coords: LonLat[];
@@ -99,6 +102,8 @@ function segmentIntersection(a: LonLat, b: LonLat, c: LonLat, d: LonLat): { t: n
 interface GraphSegment {
   id: number;
   wayId: number;
+  wayNodeA: number;
+  wayNodeB: number;
   mode: GraphMode;
   tags: Record<string, string>;
   oneway: boolean;
@@ -200,17 +205,19 @@ export class RoadGraph {
     to: GraphNode,
     a: LonLat,
     b: LonLat,
+    wayNodeA: number,
+    wayNodeB: number,
   ): { seg: GraphSegment; added: number } {
     const length = distanceMeters(a, b);
     const heading = bearing(a, b);
     const baseId = this.edgeSeq++;
     const id = 'e' + baseId;
     const forward: GraphEdge = {
-      id: id + 'f', wayId, from, to, coords: [a, b], length, heading, mode,
+      id: id + 'f', wayId, wayNodeA, wayNodeB, from, to, coords: [a, b], length, heading, mode,
       tags, contra: reverseOnly,
     };
     const reverse: GraphEdge = {
-      id: id + 'r', wayId, from: to, to: from, coords: [b, a],
+      id: id + 'r', wayId, wayNodeA, wayNodeB, from: to, to: from, coords: [b, a],
       length, heading: (heading + 180) % 360, mode, tags, contra: oneway,
     };
     let added = 0;
@@ -228,7 +235,7 @@ export class RoadGraph {
     edgeList.push(reverse);
     added++;
     const seg: GraphSegment = {
-      id: this.segSeq++, wayId, mode, tags, oneway, reverseOnly, from, to, coords: [a, b], edges: edgeList,
+      id: this.segSeq++, wayId, wayNodeA, wayNodeB, mode, tags, oneway, reverseOnly, from, to, coords: [a, b], edges: edgeList,
     };
     this.segments.set(seg.id, seg);
     this.addSegmentToGrid(seg);
@@ -241,8 +248,8 @@ export class RoadGraph {
     this.removeSegmentEdges(seg);
     this.segments.delete(seg.id);
     const nc: LonLat = [node.lon, node.lat];
-    this.createSegment(seg.wayId, seg.tags, seg.mode, seg.oneway, seg.reverseOnly, seg.from, node, a, nc);
-    this.createSegment(seg.wayId, seg.tags, seg.mode, seg.oneway, seg.reverseOnly, node, seg.to, nc, b);
+    this.createSegment(seg.wayId, seg.tags, seg.mode, seg.oneway, seg.reverseOnly, seg.from, node, a, nc, seg.wayNodeA, seg.wayNodeB);
+    this.createSegment(seg.wayId, seg.tags, seg.mode, seg.oneway, seg.reverseOnly, node, seg.to, nc, b, seg.wayNodeA, seg.wayNodeB);
   }
   private virtualNode(point: LonLat): GraphNode {
     const lon = Math.round(point[0] * 1e7) / 1e7;
@@ -363,7 +370,7 @@ export class RoadGraph {
           const pA: LonLat = [prev.node.lon, prev.node.lat];
           const pB: LonLat = [next.node.lon, next.node.lat];
           if (pA[0] === pB[0] && pA[1] === pB[1]) continue;
-          const res = this.createSegment(way.id, way.tags, mode, oneway, reverseOnly, prev.node, next.node, pA, pB);
+          const res = this.createSegment(way.id, way.tags, mode, oneway, reverseOnly, prev.node, next.node, pA, pB, way.nodes[i - 1], way.nodes[i]);
           added += res.added;
         }
       }

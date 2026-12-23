@@ -6407,7 +6407,8 @@ async function applyFullRouteRedraw(): Promise<void> {
     const workData: OsmData = plan
       ? plan.data
       : { nodes: new Map(oldData.nodes), ways: new Map(oldData.ways), relations: new Map(oldData.relations) };
-    const routeDraft = plan ? replaceDraftWays(draft, plan) : draft;
+    const routeDraft = plan ? replaceDraftWays(draft, plan) : { ...draft, ways: draft.ways.slice() };
+    routeDraft.ways = sanitizeWaySequenceForContinuity(routeDraft.ways, workData);
     const redrawTags: Record<string, string> = isCopy ? buildCopyTags(relation, redraw.props) : { ...relation.tags };
     if (!isCopy) applyRoutePropEdits(redrawTags, relation, redraw.props);
     if (rptEnabled) delete redrawTags['public_transport:version'];
@@ -6415,8 +6416,10 @@ async function applyFullRouteRedraw(): Promise<void> {
     const redrawCircularGuess = isCircularTags(redrawTags) || isCircularRouteRelation(relation) || draftLikeCircularRoute(routeDraft);
     normalizeDraftStopAccess(routeDraft, redrawCircularGuess);
     const createdInRoute = routeDraft.stops
-      .map((member) => member.created ?? createdStops.find((item) => item.tempId === member.stopId))
-      .filter((item): item is CreatedStop => !!item && !!item.attachWay);
+      .map((member) => createdStops.find((item) => item.tempId === member.stopId)
+        ?? (member.created ? createdStops.find((item) => item.tempId === member.created!.tempId) : undefined)
+        ?? member.created)
+      .filter((item): item is CreatedStop => !!item);
     if (createdInRoute.length > 0) attachCreatedStopsToWays(workData, createdInRoute);
     let members = buildRouteDraftMembers(routeDraft, workData, rptEnabled);
     const newWayIds = new Set(members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role)).map((member) => member.ref));
@@ -8347,6 +8350,45 @@ function orientedChainFromWayIds(ids: number[], source: OsmData): RouteWayChainE
   return out;
 }
 
+/**
+ * Убирает случайные повторные вхождения way, которые разрывают линию:
+ * если без повторного way соседние way стыкуются заметно лучше, чем с ним.
+ * Нужно на случай, если в черновике/после резки затесался дубль way.
+ */
+function sanitizeWaySequenceForContinuity(ids: number[], source: OsmData): number[] {
+  const out = ids.slice();
+  for (let guard = 0; guard < 64; guard++) {
+    const existing = out.filter((id) => source.ways.has(id));
+    if (existing.length < 2) break;
+    const entries = orientedChainFromWayIds(existing, source);
+    if (entries.length !== existing.length) break;
+    const counts = new Map<number, number>();
+    for (const id of existing) counts.set(id, (counts.get(id) ?? 0) + 1);
+    let removeIndex = -1;
+    let bestGain = 0;
+    for (let i = 1; i < entries.length - 1; i++) {
+      if ((counts.get(existing[i]) ?? 0) < 2) continue;
+      const prevEnd = entries[i - 1].coords[entries[i - 1].coords.length - 1];
+      const curStart = entries[i].coords[0];
+      const curEnd = entries[i].coords[entries[i].coords.length - 1];
+      const nextStart = entries[i + 1].coords[0];
+      const gapPrev = distanceMeters(prevEnd, curStart);
+      const gapNext = distanceMeters(curEnd, nextStart);
+      const gapWithout = distanceMeters(prevEnd, nextStart);
+      const gain = gapPrev + gapNext - gapWithout;
+      if (gain > 30 && gapWithout < Math.min(gapPrev, gapNext) - 20 && gain > bestGain) {
+        bestGain = gain;
+        removeIndex = i;
+      }
+    }
+    if (removeIndex < 0) break;
+    existing.splice(removeIndex, 1);
+    out.length = 0;
+    out.push(...existing);
+  }
+  return out;
+}
+
 function freeStopPointForMember(member: RouteStop): LonLat | null {
   if (member.created) return [member.created.lon, member.created.lat];
   if ((member.role ?? 'stop') === 'platform') {
@@ -8841,6 +8883,10 @@ async function applyRouteModification(): Promise<void> {
       }
     }
 
+    // Убираем случайные повторные way, которые разрывают линию (например, дубль
+    // куска разрезанного way, попавший в середину последовательности).
+    const cleanedWays = sanitizeWaySequenceForContinuity(newWays, workData);
+    newWays.splice(0, newWays.length, ...cleanedWays);
     // Схлопываем избыточные разрезы: если маршрут в итоге использует все куски
     // исходного way подряд, возвращаем исходный way целиком (меньше правок в OSM
     // и в других маршрутах, использующих эту улицу).
@@ -22772,6 +22818,52 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
     }
     markPartialVertex(finishWay, finishPoint, neighbor);
   }
+  // Сетка по отрезкам записанного пути: путь может содержать дополнительные точки
+  // (ручной режим, виртуальные пересечения, промежуточные узлы), поэтому проверяем
+  // покрытие рёбер way геометрически, а не только точным совпадением пары точек.
+  const path = next.path;
+  const CELL_LON = 0.0008;
+  const CELL_LAT = 0.001;
+  const pathGrid = new Map<string, Array<[LonLat, LonLat]>>();
+  const oversizedPathSegs: Array<[LonLat, LonLat]> = [];
+  const addPathSeg = (a: LonLat, b: LonLat): void => {
+    const minIx = Math.floor(Math.min(a[0], b[0]) / CELL_LON);
+    const maxIx = Math.floor(Math.max(a[0], b[0]) / CELL_LON);
+    const minIy = Math.floor(Math.min(a[1], b[1]) / CELL_LAT);
+    const maxIy = Math.floor(Math.max(a[1], b[1]) / CELL_LAT);
+    if ((maxIx - minIx + 1) * (maxIy - minIy + 1) > 64) {
+      oversizedPathSegs.push([a, b]);
+      return;
+    }
+    for (let ix = minIx; ix <= maxIx; ix++) {
+      for (let iy = minIy; iy <= maxIy; iy++) {
+        const key = ix + ',' + iy;
+        let list = pathGrid.get(key);
+        if (!list) { list = []; pathGrid.set(key, list); }
+        list.push([a, b]);
+      }
+    }
+  };
+  for (let i = 1; i < path.length; i++) addPathSeg(path[i - 1], path[i]);
+  const nearPath = (point: LonLat, tol: number): boolean => {
+    const ix = Math.floor(point[0] / CELL_LON);
+    const iy = Math.floor(point[1] / CELL_LAT);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const list = pathGrid.get((ix + dx) + ',' + (iy + dy));
+        if (!list) continue;
+        for (const [a, b] of list) {
+          const p = projectOnSegmentLonLat(point[0], point[1], a, b);
+          if (distanceMeters(point, p) <= tol) return true;
+        }
+      }
+    }
+    for (const [a, b] of oversizedPathSegs) {
+      const p = projectOnSegmentLonLat(point[0], point[1], a, b);
+      if (distanceMeters(point, p) <= tol) return true;
+    }
+    return false;
+  };
   for (const wayId of next.ways) {
     const way = data.ways.get(wayId);
     if (!way || way.nodes.length < 3) continue;
@@ -22780,21 +22872,22 @@ function splitRequestsForDraft(next: RouteDraft): SplitRequest[] {
       return node ? [node.lon, node.lat] as LonLat : null;
     });
     let used = usedNodes.get(wayId);
-    for (let i = 1; i < next.path.length; i++) {
-      const a = next.path[i - 1];
-      const b = next.path[i];
-      for (let k = 1; k < coords.length; k++) {
-        const c0 = coords[k - 1];
-        const c1 = coords[k];
-        if (!c0 || !c1) continue;
-        const forward = distanceMeters(a, c0) <= 1.0 && distanceMeters(b, c1) <= 1.0;
-        const backward = distanceMeters(a, c1) <= 1.0 && distanceMeters(b, c0) <= 1.0;
-        if (!forward && !backward) continue;
-        if (!used) { used = new Set<number>(); usedNodes.set(wayId, used); }
-        used.add(k - 1);
-        used.add(k);
-        markEdge(wayId, k - 1);
+    for (let k = 1; k < coords.length; k++) {
+      const c0 = coords[k - 1];
+      const c1 = coords[k];
+      if (!c0 || !c1) continue;
+      const segLen = distanceMeters(c0, c1);
+      if (segLen < 0.05) continue;
+      const samples = segLen > 12 ? [0.25, 0.5, 0.75] : [0.5];
+      let near = 0;
+      for (const t of samples) {
+        if (nearPath(lerpLonLat(c0, c1, t), 1.5)) near++;
       }
+      if (near < Math.ceil(samples.length / 2)) continue;
+      if (!used) { used = new Set<number>(); usedNodes.set(wayId, used); }
+      used.add(k - 1);
+      used.add(k);
+      markEdge(wayId, k - 1);
     }
   }
   for (const [wayId, used] of usedNodes) {
@@ -23066,7 +23159,8 @@ async function collectChangesXml(options?: { assumeSplitConfirmed?: boolean }): 
     }, routeData));
   }
   if (draft && draft.ways.length > 0) {
-    const routeDraft = split ? replaceDraftWays(draft, split) : draft;
+    const baseRouteDraft = split ? replaceDraftWays(draft, split) : draft;
+    const routeDraft = { ...baseRouteDraft, ways: sanitizeWaySequenceForContinuity(baseRouteDraft.ways, routeData) };
     let extraWays: number[] | undefined;
     if (split) {
       const used = new Set(routeDraft.ways);
