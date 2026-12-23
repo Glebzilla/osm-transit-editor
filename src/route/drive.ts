@@ -717,10 +717,31 @@ export class DriveController {
 
   /** Пересчитать варианты после подгрузки новых дорог. */
   refreshJunction(): void {
-    if (this.state !== 'junction') return;
     const forward = this.direction === 1;
     const travelHeading = forward ? this.edge.heading : (this.edge.heading + 180) % 360;
     const prevNodeId = forward ? this.edge.from.id : this.edge.to.id;
+    if (this.state === 'waiting' && this.pendingEdge) {
+      // Мы уже встали на границе way, когда в графе была только одна ветка.
+      // Если новые дороги подгрузились позже, здесь может появиться развилка
+      // (например, боковая улица, которую не успели загрузить при телепортации).
+      const node = this.pendingEdge.from;
+      const options = this.optionsAt(node, this.edge, travelHeading, prevNodeId);
+      if (options.length > 1) {
+        this.state = 'junction';
+        this.junction = options;
+        this.pendingEdge = null;
+        this.callbacks.onJunction(options);
+        this.callbacks.onPose(this.position(), this.heading(), 0);
+        this.checkStops(this.position());
+        return;
+      }
+      if (options.length === 1 && options[0].edge.id !== this.pendingEdge.id) {
+        this.pendingEdge = options[0].edge;
+        this.callbacks.onPose(this.position(), this.heading(), 0);
+      }
+      return;
+    }
+    if (this.state !== 'junction') return;
     const node = forward ? this.edge.to : this.edge.from;
     const options = this.optionsAt(node, this.edge, travelHeading, prevNodeId);
     if (options.length > 0) {
@@ -1361,6 +1382,11 @@ export class DriveController {
         this.callbacks.onJunction(null);
         this.callbacks.onPose(this.position(), this.heading(), 0);
         this.checkStops(this.position());
+        // Если в графе была загружена только одна ветка, догружаем окрестность узла:
+        // после ответа refreshJunction покажет появившиеся варианты поворота.
+        void this.callbacks.ensureRoads(node).then(() => {
+          if (this.active && this.state === 'waiting') this.refreshJunction();
+        });
         return;
       }
     }

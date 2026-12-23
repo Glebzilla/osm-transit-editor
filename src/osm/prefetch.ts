@@ -125,6 +125,8 @@ export class SurroundingsPrefetcher {
   private lastRequestAt = 0;
   private rateLimitedUntil = 0;
   private resumeTimer: number | undefined;
+  private corridorTimer: number | undefined;
+  private pendingCorridor: { position: LonLat; heading: number } | null = null;
 
   constructor(options: PrefetcherOptions) {
     this.concurrency = Math.max(1, options.concurrency ?? 2);
@@ -140,6 +142,11 @@ export class SurroundingsPrefetcher {
       window.clearTimeout(this.resumeTimer);
       this.resumeTimer = undefined;
     }
+    if (this.corridorTimer !== undefined) {
+      window.clearTimeout(this.corridorTimer);
+      this.corridorTimer = undefined;
+    }
+    this.pendingCorridor = null;
     this.rateLimitedUntil = 0;
     this.covered.clear();
     this.queued.clear();
@@ -172,6 +179,9 @@ export class SurroundingsPrefetcher {
     this.resumeTimer = window.setTimeout(() => {
       this.resumeTimer = undefined;
       this.rateLimitedUntil = 0;
+      const pending = this.pendingCorridor;
+      this.pendingCorridor = null;
+      if (pending) this.requestCorridor(pending.position, pending.heading);
       this.pump();
       this.onProgress?.();
     }, wait);
@@ -180,11 +190,27 @@ export class SurroundingsPrefetcher {
   /** Поставить в очередь тайлы вокруг позиции и впереди по курсу. */
   requestCorridor(position: LonLat, heading: number): void {
     const now = Date.now();
+    this.pendingCorridor = { position, heading };
     if (this.blockedMs() > 0) {
       this.scheduleResume(this.blockedMs());
       return;
     }
-    if (now - this.lastRequestAt < REQUEST_INTERVAL_MS) return;
+    const wait = this.lastRequestAt + REQUEST_INTERVAL_MS - now;
+    if (wait > 0) {
+      // Не теряем последний запрос: при мгновенной телепортации/остановке на
+      // развилке новых pose-событий может не быть, и без отложенного запроса
+      // дороги впереди так и не догрузятся.
+      if (this.corridorTimer === undefined) {
+        this.corridorTimer = window.setTimeout(() => {
+          this.corridorTimer = undefined;
+          const pending = this.pendingCorridor;
+          this.pendingCorridor = null;
+          if (pending) this.requestCorridor(pending.position, pending.heading);
+        }, wait);
+      }
+      return;
+    }
+    this.pendingCorridor = null;
     this.lastRequestAt = now;
     const bbox = lookaheadBBox(position, heading);
     // Приоритет — близость к линии движения впереди: сначала тайлы с текущей
