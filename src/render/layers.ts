@@ -1135,7 +1135,7 @@ export function initLayers(map: MapLibreMap): void {
     filter: ['==', ['geometry-type'], 'Polygon'],
     paint: {
       'fill-color': '#40c9b0',
-      'fill-opacity': ['case', ['==', ['get', 'dim'], true], 0.12, 0.35],
+      'fill-opacity': ['case', ['==', ['get', 'routeDim'], true], 0.04, ['==', ['get', 'dim'], true], 0.12, 0.35],
     },
   });
   map.addLayer({
@@ -1148,6 +1148,7 @@ export function initLayers(map: MapLibreMap): void {
       'circle-color': ['case', ['==', ['get', 'active'], true], '#8cf5bd', '#40c9b0'],
       'circle-opacity': ['case',
         ['==', ['get', 'deleted'], true], 0.4,
+        ['==', ['get', 'routeDim'], true], 0.07,
         ['==', ['get', 'offRoute'], true], 0.12,
         ['==', ['get', 'dim'], true], 0.55,
         1],
@@ -1186,7 +1187,7 @@ export function initLayers(map: MapLibreMap): void {
     paint: {
       'line-color': ['case', ['==', ['get', 'active'], true], '#7ef0dc', '#40c9b0'],
       'line-width': ['case', ['==', ['get', 'active'], true], 4, 2.5],
-      'line-opacity': ['case', ['==', ['get', 'dim'], true], 0.25, 0.95],
+      'line-opacity': ['case', ['==', ['get', 'routeDim'], true], 0.07, ['==', ['get', 'dim'], true], 0.25, 0.95],
     },
   });
 
@@ -1633,6 +1634,7 @@ export function initLayers(map: MapLibreMap): void {
         '#ffb02e'],
       'circle-opacity': ['case',
         ['==', ['get', 'deleted'], true], 0.45,
+        ['==', ['get', 'routeDim'], true], 0.07,
         ['==', ['get', 'offRoute'], true], 0.12,
         ['==', ['get', 'dim'], true], 0.55,
         1],
@@ -1657,6 +1659,7 @@ export function initLayers(map: MapLibreMap): void {
       'text-color': '#ffffff',
       'text-halo-color': '#11151c',
       'text-halo-width': 1.5,
+      'text-opacity': ['case', ['==', ['get', 'routeDim'], true], 0.12, 0.96] as unknown as any,
     },
   });
 
@@ -1824,6 +1827,10 @@ function ringCenter(ring: LonLat[]): LonLat | null {
 export interface DataEdits {
   hidden?: Set<number>;
   routeStops?: Set<number> | null;
+  /** Пути-платформы выбранного маршрута (type=way, role=platform). */
+  routePlatformWays?: Set<number> | null;
+  /** В обзоре выбран конкретный маршрут: чужие маршруты и их остановки сильно приглушаются. */
+  routeFocus?: boolean;
   moved?: Map<number, { lat: number; lon: number }>;
   selected?: number | null;
   selectedPlatform?: { type: 'node' | 'way'; id: number } | null;
@@ -2296,6 +2303,11 @@ export function updateData(
   const elevatedWayIds = bridgeData?.elevatedWayIds;
   const selectedId = edits?.selected ?? null;
   const selectedPlatform = edits?.selectedPlatform ?? null;
+  const routeFocus = !!edits?.routeFocus;
+  const routeStops = edits?.routeStops ?? null;
+  const routePlatformWays = edits?.routePlatformWays ?? null;
+  const onSelectedRouteNode = (id: number): boolean => !!routeStops && routeStops.has(id);
+  const onSelectedRoutePlatformWay = (id: number): boolean => !!routePlatformWays && routePlatformWays.has(id);
   const isSelectedPlatform = (type: 'node' | 'way', id: number): boolean =>
     !!selectedPlatform && selectedPlatform.type === type && selectedPlatform.id === id;
   const roads: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -2465,7 +2477,8 @@ export function updateData(
       const feature = platformFeature(way, data);
       if (feature) {
         const active = isSelectedPlatform('way', way.id);
-        feature.properties = { ...feature.properties, name: labelName(way.tags, String((feature.properties as { name?: string } | null)?.name ?? '')), alt: labelAlt(way.tags), active, dim: selectedId !== null && !active };
+        const routeDim = routeFocus && !onSelectedRoutePlatformWay(way.id) && !active;
+        feature.properties = { ...feature.properties, name: labelName(way.tags, String((feature.properties as { name?: string } | null)?.name ?? '')), alt: labelAlt(way.tags), active, routeDim, dim: selectedId !== null && !active };
         platforms.features.push(feature);
       }
     }
@@ -2491,6 +2504,7 @@ export function updateData(
       const kind = isStop ? 'stop_position' : isOldBus ? 'bus_stop' : 'tram_stop';
       const moved = edits?.moved?.get(node.id);
       const offRoute = !!edits?.routeStops && !edits.routeStops.has(node.id);
+      const routeDim = routeFocus && !onSelectedRouteNode(node.id) && !(selectedId !== null && node.id === selectedId);
       stops.features.push(pointFeature(node, {
         kind,
         name: labelName(node.tags),
@@ -2500,6 +2514,7 @@ export function updateData(
         deleted: edits?.hidden?.has(node.id) ?? false,
         selected: selectedId !== null && node.id === selectedId,
         dim: (selectedId !== null && node.id !== selectedId) || offRoute,
+        routeDim,
         offRoute,
       }, moved ? [moved.lon, moved.lat] : undefined));
     }
@@ -2508,6 +2523,7 @@ export function updateData(
       const active = isSelectedPlatform('node', node.id);
       const moved = edits?.moved?.get(node.id);
       const offRoute = !!edits?.routeStops && !edits.routeStops.has(node.id);
+      const routeDim = routeFocus && !onSelectedRouteNode(node.id) && !active;
       platforms.features.push(pointFeature(node, {
         kind: 'platform',
         name: labelName(node.tags),
@@ -2515,6 +2531,7 @@ export function updateData(
         id: node.id,
         active,
         dim: (selectedId !== null && !active) || offRoute,
+        routeDim,
         offRoute,
         deleted: edits?.hidden?.has(node.id) ?? false,
       }, moved ? [moved.lon, moved.lat] : undefined));

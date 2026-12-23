@@ -4082,7 +4082,7 @@ function selectRoute(key: string | null, fit = false): void {
       if (stopPoint) setStart(stopPoint, stopNode?.tags.name || 'первая остановка');
     }
   }
-  routes3d.setSelected(key, key !== null);
+  routes3d.setSelected(key, key !== null, uiMode === 'view' && key !== null && !fleetActive());
   if (key) {
     void ensureRelationLoaded(key);
     const chosenForMaster = visibleGroups().find((entry) => entry.key === key);
@@ -11150,14 +11150,15 @@ function updateStopRouteBadgesLayout(force: boolean): void {
     const cols = Math.max(1, Math.min(zones.maxCols, Math.ceil(count / zones.rows)));
     const perCol = Math.ceil(count / cols);
     const el = document.createElement('div');
-    el.className = 'stop-route-badges';
+    const foreignPlatform = !!selectedRouteKey && !anchor.routes.some((route) => route.key === selectedRouteKey);
+    el.className = 'stop-route-badges' + (foreignPlatform ? ' foreign' : '');
     for (let c = 0; c < cols; c++) {
       const colEl = document.createElement('div');
       colEl.className = 'stop-route-badges-col';
       for (const route of shown.slice(c * perCol, c * perCol + perCol)) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'stop-route-badge' + (route.key === selectedRouteKey ? ' active' : '');
+        btn.className = 'stop-route-badge' + (route.key === selectedRouteKey ? ' active' : (selectedRouteKey ? ' other-route' : ''));
         btn.textContent = route.text;
         btn.title = route.title;
         btn.style.setProperty('--badge-bg', route.color);
@@ -11262,6 +11263,12 @@ function render(): void {
       .filter((member) => member.type === 'node')
       .map((member) => member.ref))
     : null;
+  const routePlatformWays = selectedGroup && isTransitGroup(selectedGroup)
+    ? new Set(selectedGroup.relation.members
+      .filter((member) => member.type === 'way' && isPlatformMemberRole(member.role))
+      .map((member) => member.ref))
+    : null;
+  const routeFocus = uiMode === 'view' && selectedRouteKey !== null && !fleetActive();
   refreshDraftStops();
   setSeasonForLatitude(map.getCenter().lat);
   updateData(map, data, {
@@ -11270,6 +11277,8 @@ function render(): void {
     selected: selectedStop?.node.id ?? null,
     selectedPlatform: activePlatform,
     routeStops,
+    routePlatformWays,
+    routeFocus,
   }, { skipRoadVertices: !roadNodeEdit });
   updateNewStops(map, createdStops);
   renderOutlines();
@@ -11290,7 +11299,7 @@ function render(): void {
   flatSymbols.setData(data);
   stopAmenities3d.setData(data, collectAmenityPlatforms());
   routes3d.setData(data, drawGroups);
-  routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null);
+  routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null, routeFocus);
   fleet3d.setData(data, drawGroups);
   updateDraftRepairUi();
   applyViewLayers();

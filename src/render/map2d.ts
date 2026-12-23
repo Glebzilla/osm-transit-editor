@@ -1593,17 +1593,18 @@ export class Map2D {
       for (const f of visibleFeatures('platforms')) {
         const geom = f.geometry;
         if (!geom || geom.type === 'Point') continue;
-        const props = (f.properties ?? {}) as { active?: boolean; dim?: boolean };
+        const props = (f.properties ?? {}) as { active?: boolean; dim?: boolean; routeDim?: boolean };
         const active = props.active === true;
         ctx.beginPath();
         tracePath(featureCoordinates(geom), geom.type === 'Polygon' || geom.type === 'MultiPolygon');
         if (geom.type === 'Polygon' || geom.type === 'MultiPolygon') {
+          ctx.globalAlpha = props.routeDim ? 0.14 : 1;
           ctx.fillStyle = active ? 'rgba(245,158,11,0.38)' : 'rgba(59,130,246,0.26)';
           ctx.fill('evenodd');
         }
         ctx.strokeStyle = active ? '#f59e0b' : '#2563eb';
         ctx.lineWidth = active ? 3 : 2;
-        ctx.globalAlpha = props.dim ? 0.45 : 1;
+        ctx.globalAlpha = props.routeDim ? 0.14 : (props.dim ? 0.45 : 1);
         ctx.stroke();
         ctx.globalAlpha = 1;
       }
@@ -2174,9 +2175,9 @@ export class Map2D {
         const c = f.geometry.coordinates;
         const pt = this.project([c[0], c[1]]);
         if (pt.x < -12 || pt.y < -12 || pt.x > this.width + 12 || pt.y > this.height + 12) continue;
-        const props = (f.properties ?? {}) as { kind?: string; selected?: boolean; dim?: boolean; deleted?: boolean };
+        const props = (f.properties ?? {}) as { kind?: string; selected?: boolean; dim?: boolean; routeDim?: boolean; deleted?: boolean };
         if (props.deleted) continue;
-        const alpha = props.dim ? 0.4 : 1;
+        const alpha = props.routeDim ? 0.14 : (props.dim ? 0.4 : 1);
         if (props.selected) {
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, 9, 0, Math.PI * 2);
@@ -2194,9 +2195,9 @@ export class Map2D {
         const c = f.geometry.coordinates;
         const pt = this.project([c[0], c[1]]);
         if (pt.x < -12 || pt.y < -12 || pt.x > this.width + 12 || pt.y > this.height + 12) continue;
-        const props = (f.properties ?? {}) as { active?: boolean; dim?: boolean; deleted?: boolean };
+        const props = (f.properties ?? {}) as { active?: boolean; dim?: boolean; routeDim?: boolean; deleted?: boolean };
         if (props.deleted) continue;
-        const alpha = props.dim ? 0.4 : 1;
+        const alpha = props.routeDim ? 0.14 : (props.dim ? 0.4 : 1);
         if (props.active) {
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, 10, 0, Math.PI * 2);
@@ -2254,7 +2255,7 @@ export class Map2D {
         const c = f.geometry.coordinates;
         const pt = this.project([c[0], c[1]]);
         if (pt.x < -30 || pt.y < -30 || pt.x > this.width + 120 || pt.y > this.height + 30) continue;
-        const props = (f.properties ?? {}) as { name?: string; label?: string; alt?: string; dim?: boolean; deleted?: boolean };
+        const props = (f.properties ?? {}) as { name?: string; label?: string; alt?: string; dim?: boolean; routeDim?: boolean; deleted?: boolean };
         if (props.deleted) continue;
         const text = String(props[nameKey] ?? '').trim();
         if (!text) continue;
@@ -2270,9 +2271,9 @@ export class Map2D {
         const bx = pt.x + 8; const by = pt.y - 15;
         if (overlaps(bx, by, bw, bh)) continue;
         placed.push({ x: bx, y: by, w: bw, h: bh });
-        this.drawLabelText(ctx, text, pt.x + 8, pt.y - 9, color, '600 11px Inter, Segoe UI, sans-serif', props.dim ? 0.55 : 1);
+        this.drawLabelText(ctx, text, pt.x + 8, pt.y - 9, color, '600 11px Inter, Segoe UI, sans-serif', props.routeDim ? 0.12 : (props.dim ? 0.55 : 1));
         if (alt && alt !== text) {
-          this.drawLabelText(ctx, alt, pt.x + 8, pt.y + 4, '#475569', '500 9px Inter, Segoe UI, sans-serif', props.dim ? 0.45 : 0.85);
+          this.drawLabelText(ctx, alt, pt.x + 8, pt.y + 4, '#475569', '500 9px Inter, Segoe UI, sans-serif', props.routeDim ? 0.1 : (props.dim ? 0.45 : 0.85));
         }
       }
     };

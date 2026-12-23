@@ -112,6 +112,7 @@ export class Routes3DLayer implements CustomLayerInterface {
   private selectedKey: string | null = null;
   private referenceKeys = new Set<string>();
   private dimOthers = false;
+  private strongDim = false;
   /** Идёт запись маршрута: чужие маршруты приглушаются, чтобы не мешать рисовать. */
   private recordDim = false;
   /**
@@ -178,9 +179,10 @@ export class Routes3DLayer implements CustomLayerInterface {
     };
   }
 
-  setSelected(key: string | null, dimOthers = false): void {
+  setSelected(key: string | null, dimOthers = false, strongDim = false): void {
     this.selectedKey = key;
     this.dimOthers = dimOthers;
+    this.strongDim = strongDim;
     this.applyStyle();
     this.map?.triggerRepaint();
   }
@@ -438,8 +440,11 @@ export class Routes3DLayer implements CustomLayerInterface {
         entry.material.linewidth = selected ? (base >= 4 ? base * 1.25 : base * 1.2) : Math.max(1.6, base * 0.8);
         entry.material.opacity = selected ? 0.75 : 0.34;
       } else {
-        entry.material.linewidth = selected ? (base >= 4 ? base * 1.625 : base * 1.6) : base;
-        entry.material.opacity = selected ? 1 : dimmed ? 0.1 : entry.baseOpacity;
+        const strongOthers = dimmed && this.strongDim;
+        entry.material.linewidth = selected
+          ? (base >= 4 ? base * 1.625 : base * 1.6)
+          : strongOthers ? Math.max(1.8, base * 0.75) : base;
+        entry.material.opacity = selected ? 1 : dimmed ? (this.strongDim ? 0.04 : 0.1) : entry.baseOpacity;
       }
       entry.material.transparent = true;
       // Выбранная линия всегда рисуется поверх остальных (даже если она ниже по высоте).

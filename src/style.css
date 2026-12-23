@@ -3956,6 +3956,7 @@ body #info-panel.collapsed .info-title,
   gap: 1px;
   pointer-events: none;
 }
+.stop-route-badges.foreign { opacity: 0.16; }
 .stop-route-badge {
   pointer-events: auto;
   display: inline-flex;
@@ -3982,6 +3983,8 @@ body #info-panel.collapsed .info-title,
 }
 .stop-route-badge:hover { filter: brightness(1.12); }
 .stop-route-badge.active { outline: 2px solid #ffffff; outline-offset: 1px; }
+.stop-route-badge.other-route { opacity: 0.35; }
+.stop-route-badge.other-route:hover { opacity: 1; }
 .stop-route-badge.more {
   pointer-events: none;
   background: rgba(15, 21, 32, 0.88);

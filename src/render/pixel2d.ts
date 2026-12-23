@@ -271,6 +271,7 @@ export class PixelRoutesLayer {
   private visible = true;
   private selectedKey: string | null = null;
   private dimOthers = false;
+  private strongDim = false;
   private references = new Set<string>();
   private gpxTracks: Array<{ segments: LonLat[][]; color?: string }> = [];
   private recordDim = false;
@@ -359,8 +360,8 @@ export class PixelRoutesLayer {
   projectPoint(lon: number, lat: number, _altitude: number): { x: number; y: number } | null {
     return this.map.project([lon, lat]);
   }
-  setSelected(key: string | null, dimOthers = false): void {
-    this.selectedKey = key; this.dimOthers = dimOthers; this.map.requestRender();
+  setSelected(key: string | null, dimOthers = false, strongDim = false): void {
+    this.selectedKey = key; this.dimOthers = dimOthers; this.strongDim = strongDim; this.map.requestRender();
   }
   setReferences(keys: string[]): void {
     this.references = new Set(keys); this.map.requestRender();
@@ -417,9 +418,9 @@ export class PixelRoutesLayer {
       let alpha = 1;
       if (reference) alpha = 0.55;
       else if (this.recordDim) alpha = 0.22;
-      else if (this.selectedKey && this.dimOthers && !selected) alpha = 0.34;
-      else if (this.selectedKey && !selected) alpha = 0.62;
-      const width = selected ? 5 : reference ? 3 : 3.4;
+      else if (this.selectedKey && this.dimOthers && !selected) alpha = this.strongDim ? 0.14 : 0.34;
+      else if (this.selectedKey && !selected) alpha = this.strongDim ? 0.22 : 0.62;
+      const width = selected ? 5 : reference ? 3 : (this.strongDim && this.selectedKey && !selected ? 2.4 : 3.4);
       const offsetPx = this.laneOffsetPx(group.relation.id);
       ctx.save();
       ctx.lineJoin = 'round';
