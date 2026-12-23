@@ -27,8 +27,11 @@ const SPEED_BICYCLE = 11;
 const SPEED_FOOT = 4.2;
 const SPEED_HORSE = 8;
 const SPEED_SKI = 6;
-/** Шаг расстановки моделек по длине маршрута, м: 1 — короткий, 2 — средний, 3 — длинный. */
-const COUNT_STEP = 350;
+/** Шаг расстановки наземного транспорта по длине маршрута, м (в 2 раза реже прежнего). */
+const COUNT_STEP = 700;
+/** ЖД-поезда: длинные составы заметно реже, чтобы не сливались в пробку на путях. */
+const COUNT_STEP_RAIL = 2500;
+const MAX_RAIL_PER_ROUTE = 2;
 /** Метро: поездов на линии больше и они чаще, чтобы их было видно в обзоре транспорта. */
 const COUNT_STEP_SUBWAY = 300;
 /** Для пеших маршрутов шаг меньше — фигурок на маршруте больше. */
@@ -36,7 +39,7 @@ const COUNT_STEP_FOOT = 200;
 const COUNT_STEP_BICYCLE = 350;
 const COUNT_STEP_HORSE = 450;
 const COUNT_STEP_SKI = 500;
-const MAX_VEHICLES_PER_ROUTE = 18;
+const MAX_VEHICLES_PER_ROUTE = 9;
 const MAX_SUBWAY_PER_ROUTE = 18;
 /** Для вело/пеших/конных — побольше, чтобы фигурки были видны на маршруте. */
 const MAX_FIGURES_PER_ROUTE = 14;
@@ -50,6 +53,11 @@ const SPRITE_LIFT = 0.25;
 export type TransitKind = 'bus' | 'trolleybus' | 'tram' | 'rail' | 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam';
 export function isTrainKind(kind: VehicleKind): kind is 'subway' | 'electric-train' | 'train-electric' | 'train-diesel' | 'train-steam' {
   return kind === 'subway' || kind === 'electric-train' || kind === 'train-electric' || kind === 'train-diesel' || kind === 'train-steam';
+}
+
+/** Наземный ЖД-состав (не метро): для него отдельная, сильно уменьшенная плотность. */
+function isRailTrainKind(kind: VehicleKind): boolean {
+  return kind === 'rail' || (isTrainKind(kind) && kind !== 'subway');
 }
 type FigureKind =
   | 'bike-road' | 'bike-mtb' | 'bike-city' | 'bike-courier'
@@ -1460,8 +1468,12 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const path = this.buildPath(candidate.coords, candidate.elevations, candidate.stops);
       if (!path) continue;
       const firstKind = vehicleKindForGroup(candidate.group, 0, candidate.railKind);
-      const step = countStepForKind(firstKind);
-      const maxCount = isFigureKind(firstKind) ? MAX_FIGURES_PER_ROUTE : firstKind === 'subway' ? MAX_SUBWAY_PER_ROUTE : MAX_VEHICLES_PER_ROUTE;
+      const railTrain = isRailTrainKind(firstKind);
+      const step = railTrain ? COUNT_STEP_RAIL : countStepForKind(firstKind);
+      const maxCount = isFigureKind(firstKind) ? MAX_FIGURES_PER_ROUTE
+        : firstKind === 'subway' ? MAX_SUBWAY_PER_ROUTE
+        : railTrain ? MAX_RAIL_PER_ROUTE
+        : MAX_VEHICLES_PER_ROUTE;
       const count = Math.max(1, Math.min(maxCount, Math.ceil(path.total / step)));
       // Детерминированная фаза по ключу маршрута: разные маршруты с общим стартом
       // (или совпадающим путём) не рождают модели в одной и той же точке.
