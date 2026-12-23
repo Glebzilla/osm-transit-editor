@@ -1049,6 +1049,11 @@
 
         <section id="finish-step-tags" class="finish-step hidden">
           <div class="finish-step-hint">Теги маршрута: меняйте значения, удаляйте лишние и добавляйте новые.</div>
+          <div class="finish-interval-row">
+            <label for="finish-interval" id="finish-interval-label">Интервал движения, минут (interval)</label>
+            <input id="finish-interval" type="text" inputmode="numeric" autocomplete="off" placeholder="10" />
+          </div>
+          <div class="finish-step-hint" id="finish-interval-hint">Время между рейсами; сохраняется в тег interval (минуты).</div>
           <label class="modify-prop-check finish-roundtrip-suggest hidden" id="finish-roundtrip-suggest">
             <input type="checkbox" id="finish-roundtrip-toggle" />
             <span>Похоже, маршрут кольцевой — отметить как кольцевой?</span>

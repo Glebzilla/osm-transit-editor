@@ -16979,6 +16979,41 @@ function syncFinishTagToLeftPanel(row: RouteTagRow): void {
   left.value.placeholder = routeTagPlaceholder(row.key.trim());
 }
 
+/** Отдельная графа «Интервал движения» на финальном экране — это тег interval (минуты). */
+function getFinishTagValue(key: string): string {
+  const rows = finishContext.mode === 'edit' ? editFinishTagRows : routeTags;
+  return rows.find((row) => row.key.trim() === key)?.value ?? '';
+}
+function syncFinishIntervalInput(): void {
+  const input = document.getElementById('finish-interval') as HTMLInputElement | null;
+  if (!input) return;
+  const value = getFinishTagValue('interval');
+  if (document.activeElement !== input && input.value !== value) input.value = value;
+}
+function setFinishTagValue(key: string, value: string): void {
+  const rows = finishContext.mode === 'edit' ? editFinishTagRows : routeTags;
+  const index = rows.findIndex((row) => row.key.trim() === key);
+  if (value) {
+    if (index >= 0) rows[index].value = value;
+    else rows.push({ key, value });
+  } else if (index >= 0) {
+    rows.splice(index, 1);
+  }
+  if (finishContext.mode === 'edit') {
+    applyFinishEditRelationTags();
+    renderFinishEditTags();
+    syncFinishIntervalInput();
+    return;
+  }
+  if (key === 'from') autoFromTag = false;
+  if (key === 'to') autoToTag = false;
+  renderRouteTags();
+  refreshRouteTagPlaceholders();
+  renderFinishTags();
+  updateFinishHeader();
+  scheduleLocalDraftSave();
+}
+
 /** Применить правки таблицы тегов в режиме редактирования существующего маршрута. */
 function applyFinishEditRelationTags(): void {
   if (finishContext.mode !== 'edit') return;
@@ -17024,11 +17059,13 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
       key.title = key.value;
       value.placeholder = routeTagPlaceholder(row.key.trim());
       applyFinishEditRelationTags();
+      syncFinishIntervalInput();
     });
     value.addEventListener('input', () => {
       row.value = value.value;
       value.title = value.value;
       applyFinishEditRelationTags();
+      syncFinishIntervalInput();
     });
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -17047,6 +17084,7 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
     if (focusRow === row) focusTarget = key;
   }
   if (focusTarget) focusTarget.focus();
+  syncFinishIntervalInput();
 }
 
 /** Кольцевой ли черновик по геометрии: совпадают начало/конец пути или первая и последняя остановки. */
@@ -17253,6 +17291,7 @@ function renderFinishTags(focusRow?: RouteTagRow): void {
   updateFinishRoundtripSuggestion();
   if (finishContext.mode === 'edit') {
     renderFinishEditTags(focusRow);
+    syncFinishIntervalInput();
     return;
   }
   let focusTarget: HTMLInputElement | null = null;
@@ -17280,6 +17319,7 @@ function renderFinishTags(focusRow?: RouteTagRow): void {
       const field = routeFieldInput(row.key.trim());
       if (field && row.value.trim() && field.value !== row.value) field.value = row.value;
       syncFinishTagToLeftPanel(row);
+      syncFinishIntervalInput();
       updateFinishHeader();
       scheduleLocalDraftSave();
     });
@@ -17294,6 +17334,7 @@ function renderFinishTags(focusRow?: RouteTagRow): void {
       if (field && field.value !== row.value) field.value = row.value;
       refreshRouteTagPlaceholders();
       syncFinishTagToLeftPanel(row);
+      syncFinishIntervalInput();
       updateFinishHeader();
       scheduleLocalDraftSave();
     });
@@ -17316,6 +17357,7 @@ function renderFinishTags(focusRow?: RouteTagRow): void {
     if (focusRow === row) focusTarget = key;
   }
   if (focusTarget) focusTarget.focus();
+  syncFinishIntervalInput();
 }
 
 function renderFinishMembers(): void {
@@ -26108,6 +26150,12 @@ function bindUi(): void {
     renderRouteTags();
     updateFinishHeader();
     scheduleLocalDraftSave();
+  });
+  document.getElementById('finish-interval')?.addEventListener('input', (event) => {
+    const input = event.target as HTMLInputElement;
+    const cleaned = input.value.replace(/[^0-9]/g, '').slice(0, 4);
+    if (input.value !== cleaned) input.value = cleaned;
+    setFinishTagValue('interval', cleaned);
   });
   {
     const canvas = document.getElementById('finish-schematic') as HTMLCanvasElement | null;

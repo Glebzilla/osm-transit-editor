@@ -3996,3 +3996,7 @@ body #info-panel.collapsed .info-title,
 #stop-edit.area-mode #area-add-stop:not(.hidden) { display: block; }
 #area-add-stop.active { background: #2b4a86; border-color: #4f7fe0; color: #fff; }
 #area-members { overflow-wrap: anywhere; }
+
+.finish-interval-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 8px; align-items: center; margin: 2px 0 4px; color: var(--muted); font-size: 11px; }
+.finish-interval-row input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: #101826; color: #e8f1ff; font-size: 12px; }
+.finish-interval-row input:focus { outline: none; border-color: #4dabf7; }
