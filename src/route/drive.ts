@@ -121,6 +121,8 @@ interface SegmentRecord {
   endProgress?: number;
 }
 
+/** Максимальный угол поворота на рельсах: круче — уже не продолжение пути, а другая линия. */
+const RAIL_MAX_TURN_DEG = 15;
 const STOP_RADIUS = 28;
 /** Платформы часто стоят в стороне от полосы — берём шире. */
 const PLATFORM_RADIUS = 45;
@@ -474,6 +476,7 @@ export class DriveController {
     let last = end;
     const seen = new Set<string>([this.edge.id]);
     while (left > 0) {
+      const maxDelta = this.edge.mode === 'rail' ? RAIL_MAX_TURN_DEG : 70;
       const candidates = node.edges
         .filter((edge) => !seen.has(edge.id) && edge.mode === this.edge.mode)
         .map((edge) => ({
@@ -481,7 +484,7 @@ export class DriveController {
           delta: Math.abs(angleDelta(heading, edge.heading)),
           other: edge.wayId === wayId ? 0 : 1,
         }))
-        .filter((item) => item.delta < 70)
+        .filter((item) => item.delta < maxDelta)
         .sort((a, b) => a.other - b.other || a.delta - b.delta);
       if (candidates.length === 0) break;
       const next = candidates[0].edge;
@@ -698,6 +701,13 @@ export class DriveController {
     return this.state === 'stop' && !!this.near;
   }
 
+  /** Варианты продолжения с учётом ограничения угла поворота для рельсов. */
+  private optionsAt(node: GraphNode, edge: GraphEdge, heading: number, prevNodeId: string): TurnOption[] {
+    const options = this.graph.options(node, edge, heading, prevNodeId);
+    if (edge.mode !== 'rail') return options;
+    return options.filter((option) => Math.abs(option.delta) <= RAIL_MAX_TURN_DEG + 1e-6);
+  }
+
   /** Пересчитать варианты после подгрузки новых дорог. */
   refreshJunction(): void {
     if (this.state !== 'junction') return;
@@ -705,7 +715,7 @@ export class DriveController {
     const travelHeading = forward ? this.edge.heading : (this.edge.heading + 180) % 360;
     const prevNodeId = forward ? this.edge.from.id : this.edge.to.id;
     const node = forward ? this.edge.to : this.edge.from;
-    const options = this.graph.options(node, this.edge, travelHeading, prevNodeId);
+    const options = this.optionsAt(node, this.edge, travelHeading, prevNodeId);
     if (options.length > 0) {
       this.junction = options;
       this.callbacks.onJunction(options);
@@ -951,7 +961,7 @@ export class DriveController {
       if (item.depth >= 4) continue;
       for (const next of item.node.edges) {
         if (next.mode !== mode || seen.has(next.id)) continue;
-        if (Math.abs(angleDelta(item.heading, next.heading)) > 55) continue;
+        if (Math.abs(angleDelta(item.heading, next.heading)) > (mode === 'rail' ? RAIL_MAX_TURN_DEG : 55)) continue;
         queue.push({ edge: next, node: next.to, heading: next.heading, depth: item.depth + 1 });
       }
     }
@@ -1288,7 +1298,7 @@ export class DriveController {
     const node = forward ? this.edge.to : this.edge.from;
     const travelHeading = forward ? this.edge.heading : (this.edge.heading + 180) % 360;
     const prevNodeId = forward ? this.edge.from.id : this.edge.to.id;
-    const options = this.graph.options(node, this.edge, travelHeading, prevNodeId);
+    const options = this.optionsAt(node, this.edge, travelHeading, prevNodeId);
     if (this.manualMode && !this.pendingTarget && !this.pendingDouble) {
       if (options.length > 0) {
         const choice = this.holdLeft ? 'left' : this.holdRight ? 'right' : this.holdForward ? 'straight' : null;
@@ -1351,7 +1361,7 @@ export class DriveController {
     this.callbacks.onJunction(null);
     void this.callbacks.ensureRoads(node).then(() => {
       if (!this.active || this.state !== 'checking') return;
-      const refreshed = this.graph.options(node, this.edge, travelHeading, prevNodeId);
+      const refreshed = this.optionsAt(node, this.edge, travelHeading, prevNodeId);
       if (refreshed.length > 1) {
         this.state = 'junction';
         this.junction = refreshed;
@@ -1478,7 +1488,7 @@ export class DriveController {
     const prevNodeId = atTo ? record.edge.from.id : record.edge.to.id;
     const prevHeading = atTo ? record.edge.heading : (record.edge.heading + 180) % 360;
     this.state = 'junction';
-    this.junction = this.graph.options(prevNode, record.edge, prevHeading, prevNodeId);
+    this.junction = this.optionsAt(prevNode, record.edge, prevHeading, prevNodeId);
     this.callbacks.onJunction(this.junction.length > 0 ? this.junction : null);
     this.callbacks.onEdge(record.edge);
     this.callbacks.onPose(this.position(), prevHeading, 0);
