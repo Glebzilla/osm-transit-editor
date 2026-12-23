@@ -21575,18 +21575,20 @@ function applyDrivePrefetch(loaded: OsmData, bbox: BBox): void {
   // а тяжёлые 3D-слои (светофоры, ёлки, маршруты, транспорт, подписи) —
   // только когда тайлы перестали приходить (остановка, пауза, развилка),
   // чтобы не подвешивать анимацию во время движения.
+  // В движении обрабатываем пачки тайлов реже, чтобы не блокировать главный поток
+  // пересборкой слоёв на каждые 20–40 КБ окружения и не давать фризы на 1–2 секунды.
   if (prefetchBaseTimer === undefined) {
-    prefetchBaseTimer = window.setTimeout(flushPrefetchBase, driving ? 300 : 120);
+    prefetchBaseTimer = window.setTimeout(flushPrefetchBase, driving ? 650 : 120);
   }
   if (prefetchMediumTimer === undefined) {
-    prefetchMediumTimer = window.setTimeout(flushPrefetchMedium, 1000);
+    prefetchMediumTimer = window.setTimeout(flushPrefetchMedium, driving ? 2500 : 1000);
   }
   if (prefetchFullTimer !== undefined) window.clearTimeout(prefetchFullTimer);
-  prefetchFullTimer = window.setTimeout(flushPrefetchFull, 1400);
+  prefetchFullTimer = window.setTimeout(flushPrefetchFull, driving ? 2500 : 1400);
   // Пока тайлы идут непрерывно, flushPrefetchFull постоянно откладывается — дома
   // в это время тоже обновляем по отдельному таймеру (без сброса на каждый тайл).
   if (driving && prefetchBuildingsTimer === undefined) {
-    prefetchBuildingsTimer = window.setTimeout(flushPrefetchBuildings, 1100);
+    prefetchBuildingsTimer = window.setTimeout(flushPrefetchBuildings, 3000);
   }
 }
 

@@ -12,7 +12,7 @@ import { distanceMeters } from './types';
 export const PREFETCH_TILE_LON = 0.002;
 export const PREFETCH_TILE_LAT = 0.0025;
 const TILE_TIMEOUT_MS = 15000;
-const REQUEST_INTERVAL_MS = 700;
+const REQUEST_INTERVAL_MS = 1200;
 
 export interface PrefetchTile {
   ix: number;
