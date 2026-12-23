@@ -21053,103 +21053,95 @@ async function decideNear(item: NearStop, decision: 'include' | 'skip' | 'reset'
   if (decision === 'include') {
     if (item.kind === 'platform' && item.ref) {
       const anchor: LonLat = [item.lon, item.lat];
-      const plan = planAutoStopForPlatform(item.ref, anchor);
-      if (plan) {
-        // Если stop_position для этой платформы уже выбран пользователем на этой стоянке
-        // (например, сначала выбрал «Стоп», потом платформу), не спрашиваем повторно
-        // про stop_position — просто включаем платформу.
-        if (plan.existingStop && drive.includedStopIds().has(plan.existingStop.node.id)) {
-          drive.includeNear(item);
-          if (!wasIncluded) recordStopDecision(item);
-          setDriveStatus('Платформа «' + item.label + '» включена — stop_position #' + plan.existingStop.node.id + ' уже выбран');
-          if (activeNear) showStop(activeNear);
-          return;
-        }
-        // В простом режиме не плодим новый stop, если рядом есть существующий.
-        if (!proUi) {
-          drive.includeNear(item);
-          if (!wasIncluded) recordStopDecision(item);
-          if (plan.existingStop) {
-            drive.addCompanionStop(item, {
-              stopId: plan.existingStop.node.id,
-              role: 'stop',
-              label: plan.existingStop.label,
-            });
-            setDriveStatus('Использован существующий stop_position #' + plan.existingStop.node.id + ' «' + plan.existingStop.label + '»');
-          } else {
-            const record = createAutoStopForPlatform(item.ref, item.label, plan.point, plan.attachWay);
-            if (record) {
-              drive.addCompanionStop(item, { stopId: record.created.tempId, role: 'stop', label: record.created.name, created: record.created });
-              const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
-              updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
-              setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
-            }
-          }
-          if (activeNear) showStop(activeNear);
-          return;
-        }
-        // Заранее показываем на карте, где появится новая stop_position.
-        updateActiveStop(map, plan.point, livePlatformPoint(item.ref, anchor));
-        const existingLabel = plan.existingStop
-          ? 'Использовать #' + plan.existingStop.node.id + (plan.existingStop.label ? ' «' + plan.existingStop.label + '»' : '')
-          : null;
-        const choice = await askAutoStopCreation(autoStopPromptText(item.label, plan), {
-          secondaryLabel: 'Без stop_position',
-          cancelLabel: 'Не включать',
-          existingLabel,
-        });
+      const includePlatformOnly = (): void => {
         if (!drive) return;
-        if (choice === 'cancel') {
+        drive.includeNear(item);
+        if (!wasIncluded) recordStopDecision(item);
+        if (activeNear) showStop(activeNear);
+      };
+      // Во время рисования не проверяем stop_area/группы и не спрашиваем про
+      // существующие stop_position: если stop_position есть на этой стоянке,
+      // у него своя галочка ✔ в списке — пользователь сам отметит нужное.
+      if (drive.nearbyStops().some((near) => near.kind === 'stop')) {
+        includePlatformOnly();
+        setDriveStatus('Платформа «' + item.label + '» включена');
+        return;
+      }
+      const proj = drive.projectOnCurrentOrContinuation(anchor);
+      if (!proj || proj.dist > 35) {
+        includePlatformOnly();
+        return;
+      }
+      if (!proUi) {
+        drive.includeNear(item);
+        if (!wasIncluded) recordStopDecision(item);
+        const record = createAutoStopForPlatform(item.ref, item.label, proj.point, {
+          wayId: proj.wayId, nodeA: proj.nodeA, nodeB: proj.nodeB,
+        });
+        if (record) {
+          drive.addCompanionStop(item, { stopId: record.created.tempId, role: 'stop', label: record.created.name, created: record.created });
+          const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
+          updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
+          setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
+        }
+        if (activeNear) showStop(activeNear);
+        return;
+      }
+      // Pro: платформа без stop_position на текущей дороге — предлагаем создать/поставить вручную.
+      updateActiveStop(map, proj.point, livePlatformPoint(item.ref, anchor));
+      const choice = await askAutoStopCreation(
+        'У платформы «' + item.label + '» нет stop_position на текущей дороге.\n\nСоздать новую stop_position на текущей дороге (её место отмечено на карте)?\nОна скопирует name и name:* с платформы.',
+        { secondaryLabel: 'Без stop_position', cancelLabel: 'Не включать', existingLabel: null },
+      );
+      if (!drive) return;
+      if (choice === 'cancel') {
+        if (activeNear) showStop(activeNear);
+        return;
+      }
+      if (choice === 'without') {
+        includePlatformOnly();
+        return;
+      }
+      if (choice === 'manual') {
+        const picked = await pickManualAutoStopPoint(item);
+        if (!drive) return;
+        if (!picked) {
           if (activeNear) showStop(activeNear);
           return;
         }
-        if (choice === 'manual') {
-          const picked = await pickManualAutoStopPoint(item);
-          if (!drive) return;
-          if (!picked) {
-            if (activeNear) showStop(activeNear);
-            return;
-          }
-          const manualProj = drive.projectOnCurrentOrContinuation(picked);
-          if (!manualProj || manualProj.dist > 40) {
-            setDriveStatus('Точка далеко от линии маршрута — stop_position не создан');
-            if (activeNear) showStop(activeNear);
-            return;
-          }
-          drive.includeNear(item);
-          if (!wasIncluded) recordStopDecision(item);
-          const record = createAutoStopForPlatform(item.ref, item.label, manualProj.point, {
-            wayId: manualProj.wayId, nodeA: manualProj.nodeA, nodeB: manualProj.nodeB,
-          });
-          if (record) {
-            drive.addCompanionStop(item, {
-              stopId: record.created.tempId,
-              role: 'stop',
-              label: record.created.name,
-              created: record.created,
-            });
-            const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
-            updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
-            setDriveStatus('Стоп «' + record.created.name + '» поставлен вручную у платформы');
-          }
+        const manualProj = drive.projectOnCurrentOrContinuation(picked);
+        if (!manualProj || manualProj.dist > 40) {
+          setDriveStatus('Точка далеко от линии маршрута — stop_position не создан');
           if (activeNear) showStop(activeNear);
           return;
         }
         drive.includeNear(item);
         if (!wasIncluded) recordStopDecision(item);
-        if (choice === 'existing' && plan.existingStop) {
-          drive.addCompanionStop(item, {
-            stopId: plan.existingStop.node.id,
-            role: 'stop',
-            label: plan.existingStop.label,
-          });
-          setDriveStatus('Использован существующий stop_position #' + plan.existingStop.node.id + ' «' + plan.existingStop.label + '»');
-        } else if (choice === 'create') {
-          ensureAutoStopForPlatformVisit(item, true);
+        const record = createAutoStopForPlatform(item.ref, item.label, manualProj.point, {
+          wayId: manualProj.wayId, nodeA: manualProj.nodeA, nodeB: manualProj.nodeB,
+        });
+        if (record) {
+          drive.addCompanionStop(item, { stopId: record.created.tempId, role: 'stop', label: record.created.name, created: record.created });
+          const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
+          updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
+          setDriveStatus('Стоп «' + record.created.name + '» поставлен вручную у платформы');
         }
         if (activeNear) showStop(activeNear);
         return;
       }
+      drive.includeNear(item);
+      if (!wasIncluded) recordStopDecision(item);
+      const record = createAutoStopForPlatform(item.ref, item.label, proj.point, {
+        wayId: proj.wayId, nodeA: proj.nodeA, nodeB: proj.nodeB,
+      });
+      if (record) {
+        drive.addCompanionStop(item, { stopId: record.created.tempId, role: 'stop', label: record.created.name, created: record.created });
+        const platformPt = livePlatformPoint(item.ref, [record.created.lon, record.created.lat]);
+        updateActiveStop(map, [record.created.lon, record.created.lat], platformPt);
+        setDriveStatus('Стоп «' + record.created.name + '» создан на дороге у платформы');
+      }
+      if (activeNear) showStop(activeNear);
+      return;
     }
     drive.includeNear(item);
     if (!wasIncluded) recordStopDecision(item);
@@ -21964,16 +21956,24 @@ async function startDrive(): Promise<void> {
           lat: anchor[1],
           ref: startPlatformCandidate.ref,
         });
-        const plan = planAutoStopForPlatform(startPlatformCandidate.ref, anchor);
-        const existingStop = plan?.existingStop;
-        if (existingStop) {
+        // Без проверки stop_area/групп: ищем ближайшую stop_position геометрически на текущей дороге.
+        let nearbyStop: StopCandidate | null = null;
+        let nearbyDist = 30;
+        for (const candidate of stopsForDrive) {
+          const d = distanceMeters(anchor, [candidate.lon, candidate.lat]);
+          if (d <= nearbyDist && drive.isStopOnCurrentRoad([candidate.lon, candidate.lat])) {
+            nearbyDist = d;
+            nearbyStop = candidate;
+          }
+        }
+        if (nearbyStop) {
           startVisitSeeds.push({
             kind: 'stop',
-            label: existingStop.label,
-            lon: existingStop.lon,
-            lat: existingStop.lat,
-            node: existingStop.node,
-            platform: existingStop.platform,
+            label: nearbyStop.label,
+            lon: nearbyStop.lon,
+            lat: nearbyStop.lat,
+            node: nearbyStop.node,
+            platform: nearbyStop.platform,
           });
         }
       }
