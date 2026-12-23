@@ -1735,6 +1735,28 @@ function redoLast(): void {
   setDriveStatus('Повторено: ' + entry.label);
 }
 let driveSpeed = 4;
+// В 2D при движении не перерисовываем тяжёлую карту 60 раз в секунду:
+// обновляем позицию/линию черновика ~22 раза в секунду с догоняющим кадром.
+const DRIVE_2D_THROTTLE_MS = 45;
+let drive2DPoseTimer: number | undefined;
+let pendingDrivePose2D: { position: LonLat; heading: number } | null = null;
+let lastDrive2DPoseAt = 0;
+let driveDraftTimer: number | undefined;
+let pendingDriveDraftPath: number[][] | null = null;
+let lastDriveDraftAt = 0;
+let lastDrivePrefetchAt = 0;
+function clearDrive2DThrottle(): void {
+  if (drive2DPoseTimer !== undefined) {
+    window.clearTimeout(drive2DPoseTimer);
+    drive2DPoseTimer = undefined;
+  }
+  if (driveDraftTimer !== undefined) {
+    window.clearTimeout(driveDraftTimer);
+    driveDraftTimer = undefined;
+  }
+  pendingDrivePose2D = null;
+  pendingDriveDraftPath = null;
+}
 let drivePaused = false;
 let fleetPaused = false;
 let prefetchBaseTimer: number | undefined;
@@ -21772,20 +21794,49 @@ async function startDrive(): Promise<void> {
     }
     drive = new DriveController(graph, stopsForDrive, platformCandidates, start, driveMode, {
       onPose: (position, heading) => {
-        const kind = recordingKind();
-        const vehicle: VehicleKind = kind === 'tram' ? 'tram'
-          : kind === 'trolleybus' ? 'trolleybus'
-            : kind === 'ebus' ? 'ebus' : 'bus';
-        // Ливрея по городу: Москва — синие, Казань — красные автобусы и т. д.
-        const liveryMode = kind === 'trolleybus' ? 'trolleybus' : kind === 'tram' ? 'tram' : 'bus';
-        const cityTags = selectedGroup()?.relation.tags ?? routeTagsObject();
-        const livery = liveryForKind(liveryMode, [position[0], position[1]], cityTags);
-        const roofNumber = routeTagValue('ref') || routeFieldValue('ref') || wizardRef || '';
-        bus3d.setBus(position[0], position[1], heading, vehicle, [], livery.body, livery.roof, false, roofNumber);
-        prefetchDriveArea([position[0], position[1]], heading);
-        if (driving) {
-          map.jumpTo({ center: [position[0], position[1]], bearing: heading });
+        const applyDrivePose = (pos: LonLat, hdg: number): void => {
+          const kind = recordingKind();
+          const vehicle: VehicleKind = kind === 'tram' ? 'tram'
+            : kind === 'trolleybus' ? 'trolleybus'
+              : kind === 'ebus' ? 'ebus' : 'bus';
+          // Ливрея по городу: Москва — синие, Казань — красные автобусы и т. д.
+          const liveryMode = kind === 'trolleybus' ? 'trolleybus' : kind === 'tram' ? 'tram' : 'bus';
+          const cityTags = selectedGroup()?.relation.tags ?? routeTagsObject();
+          const livery = liveryForKind(liveryMode, [pos[0], pos[1]], cityTags);
+          const roofNumber = routeTagValue('ref') || routeFieldValue('ref') || wizardRef || '';
+          bus3d.setBus(pos[0], pos[1], hdg, vehicle, [], livery.body, livery.roof, false, roofNumber);
+          const now = performance.now();
+          if (now - lastDrivePrefetchAt >= 250) {
+            lastDrivePrefetchAt = now;
+            prefetchDriveArea([pos[0], pos[1]], hdg);
+          }
+          if (driving) {
+            map.jumpTo({ center: [pos[0], pos[1]], bearing: hdg });
+          }
+        };
+        if (use2D && driving) {
+          pendingDrivePose2D = { position: [position[0], position[1]], heading };
+          const now = performance.now();
+          const elapsed = now - lastDrive2DPoseAt;
+          if (elapsed < DRIVE_2D_THROTTLE_MS) {
+            if (drive2DPoseTimer === undefined) {
+              drive2DPoseTimer = window.setTimeout(() => {
+                drive2DPoseTimer = undefined;
+                const next = pendingDrivePose2D;
+                pendingDrivePose2D = null;
+                if (!next || !driving) return;
+                lastDrive2DPoseAt = performance.now();
+                applyDrivePose(next.position, next.heading);
+              }, DRIVE_2D_THROTTLE_MS - elapsed);
+            }
+            return;
+          }
+          lastDrive2DPoseAt = now;
+          pendingDrivePose2D = null;
+          applyDrivePose(position, heading);
+          return;
         }
+        applyDrivePose(position, heading);
       },
       onJunction: (options) => { showJunction(options); updateDriveControls(); },
       onStop: (near) => {
@@ -21812,7 +21863,29 @@ async function startDrive(): Promise<void> {
         }
         const stopsChanged = !prevDraft || !draftStopsSame(prevDraft.stops, next.stops);
         draft = next;
-        updateDraftLine(next.path);
+        if (use2D && driving) {
+          pendingDriveDraftPath = next.path as unknown as number[][];
+          const now = performance.now();
+          const elapsed = now - lastDriveDraftAt;
+          if (elapsed < DRIVE_2D_THROTTLE_MS) {
+            if (driveDraftTimer === undefined) {
+              driveDraftTimer = window.setTimeout(() => {
+                driveDraftTimer = undefined;
+                const path = pendingDriveDraftPath;
+                pendingDriveDraftPath = null;
+                if (!path || !driving) return;
+                lastDriveDraftAt = performance.now();
+                updateDraftLine(path);
+              }, DRIVE_2D_THROTTLE_MS - elapsed);
+            }
+          } else {
+            lastDriveDraftAt = now;
+            pendingDriveDraftPath = null;
+            updateDraftLine(next.path);
+          }
+        } else {
+          updateDraftLine(next.path);
+        }
         if (stopsChanged) refreshDraftStops();
         updateDriveStatus(stopsChanged);
         // Список маршрутов и правая панель от черновика не зависят: не перестраиваем
@@ -21950,6 +22023,7 @@ async function startDrive(): Promise<void> {
     lastFrame = performance.now();
     frameId = requestAnimationFrame(driveLoop);
   } catch (error) {
+    clearDrive2DThrottle();
     driving = false;
     applyDetailStyle();
     applyStreetSignsVisibility();
@@ -21961,6 +22035,7 @@ async function startDrive(): Promise<void> {
 
 function stopDrive(message = 'Маршрут остановлен', offerFinish = false): void {
   if (!driving && !drive) return;
+  clearDrive2DThrottle();
   driving = false;
   applyDetailStyle();
   applyStreetSignsVisibility();
