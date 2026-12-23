@@ -7990,9 +7990,24 @@ async function applyRouteModification(): Promise<void> {
     if (!extension && returnProj && returnPoint && returnNodeId !== null) {
       addCut(returnProj.wayId, returnPoint, returnNodeId);
     }
-    const draftPath = draft.path;
+    // Продление в начало: если проехали первую остановку дальше, обрезаем
+    // записанный хвост по ней. Иначе перееханные way попадут и в новую часть,
+    // и в старый suffix, а соединитель создаст дубль улицы.
+    let effectiveDraft = draft;
+    if (extension === 'start') {
+      const pathProjStart = projectPointOnPathDetailed(draft.path, modStartPoint);
+      const overshootStart = !!pathProjStart
+        && pathProjStart.distance <= 30
+        && pathProjStart.s < pathProjStart.total - 0.5
+        && distanceMeters(modStartPoint, draft.path[draft.path.length - 1]) > 0.5;
+      if (overshootStart) {
+        const trimmed = truncatedDraftBeforePoint(draft, modStartPoint, oldData);
+        if (trimmed) effectiveDraft = trimmed;
+      }
+    }
+    const draftPath = effectiveDraft.path;
     const draftEndPoint = draftPath[draftPath.length - 1];
-    const draftEntriesRaw = orientedRouteWaysAlongPath(draft.ways, oldData, draftPath);
+    const draftEntriesRaw = orientedRouteWaysAlongPath(effectiveDraft.ways, oldData, draftPath);
     // В списке draft.ways может остаться way, по которому автобус фактически не проехал
     // (стартовое ребро у перекрёстка). Оставляем только реально покрытые записанным путём.
     const draftEntriesCovered = draftEntriesRaw.filter((entry) => wayCoverageByPath(entry.coords, draftPath).covered >= 4);
@@ -8027,7 +8042,7 @@ async function applyRouteModification(): Promise<void> {
     }
     // Way черновика, использованные частично (старт/финиш записи в середине way,
     // поворот с way на середине) — режем по тем же правилам, что и при экспорте нового маршрута.
-    for (const req of splitRequestsForDraft(draft)) {
+    for (const req of splitRequestsForDraft(effectiveDraft)) {
       if (requests.some((r) => r.wayId === req.wayId && distanceMeters(r.point, req.point) < 2)) continue;
       requests.push(req);
     }
@@ -8108,8 +8123,8 @@ async function applyRouteModification(): Promise<void> {
     prefixWays.forEach(addWay);
     // Если запись началась не точно на линии старой остановки (соседняя полоса/смещение),
     // дорисовываем короткий соединитель от остановки к началу записанного участка.
-    if (extension !== 'start' && draft.path.length > 0 && distanceMeters(modStartPoint, draft.path[0]) > 1.0) {
-      const startConnector = createPathWay(workData, [modStartPoint, draft.path[0]], null, null);
+    if (extension !== 'start' && effectiveDraft.path.length > 0 && distanceMeters(modStartPoint, effectiveDraft.path[0]) > 1.0) {
+      const startConnector = createPathWay(workData, [modStartPoint, effectiveDraft.path[0]], null, null);
       if (startConnector !== null) addWay(startConnector);
     }
 
@@ -8137,8 +8152,8 @@ async function applyRouteModification(): Promise<void> {
         expandedDraftIds.push(part);
       }
     });
-    const draftEntries = orientedRouteWaysAlongPath(expandedDraftIds, workData, draft.path);
-    let keptDraftStops = draft.stops.slice();
+    const draftEntries = orientedRouteWaysAlongPath(expandedDraftIds, workData, effectiveDraft.path);
+    let keptDraftStops = effectiveDraft.stops.slice();
     if (extension === 'start') {
       // Продление в начало: записанный путь от новой стартовой точки до первой остановки маршрута.
       for (const entry of draftEntries) addWay(entry.id);
@@ -8157,7 +8172,7 @@ async function applyRouteModification(): Promise<void> {
       // Переехали остановку возврата: записанный хвост после неё сохраняем целиком.
       // Все остановки, которые пользователь явно включил в черновике, тоже сохраняем.
       for (const entry of draftEntries) addWay(entry.id);
-      keptDraftStops = draft.stops.slice();
+      keptDraftStops = effectiveDraft.stops.slice();
     } else {
       // Не доехали до остановки возврата: автоматически дорисовываем до неё.
       for (const entry of draftEntries) addWay(entry.id);
@@ -19254,6 +19269,77 @@ function trimDraftPathAtDistance(maxS: number): boolean {
   const after = cloneDraftState(draft);
   pushHistory('черновик обрезан', () => restoreDraftSnapshot(before), () => restoreDraftSnapshot(after));
   return true;
+}
+
+/**
+ * Вернуть копию черновика, обрезанную по точке на пути (без истории и без
+ * изменения исходного draft). Нужно при продлении в начало: если проехали
+ * первую остановку дальше, хвост за ней отбрасывается, чтобы не задвоить
+ * улицу и не создать дублирующий way-соединитель.
+ */
+function truncatedDraftBeforePoint(sourceDraft: RouteDraft, point: LonLat, source: OsmData): RouteDraft | null {
+  if (sourceDraft.ways.length === 0 || sourceDraft.path.length < 2) return null;
+  const proj = projectPointOnPathDetailed(sourceDraft.path, point);
+  if (!proj) return null;
+  const fullPath = sourceDraft.path;
+  const total = proj.total;
+  const cutS = Math.max(0, Math.min(total, proj.s));
+  if (cutS < 0.5 || total - cutS <= 0.5) return null;
+  if (distanceMeters(point, fullPath[fullPath.length - 1]) <= 0.5) return null;
+  const prefix: LonLat[] = [[fullPath[0][0], fullPath[0][1]]];
+  let acc = 0;
+  for (let i = 1; i < fullPath.length; i++) {
+    const a = fullPath[i - 1];
+    const b = fullPath[i];
+    const segLen = distanceMeters(a, b);
+    if (acc + segLen >= cutS - 1e-6) {
+      const t = segLen > 0 ? Math.max(0, Math.min(1, (cutS - acc) / segLen)) : 0;
+      const p = lerpLonLat(a, b, t);
+      if (distanceMeters(prefix[prefix.length - 1], p) > 0.05) prefix.push(p);
+      break;
+    }
+    if (distanceMeters(prefix[prefix.length - 1], b) > 0.05) prefix.push(b);
+    acc += segLen;
+  }
+  if (prefix.length < 2) return null;
+  const usedWays: number[] = [];
+  let cursor = 0;
+  let segStart = 0;
+  for (let i = 1; i < fullPath.length; i++) {
+    const a = fullPath[i - 1];
+    const b = fullPath[i];
+    const segLen = distanceMeters(a, b);
+    if (segStart >= cutS - 0.01) break;
+    let end = b;
+    if (segStart + segLen > cutS) {
+      const t = segLen > 0 ? Math.max(0, Math.min(1, (cutS - segStart) / segLen)) : 0;
+      end = lerpLonLat(a, b, t);
+    }
+    let matched = -1;
+    for (let j = cursor; j < sourceDraft.ways.length; j++) {
+      if (draftWayHasSegment(sourceDraft.ways[j], a, end, source)) { matched = j; break; }
+    }
+    if (matched < 0) {
+      for (let j = 0; j < sourceDraft.ways.length; j++) {
+        if (draftWayHasSegment(sourceDraft.ways[j], a, end, source)) { matched = j; break; }
+      }
+    }
+    if (matched >= 0) {
+      cursor = matched;
+      const wayId = sourceDraft.ways[matched];
+      if (usedWays.length === 0 || usedWays[usedWays.length - 1] !== wayId) usedWays.push(wayId);
+    }
+    segStart += segLen;
+  }
+  if (usedWays.length === 0) return null;
+  const keptStops = sourceDraft.stops.filter((member) => {
+    const memberPoint = draftStopMemberPoint(member);
+    if (!memberPoint) return true;
+    const memberProj = projectPointOnPathDetailed(fullPath, memberPoint);
+    if (!memberProj) return true;
+    return memberProj.s <= cutS + 1.5;
+  });
+  return { mode: sourceDraft.mode, ways: usedWays, stops: keptStops, path: prefix };
 }
 
 /** Проекция клика на линию черновика для режима обрезки. */
