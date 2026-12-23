@@ -50,6 +50,8 @@ export interface NearStop {
   platform?: PlatformRef;
   node?: OsmNode;
   ref?: PlatformRef;
+  /** Новый объект черновика (для стартовой остановки, ещё не записанной в OSM). */
+  created?: CreatedStop;
 }
 
 function stopKey(id: number): string {
@@ -73,7 +75,12 @@ export function routeMemberFor(near: NearStop): RouteStop {
     const ref = near.ref ?? { type: 'node' as const, id: 0 };
     return { stopId: ref.id, role: 'platform', platform: ref, label: near.label };
   }
-  return { stopId: near.node?.id ?? 0, role: 'stop', label: near.label };
+  return {
+    stopId: near.node?.id ?? 0,
+    role: 'stop',
+    label: near.label,
+    ...(near.created ? { created: near.created } : {}),
+  };
 }
 
 function nearKey(near: NearStop): string {
@@ -266,6 +273,13 @@ export class DriveController {
   private readonly history: SegmentRecord[] = [];
   /** Продолжаем существующий черновик, а не начинаем с нуля. */
   private readonly resumedFromDraft: boolean;
+  /** Старт выбран на остановке/платформе: показываем тот же выбор объектов, что и на обычной остановке. */
+  private startVisit = false;
+  private startHadVisit = false;
+  private startSeeds: NearStop[] = [];
+  private readonly initialEdge: GraphEdge;
+  private readonly initialProgress: number;
+  private initialDirection: 1 | -1;
 
   active = true;
 
@@ -298,15 +312,18 @@ export class DriveController {
     if (!first) first = nearestEdge(graph, start, mode);
     if (!first) throw new Error('Нет подходящей дороги для старта');
     this.edge = first;
+    this.initialEdge = first;
     if (startOptions?.heading !== undefined && startOptions.heading !== null && Number.isFinite(startOptions.heading)) {
       const delta = angleDelta(first.heading, startOptions.heading);
       this.direction = Math.abs(delta) <= 90 ? 1 : -1;
     }
+    this.initialDirection = this.direction;
     this.progress = projectOnEndpoints(
       first.coords[0],
       first.coords[first.coords.length - 1],
       start,
     );
+    this.initialProgress = this.progress;
     this.resumedFromDraft = !!initialDraft && initialDraft.path.length > 0;
     this.duration = segmentDuration(first.length, this.speedFactor);
     this.draft = initialDraft
@@ -318,7 +335,7 @@ export class DriveController {
       }
       : { mode, ways: [], stops: [], path: [] };
     this.callbacks.onEdge(first);
-    this.callbacks.onPose(this.position(), first.heading, 0);
+    this.callbacks.onPose(this.position(), this.heading(), 0);
     this.callbacks.onDraft(this.snapshot());
   }
 
@@ -365,11 +382,27 @@ export class DriveController {
   /** На остановке догрузились новые stop_position/платформы — обновить список выбора, сохранив решения. */
   refreshNearAtStop(): void {
     if (this.state !== 'stop') return;
+    // На стартовом выборе показываем только выбранную пару стоп/платформа,
+    // а не соседние объекты, догруженные prefetch'ем.
+    if (this.startVisit) return;
     const found = this.collectNear(this.position());
     if (found.length === 0) return;
     const byKey = new Map<string, NearStop>();
     for (const item of this.visitNear) byKey.set(nearKey(item), item);
+    for (const item of this.startVisit ? this.startSeeds : []) {
+      if (!byKey.has(nearKey(item))) byKey.set(nearKey(item), item);
+    }
     const merged = found.map((item) => byKey.get(nearKey(item)) ?? item);
+    if (this.startVisit) {
+      for (const item of this.visitNear) {
+        if (!merged.some((entry) => nearKey(entry) === nearKey(item))) merged.push(item);
+      }
+      for (const item of merged) {
+        if (this.visitIncluded.has(item)) continue;
+        const existing = this.draft.stops.find((member) => memberKey(member) === nearKey(item));
+        if (existing) this.visitIncluded.set(item, existing);
+      }
+    }
     this.visitNear = merged;
     // Автосозданный stop_position (companion платформы) уже включён в маршрут:
     // не показываем его как отдельный невыбранный объект, иначе его включат второй раз.
@@ -472,6 +505,115 @@ export class DriveController {
     return { a: coords[0], b: coords[coords.length - 1] };
   }
 
+  /** Текущая выбранная сторона старта (1 — к концу ребра, -1 — к началу). */
+  startDirection(): 1 | -1 {
+    return this.direction;
+  }
+
+  /** Явно выбрать сторону старта: 1 — к концу ребра, -1 — к началу. */
+  setStartDirection(direction: 1 | -1): void {
+    if (this.state !== 'start') return;
+    this.direction = direction;
+    const tags = this.edge.tags;
+    const oneway = tags.oneway === 'yes' || tags.oneway === '1' || tags.oneway === 'true';
+    const reverseOnly = tags.oneway === '-1';
+    this.wrongWay = direction === -1 ? oneway : reverseOnly;
+    if (this.history.length === 0 && this.draft.path.length === 0) {
+      this.initialDirection = direction;
+    }
+    this.callbacks.onPose(this.position(), this.heading(), 0);
+  }
+
+  /**
+   * Старт выбран на остановке/платформе: показываем те же варианты включения
+   * stop_position/платформ, что и при обычной остановке по ходу маршрута.
+   */
+  beginStartVisit(seeds: NearStop[] = []): boolean {
+    if (this.state !== 'start') return false;
+    this.startSeeds = seeds.map((item) => ({ ...item }));
+    const opened = this.openStartVisit(false);
+    if (opened) this.startHadVisit = true;
+    return opened;
+  }
+
+  /** Открыть выбор объектов у старта (в т.ч. после отката в самое начало). */
+  private openStartVisit(preserveDraft: boolean): boolean {
+    this.startVisit = true;
+    // На старте берём именно выбранную остановку/платформу и её пару, а не все
+    // объекты в радиусе: иначе платформа следующей остановки попала бы в список
+    // старта и после «Продолжить» считалась бы уже пройденной.
+    const found = this.startSeeds.length > 0 ? [] : this.collectNear(this.position());
+    const merged: NearStop[] = [];
+    const seen = new Set<string>();
+    for (const item of [...this.startSeeds, ...found]) {
+      const key = nearKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+    if (merged.length === 0) {
+      this.startVisit = false;
+      return false;
+    }
+    this.visitNear = merged;
+    this.visitIncluded.clear();
+    this.visitCompanionStops.clear();
+    this.visitSkipped.clear();
+    if (preserveDraft) {
+      for (const item of merged) {
+        const existing = this.draft.stops.find((member) => memberKey(member) === nearKey(item));
+        if (existing) this.visitIncluded.set(item, existing);
+      }
+    }
+    this.near = merged.find((item) => !this.visitIncluded.has(item)) ?? merged[0];
+    this.state = 'stop';
+    this.callbacks.onStop(this.near);
+    return true;
+  }
+
+  /** После отката первого участка возвращаемся на старт, не завершая запись и не теряя стартовые остановки. */
+  private restoreStartAfterRollback(): void {
+    this.state = 'start';
+    this.edge = this.initialEdge;
+    this.progress = this.initialProgress;
+    this.direction = this.initialDirection;
+    const tags = this.edge.tags;
+    const oneway = tags.oneway === 'yes' || tags.oneway === '1' || tags.oneway === 'true';
+    const reverseOnly = tags.oneway === '-1';
+    this.wrongWay = this.direction === -1 ? oneway : reverseOnly;
+    this.pendingEdge = null;
+    this.pendingTarget = null;
+    this.pendingDouble = false;
+    this.junction = null;
+    this.near = null;
+    this.visitNear = [];
+    this.visitIncluded.clear();
+    this.visitCompanionStops.clear();
+    this.visitSkipped.clear();
+    this.startVisit = false;
+    this.callbacks.onJunction(null);
+    this.callbacks.onStop(null);
+    this.callbacks.onEdge(this.edge);
+    this.callbacks.onPose(this.position(), this.heading(), 0);
+    this.callbacks.onDraft(this.snapshot());
+    if (this.startHadVisit && this.openStartVisit(true)) return;
+    this.callbacks.onStart?.();
+  }
+
+  /** Остановки, уже оставшиеся в черновике, не предлагаем повторно сразу после отката. */
+  private markDraftStopsPassed(): void {
+    for (const stop of this.draft.stops) {
+      const point = this.stopDraftPoint(stop);
+      if (!point) continue;
+      if ((stop.role ?? 'stop') === 'platform') {
+        const ref = stop.platform ?? { type: 'node' as const, id: stop.stopId };
+        this.passed.set(platformKey(ref), point);
+      } else {
+        this.passed.set(stopKey(stop.stopId), point);
+      }
+    }
+  }
+
   beginMove(): void {
     if (this.state !== 'start') return;
     this.state = 'moving';
@@ -481,6 +623,8 @@ export class DriveController {
     this.wrongWay = this.direction === -1 ? oneway : reverseOnly;
     const endProgress = this.direction === 1 ? 1 : 0;
     if (!this.resumedFromDraft) {
+      // Стартовые остановки/платформы, выбранные до движения, не должны исчезать при откате.
+      const baseStops = this.draft.stops.length;
       this.draft.ways = [this.edge.wayId];
       // Путь начинается ровно в точке старта (она может быть в середине ребра)
       // и идёт к тому концу ребра, куда выбрано направление — без заезда
@@ -492,7 +636,7 @@ export class DriveController {
         ? [position]
         : (distanceMeters(position, end) > 0.05 ? [position, end] : [position]);
       this.history.push({
-        edge: this.edge, wayAdded: true, pathStart: 0, stopsStart: 0,
+        edge: this.edge, wayAdded: true, pathStart: 0, stopsStart: baseStops,
         direction: this.direction, startProgress: this.progress, endProgress,
       });
     } else {
@@ -588,19 +732,15 @@ export class DriveController {
   /** В самом начале маршрута разворачивает автобус в обратную сторону. */
   flipStart(): boolean {
     if (this.state !== 'start') return false;
-    this.direction = this.direction === 1 ? -1 : 1;
-    const oneway = this.edge.tags.oneway === 'yes'
-      || this.edge.tags.oneway === '1'
-      || this.edge.tags.oneway === 'true';
-    const reverseOnly = this.edge.tags.oneway === '-1';
-    this.wrongWay = this.direction === -1 ? oneway : reverseOnly;
-    this.callbacks.onPose(this.position(), this.heading(), 0);
+    this.setStartDirection(this.direction === 1 ? -1 : 1);
     return true;
   }
 
   /** Отменить текущую линию и уехать назад к предыдущей развилке. */
-  rollback(): void {
-    if (this.state === 'rollback') return;
+  rollback(): boolean {
+    if (this.state === 'rollback') return false;
+    // На стартовом выборе остановок ещё нечего откатывать.
+    if (this.startVisit) return false;
     this.state = 'rollback';
     // при возврате назад пройденные остановки снова доступны
     this.passed.clear();
@@ -627,6 +767,7 @@ export class DriveController {
     this.rollbackTarget = startProgress !== undefined ? startProgress : (this.direction === 1 ? 0 : 1);
     this.duration = Math.max(0.05, Math.min(20,
       (this.edge.length * Math.abs(this.progress - this.rollbackTarget)) / (SEGMENT_SPEED * this.speedFactor)));
+    return true;
   }
 
   /** Пропустить текущую остановку и остаться на месте (ждём «ехать»). */
@@ -855,11 +996,22 @@ export class DriveController {
     if (this.state !== 'stop' || !this.near) return false;
     for (const near of this.visitNear) this.passed.set(nearKey(near), [near.lon, near.lat]);
     this.passed.set(nearKey(this.near), [this.near.lon, this.near.lat]);
+    const wasStartVisit = this.startVisit;
+    this.startVisit = false;
     this.visitNear = [];
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
     this.visitSkipped.clear();
     this.near = null;
+    if (wasStartVisit) {
+      // Выбор остановок/платформ на старте сделан — теперь выбираем направление движения.
+      this.state = 'start';
+      this.callbacks.onStop(null);
+      this.callbacks.onDraft(this.snapshot());
+      this.callbacks.onStart?.();
+      this.callbacks.onPose(this.position(), this.heading(), 0);
+      return true;
+    }
     this.state = 'moving';
     this.callbacks.onStop(null);
     return true;
@@ -1016,6 +1168,7 @@ export class DriveController {
   stop(): void {
     this.active = false;
     this.state = 'idle';
+    this.startVisit = false;
     this.visitNear = [];
     this.visitIncluded.clear();
     this.visitCompanionStops.clear();
@@ -1244,6 +1397,16 @@ export class DriveController {
     this.draft.path.length = Math.min(this.draft.path.length, record.pathStart);
     if (record.wayAdded && this.draft.ways.length > 0) this.draft.ways.pop();
 
+    if (this.history.length === 0 && !this.resumedFromDraft) {
+      // Откатились к самому началу новой записи: остаёмся в режиме вождения,
+      // сохраняем стартовые остановки/платформы и снова даём выбрать направление
+      // (или стартовые объекты), а не завершаем маршрут с очисткой выбора.
+      this.draft.ways.length = 0;
+      this.draft.path.length = 0;
+      this.restoreStartAfterRollback();
+      return;
+    }
+
     // История могла закончиться на стыке нового участка и старого черновика:
     // подхватываем последний сегмент черновика, чтобы задний ход продолжал стирать
     // линию маршрута, а не останавливался на границе.
@@ -1258,6 +1421,7 @@ export class DriveController {
       this.callbacks.onFinished();
       return;
     }
+    this.markDraftStopsPassed();
     this.restoreAtRecord(this.history[this.history.length - 1]);
   }
 

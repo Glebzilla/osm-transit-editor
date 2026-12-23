@@ -11228,8 +11228,7 @@ function rollbackDrive(): void {
     setDriveStatus('Развернулись в обратную сторону');
     return;
   }
-  drive.rollback();
-  setDriveStatus('Откат назад…');
+  if (drive.rollback()) setDriveStatus('Откат назад…');
 }
 
 function setStart(point: [number, number] | null, label = 'старт'): void {
@@ -17767,29 +17766,9 @@ async function resolveStartPair(): Promise<'cancel' | { platform: PlatformCandid
   if (!stop) return { platform: null };
   const pair = findStartPlatform(stop);
   if (pair) {
-    const choice = await askPairModal({
-      title: 'Добавить платформу?',
-      text: 'У остановки «' + stop.label + '» есть платформа «' + pair.label + '». Добавить её в маршрут вместе с остановкой?',
-      primaryLabel: '▭ Добавить платформу',
-      primarySub: 'в маршрут попадут остановка и платформа',
-      skipLabel: 'Только остановка',
-      skipSub: 'без платформы',
-    });
-    if (choice === 'cancel') return 'cancel';
-    if (choice === 'skip') return { platform: null };
-    if (!stopInStopArea(stop.node.id)) {
-      const areaChoice = await askPairModal({
-        title: 'Создать отношение остановки?',
-        text: 'Остановка «' + stop.label + '» и её платформа не входят в stop_area. Создать отношение остановки?',
-        primaryLabel: 'Создать stop_area',
-        primarySub: 'связать остановку и платформу',
-        skipLabel: 'Без отношения',
-        skipSub: 'оставить как есть',
-      });
-      if (areaChoice === 'cancel') return 'cancel';
-      if (areaChoice === 'primary') createStartArea(stop.label, stop.node.id, pair.ref);
-    }
-    return { platform: pair };
+    // Как при обычном рисовании: не спрашиваем модалкой, а показываем на старте
+    // обычный выбор остановок/платформ (✔/✖) — там же можно включить и платформу.
+    return { platform: null };
   }
   const choice = await askPairModal({
     title: 'У остановки нет платформы',
@@ -20763,6 +20742,10 @@ function leaveStopVisit(): void {
   if (!drive?.leaveStop()) return;
   updateActiveStop(map, null);
   showStop(null);
+  if (drive.awaitingStart()) {
+    setDriveStatus('Куда едем: кликните по дороге или нажмите стрелку');
+    return;
+  }
   setDriveStatus(kind === 'platform' ? 'Едем дальше…' : 'Едем дальше…');
 }
 
@@ -21029,9 +21012,11 @@ function showStartChoice(): void {
   if (!actions || targets.length === 0) return;
   actions.textContent = '';
 
+  const currentDir = drive?.startDirection() ?? 1;
   for (const target of targets) {
     const button = document.createElement('button');
-    button.textContent = target.reverse ? 'S' : 'W';
+    const targetDir = target.reverse ? -1 : 1;
+    button.textContent = targetDir === currentDir ? 'W' : 'S';
     button.dataset.lng = String(target.point[0]);
     button.dataset.lat = String(target.point[1]);
     button.title = routeModification
@@ -21041,7 +21026,9 @@ function showStartChoice(): void {
       : 'ехать в эту сторону';
     button.addEventListener('click', () => {
       if (!drive) return;
-      if (target.reverse) drive.flipStart();
+      // Направление выбираем явно: начальный разворот из стартового ребра
+      // не должен зависеть от того, куда оно было ориентировано в OSM.
+      drive.setStartDirection(targetDir);
       drive.beginMove();
       actions.classList.add('hidden');
       junctionEl.classList.add('hidden');
@@ -21276,57 +21263,81 @@ async function startDrive(): Promise<void> {
       },
     }, initialDraft, modStartOptions);
     drive.setDoubleStep(doubleStep);
-    if (isModification) {
+    const freeInitial = !!(routeModification?.free);
+    // Если старт выбран на остановке/платформе — показываем на старте такой же
+    // выбор ✔/✖ (stop_position и платформы), как при обычной остановке по пути.
+    // Ручное добавление стартовых объектов без спроса больше не делаем.
+    const startVisitSeeds: NearStop[] = [];
+    const startVisitEligible = !continueDraft && (!isModification || extensionStart || freeInitial);
+    if (startVisitEligible) {
+      if (startStopCandidate) {
+        const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
+        startVisitSeeds.push({
+          kind: 'stop',
+          label: startStopCandidate.label,
+          lon: startStopCandidate.lon,
+          lat: startStopCandidate.lat,
+          node: startStopCandidate.node,
+          platform: startStopCandidate.platform,
+          ...(createdRef ? { created: createdRef } : {}),
+        });
+        const pair = findStartPlatform(startStopCandidate);
+        if (pair) {
+          const anchor = startPoint
+            ? nearestPointOnPlatformCandidate(pair, startPoint)
+            : [pair.lon, pair.lat] as LonLat;
+          startVisitSeeds.push({
+            kind: 'platform',
+            label: pair.label,
+            lon: anchor[0],
+            lat: anchor[1],
+            ref: pair.ref,
+          });
+        }
+      }
+      if (startPlatformCandidate) {
+        const anchor = startPoint
+          ? nearestPointOnPlatformCandidate(startPlatformCandidate, startPoint)
+          : [startPlatformCandidate.lon, startPlatformCandidate.lat] as LonLat;
+        startVisitSeeds.push({
+          kind: 'platform',
+          label: startPlatformCandidate.label,
+          lon: anchor[0],
+          lat: anchor[1],
+          ref: startPlatformCandidate.ref,
+        });
+        const plan = planAutoStopForPlatform(startPlatformCandidate.ref, anchor);
+        const existingStop = plan?.existingStop;
+        if (existingStop) {
+          startVisitSeeds.push({
+            kind: 'stop',
+            label: existingStop.label,
+            lon: existingStop.lon,
+            lat: existingStop.lat,
+            node: existingStop.node,
+            platform: existingStop.platform,
+          });
+        }
+      }
+      if (startPairPlatformToAdd) {
+        startVisitSeeds.push({
+          kind: 'platform',
+          label: startPairPlatformToAdd.label,
+          lon: startPairPlatformToAdd.lon,
+          lat: startPairPlatformToAdd.lat,
+          ref: startPairPlatformToAdd.ref,
+        });
+        startPairPlatformToAdd = null;
+      }
+    }
+    if (isModification && !(startVisitEligible && startVisitSeeds.length > 0)) {
       drive.markStartNearPassed();
       const startCand = stopCandidates.find((stop) => stop.node.id === routeModification!.startNodeId);
       const startPlatformPt = startCand?.platform ? livePlatformPoint(startCand.platform, routeModification!.startPoint) : null;
       updateActiveStop(map, routeModification!.startPoint, startPlatformPt);
     }
-    const freeInitial = !!(routeModification?.free);
-    if (!continueDraft && (!isModification || extensionStart || freeInitial) && startStopCandidate) {
-      const createdRef = createdStops.find((item) => item.tempId === startStopCandidate!.node.id);
-      drive.addInitialStop(startStopCandidate, createdRef);
-      if (startPairPlatformToAdd) {
-        drive.addInitialPlatform(startPairPlatformToAdd);
-        startPairPlatformToAdd = null;
-      }
-    } else if (!continueDraft && (!isModification || extensionStart || freeInitial) && startPlatformCandidate) {
-      const startPlatform = startPlatformCandidate;
-      const startAnchor: LonLat = startPoint ? nearestPointOnPlatformCandidate(startPlatform, startPoint) : [startPlatform.lon, startPlatform.lat];
-      const plan = planAutoStopForPlatform(startPlatform.ref, startAnchor);
-      if (plan) {
-        let createStop = !plan.existingStop;
-        let useExistingStop: StopCandidate | null = plan.existingStop;
-        if (proUi) {
-          updateActiveStop(map, plan.point, livePlatformPoint(startPlatform.ref, startAnchor));
-          const existingLabel = plan.existingStop
-            ? 'Использовать #' + plan.existingStop.node.id + (plan.existingStop.label ? ' «' + plan.existingStop.label + '»' : '')
-            : null;
-          const choice = await askAutoStopCreation(autoStopPromptText(startPlatform.label, plan), {
-            secondaryLabel: 'Без stop_position',
-            cancelLabel: null,
-            existingLabel,
-          });
-          updateActiveStop(map, null, null);
-          createStop = choice === 'create';
-          useExistingStop = choice === 'existing' ? plan.existingStop : null;
-        }
-        if (useExistingStop) {
-          drive.addInitialStop(useExistingStop);
-        } else if (createStop) {
-          const record = createAutoStopForPlatform(startPlatform.ref, startPlatform.label, plan.point, plan.attachWay);
-          if (record) {
-            const created = record.created;
-            drive.addInitialStop({
-              node: { type: 'node', id: created.tempId, version: 0, lon: created.lon, lat: created.lat, tags: created.tags ?? {} } as OsmNode,
-              label: created.name,
-              lon: created.lon,
-              lat: created.lat,
-            }, created);
-          }
-        }
-      }
-      drive.addInitialPlatform(startPlatformCandidate);
+    if (startVisitSeeds.length > 0) {
+      drive.beginStartVisit(startVisitSeeds);
     }
     const startWay = data.ways.get(drive.startWayId());
     if (!isModification && startWay && cutNeeded(startWay, data, drive.startPosition())) {
@@ -21346,8 +21357,14 @@ async function startDrive(): Promise<void> {
     drawModifyMinimap();
     map.jumpTo({ pitch: 65, zoom: 18.8 });
     // Кружки выбора направления — после создания контроллера: до него
-    // startEnds() ещё пуст и кнопки не появлялись.
-    showStartChoice();
+    // startEnds() ещё пуст и кнопки не появлялись. Если старт на остановке/платформе,
+    // сначала показываем выбор ✔/✖, а направление спросим после него.
+    if (drive.stoppedAtStop()) {
+      positionStopActions();
+      if (activeNear) showStop(activeNear);
+    } else {
+      showStartChoice();
+    }
     showTip('drive', 'Вы за рулём', 'Автобус едет сам до перекрёстка. W — прямо, A — налево, D — направо, S — назад. На остановке Space — включить или пропустить. Закончить запись — ⏹ внизу или «⏹ Закончить».');
     lastFrame = performance.now();
     frameId = requestAnimationFrame(driveLoop);
@@ -27296,9 +27313,8 @@ function bindUi(): void {
       const ends = drive.startEnds();
       if (ends) {
         const clickPoint: [number, number] = [event.lngLat.lng, event.lngLat.lat];
-        if (distanceMeters(clickPoint, ends.a) < distanceMeters(clickPoint, ends.b)) {
-          drive.flipStart();
-        }
+        const dir: 1 | -1 = distanceMeters(clickPoint, ends.a) < distanceMeters(clickPoint, ends.b) ? -1 : 1;
+        drive.setStartDirection(dir);
         drive.beginMove();
         junctionEl.classList.add('hidden');
         document.getElementById('junction-actions')?.classList.add('hidden');
