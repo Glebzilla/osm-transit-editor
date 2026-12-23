@@ -5969,6 +5969,29 @@ function pickModifyStartAt(lng: number, lat: number): void {
     startPoint = [snap.lon, snap.lat];
     startLabel = 'свободный старт';
   }
+  // Свободный старт — только на линии редактируемого маршрута; снаружи это уже полная перерисовка.
+  {
+    const entries = freeEditEntriesForRelation(relation);
+    const pointOnRoute = (pt: LonLat): boolean => {
+      const proj = projectPointOnChainDetailed(entries, pt);
+      return !!proj && proj.dist <= FREE_EDIT_ON_ROUTE_M;
+    };
+    let allowed = false;
+    if (stopCand) {
+      allowed = relation.members.some((m) => m.type === 'node' && m.ref === stopCand!.node.id) || pointOnRoute(startPoint);
+    } else if (platformCand) {
+      const ref = platformCand.ref;
+      allowed = relation.members.some((m) => m.type === ref.type && m.ref === ref.id) || pointOnRoute(startPoint);
+    } else {
+      allowed = pointOnRoute(startPoint);
+    }
+    if (!allowed) {
+      const msg = 'Старт должен лежать на линии редактируемого маршрута. Чтобы начать снаружи или перерисовать маршрут целиком, используйте «Полная перерисовка маршрута».';
+      setDriveStatus(msg);
+      setStatus(msg, 'error');
+      return;
+    }
+  }
   const startStopIndex = startStopId !== null
     ? groups.findIndex((group) => group.stopId === startStopId)
     : -1;
@@ -7526,6 +7549,12 @@ function openModifyFinishModal(): void {
   }
   const error = document.getElementById('modify-finish-error');
   if (error) error.textContent = '';
+  let boundaryError: string | null = null;
+  if (mod.free && !extension) {
+    boundaryError = freeEditBoundaryError(draft.path, freeEditEntriesForRelation(relation));
+    if (error && boundaryError) error.textContent = boundaryError;
+  }
+  if (applyBtn) applyBtn.disabled = !!boundaryError;
   document.getElementById('modify-finish-modal')?.classList.remove('hidden');
   drawModifyMinimap();
 }
@@ -8003,6 +8032,38 @@ interface FreeEditContactInfo {
   finishPathS: number;
 }
 
+/** Допуск «точка на линии маршрута» для свободного старта/финиша (не 20–25 м!). */
+const FREE_EDIT_ON_ROUTE_M = 2.0;
+
+/** Цепочка way редактируемого маршрута для проверки свободного старта/финиша. */
+function freeEditEntriesForRelation(relation: OsmRelation): RouteWayChainEntry[] {
+  const wayIds = relation.members
+    .filter((m) => m.type === 'way' && !isPlatformMemberRole(m.role))
+    .map((m) => m.ref);
+  const groups = extractStopGroupsForModify(relation);
+  const firstId = groups[0]?.stopId ?? null;
+  const firstPoint = firstId !== null ? liveNodePoint(firstId) : null;
+  return orientedRouteWaysFromIds(wayIds, data, firstPoint);
+}
+
+/**
+ * Проверка свободного редактирования: и старт, и финиш обязаны лежать строго
+ * на линии старого маршрута. Начать раньше/закончить позже маршрута — это уже
+ * полная перерисовка, а не изменение участка.
+ */
+function freeEditBoundaryError(draftPath: LonLat[], entries: RouteWayChainEntry[]): string | null {
+  if (draftPath.length < 2) return null;
+  const startCheck = projectPointOnChainDetailed(entries, draftPath[0]);
+  if (!startCheck || startCheck.dist > FREE_EDIT_ON_ROUTE_M) {
+    return 'Старт должен лежать на линии редактируемого маршрута. Чтобы начать снаружи или перерисовать маршрут целиком, используйте «Полная перерисовка маршрута».';
+  }
+  const finishCheck = projectPointOnChainDetailed(entries, draftPath[draftPath.length - 1]);
+  if (!finishCheck || finishCheck.dist > FREE_EDIT_ON_ROUTE_M) {
+    return 'Финиш должен лежать на линии редактируемого маршрута. Чтобы закончить снаружи или перерисовать маршрут целиком, используйте «Полная перерисовка маршрута».';
+  }
+  return null;
+}
+
 /** Найти точки контакта записанного пути со старым маршрутом (для свободного редактирования). */
 function analyzeFreeEditContacts(
   draftPath: LonLat[],
@@ -8152,9 +8213,11 @@ async function applyRouteModification(): Promise<void> {
     let startProj: { distance: number; wayId: number } | null = null;
     let returnProj: { distance: number; wayId: number } | null = null;
     if (isFree) {
+      const boundaryError = freeEditBoundaryError(draft.path, originalEntries);
+      if (boundaryError) throw new Error(boundaryError);
       freeInfo = analyzeFreeEditContacts(draft.path, originalEntries);
       if (!freeInfo) {
-        throw new Error('Новый участок не контактирует со старым маршрутом — проедьте по дорогам старого маршрута или соединитесь с ними');
+        throw new Error('Старт и финиш должны лежать на линии старого маршрута — для нового проезда с нуля используйте «Полная перерисовка маршрута»');
       }
       if (freeInfo.finishOldDist + 0.5 < freeInfo.startOldDist) {
         throw new Error('Новый участок должен идти в направлении старого маршрута');
@@ -26120,6 +26183,15 @@ function bindUi(): void {
     if (routeRedraw) {
       stopDrive('Перерисовка записана', true);
       return;
+    }
+    if (routeModification?.free && draft && draft.path.length >= 2) {
+      const relation = data.relations.get(routeModification.relationId) ?? routeModification.group.relation;
+      const boundaryError = freeEditBoundaryError(draft.path, freeEditEntriesForRelation(relation));
+      if (boundaryError) {
+        setDriveStatus(boundaryError);
+        setStatus(boundaryError, 'error');
+        return;
+      }
     }
     stopDrive('Участок записан', false);
     openModifyFinishModal();
