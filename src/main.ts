@@ -3645,7 +3645,7 @@ function updateMasterDock(): void {
   const body = document.getElementById('route-relations-body');
   if (!section || !body) return;
   const group = selectedGroup();
-  if (!group || !isTransitGroup(group)) {
+  if (uiMode !== 'route' || !group || !isTransitGroup(group)) {
     section.classList.add('hidden');
     body.textContent = '';
     hideMasterValidator();
@@ -22602,14 +22602,22 @@ function addSelectedRouteTag(): void {
 function syncRouteTagsView(force = false): void {
   const selected = selectedGroup();
   const hasDraft = !!draft && (draft.ways.length > 0 || draft.stops.length > 0);
-  const selectedMode = !!selected && !hasDraft && !driving;
+  const editMode = uiMode === 'route';
+  const selectedMode = editMode && !!selected && !hasDraft && !driving;
   const state = selectedMode ? 'sel:' + selected!.relation.id : 'edit';
   const list = document.getElementById('route-tags');
   const addBtn = document.getElementById('route-tag-add') as HTMLButtonElement | null;
   if (!list) return;
   const tagsSection = document.getElementById('route-tags-section');
-  const showTags = selectedMode || hasDraft || driving || !!routeModification || !!routeRedraw;
+  const showTags = editMode && (selectedMode || hasDraft || driving || !!routeModification || !!routeRedraw);
   tagsSection?.classList.toggle('hidden', !showTags);
+  if (!editMode) {
+    routeTagsViewState = '';
+    selectedRouteTagTargetId = null;
+    selectedRouteTagRows = [];
+    renderRoutePanelVisualParams();
+    return;
+  }
   if (selectedMode) {
     routeTagsViewState = state;
     addBtn?.classList.remove('hidden');
