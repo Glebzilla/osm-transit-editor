@@ -28,18 +28,18 @@ const SPEED_FOOT = 4.2;
 const SPEED_HORSE = 8;
 const SPEED_SKI = 6;
 /** Шаг расстановки моделек по длине маршрута, м: 1 — короткий, 2 — средний, 3 — длинный. */
-const COUNT_STEP = 300;
+const COUNT_STEP = 350;
 /** Метро: поездов на линии больше и они чаще, чтобы их было видно в обзоре транспорта. */
-const COUNT_STEP_SUBWAY = 250;
+const COUNT_STEP_SUBWAY = 300;
 /** Для пеших маршрутов шаг меньше — фигурок на маршруте больше. */
 const COUNT_STEP_FOOT = 200;
 const COUNT_STEP_BICYCLE = 350;
 const COUNT_STEP_HORSE = 450;
 const COUNT_STEP_SKI = 500;
-const MAX_VEHICLES_PER_ROUTE = 24;
-const MAX_SUBWAY_PER_ROUTE = 24;
+const MAX_VEHICLES_PER_ROUTE = 18;
+const MAX_SUBWAY_PER_ROUTE = 18;
 /** Для вело/пеших/конных — побольше, чтобы фигурки были видны на маршруте. */
-const MAX_FIGURES_PER_ROUTE = 18;
+const MAX_FIGURES_PER_ROUTE = 14;
 const MIN_PATH_METERS = 25;
 const BALL_RADIUS = 0.62;
 /** Длина кузова, м (от -6 до +6 по Z). */
@@ -1733,7 +1733,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
             vehicle.currentSpeed = Math.max(targetSpeed, vehicle.currentSpeed - decel * dt);
           }
           let step = vehicle.currentSpeed * dt;
-          if (stops.length > 0 && step >= gap - 0.05) {
+          // Торможение у остановки плавно снижает скорость до нуля примерно за 0.8 м
+          // до неё; в этот момент пора фиксировать прибытие и запускать стоянку, иначе
+          // модель навсегда замирает чуть-чуть не доехав до stop-точки.
+          if (stops.length > 0 && (gap <= 0.8 || step >= gap - 0.05)) {
             step = Math.max(0, gap);
             d = (d + step) % path.total;
             // Детерминированная стоянка 0.8–1.2 с на каждой остановке.
