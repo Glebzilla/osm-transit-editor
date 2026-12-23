@@ -155,6 +155,131 @@ export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
   return routeLinesDetailed(relation, data).map((line) => line.coords);
 }
 
+/** Максимум параллельных полос маршрутов на общей дороге (как в 2D). */
+export const MAX_ROUTE_LANES = 3;
+
+/** Направления прохождения way в маршруте: 1 — вдоль way.nodes, -1 — против, 2 — встречается в обе стороны. */
+export function relationWayDirections(relation: OsmRelation, data: OsmData): Map<number, number> {
+  const dirs = new Map<number, number>();
+  const firstStop = relation.members.find((member) =>
+    member.type === 'node' && (member.role === 'stop' || member.role.startsWith('stop_')));
+  const firstStopNode = firstStop ? data.nodes.get(firstStop.ref) : undefined;
+  const firstAnchor: LonLat | null = firstStopNode ? [firstStopNode.lon, firstStopNode.lat] : null;
+  let firstWay = true;
+  let prevLast: LonLat | null = null;
+  for (const member of relation.members) {
+    if (member.type !== 'way' || member.role === 'platform') continue;
+    const way = data.ways.get(member.ref);
+    if (!way) continue;
+    let coords = wayCoords(way, data);
+    if (coords.length < 2) continue;
+    let reversed = false;
+    if (firstWay && firstAnchor) {
+      if (distanceMeters(firstAnchor, coords[coords.length - 1]) < distanceMeters(firstAnchor, coords[0])) reversed = true;
+    }
+    firstWay = false;
+    if (prevLast) {
+      if (distanceMeters(prevLast, coords[coords.length - 1]) < distanceMeters(prevLast, coords[0])) reversed = !reversed;
+    }
+    if (reversed) coords = [...coords].reverse();
+    prevLast = coords[coords.length - 1];
+    const sign = reversed ? -1 : 1;
+    const existing = dirs.get(way.id);
+    if (existing === undefined) dirs.set(way.id, sign);
+    else if (existing !== sign) dirs.set(way.id, 2);
+  }
+  return dirs;
+}
+
+/** Жадная раскладка маршрутов по параллельным полосам на общих дорогах (та же логика, что в 2D). */
+export function assignRouteLanes(groups: RouteGroup[], data: OsmData): Map<number, number> {
+  const lanes = new Map<number, number>();
+  const sorted = [...groups].sort((a, b) =>
+    String(a.label ?? '').localeCompare(String(b.label ?? ''), 'ru', { numeric: true })
+    || String(a.name ?? '').localeCompare(String(b.name ?? ''), 'ru')
+    || a.relation.id - b.relation.id);
+  const entries: Array<{ dirs: Map<number, number>; color: number }> = [];
+  for (const group of sorted) {
+    const dirs = relationWayDirections(group.relation, data);
+    const forbidden = new Set<number>();
+    for (const prev of entries) {
+      let conflict = false;
+      const small = dirs.size <= prev.dirs.size ? dirs : prev.dirs;
+      const big = small === dirs ? prev.dirs : dirs;
+      for (const [wayId, sign] of small) {
+        const other = big.get(wayId);
+        if (other !== undefined && (other === sign || other === 2 || sign === 2)) {
+          conflict = true;
+          break;
+        }
+      }
+      if (conflict) forbidden.add(prev.color);
+    }
+    let color = 0;
+    while (color < MAX_ROUTE_LANES - 1 && forbidden.has(color)) color++;
+    entries.push({ dirs, color });
+    lanes.set(group.relation.id, color);
+  }
+  return lanes;
+}
+
+/**
+ * Горизонтальное смещение ломаной на offsetMeters вправо от направления движения
+ * (отрицательное — влево). Возвращает столько же точек; на поворотах miter
+ * ограничен, чтобы линия не выворачивалась.
+ */
+export function offsetLineLonLat(coords: LonLat[], offsetMeters: number): LonLat[] {
+  if (Math.abs(offsetMeters) < 0.01 || coords.length < 2) return coords.map((c) => [c[0], c[1]] as LonLat);
+  const n = coords.length;
+  const lat0 = coords.reduce((sum, c) => sum + c[1], 0) / n;
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  const ky = 110540;
+  const segNormals: Array<{ x: number; y: number }> = new Array(Math.max(0, n - 1));
+  let lastNormal = { x: 0, y: 1 };
+  for (let i = 0; i < n - 1; i++) {
+    const dx = (coords[i + 1][0] - coords[i][0]) * kx;
+    const dy = (coords[i + 1][1] - coords[i][1]) * ky;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) { segNormals[i] = { ...lastNormal }; continue; }
+    // В координатах (X восток, Y север) правая нормаль к курсу (dx,dy) — (dy, -dx).
+    const nx = dy / len;
+    const ny = -dx / len;
+    segNormals[i] = { x: nx, y: ny };
+    lastNormal = segNormals[i];
+  }
+  // Заполняем нулевые сегменты нормалью следующего ненулевого.
+  for (let i = n - 2; i >= 0; i--) {
+    const sm = segNormals[i];
+    if (Math.abs(sm.x) < 1e-9 && Math.abs(sm.y) < 1e-9) segNormals[i] = i + 1 < n - 1 ? segNormals[i + 1] : lastNormal;
+  }
+  const closed = n >= 3 && distanceMeters(coords[0], coords[n - 1]) <= 0.6;
+  const vertexNormal = (i: number): { x: number; y: number; scale: number } => {
+    if (!closed && i === 0) return { ...segNormals[0], scale: 1 };
+    if (!closed && i === n - 1) return { ...segNormals[n - 2], scale: 1 };
+    const prev = closed && i === 0 ? segNormals[n - 2] : segNormals[i - 1];
+    const next = closed && i === n - 1 ? segNormals[0] : segNormals[i];
+    const sx = prev.x + next.x;
+    const sy = prev.y + next.y;
+    const sl = Math.hypot(sx, sy);
+    if (sl < 1e-4) return { ...next, scale: 1 };
+    const nx = sx / sl;
+    const ny = sy / sl;
+    const dot = nx * next.x + ny * next.y;
+    const scale = dot > 0.05 ? Math.min(2, 1 / Math.max(0.5, dot)) : 1;
+    return { x: nx, y: ny, scale };
+  };
+  const out: LonLat[] = [];
+  for (let i = 0; i < n; i++) {
+    const vn = vertexNormal(i);
+    const shift = offsetMeters * vn.scale;
+    out.push([
+      coords[i][0] + (vn.x * shift) / kx,
+      coords[i][1] + (vn.y * shift) / ky,
+    ]);
+  }
+  return out;
+}
+
 export function routeFeature(relation: OsmRelation, data: OsmData, slot: number): Feature<MultiLineString | LineString> | null {
   const lines = routeLines(relation, data);
   if (lines.length === 0) return null;

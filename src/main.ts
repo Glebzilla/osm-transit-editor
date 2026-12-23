@@ -39,7 +39,7 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from './route/split';
-import { groupRoutes, isStopRole, parseOsmBulbColors, railTrainKind, routeBounds, routeColor, routeLines, routeLinesDetailed, routeMode, routeModeLabel, type RouteGroup, type RouteLineDetailed, type RouteMode } from './osm/geo';
+import { groupRoutes, isStopRole, offsetLineLonLat, parseOsmBulbColors, railTrainKind, routeBounds, routeColor, routeLines, routeLinesDetailed, routeMode, routeModeLabel, type RouteGroup, type RouteLineDetailed, type RouteMode } from './osm/geo';
 import { elevateRouteLine } from './render/routeElevation';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
@@ -228,7 +228,7 @@ const flatSymbols = new FlatSymbolsManager(map as never);
   let storedCountry = '';
   try { storedCountry = (localStorage.getItem('otc.countryCode') ?? '').trim().toLowerCase(); } catch { /* ignore */ }
   const leftHand = isLeftHandTrafficCountry(storedCountry);
-  pixelLayers?.routes.setLeftHandTraffic(leftHand);
+  routes3d.setLeftHandTraffic(leftHand);
   fleet3d.setLeftHandTraffic(leftHand);
 }
 let activeDomePoints: StopDomePoint[] = [];
@@ -1122,7 +1122,7 @@ function setDetectedCountry(code: string | null | undefined): void {
   detectedCountryCode = cc;
   try { localStorage.setItem(COUNTRY_KEY, cc); } catch { /* не критично */ }
   const leftHand = isLeftHandTrafficCountry(cc);
-  pixelLayers?.routes.setLeftHandTraffic(leftHand);
+  routes3d.setLeftHandTraffic(leftHand);
   fleet3d.setLeftHandTraffic(leftHand);
   refreshRouteTagPlaceholders();
   drawRouteFace();
@@ -2786,9 +2786,11 @@ function cachedProjectedLines(relation: OsmRelation, altitude: number): Array<Ar
     return projected;
   }
   projected = [];
+  const laneOffset = routes3d.getRouteLaneOffsetMeters(relation.id);
   for (const line of cachedRouteLines(relation)) {
+    const shifted = laneOffset !== 0 ? offsetLineLonLat(line, laneOffset) : line;
     const pts: Array<{ x: number; y: number }> = [];
-    for (const coord of line) {
+    for (const coord of shifted) {
       const p = routes3d.projectPoint(coord[0], coord[1], altitude);
       if (p) pts.push(p);
     }

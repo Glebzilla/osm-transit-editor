@@ -1,7 +1,7 @@
 import type { LonLat, OsmData, OsmRelation } from '../osm/types';
 import { localizedName } from '../maplang';
 import { distanceMeters, wayCoords } from '../osm/types';
-import { railTrainKind, routeLines, routeLinesDetailed, type RailTrainKind, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
+import { assignRouteLanes, MAX_ROUTE_LANES, railTrainKind, routeLines, routeLinesDetailed, type RailTrainKind, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
 import { liveryForGroup } from './livery';
 import type { Map2D } from './map2d';
 
@@ -77,39 +77,6 @@ const LEFT_HAND_TRAFFIC_COUNTRIES = new Set([
 ]);
 export function isLeftHandTrafficCountry(code: string | null | undefined): boolean {
   return LEFT_HAND_TRAFFIC_COUNTRIES.has((code ?? '').trim().toLowerCase());
-}
-
-/** Направления прохождения way в маршруте: 1 — вдоль way.nodes, -1 — против, 2 — встречается в обе стороны. */
-function relationWayDirections(relation: OsmRelation, data: OsmData): Map<number, number> {
-  const dirs = new Map<number, number>();
-  const firstStop = relation.members.find((member) =>
-    member.type === 'node' && (member.role === 'stop' || member.role.startsWith('stop_')));
-  const firstStopNode = firstStop ? data.nodes.get(firstStop.ref) : undefined;
-  const firstAnchor: LonLat | null = firstStopNode ? [firstStopNode.lon, firstStopNode.lat] : null;
-  let firstWay = true;
-  let prevLast: LonLat | null = null;
-  for (const member of relation.members) {
-    if (member.type !== 'way' || member.role === 'platform') continue;
-    const way = data.ways.get(member.ref);
-    if (!way) continue;
-    let coords = wayCoords(way, data);
-    if (coords.length < 2) continue;
-    let reversed = false;
-    if (firstWay && firstAnchor) {
-      if (distanceMeters(firstAnchor, coords[coords.length - 1]) < distanceMeters(firstAnchor, coords[0])) reversed = true;
-    }
-    firstWay = false;
-    if (prevLast) {
-      if (distanceMeters(prevLast, coords[coords.length - 1]) < distanceMeters(prevLast, coords[0])) reversed = !reversed;
-    }
-    if (reversed) coords = [...coords].reverse();
-    prevLast = coords[coords.length - 1];
-    const sign = reversed ? -1 : 1;
-    const existing = dirs.get(way.id);
-    if (existing === undefined) dirs.set(way.id, sign);
-    else if (existing !== sign) dirs.set(way.id, 2);
-  }
-  return dirs;
 }
 
 /**
@@ -294,8 +261,6 @@ export class PixelRoutesLayer {
   laneVersion = 0;
   private static readonly LANE_BASE_PX = 3.5;
   private static readonly LANE_STEP_PX = 5.5;
-  /** Максимум параллельных полос в 2D: иначе при сотнях загруженных маршрутов линии уезжают далеко от дорог. */
-  private static readonly MAX_LANES = 3;
 
   constructor(map: Map2D) { this.map = map; }
   setVisible(on: boolean): void { this.visible = on; this.map.requestRender(); }
@@ -307,7 +272,7 @@ export class PixelRoutesLayer {
     this.map.requestRender();
   }
   private laneOffsetPx(relationId: number): number {
-    const color = Math.min(this.laneColor.get(relationId) ?? 0, PixelRoutesLayer.MAX_LANES - 1);
+    const color = Math.min(this.laneColor.get(relationId) ?? 0, MAX_ROUTE_LANES - 1);
     // На отдалении смещение в пикселях соответствовало бы десяткам метров — масштабируем.
     const zoomScale = Math.max(0.2, Math.min(1, (this.map.getZoom() - 13) / 5));
     const distance = (PixelRoutesLayer.LANE_BASE_PX + color * PixelRoutesLayer.LANE_STEP_PX) * zoomScale;
@@ -324,32 +289,7 @@ export class PixelRoutesLayer {
     this.laneVersion++;
     const data = this.data;
     if (!data || this.groups.length === 0) return;
-    const sorted = [...this.groups].sort((a, b) =>
-      String(a.label ?? '').localeCompare(String(b.label ?? ''), 'ru', { numeric: true })
-      || String(a.name ?? '').localeCompare(String(b.name ?? ''), 'ru')
-      || a.relation.id - b.relation.id);
-    const entries: Array<{ dirs: Map<number, number>; color: number; id: number }> = [];
-    for (const group of sorted) {
-      const dirs = relationWayDirections(group.relation, data);
-      const forbidden = new Set<number>();
-      for (const prev of entries) {
-        let conflict = false;
-        const small = dirs.size <= prev.dirs.size ? dirs : prev.dirs;
-        const big = small === dirs ? prev.dirs : dirs;
-        for (const [wayId, sign] of small) {
-          const other = big.get(wayId);
-          if (other !== undefined && (other === sign || other === 2 || sign === 2)) {
-            conflict = true;
-            break;
-          }
-        }
-        if (conflict) forbidden.add(prev.color);
-      }
-      let color = 0;
-      while (color < PixelRoutesLayer.MAX_LANES - 1 && forbidden.has(color)) color++;
-      entries.push({ dirs, color, id: group.relation.id });
-      this.laneColor.set(group.relation.id, color);
-    }
+    this.laneColor = assignRouteLanes(this.groups, data);
   }
   /** Экранные полилинии маршрута с учётом полос (для поиска маршрута под курсором в main.ts). */
   projectLines(relation: OsmRelation): Array<Array<{ x: number; y: number }>> {

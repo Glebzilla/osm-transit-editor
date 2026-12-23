@@ -5,12 +5,15 @@ import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
-import { routeLinesDetailed, type RouteGroup } from '../osm/geo';
+import { assignRouteLanes, offsetLineLonLat, routeLinesDetailed, type RouteGroup } from '../osm/geo';
 import { elevateRouteLine } from './routeElevation';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 const BASE_ALTITUDE = 0.5;
 const STEP_ALTITUDE = 0.25;
+/** Горизонтальные полосы маршрутов на общей дороге (метры от оси; как логика полос в 2D). */
+const LANE_BASE_M = 1.8;
+const LANE_STEP_M = 3.0;
 /** Уровней «стопки» достаточно, чтобы линии не сливались, но высота — в пределах пары этажей. */
 const MAX_ROUTE_STACK_SLOTS = 32;
 /** Резервная высота 3D-линии маршрута по его slot (если группа ещё не отрисована). */
@@ -131,6 +134,11 @@ export class Routes3DLayer implements CustomLayerInterface {
   /** Фактические высоты линий по ключу группы из последнего setData. */
   private groupAltitudes = new Map<string, number>();
   private gpxBuiltAltitude = Number.NaN;
+  /** Полосы маршрутов на общих дорогах (relation id → индекс полосы). */
+  private laneByRelation = new Map<number, number>();
+  private leftHandTraffic = false;
+  private lastData: OsmData | null = null;
+  private lastGroups: RouteGroup[] = [];
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     this.map = map;
@@ -159,6 +167,21 @@ export class Routes3DLayer implements CustomLayerInterface {
   /** Высота линии конкретного маршрута (для точного hit-test клика). */
   getGroupAltitude(key: string, fallbackSlot = 0): number {
     return this.groupAltitudes.get(key) ?? routeLineAltitude(fallbackSlot);
+  }
+
+  /** Левостороннее движение в стране: полосы маршрутов зеркально меняют сторону. */
+  setLeftHandTraffic(on: boolean): void {
+    if (this.leftHandTraffic === on) return;
+    this.leftHandTraffic = on;
+    if (this.lastData) this.setData(this.lastData, this.lastGroups);
+    else this.map?.triggerRepaint();
+  }
+
+  /** Горизонтальное смещение полосы маршрута от оси дороги, м (знак — сторона движения). */
+  getRouteLaneOffsetMeters(relationId: number): number {
+    const lane = Math.min(this.laneByRelation.get(relationId) ?? 0, 2);
+    const distance = LANE_BASE_M + lane * LANE_STEP_M;
+    return this.leftHandTraffic ? -distance : distance;
   }
 
   /** Экранная точка для координаты на заданной высоте — для hit-test. */
@@ -367,23 +390,30 @@ export class Routes3DLayer implements CustomLayerInterface {
   }
 
   setData(data: OsmData, groups: RouteGroup[]): void {
+    this.lastData = data;
+    this.lastGroups = groups.slice();
     this.clearRoutes();
     this.maxRouteAltitude = BASE_ALTITUDE;
     this.groupAltitudes.clear();
-    groups.forEach((group, groupIndex) => {
-      const altitude = BASE_ALTITUDE + (groupIndex % MAX_ROUTE_STACK_SLOTS) * STEP_ALTITUDE;
+    // Логика полос как в 2D: маршруты одного направления на общих дорогах
+    // разводятся по горизонтальным полосам; высота у всех базовая + мосты.
+    this.laneByRelation = assignRouteLanes(groups, data);
+    groups.forEach((group) => {
+      const altitude = BASE_ALTITUDE;
       this.groupAltitudes.set(group.key, altitude);
-      if (altitude > this.maxRouteAltitude) this.maxRouteAltitude = altitude;
       const palette = group.colors && group.colors.length > 0 ? group.colors : [group.color];
+      const laneOffset = this.getRouteLaneOffsetMeters(group.relation.id);
       for (const detailed of routeLinesDetailed(group.relation, data)) {
         if (detailed.coords.length < 2) continue;
         // Мосты (layer>0) поднимаем, до/после моста — плавный подъём/спуск.
         // Подземные участки (layer<0) на 2D-подложке не опускаем под землю: линия
-        // остаётся на своей высоте стопки, а транспорт над ней рисуется плоской проекцией.
+        // остаётся на базовой высоте, а транспорт над ней рисуется плоской проекцией.
         const elevated = elevateRouteLine(detailed.coords, detailed.segmentLevels);
+        // Горизонтальная полоса маршрута (сохраняет количество точек => высоты совпадают).
+        const shiftedCoords = offsetLineLonLat(elevated.coords, laneOffset);
         const chunks = palette.length > 1
-          ? splitColoredLine(elevated.coords, elevated.elevations, palette)
-          : [{ coords: elevated.coords, elevations: elevated.elevations, color: palette[0] }];
+          ? splitColoredLine(shiftedCoords, elevated.elevations, palette)
+          : [{ coords: shiftedCoords, elevations: elevated.elevations, color: palette[0] }];
         for (const chunk of chunks) {
           if (chunk.coords.length < 2) continue;
           const positions: number[] = [];
