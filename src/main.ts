@@ -29264,8 +29264,75 @@ try {
     else localStorage.removeItem(LOCAL_DRAFT_KEY);
   }
 } catch { /* приватный режим или битый JSON */ }
+
+// Большой черновик (длинная перерисовка/запись) не помещается в 5-МБ localStorage:
+// дублируем его в IndexedDB, где квота на порядки больше; при загрузке берём более свежий.
+const LOCAL_DRAFT_DB = 'otc-local-draft-db';
+const LOCAL_DRAFT_STORE = 'drafts';
+let localDraftDbPromise: Promise<IDBDatabase | null> | null = null;
+function localDraftDb(): Promise<IDBDatabase | null> {
+  if (localDraftDbPromise) return localDraftDbPromise;
+  localDraftDbPromise = new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      const req = indexedDB.open(LOCAL_DRAFT_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(LOCAL_DRAFT_STORE)) db.createObjectStore(LOCAL_DRAFT_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return localDraftDbPromise;
+}
+function saveLocalDraftToIdb(serialized: string): void {
+  void localDraftDb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(LOCAL_DRAFT_STORE, 'readwrite');
+      tx.objectStore(LOCAL_DRAFT_STORE).put(serialized, LOCAL_DRAFT_KEY);
+    } catch { /* ignore */ }
+  });
+}
+function clearLocalDraftFromIdb(): void {
+  void localDraftDb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(LOCAL_DRAFT_STORE, 'readwrite');
+      tx.objectStore(LOCAL_DRAFT_STORE).delete(LOCAL_DRAFT_KEY);
+    } catch { /* ignore */ }
+  });
+}
+async function loadLocalDraftFromIdb(): Promise<LocalDraftV1 | null> {
+  const db = await localDraftDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(LOCAL_DRAFT_STORE, 'readonly');
+      const req = tx.objectStore(LOCAL_DRAFT_STORE).get(LOCAL_DRAFT_KEY);
+      req.onsuccess = () => {
+        const raw = req.result;
+        if (typeof raw !== 'string') { resolve(null); return; }
+        try {
+          const parsed = JSON.parse(raw) as LocalDraftV1;
+          resolve(parsed && parsed.version === 1 ? parsed : null);
+        } catch { resolve(null); }
+      };
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+async function hydrateLocalDraftFromIdb(): Promise<void> {
+  const idbDraft = await loadLocalDraftFromIdb();
+  if (!idbDraft) return;
+  const lsSaved = Number(savedLocalDraft?.savedAt ?? 0);
+  const idbSaved = Number(idbDraft.savedAt ?? 0);
+  if (!savedLocalDraft || idbSaved >= lsSaved) savedLocalDraft = idbDraft;
+}
 let localDraftReady = false;
 let localDraftTimer: number | undefined;
+let lastLocalDraftSaveAt = 0;
 let localDraftRestoreNotice = '';
 let localDraftQuotaWarned = false;
 
@@ -29364,10 +29431,35 @@ function saveLocalDraftNow(): void {
     const snapshot = buildLocalDraftSnapshot();
     if (!snapshot) {
       localStorage.removeItem(LOCAL_DRAFT_KEY);
+      clearLocalDraftFromIdb();
+      localDraftQuotaWarned = false;
       return;
     }
-    localStorage.setItem(LOCAL_DRAFT_KEY, JSON.stringify(snapshot));
-    localDraftQuotaWarned = false;
+    const serialized = JSON.stringify(snapshot);
+    lastLocalDraftSaveAt = Date.now();
+    // Всегда дублируем в IndexedDB (большая квота), localStorage — для быстрого синхронного чтения.
+    saveLocalDraftToIdb(serialized);
+    // Крупные черновики (длинная запись/перерисовка) в localStorage заведомо не влезают —
+    // не пытаемся каждый раз ловить QuotaExceededError, а храним их только в IndexedDB.
+    if (serialized.length <= 2_000_000) {
+      try {
+        localStorage.setItem(LOCAL_DRAFT_KEY, serialized);
+        localDraftQuotaWarned = false;
+      } catch (error) {
+        try { localStorage.removeItem(LOCAL_DRAFT_KEY); } catch { /* ignore */ }
+        if (!localDraftQuotaWarned) {
+          localDraftQuotaWarned = true;
+          console.warn('localStorage переполнен — черновик сохраняется в IndexedDB', error);
+          setStatus('Черновик сохранён в IndexedDB (localStorage переполнен)', 'info');
+        }
+      }
+    } else {
+      try { localStorage.removeItem(LOCAL_DRAFT_KEY); } catch { /* ignore */ }
+      if (!localDraftQuotaWarned) {
+        localDraftQuotaWarned = true;
+        setStatus('Черновик сохранён в IndexedDB (слишком большой для localStorage)', 'info');
+      }
+    }
   } catch (error) {
     console.warn('local draft save failed', error);
     if (!localDraftQuotaWarned) {
@@ -29380,10 +29472,14 @@ function saveLocalDraftNow(): void {
 function scheduleLocalDraftSave(): void {
   if (!localDraftReady) return;
   if (localDraftTimer !== undefined) return;
+  // Большие черновики сохраняем реже (не чаще раза в ~1.2 с), чтобы не тормозить
+  // сериализацией/записью на каждом кадре; при уходе со страницы сохраняем сразу.
+  const elapsed = Date.now() - lastLocalDraftSaveAt;
+  const wait = Math.max(350, 1200 - elapsed);
   localDraftTimer = window.setTimeout(() => {
     localDraftTimer = undefined;
     saveLocalDraftNow();
-  }, 350);
+  }, wait);
 }
 
 /**
@@ -29925,7 +30021,8 @@ window.addEventListener('beforeunload', (event) => {
   }
 });
 
-map.on('load', () => {
+map.on('load', async () => {
+  await hydrateLocalDraftFromIdb();
   setSeasonForLatitude(map.getCenter().lat);
   initLayers(map);
   flatSymbols.attach();
