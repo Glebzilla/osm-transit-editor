@@ -10,10 +10,18 @@ import { distanceMeters } from '../osm/types';
  * такой же объёмной 3D-линией, как остальные маршруты, чтобы было видно,
  * куда ехать. Сам маршрут, как и раньше, записывается по дорожному графу OSM.
  */
+export interface GpxWaypoint {
+  name: string;
+  lon: number;
+  lat: number;
+}
+
 export interface GpxTrack {
   name: string;
   /** Непрерывные куски трека (trkseg / rte); между кусками линию не соединяем. */
   segments: LonLat[][];
+  /** Путевые точки wpt (обычно остановки маршрута) — показываем конусами с подписями. */
+  waypoints: GpxWaypoint[];
   /** Сколько точек было в файле (для подписи). */
   pointCount: number;
   /** Суммарная длина трека в метрах (для подписи). */
@@ -76,6 +84,13 @@ function textOfFirst(root: Document, localName: string): string {
   return (element?.textContent ?? '').trim();
 }
 
+function directChildText(root: Element, localName: string): string {
+  for (const child of Array.from(root.children)) {
+    if (child.localName === localName) return (child.textContent ?? '').trim();
+  }
+  return '';
+}
+
 /**
  * Разобрать GPX (trk/trkseg/trkpt, а также rte/rtept или wpt).
  * Никаких запросов к OSM и изменений данных не делает — только геометрия для показа.
@@ -119,7 +134,18 @@ export function parseGpxTrack(xmlText: string, fallbackName = 'GPX-трек'): G
   if (pointCount === 0) {
     for (const route of elementsByLocalName(doc, 'rte')) addRawSegment(pointsOf(route, 'rtept'));
   }
-  // Запасной вариант: набор путевых точек wpt.
+  // Путевые точки wpt (остановки): читаем всегда, даже когда есть trk.
+  const waypoints: GpxWaypoint[] = [];
+  for (const element of elementsByLocalName(doc.documentElement, 'wpt')) {
+    const point = readPoint(element);
+    if (!point) continue;
+    const wpName = directChildText(element, 'name')
+      || directChildText(element, 'cmt')
+      || directChildText(element, 'desc')
+      || ('Остановка ' + (waypoints.length + 1));
+    waypoints.push({ name: wpName, lon: point[0], lat: point[1] });
+  }
+  // Запасной вариант: если в файле только путевые точки wpt, строим из них линию.
   if (pointCount === 0) {
     addRawSegment(pointsOf(doc.documentElement, 'wpt'));
   }
@@ -129,7 +155,7 @@ export function parseGpxTrack(xmlText: string, fallbackName = 'GPX-трек'): G
   const name = textOfFirst(doc, 'name')
     || fallbackName.replace(/\.gpx$/i, '')
     || 'GPX-трек';
-  return { name, segments, pointCount, lengthM };
+  return { name, segments, waypoints, pointCount, lengthM };
 }
 
 /** Габариты трека для начального показа карты. */
@@ -145,6 +171,12 @@ export function gpxTrackBounds(track: GpxTrack): { west: number; south: number; 
       if (lat < south) south = lat;
       if (lat > north) north = lat;
     }
+  }
+  for (const waypoint of track.waypoints ?? []) {
+    if (waypoint.lon < west) west = waypoint.lon;
+    if (waypoint.lon > east) east = waypoint.lon;
+    if (waypoint.lat < south) south = waypoint.lat;
+    if (waypoint.lat > north) north = waypoint.lat;
   }
   if (![west, south, east, north].every(Number.isFinite)) return null;
   return { west, south, east, north };

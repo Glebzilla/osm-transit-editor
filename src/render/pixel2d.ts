@@ -340,29 +340,6 @@ export class PixelRoutesLayer {
   draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
     if (!this.visible) return;
     const bearing = map.getBearing();
-    // GPX-треки-ориентиры
-    if (this.gpxTracks.length > 0) {
-      ctx.save();
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      for (const track of this.gpxTracks) {
-        for (const segment of track.segments) {
-          if (segment.length < 2) continue;
-          ctx.beginPath();
-          for (let i = 0; i < segment.length; i++) {
-            const p = map.project(segment[i]);
-            if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
-          }
-          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-          ctx.lineWidth = 6;
-          ctx.stroke();
-          ctx.strokeStyle = track.color ?? '#ff2bd6';
-          ctx.lineWidth = 3.5;
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-    }
     const drawGroupLines = (group: RouteGroup, selected: boolean, reference: boolean): void => {
       const lines = this.lines.get(group.relation.id) ?? [];
       if (lines.length === 0) return;
@@ -409,6 +386,32 @@ export class PixelRoutesLayer {
     for (const group of this.groups) {
       if (!this.references.has(group.key)) continue;
       drawGroupLines(group, group.key === this.selectedKey, true);
+    }
+    // GPX-треки-ориентиры поверх маршрутов: тёмная окантовка + светлый контур + яркая линия.
+    if (this.gpxTracks.length > 0) {
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      for (const track of this.gpxTracks) {
+        for (const segment of track.segments) {
+          if (segment.length < 2) continue;
+          ctx.beginPath();
+          for (let i = 0; i < segment.length; i++) {
+            const p = map.project(segment[i]);
+            if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+          }
+          ctx.strokeStyle = 'rgba(8,12,20,0.85)';
+          ctx.lineWidth = 8.5;
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+          ctx.lineWidth = 6.2;
+          ctx.stroke();
+          ctx.strokeStyle = track.color ?? '#ff2bd6';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
     }
     // Черновик (если по какой-то причине не пришёл через source 'draft')
     if (this.draftPath && this.draftPath.length > 1 && !map.getSource('draft')) {

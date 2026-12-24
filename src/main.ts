@@ -234,8 +234,14 @@ const flatSymbols = new FlatSymbolsManager(map as never);
 let activeDomePoints: StopDomePoint[] = [];
 let draftDomePoints: StopDomePoint[] = [];
 let referenceConePoints: StopDomePoint[] = [];
+let referenceRouteConePoints: StopDomePoint[] = [];
+let referenceGpxConePoints: StopDomePoint[] = [];
 function syncStopDomes(): void {
   stopDomes3d.setPoints([...referenceConePoints, ...draftDomePoints, ...activeDomePoints]);
+}
+function syncReferenceCones(): void {
+  referenceConePoints = [...referenceRouteConePoints, ...referenceGpxConePoints];
+  syncStopDomes();
 }
 function updateDraftLine(path: number[][]): void {
   updateDraft(map, path);
@@ -632,11 +638,26 @@ function normalizeGpxTrack(raw: unknown): GpxTrack | null {
     if (segment.length >= 2) segments.push(segment);
   }
   if (segments.length === 0) return null;
+  const waypoints: Array<{ name: string; lon: number; lat: number }> = [];
+  if (Array.isArray(record.waypoints)) {
+    for (const rawWp of record.waypoints) {
+      if (!rawWp || typeof rawWp !== 'object') continue;
+      const wp = rawWp as Record<string, unknown>;
+      const lon = Number(wp.lon);
+      const lat = Number(wp.lat);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      if (Math.abs(lon) > 180 || Math.abs(lat) > 90) continue;
+      const name = typeof wp.name === 'string' ? wp.name.trim() : '';
+      if (!name) continue;
+      waypoints.push({ name, lon, lat });
+    }
+  }
   const pointCount = Number(record.pointCount);
   const lengthM = Number(record.lengthM);
   return {
     name: record.name.trim() || 'GPX-трек',
     segments,
+    waypoints,
     pointCount: Number.isFinite(pointCount) && pointCount > 0
       ? pointCount
       : segments.reduce((sum, segment) => sum + segment.length, 0),
@@ -692,7 +713,8 @@ function gpxTrackSummary(track: GpxTrack): string {
   const length = track.lengthM >= 1000
     ? (track.lengthM / 1000).toFixed(track.lengthM >= 10000 ? 0 : 1) + ' км'
     : Math.round(track.lengthM) + ' м';
-  return '«' + track.name + '» · ' + track.pointCount + ' точек · ' + length;
+  const stops = track.waypoints.length > 0 ? ' · остановок: ' + track.waypoints.length : '';
+  return '«' + track.name + '» · ' + track.pointCount + ' точек · ' + length + stops;
 }
 
 function referenceRouteRelation(id: number): OsmRelation | null {
@@ -753,6 +775,131 @@ function syncGpxTrackLayer(): void {
     segments: track.segments,
     color: GPX_TRACK_COLORS[index % GPX_TRACK_COLORS.length],
   })));
+  const cones: StopDomePoint[] = [];
+  const labels: GpxWptLabelAnchor[] = [];
+  const seen = new Set<string>();
+  referenceGpxTracks.forEach((track, index) => {
+    const color = GPX_TRACK_COLORS[index % GPX_TRACK_COLORS.length];
+    for (const waypoint of track.waypoints ?? []) {
+      const key = waypoint.lon.toFixed(6) + ',' + waypoint.lat.toFixed(6) + ',' + waypoint.name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cones.push({
+        lon: waypoint.lon,
+        lat: waypoint.lat,
+        color: 0xffd166,
+        radius: 2.6,
+        height: 8,
+        opacity: 0.34,
+        shape: 'cone',
+      });
+      labels.push({ lon: waypoint.lon, lat: waypoint.lat, text: waypoint.name, color });
+    }
+  });
+  referenceGpxConePoints = cones;
+  syncReferenceCones();
+  syncGpxWaypointLabels(labels);
+}
+
+interface GpxWptLabelAnchor { lon: number; lat: number; text: string; color: string; }
+interface GpxWptLabelElement { el: HTMLDivElement; anchor: GpxWptLabelAnchor; w: number; h: number; }
+let gpxWptLabelRoot: HTMLDivElement | null = null;
+let gpxWptLabelBound = false;
+let gpxWptLabelElements: GpxWptLabelElement[] = [];
+let gpxWptLabelRaf = 0;
+
+function ensureGpxWptLabelOverlay(): void {
+  if (!gpxWptLabelRoot) {
+    const root = document.createElement('div');
+    root.className = 'gpx-wpt-labels-layer';
+    root.style.display = 'none';
+    map.getContainer().appendChild(root);
+    gpxWptLabelRoot = root;
+  }
+  if (!gpxWptLabelBound) {
+    gpxWptLabelBound = true;
+    const schedule = (): void => {
+      if (gpxWptLabelRaf) return;
+      gpxWptLabelRaf = requestAnimationFrame(() => {
+        gpxWptLabelRaf = 0;
+        positionGpxWptLabels();
+      });
+    };
+    map.on('move', schedule);
+    map.on('zoom', schedule);
+    map.on('resize', schedule);
+  }
+}
+
+function gpxConeTopOffset(lat: number): number {
+  const zoom = map.getZoom();
+  if (use2D) {
+    const r = Math.max(3, Math.round(Math.min(9, Math.max(3, 2.6 * (zoom >= 18 ? 1 : 0.7)))));
+    return r + 4;
+  }
+  // Примерная высота 3D-конуса в экранных пикселях (как в StopDomes3DLayer).
+  const factor = Math.max(0.8, Math.min(16, Math.pow(2, 16 - zoom)));
+  const pxPerMeter = (256 * Math.pow(2, zoom)) / (40075016 * Math.max(0.2, Math.cos(lat * Math.PI / 180)));
+  return Math.max(10, Math.min(120, 8 * factor * pxPerMeter + 4));
+}
+
+function positionGpxWptLabels(): void {
+  const root = gpxWptLabelRoot;
+  if (!root || gpxWptLabelElements.length === 0) return;
+  const container = map.getContainer();
+  const viewW = container.clientWidth || window.innerWidth;
+  const viewH = container.clientHeight || window.innerHeight;
+  const items: Array<{ item: GpxWptLabelElement; l: number; t: number; priority: number }> = [];
+  for (const item of gpxWptLabelElements) {
+    item.el.style.visibility = 'hidden';
+    const pt = map.project([item.anchor.lon, item.anchor.lat]);
+    if (pt.x < -60 || pt.y < -60 || pt.x > viewW + 60 || pt.y > viewH + 60) continue;
+    const top = pt.y - gpxConeTopOffset(item.anchor.lat) - item.h;
+    const left = pt.x - item.w / 2;
+    const cx = left + item.w / 2 - viewW / 2;
+    const cy = top + item.h / 2 - viewH / 2;
+    items.push({ item, l: Math.round(left), t: Math.round(top), priority: cx * cx + cy * cy });
+  }
+  items.sort((a, b) => a.priority - b.priority);
+  const placed: Array<{ l: number; t: number; r: number; b: number }> = [];
+  const overlaps = (l: number, t: number, r: number, b: number): boolean =>
+    placed.some((p) => l < p.r + 2 && r + 2 > p.l && t < p.b + 2 && b + 2 > p.t);
+  for (const { item, l, t } of items) {
+    const r = l + item.w;
+    const b = t + item.h;
+    if (l < 2 || t < 2 || r > viewW - 2 || b > viewH - 2) continue;
+    if (overlaps(l, t, r, b)) continue;
+    placed.push({ l, t, r, b });
+    item.el.style.visibility = 'visible';
+    item.el.style.transform = 'translate3d(' + l + 'px,' + t + 'px,0)';
+  }
+}
+
+function syncGpxWaypointLabels(anchors: GpxWptLabelAnchor[]): void {
+  ensureGpxWptLabelOverlay();
+  const root = gpxWptLabelRoot;
+  if (!root) return;
+  root.textContent = '';
+  gpxWptLabelElements = [];
+  if (anchors.length === 0) {
+    root.style.display = 'none';
+    return;
+  }
+  root.style.display = '';
+  for (const anchor of anchors) {
+    const el = document.createElement('div');
+    el.className = 'gpx-wpt-flag';
+    el.textContent = anchor.text;
+    el.title = anchor.text;
+    el.style.setProperty('--flag-color', anchor.color);
+    root.appendChild(el);
+    gpxWptLabelElements.push({ el, anchor, w: 0, h: 0 });
+  }
+  for (const item of gpxWptLabelElements) {
+    item.w = item.el.offsetWidth;
+    item.h = item.el.offsetHeight;
+  }
+  positionGpxWptLabels();
 }
 
 function fitGpxTracks(tracks: GpxTrack[]): void {
@@ -760,6 +907,7 @@ function fitGpxTracks(tracks: GpxTrack[]): void {
   const bounds = gpxTrackBounds({
     name: '',
     segments: tracks.flatMap((track) => track.segments),
+    waypoints: tracks.flatMap((track) => track.waypoints),
     pointCount: 0,
     lengthM: 0,
   });
@@ -30446,7 +30594,7 @@ map.on('load', async () => {
   });
   // Остановки/платформы ориентира — объёмные полупрозрачные конусы (жёлтые stop, зелёные platform).
   setReferenceStopSink((points) => {
-    referenceConePoints = points.map((p) => ({
+    referenceRouteConePoints = points.map((p) => ({
       lon: p.lon,
       lat: p.lat,
       color: p.kind === 'platform' ? 0x8cf5bd : 0xffd166,
@@ -30455,7 +30603,7 @@ map.on('load', async () => {
       opacity: 0.34,
       shape: 'cone' as const,
     }));
-    syncStopDomes();
+    syncReferenceCones();
   });
   // Светофоры, знаки, зебры и стоп-линии — обычные слои MapLibre. Добавляем их
   // ДО 3D-слоёв (транспорт, маршруты, ёлки), чтобы разметка не рисовалась поверх машин.

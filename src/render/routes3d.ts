@@ -27,8 +27,9 @@ const COLOR_CHUNK_METERS = 80;
 /** GPX-трек-ориентир: яркая линия, чтобы её было видно и на спутнике, и поверх маршрутов. */
 export const GPX_TRACK_COLORS = ['#ff2bd6', '#00e5ff', '#ffb347', '#7cff3a', '#ff5d5d', '#b388ff', '#ffe14d'];
 const GPX_TRACK_COLOR = GPX_TRACK_COLORS[0];
-const GPX_TRACK_WIDTH = 4;
-const GPX_TRACK_OPACITY = 0.95;
+const GPX_TRACK_WIDTH = 5;
+const GPX_TRACK_CASING_WIDTH = 8.5;
+const GPX_TRACK_OPACITY = 0.98;
 /** «Червь» черновика: самый низкий уровень (ниже маршрутов), толще линий маршрутов. */
 const WORM_ALTITUDE = 0.12;
 const WORM_SOLID_WIDTH = 16;
@@ -358,29 +359,35 @@ export class Routes3DLayer implements CustomLayerInterface {
           const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
           positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
         }
-        const geometry = new LineGeometry();
-        geometry.setPositions(positions);
-        const material = new LineMaterial({
-          color: track.color,
-          linewidth: GPX_TRACK_WIDTH,
-          worldUnits: false,
-          depthTest: true,
-          depthWrite: false,
-          transparent: true,
-          opacity: GPX_TRACK_OPACITY,
-        });
-        material.resolution.copy(this.resolution);
-        const line = new Line2(geometry, material);
-        line.renderOrder = 101 + trackIndex;
-        line.computeLineDistances();
-        this.scene.add(line);
-        this.gpxLines.push({
-          key: '__gpx_track_' + trackIndex + '__',
-          line,
-          material,
-          baseWidth: GPX_TRACK_WIDTH,
-          baseOpacity: GPX_TRACK_OPACITY,
-        });
+        const addGpxLine = (color: number | string, linewidth: number, opacity: number, renderOrder: number): void => {
+          const geometry = new LineGeometry();
+          geometry.setPositions(positions);
+          const material = new LineMaterial({
+            color: typeof color === 'number' ? color : new THREE.Color(color).getHex(),
+            linewidth,
+            worldUnits: false,
+            depthTest: true,
+            depthWrite: false,
+            transparent: true,
+            opacity,
+          });
+          material.resolution.copy(this.resolution);
+          const line = new Line2(geometry, material);
+          line.renderOrder = renderOrder;
+          line.computeLineDistances();
+          this.scene.add(line);
+          this.gpxLines.push({
+            key: '__gpx_track_' + trackIndex + '__',
+            line,
+            material,
+            baseWidth: linewidth,
+            baseOpacity: opacity,
+          });
+        };
+        // Тёмная окантовка + яркая цветная линия поверх всех маршрутов, чтобы трек
+        // читался и на светлой подложке, и на спутнике, и не сливался с маршрутами.
+        addGpxLine(0x0b0f16, GPX_TRACK_CASING_WIDTH, 0.88, 103 + trackIndex * 2);
+        addGpxLine(track.color, GPX_TRACK_WIDTH, GPX_TRACK_OPACITY, 104 + trackIndex * 2);
         pointTotal += coords.length;
       }
     });

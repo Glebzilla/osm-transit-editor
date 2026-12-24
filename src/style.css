@@ -4002,6 +4002,48 @@ body #info-panel.collapsed .info-title,
   box-shadow: none;
 }
 
+/* Подписи-флажки остановок из GPX-вейпоинтов над конусами-ориентирами */
+.gpx-wpt-labels-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  overflow: hidden;
+}
+.gpx-wpt-flag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 280px;
+  padding: 2px 6px;
+  border: 1.5px solid var(--flag-color, #ffd166);
+  border-radius: 6px;
+  background: rgba(10, 15, 24, 0.92);
+  color: #f8fafc;
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.35);
+  will-change: transform;
+}
+.gpx-wpt-flag::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 6px solid var(--flag-color, #ffd166);
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.55));
+}
+
 /* stop_area: список stop_position и добавление существующей остановки */
 #area-add-stop { display: none; width: 100%; margin-bottom: 6px; }
 #stop-edit.area-mode #area-add-stop:not(.hidden) { display: block; }
