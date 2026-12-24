@@ -18438,27 +18438,94 @@ function closeWireModal(add: boolean): void {
   wireModalResolve = null;
   resolve?.(add);
 }
-function applyWayTag(wayId: number, key: string, value: string): void {
+function applyWayTag(wayId: number, key: string, value: string): HistoryEntry | null {
   const way = data.ways.get(wayId);
-  if (!way) return;
+  if (!way) return null;
   const prev = editedWays.get(wayId);
   const nextTags = { ...(prev ?? way.tags), [key]: value };
   rememberTags(editedWays, wayId, nextTags, way.tags);
-  pushHistory('тег ' + key + '=' + value + ' на way ' + wayId, () => {
-    if (prev) editedWays.set(wayId, prev);
-    else editedWays.delete(wayId);
-  }, () => {
-    editedWays.set(wayId, { ...nextTags });
-  });
+  const entry: HistoryEntry = {
+    label: 'тег ' + key + '=' + value + ' на way ' + wayId,
+    undo: () => {
+      if (prev) editedWays.set(wayId, prev);
+      else editedWays.delete(wayId);
+    },
+    redo: () => {
+      editedWays.set(wayId, { ...nextTags });
+    },
+  };
+  history.push(entry);
+  undone.length = 0;
+  renderHistory();
+  scheduleLocalDraftSave();
+  return entry;
 }
+const WIRELESS_TROLLEYBUS_DESCRIPTION = 'Маршрут обслуживается троллейбусами с увеличенным автономным ходом';
+/** Авто-правки trolley_wire, сделанные ответом в окне при вождении: их можно откатить при откате с way. */
+const autoWireWayEdits = new Map<number, { answer: 'yes' | 'no'; entry: HistoryEntry | null }>();
+let autoWireRouteTagsBackup: Record<'electric_bus' | 'electric_bus:type' | 'description', string> | null = null;
+let autoWireRouteTagsApplied: Record<'electric_bus' | 'electric_bus:type' | 'description', string> | null = null;
 /** Спецтеги маршрута-троллейбуса с увеличенным автономным ходом (как у маршрута 11 в Казани). */
 function applyWirelessTrolleybusTags(): void {
   setRouteTagValue('electric_bus', 'yes');
   setRouteTagValue('electric_bus:type', wizardWireType);
   if (!routeTagValue('description')) {
-    setRouteTagValue('description', 'Маршрут обслуживается троллейбусами с увеличенным автономным ходом');
+    setRouteTagValue('description', WIRELESS_TROLLEYBUS_DESCRIPTION);
   }
   refreshRouteTagPlaceholders();
+}
+
+/** Убрать авто-правку с way, который откатили и которого больше нет в маршруте. */
+function reconcileAutoWireWayTags(activeWayIds: readonly number[]): boolean {
+  if (autoWireWayEdits.size === 0) return false;
+  const active = new Set(activeWayIds);
+  let changed = false;
+  for (const [wayId, edit] of [...autoWireWayEdits]) {
+    if (active.has(wayId)) continue;
+    autoWireWayEdits.delete(wayId);
+    trolleyChecked.delete(wayId);
+    const way = data.ways.get(wayId);
+    const current = editedWays.get(wayId);
+    if (way && current) {
+      const restored = { ...current };
+      if (restored.trolley_wire === edit.answer) {
+        const original = way.tags.trolley_wire;
+        if (original !== undefined) restored.trolley_wire = original;
+        else delete restored.trolley_wire;
+        rememberTags(editedWays, wayId, restored, way.tags);
+        changed = true;
+      }
+    }
+    if (edit.entry) {
+      const hi = history.indexOf(edit.entry);
+      if (hi >= 0) history.splice(hi, 1);
+      const ui = undone.indexOf(edit.entry);
+      if (ui >= 0) undone.splice(ui, 1);
+      if (hi >= 0 || ui >= 0) changed = true;
+    }
+  }
+  const stillWireless = [...autoWireWayEdits.values()].some((edit) => edit.answer === 'no');
+  if (!stillWireless && autoWireRouteTagsBackup && autoWireRouteTagsApplied) {
+    const keys: Array<'electric_bus' | 'electric_bus:type' | 'description'> = ['electric_bus', 'electric_bus:type', 'description'];
+    for (const key of keys) {
+      if (routeTagValue(key) === autoWireRouteTagsApplied[key]) {
+        const prev = autoWireRouteTagsBackup[key];
+        if (routeTagValue(key) !== prev) {
+          setRouteTagValue(key, prev);
+          changed = true;
+        }
+      }
+    }
+    autoWireRouteTagsBackup = null;
+    autoWireRouteTagsApplied = null;
+    refreshRouteTagPlaceholders();
+  }
+  if (changed) {
+    renderHistory();
+    updateExportButton();
+    scheduleLocalDraftSave();
+  }
+  return changed;
 }
 
 async function askTrolleyWire(wayId: number): Promise<boolean> {
@@ -18496,12 +18563,26 @@ function maybeCheckTrolleyWires(wayId: number): void {
   trolleyChecked.add(wayId);
   void askTrolleyWire(wayId).then((add) => {
     if (add) {
-      applyWayTag(wayId, 'trolley_wire', 'yes');
+      const entry = applyWayTag(wayId, 'trolley_wire', 'yes');
+      autoWireWayEdits.set(wayId, { answer: 'yes', entry });
       setDriveStatus('Провода добавлены: way ' + wayId + ' · trolley_wire=yes');
     } else {
       // Участок без контактной сети (троллейбус на аккумуляторах, как в Казани у зоопарка).
-      applyWayTag(wayId, 'trolley_wire', 'no');
+      const entry = applyWayTag(wayId, 'trolley_wire', 'no');
+      autoWireWayEdits.set(wayId, { answer: 'no', entry });
+      if (!autoWireRouteTagsBackup) {
+        autoWireRouteTagsBackup = {
+          electric_bus: routeTagValue('electric_bus'),
+          'electric_bus:type': routeTagValue('electric_bus:type'),
+          description: routeTagValue('description'),
+        };
+      }
       applyWirelessTrolleybusTags();
+      autoWireRouteTagsApplied = {
+        electric_bus: routeTagValue('electric_bus'),
+        'electric_bus:type': routeTagValue('electric_bus:type'),
+        description: routeTagValue('description'),
+      };
       setDriveStatus('Участок без проводов: way ' + wayId + ' · маршрут помечен electric_bus=yes, electric_bus:type=IMC');
     }
   });
@@ -21904,6 +21985,11 @@ async function startDrive(): Promise<void> {
   applyStreetSignsVisibility();
   drivePaused = false;
   trolleyChecked.clear();
+  if (!continueDraft) {
+    autoWireWayEdits.clear();
+    autoWireRouteTagsBackup = null;
+    autoWireRouteTagsApplied = null;
+  }
   wirePromptPause = false;
   routes3d.setRecordDim(true);
   draftSnapshot = null;
@@ -22022,6 +22108,7 @@ async function startDrive(): Promise<void> {
         }
         const stopsChanged = !prevDraft || !draftStopsSame(prevDraft.stops, next.stops);
         draft = next;
+        reconcileAutoWireWayTags(next.ways);
         if (use2D && driving) {
           pendingDriveDraftPath = next.path as unknown as number[][];
           const now = performance.now();
