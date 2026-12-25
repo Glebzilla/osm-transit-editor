@@ -26658,14 +26658,106 @@ function finishFollowCameraOnExit(): void {
   else cam.jumpTo(options);
 }
 
+// ── Спидометры на кокпите: стрелки синхронизированы с текущей скоростью просмотра ──
+const COCKPIT_IMG_W = 1672;
+const COCKPIT_IMG_H = 941;
+const COCKPIT_GAUGE_CENTERS = [{ x: 465.5, y: 729.5 }, { x: 706.5, y: 729.5 }] as const;
+const COCKPIT_GAUGE_ZERO_DEG = 156.7;
+const COCKPIT_GAUGE_SWEEP_DEG = 226.6;
+const COCKPIT_GAUGE_MAX_KMH = 120;
+let cockpitGaugesOn = false;
+let cockpitGaugesRaf = 0;
+
+function drawCockpitGauges(): void {
+  const canvas = document.getElementById('driver-gauges') as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.max(1, window.innerWidth);
+  const H = Math.max(1, window.innerHeight);
+  const cw = Math.round(W * dpr);
+  const ch = Math.round(H * dpr);
+  if (canvas.width !== cw) canvas.width = cw;
+  if (canvas.height !== ch) canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (!cockpitGaugesOn) return;
+  // Кокпит растянут как object-fit: cover; object-position: center bottom.
+  const scale = Math.max(W / COCKPIT_IMG_W, H / COCKPIT_IMG_H);
+  const ox = (W - COCKPIT_IMG_W * scale) / 2;
+  const oy = H - COCKPIT_IMG_H * scale;
+  const mps = currentPlaybackSpeedMps();
+  const kmh = mps === null ? 0 : (Number.isFinite(mps) ? Math.max(0, mps) * 3.6 : COCKPIT_GAUGE_MAX_KMH);
+  const norm = Math.max(0, Math.min(1, kmh / COCKPIT_GAUGE_MAX_KMH));
+  const rad = (COCKPIT_GAUGE_ZERO_DEG + COCKPIT_GAUGE_SWEEP_DEG * norm) * Math.PI / 180;
+  const dx = Math.cos(rad);
+  const dy = Math.sin(rad);
+  for (const center of COCKPIT_GAUGE_CENTERS) {
+    const cx = ox + center.x * scale;
+    const cy = oy + center.y * scale;
+    const hubR = 9.3 * scale;
+    const tipR = 52 * scale;
+    const startR = 6 * scale;
+    ctx.save();
+    ctx.lineCap = 'round';
+    // Тёмная окантовка стрелки
+    ctx.strokeStyle = '#0c1019';
+    ctx.lineWidth = Math.max(2, 6.4 * scale);
+    ctx.beginPath();
+    ctx.moveTo(cx + dx * startR, cy + dy * startR);
+    ctx.lineTo(cx + dx * tipR, cy + dy * tipR);
+    ctx.stroke();
+    // Красная стрелка
+    ctx.strokeStyle = '#ff3b3b';
+    ctx.lineWidth = Math.max(1.5, 3.8 * scale);
+    ctx.beginPath();
+    ctx.moveTo(cx + dx * startR, cy + dy * startR);
+    ctx.lineTo(cx + dx * tipR, cy + dy * tipR);
+    ctx.stroke();
+    // Ступица поверх стрелки (как на исходной картинке)
+    ctx.fillStyle = '#1b2332';
+    ctx.beginPath();
+    ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2c3548';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 6.1 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function cockpitGaugeTick(): void {
+  if (!cockpitGaugesOn) { cockpitGaugesRaf = 0; return; }
+  drawCockpitGauges();
+  cockpitGaugesRaf = requestAnimationFrame(cockpitGaugeTick);
+}
+
+function setCockpitGaugesVisible(on: boolean): void {
+  if (cockpitGaugesOn === on) return;
+  cockpitGaugesOn = on;
+  const canvas = document.getElementById('driver-gauges');
+  canvas?.classList.toggle('on', on);
+  if (on) {
+    drawCockpitGauges();
+    if (!cockpitGaugesRaf) cockpitGaugesRaf = requestAnimationFrame(cockpitGaugeTick);
+  } else {
+    if (cockpitGaugesRaf) { cancelAnimationFrame(cockpitGaugesRaf); cockpitGaugesRaf = 0; }
+    drawCockpitGauges();
+  }
+}
+
 function updateFollowViewButton(): void {
   const btn = followViewButton();
   const visible = !!(routeRun || fleetFollow);
   if (followVisiblePrev && !visible) finishFollowCameraOnExit();
   followVisiblePrev = visible;
   syncDriverViewLayers();
+  const showCockpit = visible && followCameraView === 'driver';
   const cockpit = document.getElementById('driver-cockpit');
-  if (cockpit) cockpit.classList.toggle('on', visible && followCameraView === 'driver');
+  if (cockpit) cockpit.classList.toggle('on', showCockpit);
+  setCockpitGaugesVisible(showCockpit);
   btn.classList.toggle('hidden', !visible);
   if (!visible) return;
   const label = FOLLOW_VIEW_LABELS[followCameraView].replace(/^\S+\s*/, '');

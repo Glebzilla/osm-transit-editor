@@ -4296,3 +4296,21 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
   white-space: nowrap;
 }
 .route-wrong-link:hover { background: #3a202a; border-color: #a55262; }
+
+/* Динамические стрелки спидометров поверх кокпита (позиционируются в координатах картинки 1672×941) */
+.driver-cockpit-gauges {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 6;
+  display: block;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0.3s ease;
+}
+.driver-cockpit-gauges.on { opacity: 1; visibility: visible; }
+@media (prefers-reduced-motion: reduce) {
+  .driver-cockpit-gauges { transition: none; }
+}
