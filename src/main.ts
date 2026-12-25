@@ -25896,7 +25896,9 @@ function driverCameraZoomForHeight(lat: number, eyeHeightM: number, pitchDeg: nu
   const pitchRad = pitchDeg * Math.PI / 180;
   const canvasH = Math.max(240, map.getCanvas().clientHeight || 800);
   const cameraToCenterPx = 0.5 * canvasH / Math.tan(fov / 2);
-  const distanceM = eyeHeightM / Math.sin(pitchRad);
+  // В MapLibre высота камеры = cameraToCenterDistance * cos(pitch) / pixelsPerMeter
+  // (pitch отсчитывается от вертикали: 0 — вид сверху, 90° — горизонт).
+  const distanceM = eyeHeightM / Math.cos(pitchRad);
   const metersPerPixelAtZoom0 = 40075016.686 * Math.cos(lat * Math.PI / 180) / 512;
   const metersPerPixel = distanceM / cameraToCenterPx;
   return Math.log2(metersPerPixelAtZoom0 / metersPerPixel);

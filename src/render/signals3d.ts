@@ -1337,7 +1337,7 @@ export class Signals3DLayer {
   private applyIconSize(): void {
     if (!this.map?.getLayer(this.iconLayerId)) return;
     const expr = this.driverRealScale
-      ? ['interpolate', ['linear'], ['zoom'], 17, 0.42, 18, 0.48, 19, 0.56, 20, 0.66, 22, 1.25, 24, 2.1, 25, 2.3]
+      ? 2.2
       : ['interpolate', ['linear'], ['zoom'], 17, 0.42, 18, 0.48, 19, 0.56, 20, 0.66, 22, 0.78];
     this.map.setLayoutProperty(this.iconLayerId, 'icon-size', expr as never);
   }
