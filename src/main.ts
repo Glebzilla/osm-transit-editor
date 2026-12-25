@@ -7758,7 +7758,12 @@ function pairStopMembers(members: OsmMember[], lenientMissing: boolean): StopGro
         belongs = nameEqual;
       }
       if (!belongs) continue;
-      const score = (distance === null ? 1000 : distance) - (nameEqual ? 5 : 0);
+      // При равной близости/имени (например, у кольцевого маршрута первая и
+      // последняя остановка — один и тот же узел) выбираем ту остановку, которая
+      // ближе по порядку в списке членов, иначе все платформы прилипали к первой,
+      // а последняя stop_position оставалась без платформы.
+      const orderPenalty = Math.min(20, Math.abs(platform.index - group.order) * 0.02);
+      const score = (distance === null ? 1000 : distance) - (nameEqual ? 5 : 0) + orderPenalty;
       if (score < bestScore) { bestScore = score; bestIndex = gi; }
     }
     if (bestIndex >= 0) groups[bestIndex].platforms.push(platform.member);
