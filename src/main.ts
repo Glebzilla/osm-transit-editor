@@ -1559,6 +1559,146 @@ const initialUrlFleet: boolean | null = (() => {
 let pendingSelectRelationId: number | null = null;
 let syncUrlReady = false;
 
+type UrlObjectSelection =
+  | { kind: 'stop'; id: number }
+  | { kind: 'platform'; type: 'node' | 'way'; id: number }
+  | { kind: 'road-node'; id: number; wayId: number | null }
+  | { kind: 'area'; id: number };
+
+/** Выбранный объект из ссылки (?stop= / ?platform=node:ID / ?node= & ?way= / ?area=). */
+const pendingUrlSelection: UrlObjectSelection | null = (() => {
+  const intParam = (name: string): number | null => {
+    const raw = (initialUrlParams.get(name) ?? '').trim();
+    return /^-?\d+$/.test(raw) ? Number(raw) : null;
+  };
+  const stopId = intParam('stop');
+  if (stopId !== null) return { kind: 'stop', id: stopId };
+  const platformRaw = (initialUrlParams.get('platform') ?? '').trim();
+  if (platformRaw) {
+    const m = /^(?:(node|way):)?(-?\d+)$/.exec(platformRaw);
+    if (m) return { kind: 'platform', type: m[1] === 'way' ? 'way' : 'node', id: Number(m[2]) };
+  }
+  const nodeId = intParam('node');
+  if (nodeId !== null) return { kind: 'road-node', id: nodeId, wayId: intParam('way') };
+  const areaId = intParam('area');
+  if (areaId !== null) return { kind: 'area', id: areaId };
+  return null;
+})();
+let pendingUrlSelectionActive = pendingUrlSelection !== null;
+
+function applyPendingUrlSelection(): void {
+  if (!pendingUrlSelectionActive || !pendingUrlSelection) return;
+  if (uiMode !== 'stops') return;
+  const pending = pendingUrlSelection;
+  if (pending.kind === 'stop') {
+    const candidate = stopCandidates.find((stop) => stop.node.id === pending.id);
+    if (candidate) {
+      pendingUrlSelectionActive = false;
+      selectStop(candidate);
+      return;
+    }
+    if (pending.id < 0) {
+      const created = createdStops.find((item) => item.tempId === pending.id);
+      if (created) {
+        pendingUrlSelectionActive = false;
+        selectCreated(created);
+        return;
+      }
+    }
+    const node = data.nodes.get(pending.id);
+    if (node) {
+      pendingUrlSelectionActive = false;
+      selectStop({
+        node,
+        label: node.tags.name || node.tags.ref || ('Остановка ' + node.id),
+        lon: node.lon,
+        lat: node.lat,
+      });
+      return;
+    }
+    return;
+  }
+  if (pending.kind === 'platform') {
+    if (pending.type === 'node' && pending.id < 0) {
+      const draft = createdPlatforms.find((item) => item.tempId === pending.id);
+      if (draft) {
+        pendingUrlSelectionActive = false;
+        selectDraftPlatform(draft);
+        return;
+      }
+      const owner = createdStops.find((item) => item.platform?.tempId === pending.id);
+      if (owner) {
+        pendingUrlSelectionActive = false;
+        selectCreatedPlatform(owner);
+        return;
+      }
+    }
+    const candidate = platformCandidates.find((item) => item.ref.type === pending.type && item.ref.id === pending.id);
+    if (candidate) {
+      pendingUrlSelectionActive = false;
+      selectExistingPlatform({ id: pending.id, type: pending.type, name: candidate.label, lon: candidate.lon, lat: candidate.lat });
+      return;
+    }
+    if (pending.type === 'node') {
+      const node = data.nodes.get(pending.id);
+      if (node) {
+        pendingUrlSelectionActive = false;
+        selectExistingPlatform({ id: pending.id, type: 'node', name: node.tags.name || ('Платформа ' + pending.id), lon: node.lon, lat: node.lat });
+      }
+    } else if (pending.type === 'way') {
+      const way = data.ways.get(pending.id);
+      const point = way ? platformPoint(data, { type: 'way', id: pending.id }) : null;
+      if (way && point) {
+        pendingUrlSelectionActive = false;
+        selectExistingPlatform({ id: pending.id, type: 'way', name: way.tags.name || ('Платформа ' + pending.id), lon: point[0], lat: point[1] });
+      }
+    }
+    return;
+  }
+  if (pending.kind === 'road-node') {
+    if (!data.nodes.has(pending.id)) return;
+    pendingUrlSelectionActive = false;
+    if (!roadNodeEdit) {
+      roadNodeEdit = true;
+      map.getCanvas().style.cursor = 'crosshair';
+    }
+    selectRoadNode(pending.id, pending.wayId);
+    render();
+    updateRoadNodeUi();
+    return;
+  }
+  if (pending.kind === 'area') {
+    const group = collectOutlineGroups().find((item) => String(item.id) === String(pending.id));
+    if (group) {
+      pendingUrlSelectionActive = false;
+      selectAreaGroup(group);
+    }
+  }
+}
+
+/** Параметры выбранного объекта для адресной строки (в режиме «Остановки»). */
+function selectedObjectUrlParams(url: URL): void {
+  for (const key of ['stop', 'platform', 'node', 'way', 'area']) url.searchParams.delete(key);
+  if (uiMode !== 'stops') return;
+  if (selectedStop) {
+    url.searchParams.set('stop', String(selectedStop.node.id));
+  } else if (selectedCreated) {
+    url.searchParams.set('stop', String(selectedCreated.tempId));
+  } else if (selectedExistingPlatform) {
+    url.searchParams.set('platform', selectedExistingPlatform.type + ':' + selectedExistingPlatform.id);
+  } else if (selectedDraftPlatform) {
+    url.searchParams.set('platform', 'node:' + selectedDraftPlatform.tempId);
+  } else if (selectedNewPlatform?.platform) {
+    url.searchParams.set('platform', 'node:' + selectedNewPlatform.platform.tempId);
+  } else if (selectedArea) {
+    url.searchParams.set('area', String(selectedArea.id));
+  }
+  if (roadNodeEdit && selectedRoadNodeId !== null) {
+    url.searchParams.set('node', String(selectedRoadNodeId));
+    if (selectedRoadWayId !== null) url.searchParams.set('way', String(selectedRoadWayId));
+  }
+}
+
 /**
  * Держать в адресной строке всё состояние просмотра, чтобы скопированная ссылка
  * открывала тот же режим: mode=view|edit|stops, fleet=1|0 (живой транспорт/линии),
@@ -1573,8 +1713,14 @@ function syncRelationUrl(): void {
   url.searchParams.set('fleet', viewFleet === 'fleet' ? '1' : '0');
   url.searchParams.set('2d', use2D ? '1' : '0');
   const group = selectedRouteKey ? visibleGroups().find((entry) => entry.key === selectedRouteKey) ?? null : null;
-  if (group) url.searchParams.set('rel', String(group.relation.id));
-  else url.searchParams.delete('rel');
+  if (group) {
+    url.searchParams.set('rel', String(group.relation.id));
+    url.searchParams.delete('edit');
+    url.searchParams.delete('view');
+  } else {
+    url.searchParams.delete('rel');
+  }
+  selectedObjectUrlParams(url);
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
 }
 
@@ -5377,6 +5523,7 @@ function resetRoadNodeEditor(): void {
   selectedRoadNodeId = null;
   selectedRoadWayId = null;
   map.getCanvas().style.cursor = '';
+  syncRelationUrl();
 }
 function selectRoadNode(id: number, wayId?: number | null, clickPoint?: LonLat): void {
   selectedRoadNodeId = id;
@@ -5411,6 +5558,7 @@ function selectRoadNode(id: number, wayId?: number | null, clickPoint?: LonLat):
   render();
   renderStopEdit();
   updateRoadNodeUi();
+  syncRelationUrl();
 }
 function insertRoadNodeAt(hit: RoadSegmentHit): void {
   const way = data.ways.get(hit.wayId);
@@ -5447,6 +5595,7 @@ function insertRoadNodeAt(hit: RoadSegmentHit): void {
   refreshGraph(true);
   render();
   updateRoadNodeUi();
+  syncRelationUrl();
   setDriveStatus('Точка #' + id + ' вставлена в way #' + hit.wayId);
 }
 /**
@@ -5665,6 +5814,7 @@ function deleteRoadNode(id: number): void {
   refreshGraph(true);
   render();
   updateRoadNodeUi();
+  syncRelationUrl();
   setDriveStatus('Точка #' + id + ' удалена');
 }
 function handleRoadNodeMapClick(event: any): boolean {
@@ -11673,6 +11823,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
       const pendingGroup = visibleGroups().find((entry) => entry.relation.id === pendingId);
       if (pendingGroup) selectRoute(pendingGroup.key, false);
     }
+    applyPendingUrlSelection();
     void ensurePendingRouteGeometryLoaded();
     void ensureDraftRouteGeometryLoaded();
     void ensureReferenceRouteLoaded();
@@ -11764,6 +11915,7 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
         });
       }
     }
+    applyPendingUrlSelection();
   } catch (error) {
     if (isOsmGoneError(error)) {
       if (forgetDeletedKnownRoute(id)) setStatus('Маршрут #' + id + ' удалён в OSM — убран из списка');
@@ -12197,7 +12349,7 @@ const PRO_TIPS = [
   '📟 Табло на платформе различается по departures_board: realtime — зелёный экран с LIVE, delay — оранжевый, timetable — светлый с сеткой, no — без табло.',
   '🪑 На каждой платформе есть 3D-человечки (1–3 с обустройством, минимум один на «голой»), цвета и вид детерминированы ключом платформы.',
   '🛰 Подложки: «Спутник» (Esri), «OSM» (растровые тайлы tile.openstreetmap.org) и «Вектор» (из загруженных данных OSM). На отдалении (zoom < 13) вектор автоматически заменяется картой OSM.',
-  '🔗 Ссылка на выбранный маршрут и режим сохраняется в адресе: ?rel=ID&mode=view|edit|stops (также ?view=ID, ?edit=ID).',
+  '🔗 Ссылка на выбранный маршрут и объект сохраняется в адресе: ?rel=ID&mode=view|edit|stops; в «Остановках» также stop=ID, platform=node|way:ID, node=ID&way=ID (точка дороги), area=ID.',
   '🌐 Язык интерфейса переключается в окне «О программе» (6 официальных языков ООН) или параметром ?lang=en; выбор запоминается.',
   '🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.',
   '🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.',
@@ -13766,6 +13918,7 @@ function renderStopEdit(): void {
   }
   renderStopTags();
   renderStopRoutes();
+  syncRelationUrl();
 }
 
 /** Транспортные маршруты, в члены которых входит выбранная остановка или платформа. */
@@ -14403,6 +14556,7 @@ function selectStop(stop: StopCandidate | null): void {
   }
   render();
   renderStopEdit();
+  syncRelationUrl();
 }
 
 function selectCreated(created: CreatedStop): void {
@@ -14416,6 +14570,7 @@ function selectCreated(created: CreatedStop): void {
   updateActiveStop(map, [created.lon, created.lat], null);
   render();
   renderStopEdit();
+  syncRelationUrl();
 }
 
 function selectArea(feature: { geometry: { coordinates: number[][][] }; properties: Record<string, unknown> }): void {
@@ -30767,6 +30922,7 @@ map.on('load', async () => {
   // Восстанавливаем режим и вид (линии/живой транспорт) из ссылки, даже если маршрут не выбран.
   if (initialUrlFleet !== null) setViewFleet(initialUrlFleet ? 'fleet' : 'lines');
   if (initialUrlMode && !initialRelationLink) setMode(initialUrlMode);
+  else if (pendingUrlSelection && !initialRelationLink) setMode('stops');
   syncFlatChips();
   if (initialRelationLink) {
     // Ссылка на отношение: ?rel=ID&mode=edit / ?edit=ID / ?view=ID
