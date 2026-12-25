@@ -228,3 +228,5 @@ npm run preview
 Код проекта — MIT, см. [LICENSE](LICENSE).
 
 Код написан с помощью ИИ (DeepSeek через OpenCode) и проверен автором на реальных данных OSM.
+
+3D-геометрия домов в режиме «За рулём» использует вендоренные модули из проекта [FelisPimeja/osm-simple3d-editor](https://github.com/FelisPimeja/osm-simple3d-editor) (лицензия ISC, © 2026 Aleksandr Petrov (FelisPimeja)); текст лицензии — в `src/vendor/simple3d/LICENSE`.

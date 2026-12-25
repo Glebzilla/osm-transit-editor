@@ -18,6 +18,7 @@ import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
 import type { Xmas3DLayer } from './render/xmas3d';
 import type { BusExtrasLayer, VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
+import { Buildings3DLayer } from './render/buildings3d';
 import type { StreetSigns3DLayer } from './render/streetsigns3d';
 import type { StopAmenities3DLayer, AmenityPlatform } from './render/amenities3d';
 import type { StopDomes3DLayer, StopDomePoint } from './render/stopDomes3d';
@@ -312,6 +313,8 @@ const fleet3d = (pixelLayers ? pixelLayers.fleet : new modules3d!.fleet.Fleet3DL
 const xmas3d = (pixelLayers ? pixelLayers.xmas : new modules3d!.xmas.Xmas3DLayer()) as unknown as Xmas3DLayer;
 const bus3d = (pixelLayers ? pixelLayers.bus : new modules3d!.bus.BusExtrasLayer()) as unknown as BusExtrasLayer;
 const signals3d = new Signals3DLayer();
+// 3D-здания из OSM (генератор геометрии simple3d, ISC): показываем только в виде «За рулём» и только в 3D.
+const buildings3d: Buildings3DLayer | null = use2D ? null : new Buildings3DLayer();
 const streetSigns3d = (pixelLayers ? pixelLayers.streetSigns : new modules3d!.streetSigns.StreetSigns3DLayer()) as unknown as StreetSigns3DLayer;
 const stopAmenities3d = (pixelLayers ? pixelLayers.amenities : new modules3d!.amenities.StopAmenities3DLayer()) as unknown as StopAmenities3DLayer;
 const stopDomes3d = (pixelLayers ? pixelLayers.domes : new modules3d!.domes.StopDomes3DLayer()) as unknown as StopDomes3DLayer;
@@ -12002,6 +12005,7 @@ function render(): void {
   updateRouteHit(map, data, drawGroups);
   xmas3d.setData(xmasPreviewData());
   signals3d.setData(data);
+  buildings3d?.setData(data);
   streetSigns3d.setData(data);
   flatSymbols.setData(data);
   stopAmenities3d.setData(data, collectAmenityPlatforms());
@@ -26392,6 +26396,7 @@ function syncDriverViewLayers(): void {
   (stopAmenities3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   (stopDomes3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   signals3d.setDriverRealScale(active);
+  buildings3d?.setVisible(active);
   if (active) {
     const chips: Record<string, boolean> = {};
     for (const group of DRIVER_FORCED_CHIPS) {
@@ -31826,6 +31831,7 @@ map.on('load', async () => {
   setXmasEnabled(xmasEnabled);
   // Мосты/эстакады — до 3D-маршрутов и транспорта: их полотно пишет глубину,
   // поэтому поезд/маршрут под более высокой дорогой перекрываются дорогой.
+  if (buildings3d) map.addLayer(buildings3d);
   if (bridges3d) map.addLayer(bridges3d);
   map.addLayer(routes3d);
   map.addLayer(fleet3d);
