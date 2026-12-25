@@ -2598,7 +2598,7 @@ function currentActivityState(): { text: string; active: boolean } {
 }
 /** Есть ли что выходить: активный режим, который Esc/⏹ завершают с обычным сохранением или отменой. */
 function hasActiveInteractionToExit(): boolean {
-  return !!(driving || routeModification || routeRedraw || routeStopsEdit || routeNewStopDraft || addMemberMode || modifyStartPick
+  return !!(driving || routeModification || routeRedraw || routeStopsEdit || routeNewStopDraft || routePlatformPickForStop || addMemberMode || modifyStartPick
     || pickingStart || pickingDraftCut || routeRun || fleetFollow || addStopMode || xmasAddMode
     || (roadNodeEdit && (moveTargetRoadNode !== null || roadInsertMode)) || isMoving());
 }
@@ -6089,6 +6089,8 @@ interface RouteNewStopDraft {
   beforeSnap?: FreeStopEditSnapshot;
 }
 let routeNewStopDraft: RouteNewStopDraft | null = null;
+/** Ожидание клика на карте: куда поставить новую платформу для существующей stop_position. */
+let routePlatformPickForStop: { relationId: number; stopId: number; stopLabel: string; stopPoint: LonLat } | null = null;
 let routeNewStopBoard = '';
 /** Допустимое расстояние от добавляемой остановки до линии маршрута, м. */
 const ROUTE_STOPS_EDIT_CORRIDOR_M = 50;
@@ -8054,11 +8056,12 @@ function createPlatformForStopGroup(relationId: number, group: StopGroupForModif
     return;
   }
   const stopLabel = stopLabelForModify(stopId);
-  routeNewStopDraft = { relationId, click: point, stopPoint: point, forStopId: stopId, forStopLabel: stopLabel };
+  routePlatformPickForStop = { relationId, stopId, stopLabel, stopPoint: point };
+  routeNewStopDraft = null;
   routeStopsEditAddPending = false;
-  map.getCanvas().style.cursor = '';
+  map.getCanvas().style.cursor = 'crosshair';
   renderRouteStopsEdit();
-  openRouteNewStopModal(point[0], point[1], { name: stopLabel, forStopId: stopId, forStopLabel: stopLabel });
+  setDriveStatus('Кликните на карте, где поставить платформу для «' + stopLabel + '» · Esc — отмена');
 }
 function openModifyFinishModal(): void {
   const mod = routeModification;
@@ -19913,6 +19916,7 @@ function startRouteStopsEdit(): void {
   routeStopsEdit = { groupKey: group.key, relationId: group.relation.id };
   routeStopsEditDirty = false;
   routeStopsEditAddPending = false;
+  routePlatformPickForStop = null;
   routeStopsNewStopName = '';
   map.getCanvas().style.cursor = 'crosshair';
   // Сразу перерисовываем карту: линия редактируемого маршрута должна быть видна,
@@ -19939,6 +19943,7 @@ function stopRouteStopsEdit(silent = false): void {
     routeNewStopDraft = null;
     document.getElementById('route-new-stop-modal')?.classList.add('hidden');
   }
+  routePlatformPickForStop = null;
   map.getCanvas().style.cursor = '';
   clearRouteStopsEditDomes();
   renderRouteStopsEdit();
@@ -20160,6 +20165,7 @@ function cancelRouteNewStopModal(): void {
   const wasOpen = !!routeNewStopDraft || !document.getElementById('route-new-stop-modal')?.classList.contains('hidden');
   const forStop = routeNewStopDraft?.forStopId !== undefined;
   routeNewStopDraft = null;
+  routePlatformPickForStop = null;
   routeNewStopBoard = '';
   document.getElementById('route-new-stop-modal')?.classList.add('hidden');
   if (routeStopsEdit) {
@@ -28759,6 +28765,24 @@ function bindUi(): void {
       pickModifyStartAt(event.lngLat.lng, event.lngLat.lat);
       return;
     }
+    if (routePlatformPickForStop) {
+      const pick = routePlatformPickForStop;
+      routePlatformPickForStop = null;
+      const lng = event.lngLat.lng;
+      const lat = event.lngLat.lat;
+      map.getCanvas().style.cursor = '';
+      routeNewStopBoard = '';
+      routeNewStopDraft = {
+        relationId: pick.relationId,
+        click: [lng, lat],
+        stopPoint: pick.stopPoint,
+        forStopId: pick.stopId,
+        forStopLabel: pick.stopLabel,
+      };
+      openRouteNewStopModal(lng, lat, { name: pick.stopLabel, forStopId: pick.stopId, forStopLabel: pick.stopLabel });
+      setDriveStatus('Укажите название и нажмите «Создать платформу для этой остановки»');
+      return;
+    }
     if (routeStopsEdit) {
       if (routeStopsEditAddPending) createRouteStopInVisualMode(event.lngLat.lng, event.lngLat.lat);
       else toggleVisualRouteStop(event.lngLat.lng, event.lngLat.lat);
@@ -29864,7 +29888,13 @@ function bindUi(): void {
       }
       if (routeStopsEdit) {
         event.preventDefault();
-        if (routeStopsEditAddPending) {
+        if (routePlatformPickForStop) {
+          const label = routePlatformPickForStop.stopLabel;
+          routePlatformPickForStop = null;
+          map.getCanvas().style.cursor = 'crosshair';
+          renderRouteStopsEdit();
+          setDriveStatus('Создание платформы для «' + label + '» отменено');
+        } else if (routeStopsEditAddPending) {
           routeStopsEditAddPending = false;
           map.getCanvas().style.cursor = 'crosshair';
           renderRouteStopsEdit();
