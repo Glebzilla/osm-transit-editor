@@ -233,11 +233,51 @@ const flatSymbols = new FlatSymbolsManager(map as never);
 }
 let activeDomePoints: StopDomePoint[] = [];
 let draftDomePoints: StopDomePoint[] = [];
+let selectedRouteDomePoints: StopDomePoint[] = [];
 let referenceConePoints: StopDomePoint[] = [];
 let referenceRouteConePoints: StopDomePoint[] = [];
 let referenceGpxConePoints: StopDomePoint[] = [];
 function syncStopDomes(): void {
-  stopDomes3d.setPoints([...referenceConePoints, ...draftDomePoints, ...activeDomePoints]);
+  stopDomes3d.setPoints([...selectedRouteDomePoints, ...referenceConePoints, ...draftDomePoints, ...activeDomePoints]);
+}
+
+/** Цвет маршрута (hex) → число для StopDomePoint. */
+function domeColorFromHex(color: string, fallback = 0x7aa7ff): number {
+  const raw = String(color ?? '').trim().replace(/^#/, '');
+  const hex = raw.length === 3 ? raw[0] + raw[0] + raw[1] + raw[1] + raw[2] + raw[2] : raw;
+  if (!/^[0-9a-f]{6}$/i.test(hex)) return fallback;
+  return parseInt(hex, 16);
+}
+
+/** Полусферы действующих stop_position и платформ выделенных (закреплённых/выбранных) маршрутов. */
+function updateSelectedRouteDomes(groups: RouteGroup[]): void {
+  const points: StopDomePoint[] = [];
+  const seen = new Set<string>();
+  if (!driving && !routeStopsEdit) {
+    for (const group of groups) {
+      if (!isTransitGroup(group)) continue;
+      const color = domeColorFromHex(group.color);
+      const relation = data.relations.get(group.relation.id) ?? group.relation;
+      for (const member of relation.members) {
+        if (member.type === 'node' && isStopRole(member.role)) {
+          const key = 'node:' + member.ref;
+          if (seen.has(key) || deletedStops.has(member.ref)) continue;
+          seen.add(key);
+          const point = liveNodePoint(member.ref);
+          if (point) points.push({ lon: point[0], lat: point[1], color, radius: 4, opacity: 0.4 });
+        } else if (isPlatformMemberRole(member.role) && (member.type === 'node' || member.type === 'way')) {
+          const key = member.type + ':' + member.ref;
+          if (seen.has(key)) continue;
+          if (member.type === 'node' && deletedStops.has(member.ref)) continue;
+          seen.add(key);
+          const point = livePlatformPoint({ type: member.type, id: member.ref });
+          if (point) points.push({ lon: point[0], lat: point[1], color, radius: 3.7, opacity: 0.38 });
+        }
+      }
+    }
+  }
+  selectedRouteDomePoints = points;
+  syncStopDomes();
 }
 function syncReferenceCones(): void {
   referenceConePoints = [...referenceRouteConePoints, ...referenceGpxConePoints];
@@ -11491,7 +11531,22 @@ function render(): void {
       .map((member) => member.ref))
     : null;
   const routeFocus = uiMode === 'view' && selectedRouteKey !== null && !fleetActive();
+  const selectedDomeGroups: RouteGroup[] = [];
+  if (!driving && !routeStopsEdit) {
+    if (uiMode === 'view') {
+      if (viewPinnedRoutes.size > 0) {
+        for (const group of allDrawGroups) {
+          if (viewPinnedRoutes.has(group.key)) selectedDomeGroups.push(group);
+        }
+      } else if (selectedGroup) {
+        selectedDomeGroups.push(selectedGroup);
+      }
+    } else if (uiMode === 'route' && selectedGroup) {
+      selectedDomeGroups.push(selectedGroup);
+    }
+  }
   refreshDraftStops();
+  updateSelectedRouteDomes(selectedDomeGroups);
   setSeasonForLatitude(map.getCenter().lat);
   updateData(map, data, {
     hidden: new Set([...deletedStops, ...deletedRoadNodes]),
@@ -19342,6 +19397,10 @@ function visualStopPickAt(lon: number, lat: number): VisualStopPick | null {
 function updateRouteStopsEditDomes(): void {
   if (!routeStopsEdit) return;
   const relation = data.relations.get(routeStopsEdit.relationId);
+  const group = allRouteGroups().find((item) => item.relation.id === routeStopsEdit!.relationId)
+    ?? stopsEditForcedRouteGroup()
+    ?? (selectedGroup()?.relation.id === routeStopsEdit.relationId ? selectedGroup() : null);
+  const color = group ? domeColorFromHex(group.color) : 0x7aa7ff;
   const points: StopDomePoint[] = [];
   if (relation) {
     const seen = new Set<string>();
@@ -19351,15 +19410,13 @@ function updateRouteStopsEditDomes(): void {
         if (seen.has(key)) continue;
         seen.add(key);
         const point = liveNodePoint(member.ref);
-        if (point) points.push({ lon: point[0], lat: point[1], color: 0xf5f7fb, radius: 4, opacity: 0.4 });
+        if (point) points.push({ lon: point[0], lat: point[1], color, radius: 4, opacity: 0.4 });
       } else if (isPlatformMemberRole(member.role)) {
         const key = member.type + ':' + member.ref;
         if (seen.has(key)) continue;
         seen.add(key);
-        const point = member.type === 'node'
-          ? liveNodePoint(member.ref)
-          : (member.type === 'way' ? platformPoint(data, { type: 'way', id: member.ref }) : null);
-        if (point) points.push({ lon: point[0], lat: point[1], color: 0xffa94d, radius: 3.7, opacity: 0.38 });
+        const point = livePlatformPoint({ type: member.type as 'node' | 'way', id: member.ref });
+        if (point) points.push({ lon: point[0], lat: point[1], color, radius: 3.7, opacity: 0.38 });
       }
     }
   }
