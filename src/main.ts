@@ -237,6 +237,8 @@ const map = (use2D
     hash: true,
   })) as unknown as MapLibreMap;
 const map2d = use2D ? (map as unknown as Map2D) : null;
+// Местоположение/координаты в панели «Данные» обновляем при движении карты.
+map.on('move', scheduleGeoReadout);
 if (!use2D) {
   const m3 = map as unknown as { setMaxPitch?: (value: number) => void; setMaxZoom?: (value: number) => void };
   m3.setMaxPitch?.(85);
@@ -1601,6 +1603,7 @@ function setDetectedCity(city: string | null | undefined): void {
     if (value) localStorage.setItem(CITY_KEY, value);
     else localStorage.removeItem(CITY_KEY);
   } catch { /* не критично */ }
+  updateGeoReadout();
 }
 function routeNameLanguage(): string {
   return routeNameLanguageForCountry(detectedCountryCode);
@@ -1618,6 +1621,7 @@ function setDetectedCountry(code: string | null | undefined): void {
   drawRouteFace();
   const nameBox = document.getElementById('finish-name');
   if (nameBox) nameBox.textContent = routeTagValue('name') || routeTagDefaultName();
+  updateGeoReadout();
 }
 async function resolveCityForPoint(lat: number, lon: number, timeoutMs = 5000): Promise<string | null> {
   try {
@@ -17674,6 +17678,45 @@ function shouldShowWelcomeActions(): boolean {
 function markWelcomeActionsShown(): void {
   try { localStorage.setItem(WELCOME_LAST_KEY, String(Date.now())); } catch { /* не критично */ }
 }
+let geoReadoutRaf = 0;
+let geoCountryNames: Intl.DisplayNames | null = null;
+function geoCountryName(code: string): string {
+  const cc = code.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc)) return '';
+  try {
+    if (!geoCountryNames) geoCountryNames = new Intl.DisplayNames(['ru'], { type: 'region' });
+    const name = geoCountryNames.of(cc);
+    if (name && name !== cc) return name;
+  } catch { /* старый браузер */ }
+  return cc;
+}
+/** Обновить строку «Местоположение / Координаты» в панели «Данные». */
+function updateGeoReadout(): void {
+  const placeEl = document.getElementById('geo-place');
+  const coordsEl = document.getElementById('geo-coords');
+  if (!placeEl && !coordsEl) return;
+  const center = map.getCenter();
+  if (coordsEl) {
+    const lat = center.lat.toFixed(5);
+    const lon = center.lng.toFixed(5);
+    coordsEl.textContent = 'Координаты центра: ' + lat + ', ' + lon;
+  }
+  if (placeEl) {
+    const city = detectedCity.trim();
+    const country = geoCountryName(detectedCountryCode);
+    const place = city && country ? city + ', ' + country : (city || country);
+    placeEl.textContent = 'Местоположение: ' + (place || 'уточняется…');
+    placeEl.title = city ? city : placeEl.textContent;
+  }
+}
+function scheduleGeoReadout(): void {
+  if (geoReadoutRaf) return;
+  geoReadoutRaf = requestAnimationFrame(() => {
+    geoReadoutRaf = 0;
+    updateGeoReadout();
+  });
+}
+
 function showWelcome(): void {
   welcomeJumpStandalone = false;
   // Страну/город для автоназвания маршрута по-прежнему определяем тихо, без вопроса пользователю.
@@ -31915,6 +31958,7 @@ map.on('load', async () => {
   } else if (startupCity) {
     // Пустой вход: случайный крупный город СНГ — грузим область вокруг его центральной площади.
     setDetectedCountry(startupCity.country);
+    setDetectedCity(startupCity.name);
     const cityBBox: BBox = {
       west: startupCity.lon - 0.008,
       south: startupCity.lat - 0.006,
@@ -31928,6 +31972,7 @@ map.on('load', async () => {
     void loadArea(KAZAN);
   }
   syncRelationUrl();
+  updateGeoReadout();
   showWelcome();
   hideSplash();
 });

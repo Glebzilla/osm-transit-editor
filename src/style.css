@@ -4253,3 +4253,18 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
 @media (prefers-reduced-motion: reduce) {
   .driver-sky { transition: none; }
 }
+
+/* Строка местоположения и координат центра карты в разделе «Данные» */
+.geo-readout {
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.geo-readout div { overflow: hidden; text-overflow: ellipsis; }
