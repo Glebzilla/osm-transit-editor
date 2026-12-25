@@ -26665,6 +26665,25 @@ const COCKPIT_GAUGE_CENTERS = [{ x: 465.5, y: 729.5 }, { x: 706.5, y: 729.5 }] a
 const COCKPIT_GAUGE_ZERO_DEG = 156.7;
 const COCKPIT_GAUGE_SWEEP_DEG = 226.6;
 const COCKPIT_GAUGE_MAX_KMH = 120;
+const COCKPIT_TACHO_MAX_RPM = 3000;
+
+/** Обороты двигателя для правой шкалы (тахометр): холостой ход и переключения передач по скорости. */
+function cockpitTachometerRpm(kmh: number, stopped: boolean): number {
+  // У не-моторных маршрутов (вело/пешие/конные/лыжи) тахометр не работает.
+  const vehicle = routeRun?.vehicle ?? null;
+  if (vehicle && isFigureVehicle(vehicle)) return 0;
+  const idle = 650;
+  if (stopped || kmh < 1.5) return idle;
+  // Условные передачи городского автобуса (км/ч): разгон 1100→2400 об/мин и сброс при переключении.
+  const bands: Array<[number, number]> = [[0, 18], [18, 35], [35, 55], [55, 80], [80, 105], [105, 999]];
+  let lo = 0, hi = 18;
+  for (const [a, b] of bands) {
+    if (kmh <= b) { lo = a; hi = b; break; }
+  }
+  const frac = Math.max(0, Math.min(1, (kmh - lo) / Math.max(1, hi - lo)));
+  const rpm = lo === 0 ? 1100 + frac * 2300 : 1150 + frac * 1300;
+  return Math.max(idle, Math.min(COCKPIT_TACHO_MAX_RPM, rpm));
+}
 let cockpitGaugesOn = false;
 let cockpitGaugesRaf = 0;
 
@@ -26689,11 +26708,16 @@ function drawCockpitGauges(): void {
   const oy = H - COCKPIT_IMG_H * scale;
   const mps = currentPlaybackSpeedMps();
   const kmh = mps === null ? 0 : (Number.isFinite(mps) ? Math.max(0, mps) * 3.6 : COCKPIT_GAUGE_MAX_KMH);
-  const norm = Math.max(0, Math.min(1, kmh / COCKPIT_GAUGE_MAX_KMH));
-  const rad = (COCKPIT_GAUGE_ZERO_DEG + COCKPIT_GAUGE_SWEEP_DEG * norm) * Math.PI / 180;
-  const dx = Math.cos(rad);
-  const dy = Math.sin(rad);
-  for (const center of COCKPIT_GAUGE_CENTERS) {
+  const speedNorm = Math.max(0, Math.min(1, kmh / COCKPIT_GAUGE_MAX_KMH));
+  const rpm = cockpitTachometerRpm(kmh, mps === null || mps <= 0.01);
+  const tachoNorm = Math.max(0, Math.min(1, rpm / COCKPIT_TACHO_MAX_RPM));
+  const norms = [speedNorm, tachoNorm];
+  for (let gi = 0; gi < COCKPIT_GAUGE_CENTERS.length; gi++) {
+    const center = COCKPIT_GAUGE_CENTERS[gi];
+    // Левая шкала — спидометр (км/ч), правая — тахометр (об/мин).
+    const rad = (COCKPIT_GAUGE_ZERO_DEG + COCKPIT_GAUGE_SWEEP_DEG * norms[gi]) * Math.PI / 180;
+    const dx = Math.cos(rad);
+    const dy = Math.sin(rad);
     const cx = ox + center.x * scale;
     const cy = oy + center.y * scale;
     const hubR = 9.3 * scale;
