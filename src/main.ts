@@ -25847,6 +25847,12 @@ const FOLLOW_VIEW_LABELS: Record<FollowViewMode, string> = {
   chase: '🎥 Сзади',
   driver: '🎥 За рулём',
 };
+const FOLLOW_VIEW_ICONS: Record<FollowViewMode, string> = {
+  side: '🚌',
+  'side-north': '🧭',
+  chase: '🚗',
+  driver: '🛞',
+};
 let followCameraView: FollowViewMode = 'chase';
 try {
   const stored = localStorage.getItem(FOLLOW_VIEW_KEY);
@@ -25909,17 +25915,37 @@ function syncFollowedVehicleHidden(): void {
   layer.setFollowedHidden?.(hide);
 }
 
+let followViewBtnEl: HTMLButtonElement | null = null;
+function followViewButton(): HTMLButtonElement {
+  if (followViewBtnEl) return followViewBtnEl;
+  const existing = document.getElementById('follow-view-btn') as HTMLButtonElement | null;
+  if (existing) { followViewBtnEl = existing; return existing; }
+  const btn = document.createElement('button');
+  btn.id = 'follow-view-btn';
+  btn.type = 'button';
+  btn.className = 'follow-view-btn hidden';
+  btn.title = 'Вид при слежении';
+  btn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cycleFollowCameraView();
+  });
+  followViewBtnEl = btn;
+  return btn;
+}
 function updateFollowViewButton(): void {
-  const btn = document.getElementById('follow-view-btn') as HTMLButtonElement | null;
-  if (!btn) return;
+  const btn = followViewButton();
   const visible = !!(routeRun || fleetFollow);
   btn.classList.toggle('hidden', !visible);
   if (!visible) return;
-  btn.textContent = FOLLOW_VIEW_LABELS[followCameraView];
+  const label = FOLLOW_VIEW_LABELS[followCameraView].replace(/^\S+\s*/, '');
   const idx = FOLLOW_VIEW_MODES.indexOf(followCameraView);
   const next = FOLLOW_VIEW_MODES[(idx + 1) % FOLLOW_VIEW_MODES.length];
-  btn.title = 'Вид при слежении: ' + FOLLOW_VIEW_LABELS[followCameraView].replace(/^📷\s*/, '')
-    + ' · нажмите для переключения на «' + FOLLOW_VIEW_LABELS[next].replace(/^📷\s*/, '') + '» (клавиша V)';
+  const nextLabel = FOLLOW_VIEW_LABELS[next].replace(/^\S+\s*/, '');
+  btn.textContent = FOLLOW_VIEW_ICONS[followCameraView];
+  btn.setAttribute('aria-label', 'Вид при слежении: ' + label + '. Переключить на «' + nextLabel + '»');
+  btn.title = 'Вид при слежении: ' + label
+    + ' · нажмите для переключения на «' + nextLabel + '» (клавиша V)';
 }
 
 function cycleFollowCameraView(): void {
@@ -26421,6 +26447,8 @@ function updateRunBoard(): void {
     board.append(dots);
   }
   board.append(box);
+  board.append(followViewButton());
+  updateFollowViewButton();
   syncBoardStopList();
 }
 
@@ -28386,11 +28414,6 @@ function bindUi(): void {
   });
   setRouteAuto(routeAuto);
   (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => toggleRunPause());
-  document.getElementById('follow-view-btn')?.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    cycleFollowCameraView();
-  });
   updateFollowViewButton();
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;

@@ -4187,9 +4187,30 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
 .route-history.collapsed > :not(.route-history-head) { display: none !important; }
 .route-history.collapsed > .route-history-head { margin-bottom: 0; }
 
-/* Кнопка циклического переключения вида при слежении (сбоку / север сверху / сзади / из-за руля) */
-.pb-view { font-family: inherit; font-size: 11px; white-space: nowrap; }
-.pb-view.active { background: #274b7d; border-color: #8fb8ff; color: #fff; }
+/* Круглая кнопка циклического переключения вида при слежении (справа на верхнем табло) */
+.follow-view-btn {
+  flex: 0 0 auto;
+  align-self: center;
+  pointer-events: auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #4a6b9e;
+  border-radius: 50%;
+  background: #1b2a42;
+  color: #eaf2ff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+.follow-view-btn:hover { background: #274b7d; border-color: #8fb8ff; }
+.follow-view-btn:active { transform: scale(0.94); }
+.follow-view-btn.hidden { display: none; }
 @media (max-width: 700px) {
-  .pb-view { font-size: 10px; padding: 0 5px; }
+  .follow-view-btn { width: 32px; height: 32px; font-size: 16px; }
 }
