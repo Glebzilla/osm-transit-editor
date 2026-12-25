@@ -10106,7 +10106,11 @@ function renderRouteHistory(id: number, entries: OsmRelationHistoryEntry[] | nul
   full.rel = 'noopener';
   full.textContent = 'вся история →';
   actions.append(orderBtn, full);
-  head.append(title, actions);
+  const collapseBtn = document.createElement('button');
+  collapseBtn.type = 'button';
+  collapseBtn.className = 'subsec-toggle';
+  attachSubsectionToggle(box, 'right.route-history', collapseBtn);
+  head.append(title, actions, collapseBtn);
   box.appendChild(head);
   if (loading) {
     const row = document.createElement('div');
@@ -11317,6 +11321,11 @@ function updateRoutePanel(): void {
         setSideTab('stops');
       });
       heading.appendChild(openListBtn);
+      const collapseBtn = document.createElement('button');
+      collapseBtn.type = 'button';
+      collapseBtn.className = 'subsec-toggle';
+      attachSubsectionToggle(routeStopsEl, 'right.route-stops', collapseBtn);
+      heading.appendChild(collapseBtn);
       routeStopsEl.appendChild(heading);
       for (const group of stopGroups) {
         const issue = stopGroupIssue(group);
@@ -25663,6 +25672,27 @@ function attachToggle(
     button.title = isCollapsed ? 'Развернуть' : 'Свернуть в квадратик';
   };
   button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (collapsedKeys.has(key)) collapsedKeys.delete(key);
+    else collapsedKeys.add(key);
+    saveCollapsed();
+    apply();
+    layoutPanels();
+  });
+  apply();
+}
+
+/** Свернуть/развернуть подраздел внутри уже открытой панели (состояние в collapsedKeys). */
+function attachSubsectionToggle(target: HTMLElement, key: string, button: HTMLButtonElement): void {
+  const apply = (): void => {
+    const isCollapsed = collapsedKeys.has(key);
+    target.classList.toggle('collapsed', isCollapsed);
+    button.textContent = isCollapsed ? '+' : '−';
+    button.title = isCollapsed ? 'Развернуть раздел' : 'Свернуть раздел';
+    button.setAttribute('aria-expanded', String(!isCollapsed));
+  };
+  button.addEventListener('click', (event) => {
+    event.preventDefault();
     event.stopPropagation();
     if (collapsedKeys.has(key)) collapsedKeys.delete(key);
     else collapsedKeys.add(key);

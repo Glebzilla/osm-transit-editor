@@ -4154,3 +4154,27 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
   text-overflow: clip;
   overflow-x: hidden;
 }
+
+/* Сворачиваемые подразделы панели маршрута */
+.subsec-toggle {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: #1b2230;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.subsec-toggle:hover { color: var(--text); border-color: #465066; }
+.route-stops.collapsed { max-height: none; overflow: visible; }
+.route-stops.collapsed > :not(.route-stops-heading) { display: none !important; }
+.route-history.collapsed { max-height: none; overflow: visible; }
+.route-history.collapsed > :not(.route-history-head) { display: none !important; }
+.route-history.collapsed > .route-history-head { margin-bottom: 0; }
