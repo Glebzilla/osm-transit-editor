@@ -25922,6 +25922,26 @@ function followCameraPose(view: FollowViewMode, lon: number, lat: number, headin
 function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, heading: number, force = false): void {
   if (!Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(heading)) return;
   const pose = followCameraPose(view, lon, lat, heading);
+  const forceNow = force || followCameraForceApply;
+  // «Сбоку» — свободный обзор: камера едет за моделью, но угол (bearing/pitch)
+  // и приближение задаёт пользователь мышью/жестами. При входе в вид лишь один раз
+  // ставим удобный стартовый ракурс 90° к курсу, дальше их не перезаписываем.
+  if (view === 'side') {
+    const options: Record<string, unknown> = { center: pose.center };
+    if (forceNow) {
+      options.bearing = pose.bearing;
+      if (!use2D) options.pitch = pose.pitch;
+      options.zoom = use2D ? Math.min(pose.zoom, 19) : pose.zoom;
+    }
+    if (map2d && forceNow) {
+      const mode2d = map2d as unknown as { rotationMode?: string; setRotationMode: (mode: 'north' | 'heading') => void };
+      if (mode2d.rotationMode !== 'heading') mode2d.setRotationMode('heading');
+    }
+    map.jumpTo(options as never);
+    if (map2d && forceNow) map2d.setFollowHeading(pose.bearing);
+    if (forceNow) followCameraForceApply = false;
+    return;
+  }
   const options: Record<string, unknown> = {
     center: pose.center,
     bearing: pose.bearing,
@@ -25929,7 +25949,7 @@ function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, headi
   if (!use2D) options.pitch = pose.pitch;
   if (force || followCameraForceApply || view === 'driver') {
     options.zoom = use2D ? Math.min(pose.zoom, 19) : pose.zoom;
-    if (!view || view !== 'driver') followCameraForceApply = false;
+    if (view !== 'driver') followCameraForceApply = false;
     if (force) followCameraForceApply = false;
   }
   if (map2d) {
@@ -26046,6 +26066,7 @@ function updateFollowViewButton(): void {
   btn.textContent = FOLLOW_VIEW_ICONS[followCameraView];
   btn.setAttribute('aria-label', 'Вид при слежении: ' + label + '. Переключить на «' + nextLabel + '»');
   btn.title = 'Вид при слежении: ' + label
+    + (followCameraView === 'side' ? ' · угол свободный: вращайте мышью/жестами, масштаб — колесом' : '')
     + ' · нажмите для переключения на «' + nextLabel + '» (клавиша V)';
 }
 
