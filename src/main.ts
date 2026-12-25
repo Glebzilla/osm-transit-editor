@@ -26772,13 +26772,25 @@ function setCockpitGaugesVisible(on: boolean): void {
   }
 }
 
+/** Есть ли у текущего просматриваемого транспорта кабина/табло водителя (не вело/пеший/конный/лыжи). */
+function followHasDriverCockpit(): boolean {
+  if (routeRun) return !isFigureVehicle(routeRun.vehicle ?? 'bus');
+  if (fleetFollow) {
+    const group = visibleGroups().find((entry) => entry.key === fleetFollow!.key) ?? null;
+    if (!group) return true;
+    return !isFigureVehicle(vehicleForGroup(group));
+  }
+  return false;
+}
+
 function updateFollowViewButton(): void {
   const btn = followViewButton();
   const visible = !!(routeRun || fleetFollow);
   if (followVisiblePrev && !visible) finishFollowCameraOnExit();
   followVisiblePrev = visible;
   syncDriverViewLayers();
-  const showCockpit = visible && followCameraView === 'driver';
+  // У вело/пеших/конных/лыжных маршрутов табло водителя нет — кокпит и шкалы не показываем.
+  const showCockpit = visible && followCameraView === 'driver' && followHasDriverCockpit();
   const cockpit = document.getElementById('driver-cockpit');
   if (cockpit) cockpit.classList.toggle('on', showCockpit);
   setCockpitGaugesVisible(showCockpit);
