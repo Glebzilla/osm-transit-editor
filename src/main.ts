@@ -4689,7 +4689,7 @@ interface RouteGap {
 }
 function routeGapsFor(relation: OsmRelation): RouteGap[] {
   const gaps: RouteGap[] = [];
-  const wayMembers = relation.members.filter((member) => member.type === 'way' && member.role !== 'platform');
+  const wayMembers = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role));
   let prevEnd: LonLat | null = null;
   let prevWayId: number | null = null;
   let chainStart: LonLat | null = null;
@@ -4766,7 +4766,7 @@ function updateGapMarkers(gaps: RouteGap[]): void {
     el.title = 'Разрыв линии маршрута: ' + Math.round(gap.meters) + ' м';
     el.addEventListener('click', (event) => {
       event.stopPropagation();
-      map.flyTo({ center: gap.mid, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
+      map.flyTo({ center: gap.from, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
     });
     const marker = createMapMarker({ element: el, anchor: 'center' })
       .setLngLat(gap.mid)
@@ -11128,7 +11128,7 @@ function updateRoutePanel(): void {
           : 'Разрыв ' + Math.round(gap.meters) + ' м: way ' + gap.afterWay + ' → way ' + gap.beforeWay;
         row.title = 'Показать разрыв на карте';
         row.addEventListener('click', () => {
-          map.flyTo({ center: gap.mid, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
+          map.flyTo({ center: gap.from, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
         });
         gapsEl.appendChild(row);
       }
