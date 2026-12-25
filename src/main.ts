@@ -4885,6 +4885,87 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
   }
   return gaps;
 }
+interface WrongWaySegment {
+  wayId: number;
+  name: string;
+  from: LonLat;
+  to: LonLat;
+  mid: LonLat;
+  meters: number;
+}
+
+/** Направление движения по oneway-дороге: 1 — по порядку узлов way, -1 — против, 0 — не односторонняя. */
+function wayOnewayFlow(tags: Record<string, string>): 0 | 1 | -1 {
+  // Для общественного транспорта встречное движение разрешено, если oneway:bus/oneway:psv=no.
+  const bus = (tags['oneway:bus'] ?? tags['oneway:psv'] ?? '').trim().toLowerCase();
+  if (bus === 'no' || bus === 'false' || bus === '0') return 0;
+  const raw = (tags.oneway ?? '').trim().toLowerCase();
+  if (raw === 'no' || raw === 'false' || raw === '0') return 0;
+  if (raw === '-1' || raw === 'reverse') return -1;
+  if (raw === 'yes' || raw === '1' || raw === 'true') return 1;
+  if ((tags.junction ?? '').trim().toLowerCase() === 'roundabout') return 1;
+  if (tags.highway === 'motorway' || tags.highway === 'motorway_link') return 1;
+  return 0;
+}
+
+/** Участки выбранного маршрута, которые проходят по oneway-дороге против движения. */
+function routeWrongWaySegments(relation: OsmRelation): WrongWaySegment[] {
+  const result: WrongWaySegment[] = [];
+  const wayMembers = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role));
+  let prevEnd: LonLat | null = null;
+  const firstStopMember = relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
+  const firstStopAnchor = firstStopMember ? liveNodePoint(firstStopMember.ref) : null;
+  for (const member of wayMembers) {
+    const way = data.ways.get(member.ref);
+    if (!way) return [];
+    const original = wayCoords(way, data);
+    if (original.length < 2) continue;
+    let coords = original.slice();
+    let reversed = false;
+    if (!prevEnd && firstStopAnchor) {
+      const dStart = distanceMeters(firstStopAnchor, coords[0]);
+      const dEnd = distanceMeters(firstStopAnchor, coords[coords.length - 1]);
+      if (dEnd < dStart) { coords = [...coords].reverse(); reversed = true; }
+    }
+    if (prevEnd) {
+      const dStart = distanceMeters(prevEnd, coords[0]);
+      const dEnd = distanceMeters(prevEnd, coords[coords.length - 1]);
+      if (dEnd < dStart) { coords = [...coords].reverse(); reversed = true; }
+    }
+    const flow = wayOnewayFlow(way.tags);
+    const traverse: 1 | -1 = reversed ? -1 : 1;
+    if (flow !== 0 && traverse !== flow) {
+      let meters = 0;
+      let halfDist = 0;
+      let total = 0;
+      for (let i = 1; i < coords.length; i++) total += distanceMeters(coords[i - 1], coords[i]);
+      meters = total;
+      halfDist = total / 2;
+      let accum = 0;
+      let mid: LonLat = coords[Math.floor(coords.length / 2)];
+      for (let i = 1; i < coords.length; i++) {
+        const seg = distanceMeters(coords[i - 1], coords[i]);
+        if (accum + seg >= halfDist) {
+          const t = seg > 1e-6 ? (halfDist - accum) / seg : 0;
+          mid = [coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * t, coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * t];
+          break;
+        }
+        accum += seg;
+      }
+      result.push({
+        wayId: way.id,
+        name: (way.tags.name ?? way.tags.ref ?? '').trim(),
+        from: coords[0],
+        to: coords[coords.length - 1],
+        mid,
+        meters,
+      });
+    }
+    prevEnd = coords[coords.length - 1];
+  }
+  return result;
+}
+
 let routeGapMarkers: MapMarkerLike[] = [];
 function updateGapMarkers(gaps: RouteGap[]): void {
   for (const marker of routeGapMarkers) marker.remove();
@@ -11238,13 +11319,56 @@ function updateRoutePanel(): void {
   routeStopsEl.textContent = '';
   if (subtitle) subtitle.textContent = '';
   const gapsEl = document.getElementById('route-gaps') as HTMLDivElement | null;
+  const wrongWayEl = document.getElementById('route-wrong-way') as HTMLDivElement | null;
   const selectedGroupForGaps = selectedInView ? allGroups.find((group) => group.key === selectedRouteKey) ?? null : null;
   const selectedGaps = selectedGroupForGaps
     && isTransitGroup(selectedGroupForGaps)
     && (fullRelations.has(selectedGroupForGaps.relation.id) || partialRelations.has(selectedGroupForGaps.relation.id))
     ? routeGapsFor(selectedGroupForGaps.relation)
     : [];
+  const selectedWrongWay = selectedGroupForGaps
+    && isTransitGroup(selectedGroupForGaps)
+    && (fullRelations.has(selectedGroupForGaps.relation.id) || partialRelations.has(selectedGroupForGaps.relation.id))
+    ? routeWrongWaySegments(selectedGroupForGaps.relation)
+    : [];
   updateGapMarkers(selectedGaps);
+  if (wrongWayEl) {
+    wrongWayEl.textContent = '';
+    if (selectedWrongWay.length === 0 || !selectedGroupForGaps) {
+      wrongWayEl.classList.add('hidden');
+    } else {
+      wrongWayEl.classList.remove('hidden');
+      const head = document.createElement('div');
+      head.className = 'route-gaps-head';
+      head.textContent = '⚠ Маршрут движется по дороге встречного направления (' + selectedWrongWay.length + ')';
+      wrongWayEl.appendChild(head);
+      for (const seg of selectedWrongWay) {
+        const row = document.createElement('div');
+        row.className = 'route-wrong-row';
+        const fly = document.createElement('button');
+        fly.type = 'button';
+        fly.className = 'route-gap-row';
+        fly.textContent = 'way ' + seg.wayId + (seg.name ? ' — ' + seg.name : '');
+        fly.title = 'Показать участок way ' + seg.wayId + ' на карте';
+        fly.addEventListener('click', () => {
+          map.flyTo({ center: seg.mid, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
+        });
+        const link = document.createElement('a');
+        link.className = 'route-wrong-link';
+        link.href = 'https://www.openstreetmap.org/way/' + seg.wayId;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = '↗ OSM';
+        link.title = 'Открыть way ' + seg.wayId + ' в OpenStreetMap';
+        row.append(fly, link);
+        wrongWayEl.appendChild(row);
+      }
+      const note = document.createElement('div');
+      note.className = 'route-gaps-note';
+      note.textContent = 'Проверьте направление oneway-участков: маршрут должен идти по ходу движения.';
+      wrongWayEl.appendChild(note);
+    }
+  }
   if (gapsEl) {
     gapsEl.textContent = '';
     if (selectedGaps.length === 0 || !selectedGroupForGaps) {

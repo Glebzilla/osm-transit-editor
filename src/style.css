@@ -4268,3 +4268,31 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
   text-overflow: ellipsis;
 }
 .geo-readout div { overflow: hidden; text-overflow: ellipsis; }
+
+/* Валидатор встречного движения: строки-ссылки на way в том же стиле, что и разрывы */
+.route-wrong-way .route-gaps-head { font-size: 10px; line-height: 1.35; }
+.route-wrong-row { display: flex; align-items: stretch; gap: 4px; margin: 2px 0; }
+.route-wrong-row .route-gap-row {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.route-wrong-link {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 5px;
+  border: 1px solid #6a3a44;
+  border-radius: 5px;
+  background: #2a1820;
+  color: #ffe5e8;
+  font-size: 9px;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.route-wrong-link:hover { background: #3a202a; border-color: #a55262; }
