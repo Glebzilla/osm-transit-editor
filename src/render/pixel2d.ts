@@ -810,6 +810,7 @@ export class PixelFleetLayer {
   private speedFactor = 0.4;
   private vehicles: FleetVehicle2D[] = [];
   private followedId: string | null = null;
+  private followedHidden = false;
   private leftHandTraffic = false;
 
   constructor(map: Map2D) { this.map = map; }
@@ -817,6 +818,7 @@ export class PixelFleetLayer {
   setPaused(on: boolean): void { this.paused = on; this.map.requestRender(); }
   setSpeedFactor(factor: number): void { this.speedFactor = clamp(factor, 0.05, 20); }
   setFollowed(id: string | null): void { this.followedId = id; this.map.requestRender(); }
+  setFollowedHidden(hidden: boolean): void { this.followedHidden = hidden; this.map.requestRender(); }
   setLeftHandTraffic(on: boolean): void {
     if (this.leftHandTraffic === on) return;
     this.leftHandTraffic = on;
@@ -924,6 +926,7 @@ export class PixelFleetLayer {
     const py = clientY - rect.top;
     let best: { id: string; key: string; index: number; distancePx: number } | null = null;
     for (const v of this.vehicles) {
+      if (this.followedHidden && v.id === this.followedId) continue;
       const pose = this.fleetPose(v);
       const pt = this.map.project([pose.lon, pose.lat]);
       const d = Math.hypot(pt.x - px, pt.y - py);

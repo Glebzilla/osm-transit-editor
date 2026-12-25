@@ -1143,6 +1143,8 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private lastPoseTime = 0;
   private signature = '';
   private followedId: string | null = null;
+  /** Скрыть ведомую модель (вид из-за руля: камера внутри транспорта). */
+  private followedHidden = false;
   /** Клип-плоскость подземного слоя: чуть ниже земли (на 1 м в локальных единицах). */
   private clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 
@@ -1364,6 +1366,16 @@ export class Fleet3DLayer implements CustomLayerInterface {
     if (this.followedId === id) return;
     this.followedId = id;
     this.applyFollowHighlight();
+    this.updatePoses(performance.now());
+    this.map?.triggerRepaint();
+  }
+
+  /** Вид из-за руля: скрыть ведомую модель, остальные остаются на карте. */
+  setFollowedHidden(hidden: boolean): void {
+    if (this.followedHidden === hidden) return;
+    this.followedHidden = hidden;
+    this.applyFollowHighlight();
+    this.updatePoses(performance.now());
     this.map?.triggerRepaint();
   }
 
@@ -1842,14 +1854,15 @@ export class Fleet3DLayer implements CustomLayerInterface {
       const altitude = alt0 + (alt1 - alt0) * f;
       const grade = seg > 1e-6 ? (alt1 - alt0) / seg : 0;
       const rampPitch = Math.max(-0.35, Math.min(0.35, -Math.atan(grade)));
-      if (!vehicle.root.visible) vehicle.root.visible = true;
+      const hideFollowed = this.followedHidden && vehicle.id === this.followedId;
+      if (vehicle.root.visible === hideFollowed) vehicle.root.visible = !hideFollowed;
       if (vehicle.pitchGroup) vehicle.pitchGroup.rotation.x = rampPitch;
       const depth = Math.max(0, -altitude);
       // Плоскость отсечения — на 1 м ниже поверхности (в локальных единицах маршрута):
       // так плоская проекция на земле гарантированно не попадает под отсечение.
       this.clipPlane.constant = path.unit;
       if (vehicle.projection) {
-        const showProjection = depth > 0.05;
+        const showProjection = depth > 0.05 && !hideFollowed;
         vehicle.projection.visible = showProjection;
         if (showProjection) {
           if (vehicle.projectionMat) vehicle.projectionMat.opacity = projectionOpacityForDepth(depth);

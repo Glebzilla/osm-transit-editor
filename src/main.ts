@@ -147,6 +147,7 @@ const map = (use2D
     hash: true,
   })) as unknown as MapLibreMap;
 const map2d = use2D ? (map as unknown as Map2D) : null;
+if (!use2D) (map as unknown as { setMaxPitch?: (value: number) => void }).setMaxPitch?.(85);
 
 if (!use2D) {
   map.addControl(new modules3d!.maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right');
@@ -25837,6 +25838,101 @@ function vehicleForGroup(group: RouteGroup): VehicleKind {
   return 'bus';
 }
 
+type FollowViewMode = 'side' | 'side-north' | 'chase' | 'driver';
+const FOLLOW_VIEW_KEY = 'otc.followView';
+const FOLLOW_VIEW_MODES: FollowViewMode[] = ['side', 'side-north', 'chase', 'driver'];
+const FOLLOW_VIEW_LABELS: Record<FollowViewMode, string> = {
+  side: '🎥 Сбоку',
+  'side-north': '🎥 Север сверху',
+  chase: '🎥 Сзади',
+  driver: '🎥 За рулём',
+};
+let followCameraView: FollowViewMode = 'chase';
+try {
+  const stored = localStorage.getItem(FOLLOW_VIEW_KEY);
+  if (stored === 'side' || stored === 'side-north' || stored === 'chase' || stored === 'driver') followCameraView = stored;
+} catch { /* приватный режим */ }
+let followCameraForceApply = true;
+
+function pointOffsetMeters(lon: number, lat: number, headingDeg: number, forwardM: number, rightM = 0): LonLat {
+  const rad = headingDeg * Math.PI / 180;
+  const latRad = lat * Math.PI / 180;
+  const kx = 111320 * Math.cos(latRad);
+  const ky = 110540;
+  const fx = Math.sin(rad) * forwardM;
+  const fy = Math.cos(rad) * forwardM;
+  const rx = Math.cos(rad) * rightM;
+  const ry = -Math.sin(rad) * rightM;
+  return [lon + (fx + rx) / kx, lat + (fy + ry) / ky];
+}
+
+function followCameraPose(view: FollowViewMode, lon: number, lat: number, heading: number): {
+  center: LonLat; bearing: number; pitch: number; zoom: number;
+} {
+  if (view === 'side') {
+    return { center: [lon, lat], bearing: heading + 90, pitch: 55, zoom: 19 };
+  }
+  if (view === 'side-north') {
+    return { center: [lon, lat], bearing: 0, pitch: 55, zoom: 19 };
+  }
+  if (view === 'driver') {
+    return { center: pointOffsetMeters(lon, lat, heading, 9), bearing: heading, pitch: 82, zoom: 20.2 };
+  }
+  // chase: вид сзади, как в GTA — модель чуть ниже центра, впереди видна дорога
+  return { center: pointOffsetMeters(lon, lat, heading, 16), bearing: heading, pitch: 60, zoom: 18.8 };
+}
+
+function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, heading: number, force = false): void {
+  if (!Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(heading)) return;
+  const pose = followCameraPose(view, lon, lat, heading);
+  const options: Record<string, unknown> = {
+    center: pose.center,
+    bearing: pose.bearing,
+  };
+  if (!use2D) options.pitch = pose.pitch;
+  if (force || followCameraForceApply) {
+    options.zoom = use2D ? Math.min(pose.zoom, 19) : pose.zoom;
+    followCameraForceApply = false;
+  }
+  if (map2d) {
+    const mode2d = map2d as unknown as { rotationMode?: string; setRotationMode: (mode: 'north' | 'heading') => void };
+    const wantMode = view === 'side-north' ? 'north' : 'heading';
+    if (mode2d.rotationMode !== wantMode) mode2d.setRotationMode(wantMode);
+  }
+  map.jumpTo(options as never);
+  if (map2d) map2d.setFollowHeading(pose.bearing);
+}
+
+function syncFollowedVehicleHidden(): void {
+  const hide = followCameraView === 'driver';
+  const layer = fleet3d as unknown as { setFollowedHidden?: (hidden: boolean) => void };
+  layer.setFollowedHidden?.(hide);
+}
+
+function updateFollowViewButton(): void {
+  const btn = document.getElementById('follow-view-btn') as HTMLButtonElement | null;
+  if (!btn) return;
+  const visible = !!(routeRun || fleetFollow);
+  btn.classList.toggle('hidden', !visible);
+  if (!visible) return;
+  btn.textContent = FOLLOW_VIEW_LABELS[followCameraView];
+  const idx = FOLLOW_VIEW_MODES.indexOf(followCameraView);
+  const next = FOLLOW_VIEW_MODES[(idx + 1) % FOLLOW_VIEW_MODES.length];
+  btn.title = 'Вид при слежении: ' + FOLLOW_VIEW_LABELS[followCameraView].replace(/^📷\s*/, '')
+    + ' · нажмите для переключения на «' + FOLLOW_VIEW_LABELS[next].replace(/^📷\s*/, '') + '» (клавиша V)';
+}
+
+function cycleFollowCameraView(): void {
+  if (!routeRun && !fleetFollow) return;
+  const idx = FOLLOW_VIEW_MODES.indexOf(followCameraView);
+  followCameraView = FOLLOW_VIEW_MODES[(idx + 1) % FOLLOW_VIEW_MODES.length];
+  try { localStorage.setItem(FOLLOW_VIEW_KEY, followCameraView); } catch { /* не критично */ }
+  followCameraForceApply = true;
+  syncFollowedVehicleHidden();
+  updateFollowViewButton();
+  setDriveStatus('Вид при слежении: ' + FOLLOW_VIEW_LABELS[followCameraView].replace(/^📷\s*/, ''));
+}
+
 let routeRun: RouteRun | null = null;
 const ROUTE_AUTO_KEY = 'otc.routeAuto';
 let routeAuto = false;
@@ -26140,8 +26236,10 @@ function releaseFleetFollow(message = false): void {
   if (!fleetFollow) return;
   cancelAnimationFrame(fleetFollow.raf);
   fleetFollow = null;
+  (fleet3d as unknown as { setFollowedHidden?: (hidden: boolean) => void }).setFollowedHidden?.(false);
   fleet3d.setFollowed(null);
   updateRunBoard();
+  updateFollowViewButton();
   if (message) setDriveStatus('Слежение отпущено');
 }
 
@@ -26165,6 +26263,9 @@ function startFleetFollow(pick: FleetPick): void {
     misses: 0,
   };
   fleet3d.setFollowed(pick.id);
+  followCameraForceApply = true;
+  syncFollowedVehicleHidden();
+  updateFollowViewButton();
   // Панель маршрута и его остановки — как при ручном выборе; ensureFullRelation вызовется внутри.
   selectRoute(group.key);
   setDriveStatus('Следим за «' + group.label + '» (' + group.name + ') · Esc или клик по пустому месту — отпустить');
@@ -26231,8 +26332,7 @@ function followFrame(): void {
   follow.lastHeading += delta;
   followJumping = true;
   try {
-    // Зум и наклон не трогаем — пользователь может приближать/отдалять во время слежения.
-    map.jumpTo({ center: [state.lon, state.lat], bearing: follow.lastHeading });
+    applyFollowCamera(followCameraView, state.lon, state.lat, follow.lastHeading);
   } finally {
     followJumping = false;
   }
@@ -26477,8 +26577,12 @@ function runFrame(now: number): void {
   } else if (!terminalBreak) {
     run.terminalHideAt = 0;
   }
-  bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''), pose.altitude);
-  if (!driving) map.jumpTo({ center: [pose.lon, pose.lat] });
+  if (followCameraView === 'driver' && !driving) {
+    bus3d.setBus(null, null, 0, null);
+  } else {
+    bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''), pose.altitude);
+  }
+  if (!driving) applyFollowCamera(followCameraView, pose.lon, pose.lat, pose.heading);
   if (!driving && run.areaReloadAt && now >= run.areaReloadAt) {
     run.areaReloadAt = 0;
     loadAreaAroundMapNow();
@@ -26492,6 +26596,7 @@ function stopRouteRun(message = true): void {
   if (!routeRun) return;
   cancelAnimationFrame(routeRun.raf);
   routeRun = null;
+  updateFollowViewButton();
   document.getElementById('route-stop')?.classList.remove('active');
   hideRunGo();
   updateRunBoard();
@@ -26556,7 +26661,9 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
   routeRun = run;
+  followCameraForceApply = true;
   updateRunButtons();
+  updateFollowViewButton();
   document.getElementById('route-stop')?.classList.remove('active');
   setDriveStatus('Едем по маршруту «' + fresh.label + '» · «Пауза» или Esc — пауза/выход');
   showTip('viewer', 'Просмотр маршрута', 'Табло сверху показывает текущую и следующую остановку. Кнопки в панели справа — назад, вперёд, пауза и сброс.');
@@ -28279,6 +28386,22 @@ function bindUi(): void {
   });
   setRouteAuto(routeAuto);
   (document.getElementById('route-stop') as HTMLButtonElement).addEventListener('click', () => toggleRunPause());
+  document.getElementById('follow-view-btn')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cycleFollowCameraView();
+  });
+  updateFollowViewButton();
+  document.addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key.toLowerCase() !== 'v') return;
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+    if (document.querySelector('.split-modal:not(.hidden)')) return;
+    if (!routeRun && !fleetFollow) return;
+    event.preventDefault();
+    cycleFollowCameraView();
+  });
   (document.getElementById('route-reset') as HTMLButtonElement).addEventListener('click', () => {
     // Сначала — остановить просмотр/слежение, если оно идёт; ещё раз (без них) — снять выделение
     if (routeRun) {

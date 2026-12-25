@@ -4186,3 +4186,10 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
 .route-history.collapsed { max-height: none; overflow: visible; }
 .route-history.collapsed > :not(.route-history-head) { display: none !important; }
 .route-history.collapsed > .route-history-head { margin-bottom: 0; }
+
+/* Кнопка циклического переключения вида при слежении (сбоку / север сверху / сзади / из-за руля) */
+.pb-view { font-family: inherit; font-size: 11px; white-space: nowrap; }
+.pb-view.active { background: #274b7d; border-color: #8fb8ff; color: #fff; }
+@media (max-width: 700px) {
+  .pb-view { font-size: 10px; padding: 0 5px; }
+}
