@@ -11519,16 +11519,24 @@ function render(): void {
   const selectedGroup = forcedStopsEditGroup ?? (selectedRouteKey
     ? visibleGroups().find((group) => group.key === selectedRouteKey) ?? null
     : null);
-  // Подсветка остановок выбранного маршрута — только для маршрутов ОТ.
-  const routeStops = selectedGroup && isTransitGroup(selectedGroup)
-    ? new Set(selectedGroup.relation.members
+  // Подсветка остановок выбранных маршрутов — только для маршрутов ОТ.
+  // В режиме просмотра с несколькими закреплёнными маршрутами учитываем все
+  // закреплённые, иначе остановки второго выбранного маршрута приглушались бы.
+  const pinnedFocusGroups = uiMode === 'view' && viewPinnedRoutes.size > 0 && !fleetActive()
+    ? allDrawGroups.filter((group) => viewPinnedRoutes.has(group.key))
+    : [];
+  const focusTransitGroups = pinnedFocusGroups.length > 1
+    ? pinnedFocusGroups.filter(isTransitGroup)
+    : (selectedGroup && isTransitGroup(selectedGroup) ? [selectedGroup] : []);
+  const routeStops = focusTransitGroups.length > 0
+    ? new Set(focusTransitGroups.flatMap((group) => group.relation.members
       .filter((member) => member.type === 'node')
-      .map((member) => member.ref))
+      .map((member) => member.ref)))
     : null;
-  const routePlatformWays = selectedGroup && isTransitGroup(selectedGroup)
-    ? new Set(selectedGroup.relation.members
+  const routePlatformWays = focusTransitGroups.length > 0
+    ? new Set(focusTransitGroups.flatMap((group) => group.relation.members
       .filter((member) => member.type === 'way' && isPlatformMemberRole(member.role))
-      .map((member) => member.ref))
+      .map((member) => member.ref)))
     : null;
   const routeFocus = uiMode === 'view' && selectedRouteKey !== null && !fleetActive();
   const selectedDomeGroups: RouteGroup[] = [];
@@ -11576,7 +11584,10 @@ function render(): void {
   flatSymbols.setData(data);
   stopAmenities3d.setData(data, collectAmenityPlatforms());
   routes3d.setData(data, drawGroups);
-  routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null, routeFocus);
+  // Если закреплено несколько маршрутов — все они выделенные и не должны
+  // приглушаться как «чужие»; выбранный в панели остаётся чуть толще.
+  const multiPinnedView = uiMode === 'view' && viewPinnedRoutes.size > 1 && !fleetActive();
+  routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null && !multiPinnedView, routeFocus && !multiPinnedView);
   fleet3d.setData(data, drawGroups);
   updateDraftRepairUi();
   applyViewLayers();
