@@ -26368,7 +26368,9 @@ function runFrame(now: number): void {
       setDriveStatus('⚡ Телепорт · едем дальше');
     }
     const nextStop = run.stops[run.next];
-    let speed = run.speed;
+    let speed = Number.isFinite(run.speed) && run.speed > 0
+      ? run.speed
+      : ROUTE_SPEED_BASE * 100;
     // автопросмотр: перед остановкой притормаживаем, у остановки — короткая пауза
     if (routeAuto && nextStop) {
       const left = nextStop.distance - run.distance;
@@ -26529,7 +26531,9 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
   const figureRun = isFigureVehicle(run.vehicle);
   // У не-ОТ фигурок нет софитов; для ОТ — colour:route_bulb (или colour) по порядку тега.
   run.colors = figureRun ? [] : (fresh.bulbColors ?? []).slice(0, 2);
-  run.speed = ROUTE_SPEED_BASE * viewSpeed;
+  // «∞» для одиночного просмотра ограничиваем разумной скоростью (как applyViewSpeed):
+  // иначе Infinity * dt=0 даёт NaN, расстояние/поза ломаются и просмотр «замирает».
+  run.speed = ROUTE_SPEED_BASE * (Number.isFinite(viewSpeed) ? viewSpeed : 100);
   if (fromCamera) {
     // Старт с ближайшей к центру экрана точки маршрута — не обязательно с начала.
     const center = map.getCenter();
