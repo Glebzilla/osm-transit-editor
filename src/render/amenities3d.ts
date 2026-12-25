@@ -155,6 +155,10 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
   private renderer?: THREE.WebGLRenderer;
   private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
   private models: Array<{ outer: THREE.Group; model: THREE.Group; merc: MercatorCoordinate; unit: number }> = [];
+  /** Люди на остановках: лёгкое покачивание из стороны в сторону (работает и на паузе). */
+  private swaying: Array<{ body: THREE.Group; phase: number; speed: number; amp: number }> = [];
+  private swayRaf = 0;
+  private lastSwayRepaint = 0;
   /** Вид «За рулём»: реальный масштаб (1:1) вместо увеличенного для обзорной карты. */
   private realScale = false;
   private signature: string | null = null;
@@ -182,12 +186,15 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl, antialias: true });
     this.renderer.autoClear = false;
     map.on('resize', this.resize);
+    if (this.visible) this.ensureSwayLoop();
   }
 
   onRemove(): void {
+    if (this.swayRaf) { cancelAnimationFrame(this.swayRaf); this.swayRaf = 0; }
     this.map?.off('resize', this.resize);
     this.root.clear();
     this.models = [];
+    this.swaying = [];
     this.unitBox.dispose();
     this.unitCyl.dispose();
     this.unitSphere.dispose();
@@ -201,7 +208,29 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
   setVisible(on: boolean): void {
     if (this.visible === on) return;
     this.visible = on;
+    if (on) this.ensureSwayLoop();
+    else if (this.swayRaf) { cancelAnimationFrame(this.swayRaf); this.swayRaf = 0; }
     this.map?.triggerRepaint();
+  }
+
+  private swayTick = (now: number): void => {
+    this.swayRaf = 0;
+    if (!this.visible || !this.map || this.swaying.length === 0) return;
+    const t = now / 1000;
+    for (const item of this.swaying) {
+      item.body.rotation.z = Math.sin(t * item.speed + item.phase) * item.amp;
+    }
+    // Перерисовываем карту ~30 раз в секунду, чтобы покачивание было плавным, но не грузило ПК.
+    if (now - this.lastSwayRepaint >= 28) {
+      this.lastSwayRepaint = now;
+      this.map.triggerRepaint();
+    }
+    this.swayRaf = requestAnimationFrame(this.swayTick);
+  };
+
+  private ensureSwayLoop(): void {
+    if (this.swayRaf || !this.visible || !this.map || this.swaying.length === 0) return;
+    this.swayRaf = requestAnimationFrame(this.swayTick);
   }
 
   /** Реальные размеры обстановки остановок в виде из кабины (без обзорного множителя SCALE). */
@@ -227,16 +256,19 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
       + AMENITY_KEYS.map((k) => k + '=' + (p.tags[k] ?? '')).join(',')
       + (p.pairedStop ? '~' + p.pairedStop.lon.toFixed(6) + ',' + p.pairedStop.lat.toFixed(6) : '~')
     ).join(';') + '|' + data.ways.size + ':' + data.nodes.size;
-    if (sig === this.signature) return;
+    if (sig === this.signature) { this.ensureSwayLoop(); return; }
     this.signature = sig;
     this.root.clear();
     this.models = [];
+    this.swaying = [];
     if (active.length === 0) {
+      if (this.swayRaf) { cancelAnimationFrame(this.swayRaf); this.swayRaf = 0; }
       this.map?.triggerRepaint();
       return;
     }
     const segments = collectRoadSegments(data);
     for (const platform of active) this.buildPlatform(platform, segments);
+    this.ensureSwayLoop();
     this.map?.triggerRepaint();
   }
 
@@ -342,7 +374,10 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     const person = new THREE.Group();
     person.position.set(x, 0, z);
     person.rotation.y = yaw;
-    person.scale.setScalar(scale);
+    // Внутренняя группа «тело» — её и наклоняем при покачивании, чтобы не ломать поворот yaw.
+    const body = new THREE.Group();
+    body.scale.setScalar(scale);
+    person.add(body);
     const torso = this.lambert(palette.torso);
     const limbs = this.lambert(palette.limbs);
     const cap = this.lambert(palette.cap);
@@ -350,37 +385,45 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     const hipY = 0.92;
     for (const side of [-1, 1]) {
       const hx = side * 0.075;
-      this.rod(person, [hx, hipY, 0], [hx, 0.02, 0], 0.037, limbs);
-      this.rod(person, [hx, 0.02, -0.01], [hx, 0.02, 0.15], 0.032, limbs);
+      this.rod(body, [hx, hipY, 0], [hx, 0.02, 0], 0.037, limbs);
+      this.rod(body, [hx, 0.02, -0.01], [hx, 0.02, 0.15], 0.032, limbs);
     }
-    this.rod(person, [0, hipY, 0], [0, 1.46, 0], 0.052, torso);
-    this.rod(person, [0, 1.46, 0], [0, 1.56, 0], 0.03, limbs);
+    this.rod(body, [0, hipY, 0], [0, 1.46, 0], 0.052, torso);
+    this.rod(body, [0, 1.46, 0], [0, 1.56, 0], 0.03, limbs);
     for (const side of [-1, 1]) {
       const shoulder: [number, number, number] = [side * 0.09, 1.38, 0];
       const hand: [number, number, number] = [side * 0.17, 0.88, 0.04];
-      this.rod(person, shoulder, hand, 0.035, torso);
-      this.sphere(person, 0.045, hand[0], hand[1], hand[2], skin);
+      this.rod(body, shoulder, hand, 0.035, torso);
+      this.sphere(body, 0.045, hand[0], hand[1], hand[2], skin);
     }
-    this.sphere(person, 0.12, 0, 1.68, 0, skin);
+    this.sphere(body, 0.12, 0, 1.68, 0, skin);
     // Маленькие глаза, чтобы голова читалась как лицо, а не как «сломанный» шар.
     for (const side of [-1, 1]) {
-      this.sphere(person, 0.017, side * 0.04, 1.705, 0.105, this.lambert(0x222833));
+      this.sphere(body, 0.017, side * 0.04, 1.705, 0.105, this.lambert(0x222833));
     }
     if (girl) {
       // У девочки — аккуратная шапочка-полусфера, два хвостика в стороны и юбка-диск.
-      this.hemi(person, 0.128, 0, 1.69, -0.012, cap, 1.06);
+      this.hemi(body, 0.128, 0, 1.69, -0.012, cap, 1.06);
       for (const side of [-1, 1]) {
         const base: [number, number, number] = [side * 0.115, 1.74, -0.02];
         const tip: [number, number, number] = [side * 0.30, 1.78, -0.025];
-        this.rod(person, base, tip, 0.026, cap);
-        this.sphere(person, 0.064, tip[0], tip[1], tip[2], cap);
+        this.rod(body, base, tip, 0.026, cap);
+        this.sphere(body, 0.064, tip[0], tip[1], tip[2], cap);
       }
-      this.cyl(person, 0.26, 0.055, 0, 0.88, 0, cap);
+      this.cyl(body, 0.26, 0.055, 0, 0.88, 0, cap);
     } else {
       // Кепка: полусфера-купол и козырёк вперёд, без пересечения с лицом.
-      this.hemi(person, 0.13, 0, 1.69, -0.01, cap, 1.03);
-      this.box(person, 0.22, 0.035, 0.14, 0, 1.72, 0.15, cap);
+      this.hemi(body, 0.13, 0, 1.69, -0.01, cap, 1.03);
+      this.box(body, 0.22, 0.035, 0.14, 0, 1.72, 0.15, cap);
     }
+    // Детерминированные фаза/скорость/амплитуда покачивания для каждого человека.
+    const seed = Math.abs(Math.sin(x * 12.9898 + z * 78.233 + yaw * 37.719) * 43758.5453);
+    const frac = seed - Math.floor(seed);
+    const phase = frac * Math.PI * 2;
+    const speed = 1.15 + frac * 0.8;
+    const amp = 0.035 + (((seed * 7.31) % 1)) * 0.03;
+    body.rotation.z = Math.sin(phase) * amp;
+    this.swaying.push({ body, phase, speed, amp });
     local.add(person);
   }
 
