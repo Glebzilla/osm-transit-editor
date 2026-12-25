@@ -4143,3 +4143,14 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
 .gpx-drop-card b { font-size: 20px; letter-spacing: 0.04em; color: #ffd45c; }
 .gpx-drop-card span { font-size: 14px; font-weight: 600; line-height: 1.35; }
 .gpx-drop-card small { font-size: 11px; color: #9fb7d8; }
+
+/* Бегущая строка для обрезанных надписей в списках (включается из JS при переполнении) */
+.route-item .ref.list-marquee,
+.route-item .route-name-text.list-marquee,
+.route-item .dir.list-marquee,
+.stop-route-item .name.list-marquee,
+.master-member .master-member-name.list-marquee,
+.master-card-title.list-marquee {
+  text-overflow: clip;
+  overflow-x: hidden;
+}

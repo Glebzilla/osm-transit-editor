@@ -1071,6 +1071,159 @@ function addReferenceRouteIds(ids: number[]): number {
   return added;
 }
 
+/**
+ * Бегущая строка для обрезанных многоточием надписей в списках: медленно
+ * прокручивает текст влево до конца, держит паузу и возвращает обратно.
+ */
+const LIST_MARQUEE_SELECTORS = [
+  '.route-item .ref',
+  '.route-item .route-name-text',
+  '.route-item .dir',
+  '.stop-route-item .name',
+  '.master-member .master-member-name',
+  '.master-card-title',
+];
+const LIST_MARQUEE_SPEED_PX_S = 22;
+const LIST_MARQUEE_START_PAUSE_MS = 900;
+const LIST_MARQUEE_END_PAUSE_MS = 1400;
+type ListMarqueePhase = 'start' | 'left' | 'end' | 'right';
+interface ListMarqueeState { phase: ListMarqueePhase; phaseStart: number; max: number; }
+const listMarqueeStates = new Map<HTMLElement, ListMarqueeState>();
+let listMarqueeRaf = 0;
+let listMarqueeRefreshRaf = 0;
+let listMarqueeObserver: MutationObserver | null = null;
+
+function listMarqueeCandidateElements(): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
+  for (const selector of LIST_MARQUEE_SELECTORS) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
+      if (seen.has(el)) continue;
+      seen.add(el);
+      out.push(el);
+    }
+  }
+  return out;
+}
+
+function tickListMarquees(now: number): void {
+  for (const [el, state] of [...listMarqueeStates]) {
+    if (!el.isConnected || el.clientWidth <= 0 || el.getClientRects().length === 0) {
+      el.classList.remove('list-marquee');
+      el.scrollLeft = 0;
+      listMarqueeStates.delete(el);
+      continue;
+    }
+    const max = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (max <= 2) {
+      el.scrollLeft = 0;
+      el.classList.remove('list-marquee');
+      listMarqueeStates.delete(el);
+      continue;
+    }
+    if (state.max !== max) state.max = max;
+    const elapsed = now - state.phaseStart;
+    if (state.phase === 'start') {
+      if (el.scrollLeft !== 0) el.scrollLeft = 0;
+      if (elapsed >= LIST_MARQUEE_START_PAUSE_MS) {
+        state.phase = 'left';
+        state.phaseStart = now;
+      }
+    } else if (state.phase === 'left') {
+      const duration = (state.max / LIST_MARQUEE_SPEED_PX_S) * 1000;
+      const t = Math.min(1, elapsed / Math.max(1, duration));
+      el.scrollLeft = Math.round(state.max * t);
+      if (t >= 1) {
+        el.scrollLeft = state.max;
+        state.phase = 'end';
+        state.phaseStart = now;
+      }
+    } else if (state.phase === 'end') {
+      if (elapsed >= LIST_MARQUEE_END_PAUSE_MS) {
+        state.phase = 'right';
+        state.phaseStart = now;
+      }
+    } else {
+      const duration = (state.max / LIST_MARQUEE_SPEED_PX_S) * 1000;
+      const t = Math.min(1, elapsed / Math.max(1, duration));
+      el.scrollLeft = Math.round(state.max * (1 - t));
+      if (t >= 1) {
+        el.scrollLeft = 0;
+        state.phase = 'start';
+        state.phaseStart = now;
+      }
+    }
+  }
+  if (listMarqueeStates.size > 0) {
+    listMarqueeRaf = requestAnimationFrame(tickListMarquees);
+  } else {
+    listMarqueeRaf = 0;
+  }
+}
+
+function refreshListMarquees(): void {
+  const reduceMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const candidates = new Set(listMarqueeCandidateElements());
+  for (const [el] of [...listMarqueeStates]) {
+    if (!candidates.has(el) || reduceMotion) {
+      el.classList.remove('list-marquee');
+      el.scrollLeft = 0;
+      listMarqueeStates.delete(el);
+    }
+  }
+  if (reduceMotion) return;
+  const now = performance.now();
+  for (const el of candidates) {
+    const visible = el.isConnected && el.clientWidth > 0 && el.getClientRects().length > 0;
+    const overflowing = visible && el.scrollWidth > el.clientWidth + 2;
+    if (!overflowing) {
+      if (listMarqueeStates.has(el)) {
+        el.classList.remove('list-marquee');
+        el.scrollLeft = 0;
+        listMarqueeStates.delete(el);
+      }
+      continue;
+    }
+    if (!listMarqueeStates.has(el)) {
+      el.classList.add('list-marquee');
+      el.scrollLeft = 0;
+      listMarqueeStates.set(el, { phase: 'start', phaseStart: now, max: el.scrollWidth - el.clientWidth });
+    }
+  }
+  if (listMarqueeStates.size > 0 && !listMarqueeRaf) listMarqueeRaf = requestAnimationFrame(tickListMarquees);
+}
+
+function scheduleListMarqueeRefresh(): void {
+  if (listMarqueeRefreshRaf) return;
+  listMarqueeRefreshRaf = requestAnimationFrame(() => {
+    listMarqueeRefreshRaf = 0;
+    refreshListMarquees();
+  });
+}
+
+function initListMarquees(): void {
+  if (!listMarqueeObserver) {
+    const containers = ['panel', 'route-panel', 'history-panel', 'master-dock']
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => !!el);
+    if (containers.length > 0) {
+      listMarqueeObserver = new MutationObserver(() => scheduleListMarqueeRefresh());
+      for (const container of containers) {
+        listMarqueeObserver.observe(container, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['class'],
+        });
+      }
+    }
+    window.addEventListener('resize', scheduleListMarqueeRefresh);
+  }
+  scheduleListMarqueeRefresh();
+}
+
 /** Перетаскивание .gpx файлов в окно сайта — добавить их в ориентиры. */
 function bindGpxDropZone(): void {
   const overlay = document.getElementById('gpx-drop-overlay');
@@ -30943,6 +31096,7 @@ map.on('load', async () => {
   syncStopAmenitiesVisibility();
   bindUi();
   bindGpxDropZone();
+  initListMarquees();
   updateGpxUi();
   syncGpxTrackLayer();
   updateDraftReferenceUi();
