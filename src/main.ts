@@ -14487,6 +14487,15 @@ function cancelPendingStopPlacement(): boolean {
   return true;
 }
 
+/** Имя новой платформы из актуальных тегов stop_position (name/name:ru/ref), иначе fallback. */
+function platformNameFromStopTags(stopTags: Record<string, string> | undefined, fallback: string): string {
+  const name = (stopTags?.name ?? '').trim()
+    || (stopTags?.['name:ru'] ?? '').trim()
+    || (stopTags?.ref ?? '').trim()
+    || fallback.trim();
+  return name || 'Платформа';
+}
+
 function beginPlatformForStop(): void {
   if (!selectedStop || selectedStop.platform) return;
   pendingPlatformForStop = selectedStop;
@@ -28648,25 +28657,24 @@ function bindUi(): void {
       const lat = event.lngLat.lat;
       const stopTags = liveTagsFor('node', stop.node.id) ?? stop.node.tags;
       const stopMode = stopModeForRpt(stopTags) as CreatedStop['mode'];
+      const platformName = platformNameFromStopTags(stopTags, stop.label);
       const platform: CreatedPlatformNode = {
         tempId: nextPlatformId--,
         lon,
         lat,
-        name: stop.label,
+        name: platformName,
         stopId: stop.node.id,
         mode: stopMode,
       };
       const stopNameTags = altNameTags(stopTags);
-      if (rptEnabled || Object.keys(stopNameTags).length > 0) {
-        platform.tags = withAltNames(
-          rptEnabled ? refinedPlatformTags(stop.label, stopMode) : defaultPlatformTags(stop.label, stopMode),
-          stopNameTags,
-        );
-      }
+      platform.tags = withAltNames(
+        rptEnabled ? refinedPlatformTags(platformName, stopMode) : defaultPlatformTags(platformName, stopMode),
+        stopNameTags,
+      );
       createdPlatforms.push(platform);
       const area: StopAreaDraft = {
         id: nextAreaId--,
-        name: stop.label,
+        name: platformName,
         stopId: stop.node.id,
         platformType: 'node',
         platformId: platform.tempId,
@@ -28685,7 +28693,7 @@ function bindUi(): void {
       refreshStopCandidates();
       render();
       preparedStartPlatform = { ref: { type: 'node', id: platform.tempId }, label: platform.name, lon, lat };
-      setDriveStatus('Платформа для «' + stop.label + '» создана');
+      setDriveStatus('Платформа для «' + platformName + '» создана');
       void startDrive();
       return;
     }
@@ -28815,25 +28823,26 @@ function bindUi(): void {
       const stop = pendingPlatformForStop;
       const stopTags = liveTagsFor('node', stop.node.id) ?? stop.node.tags;
       const stopMode = stopModeForRpt(stopTags) as CreatedStop['mode'];
+      const platformName = platformNameFromStopTags(stopTags, stop.label);
       const platform: CreatedPlatformNode = {
         tempId: nextPlatformId--,
         lon: event.lngLat.lng,
         lat: event.lngLat.lat,
-        name: stop.label,
+        name: platformName,
         stopId: stop.node.id,
         mode: stopMode,
       };
       const stopNameTags = altNameTags(stopTags);
-      if (rptEnabled || Object.keys(stopNameTags).length > 0) {
-        platform.tags = withAltNames(
-          rptEnabled ? refinedPlatformTags(stop.label, stopMode) : defaultPlatformTags(stop.label, stopMode),
-          stopNameTags,
-        );
-      }
+      // Теги платформы (включая name) заполняем сразу, а не только при экспорте:
+      // иначе в черновике/панелях платформа могла выглядеть безымянной.
+      platform.tags = withAltNames(
+        rptEnabled ? refinedPlatformTags(platformName, stopMode) : defaultPlatformTags(platformName, stopMode),
+        stopNameTags,
+      );
       createdPlatforms.push(platform);
       const area: StopAreaDraft = {
         id: nextAreaId--,
-        name: stop.label,
+        name: platformName,
         stopId: stop.node.id,
         platformType: 'node',
         platformId: platform.tempId,
@@ -28852,7 +28861,7 @@ function bindUi(): void {
       render();
       renderStopEdit();
       renderOutlines();
-      setDriveStatus('Платформа и отношение остановки для «' + stop.label + '» добавлены');
+      setDriveStatus('Платформа и отношение остановки для «' + platformName + '» добавлены');
       return;
     }
     if (pendingStopForPlatform) {
@@ -28956,17 +28965,16 @@ function bindUi(): void {
     }
     if (platformTarget) {
       const targetNameTags = altNameTags(platformTarget.tags);
-      const targetHasAlt = Object.keys(targetNameTags).length > 0;
+      const targetName = platformNameFromStopTags(platformTarget.tags, platformTarget.name);
+      platformTarget.name = targetName;
       platformTarget.platform = {
         tempId: nextPlatformId--,
         lon: event.lngLat.lng,
         lat: event.lngLat.lat,
-        ...(rptEnabled || targetHasAlt ? {
-          tags: withAltNames(
-            rptEnabled ? refinedPlatformTags(platformTarget.name, platformTarget.mode) : defaultPlatformTags(platformTarget.name, platformTarget.mode),
-            targetNameTags,
-          ),
-        } : {}),
+        tags: withAltNames(
+          rptEnabled ? refinedPlatformTags(targetName, platformTarget.mode) : defaultPlatformTags(targetName, platformTarget.mode),
+          targetNameTags,
+        ),
       };
       platformTarget.areaId = nextAreaId--;
       const name = platformTarget.name;
