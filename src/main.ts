@@ -31874,7 +31874,18 @@ map.on('load', async () => {
   setXmasEnabled(xmasEnabled);
   // Мосты/эстакады — до 3D-маршрутов и транспорта: их полотно пишет глубину,
   // поэтому поезд/маршрут под более высокой дорогой перекрываются дорогой.
-  if (buildings3d) map.addLayer(buildings3d);
+  if (buildings3d) {
+    // 3D-дома вставляем ПОСЛЕ 2D-контуров зданий, но ДО дорог, разметки, остановок,
+    // светофоров, деревьев/столбов и прочих точечных объектов: иначе кастомный слой
+    // рисуется поверх всех нативных слоёв карты и «съедает» их, даже если объект ближе.
+    const layers = map.getStyle().layers ?? [];
+    const beforeDetail = layers.find((layer) =>
+      layer.id.startsWith('road-casing-') || layer.id === 'roads' || layer.id === 'road-oneway-arrows'
+      || layer.id === 'platform-fill' || layer.id === 'stops' || layer.id === 'addresses',
+    )?.id;
+    if (beforeDetail) map.addLayer(buildings3d, beforeDetail);
+    else map.addLayer(buildings3d);
+  }
   if (bridges3d) map.addLayer(bridges3d);
   map.addLayer(routes3d);
   map.addLayer(fleet3d);
