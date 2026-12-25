@@ -147,7 +147,12 @@ const map = (use2D
     hash: true,
   })) as unknown as MapLibreMap;
 const map2d = use2D ? (map as unknown as Map2D) : null;
-if (!use2D) (map as unknown as { setMaxPitch?: (value: number) => void }).setMaxPitch?.(85);
+if (!use2D) {
+  const m3 = map as unknown as { setMaxPitch?: (value: number) => void; setMaxZoom?: (value: number) => void };
+  m3.setMaxPitch?.(85);
+  // Вид из кабины требует очень близкого зума (высота камеры ~2,4 м при pitch 80°).
+  m3.setMaxZoom?.(25);
+}
 
 if (!use2D) {
   map.addControl(new modules3d!.maplibre.NavigationControl({ visualizePitch: true }), 'bottom-right');
@@ -288,11 +293,14 @@ function updateDraftLine(path: number[][]): void {
   updateDraft(map, path);
   routes3d.setDraftPath(path.length > 1 ? path.map((p) => [p[0], p[1]] as LonLat) : null);
 }
-/** 3D-обустройство остановок показываем только в режиме «Остановки» (и по чипу слоя). */
+/** Включаются ли слои принудительно (вид «из-за руля»). */
+let driverViewActive = false;
+
+/** 3D-обустройство остановок показываем в «Остановках» и в виде из-за руля (и по чипу слоя). */
 function syncStopAmenitiesVisibility(): void {
   const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
   const layerOn = !chip || chip.classList.contains('active');
-  stopAmenities3d.setVisible(uiMode === 'stops' && layerOn);
+  stopAmenities3d.setVisible((uiMode === 'stops' || driverViewActive) && layerOn);
 }
 
 /** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость слоёв signals-3d). */
@@ -303,7 +311,7 @@ function setSignalsVisible(on: boolean): void {
 /** Указатели улиц: отдельный чип в «Данные», показываются только при записи/изменении маршрута. */
 let streetSignsEnabled = true;
 function applyStreetSignsVisibility(): void {
-  streetSigns3d.setVisible(driving && streetSignsEnabled);
+  streetSigns3d.setVisible((driving || driverViewActive) && streetSignsEnabled);
 }
 function setStreetSignsEnabled(on: boolean): void {
   streetSignsEnabled = on;
@@ -450,7 +458,8 @@ function flatDefaultOn(): boolean {
 }
 function syncFlatChips(): void {
   for (const g of ['high', 'veg'] as const) {
-    const on = flatExplicit[g] ?? flatDefaultOn();
+    // В виде из-за руля деревья/столбы/вышки показываем всегда, не трогая сохранённые предпочтения.
+    const on = driverViewActive ? true : (flatExplicit[g] ?? flatDefaultOn());
     const btn = flatChip(g);
     btn?.classList.toggle('active', on);
     btn?.setAttribute('aria-pressed', String(on));
@@ -25872,6 +25881,22 @@ function pointOffsetMeters(lon: number, lat: number, headingDeg: number, forward
   return [lon + (fx + rx) / kx, lat + (fy + ry) / ky];
 }
 
+/**
+ * Подобрать zoom MapLibre так, чтобы камера оказалась на заданной высоте над землёй
+ * при данном наклоне (pitch) и высоте окна. В MapLibre высота камеры зависит от
+ * zoom, pitch, FOV (36,87°) и высоты canvas, а не от смещения центра.
+ */
+function driverCameraZoomForHeight(lat: number, eyeHeightM: number, pitchDeg: number): number {
+  const fov = 0.6435011087932844; // MapLibre default field of view
+  const pitchRad = pitchDeg * Math.PI / 180;
+  const canvasH = Math.max(240, map.getCanvas().clientHeight || 800);
+  const cameraToCenterPx = 0.5 * canvasH / Math.tan(fov / 2);
+  const distanceM = eyeHeightM / Math.sin(pitchRad);
+  const metersPerPixelAtZoom0 = 40075016.686 * Math.cos(lat * Math.PI / 180) / 512;
+  const metersPerPixel = distanceM / cameraToCenterPx;
+  return Math.log2(metersPerPixelAtZoom0 / metersPerPixel);
+}
+
 function followCameraPose(view: FollowViewMode, lon: number, lat: number, heading: number): {
   center: LonLat; bearing: number; pitch: number; zoom: number;
 } {
@@ -25882,7 +25907,13 @@ function followCameraPose(view: FollowViewMode, lon: number, lat: number, headin
     return { center: [lon, lat], bearing: 0, pitch: 55, zoom: 19 };
   }
   if (view === 'driver') {
-    return { center: pointOffsetMeters(lon, lat, heading, 9), bearing: heading, pitch: 82, zoom: 20.2 };
+    // Высота глаз водителя над дорогой; центр экрана — на земле впереди камеры.
+    const eyeHeight = 2.35;
+    const pitchDeg = 80;
+    const pitchRad = pitchDeg * Math.PI / 180;
+    const groundAhead = eyeHeight / Math.tan(pitchRad);
+    const zoom = use2D ? 19 : driverCameraZoomForHeight(lat, eyeHeight, pitchDeg);
+    return { center: pointOffsetMeters(lon, lat, heading, groundAhead), bearing: heading, pitch: pitchDeg, zoom };
   }
   // chase: вид сзади, как в GTA — модель чуть ниже центра, впереди видна дорога
   return { center: pointOffsetMeters(lon, lat, heading, 16), bearing: heading, pitch: 60, zoom: 18.8 };
@@ -25896,9 +25927,10 @@ function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, headi
     bearing: pose.bearing,
   };
   if (!use2D) options.pitch = pose.pitch;
-  if (force || followCameraForceApply) {
+  if (force || followCameraForceApply || view === 'driver') {
     options.zoom = use2D ? Math.min(pose.zoom, 19) : pose.zoom;
-    followCameraForceApply = false;
+    if (!view || view !== 'driver') followCameraForceApply = false;
+    if (force) followCameraForceApply = false;
   }
   if (map2d) {
     const mode2d = map2d as unknown as { rotationMode?: string; setRotationMode: (mode: 'north' | 'heading') => void };
@@ -25933,9 +25965,78 @@ function followViewButton(): HTMLButtonElement {
   followViewBtnEl = btn;
   return btn;
 }
+const DRIVER_FORCED_CHIPS = ['roads', 'stops', 'foot', 'signs'] as const;
+let driverLayerSnapshot: { chips: Record<string, boolean> } | null = null;
+
+/** Применить состояние чипа слоя без сохранения в localStorage (для временного включения в виде из-за руля). */
+function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
+  chip.classList.toggle('active', on);
+  chip.setAttribute('aria-pressed', String(on));
+  const group = chip.dataset.layer;
+  if (!group) return;
+  if (group === 'routes') {
+    const wasFollowing = !!fleetFollow;
+    routesLayerOn = on;
+    applyViewLayers();
+    setGroupVisibility(map, 'routes', on);
+    if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
+  } else if (group === 'signs') {
+    setStreetSignsEnabled(on);
+  } else {
+    setGroupVisibility(map, group, on);
+    bridges3d?.setGroupVisible(group, on);
+    if (group === 'roads') {
+      setSignalsVisible(on);
+      if (on) signals3d.setCalmingVisible(true);
+    }
+    if (group === 'stops') syncStopAmenitiesVisibility();
+  }
+}
+
+/**
+ * Вид «из-за руля»: временно включаем всё окружение — дороги/светофоры/переходы,
+ * тропы, указатели улиц, деревья/кусты, фонари/вышки/столбы и 3D-обстановку остановок.
+ * При выходе из этого вида возвращаем прежние состояния слоёв.
+ */
+function syncDriverViewLayers(): void {
+  const active = (!!routeRun || !!fleetFollow) && followCameraView === 'driver';
+  if (active === driverViewActive) return;
+  driverViewActive = active;
+  if (active) {
+    const chips: Record<string, boolean> = {};
+    for (const group of DRIVER_FORCED_CHIPS) {
+      const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="' + group + '"]');
+      if (!chip) continue;
+      chips[group] = chip.classList.contains('active');
+    }
+    driverLayerSnapshot = { chips };
+    for (const group of DRIVER_FORCED_CHIPS) {
+      const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="' + group + '"]');
+      if (chip && !chip.classList.contains('active')) applyLayerChipState(chip, true);
+    }
+    syncFlatChips();
+    syncStopAmenitiesVisibility();
+    signals3d.setCalmingVisible(true);
+  } else {
+    const snap = driverLayerSnapshot;
+    driverLayerSnapshot = null;
+    if (snap) {
+      for (const group of DRIVER_FORCED_CHIPS) {
+        const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="' + group + '"]');
+        if (chip) applyLayerChipState(chip, !!snap.chips[group]);
+      }
+    }
+    syncFlatChips();
+    syncStopAmenitiesVisibility();
+    signals3d.setCalmingVisible(uiMode === 'stops');
+  }
+  map.triggerRepaint();
+}
+
 function updateFollowViewButton(): void {
   const btn = followViewButton();
   const visible = !!(routeRun || fleetFollow);
+  syncDriverViewLayers();
   btn.classList.toggle('hidden', !visible);
   if (!visible) return;
   const label = FOLLOW_VIEW_LABELS[followCameraView].replace(/^\S+\s*/, '');
@@ -27254,6 +27355,8 @@ const MODE_CHIPS_KEY = 'otc.modes';
 const FOLLOW_KEY = 'otc.follow';
 
 function saveLayerChips(): void {
+  // В виде из-за руля слои временно включены принудительно — не сохраняем их как выбор пользователя.
+  if (driverViewActive) return;
   const state: Record<string, boolean> = {};
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
     const group = chip.dataset.layer;
@@ -27579,24 +27682,8 @@ function bindUi(): void {
     if (chip.dataset.layer === 'high' || chip.dataset.layer === 'veg') continue;
     chip.addEventListener('click', () => {
       const on = !chip.classList.contains('active');
-      chip.classList.toggle('active', on);
-      chip.setAttribute('aria-pressed', String(on));
-      const group = chip.dataset.layer;
-      if (!group) return;
-      if (group === 'routes') {
-        const wasFollowing = !!fleetFollow;
-        routesLayerOn = on;
-        applyViewLayers();
-        setGroupVisibility(map, 'routes', on);
-        if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
-      } else if (group === 'signs') {
-        setStreetSignsEnabled(on);
-      } else {
-        setGroupVisibility(map, group, on);
-        bridges3d?.setGroupVisible(group, on);
-        if (group === 'roads') setSignalsVisible(on);
-        if (group === 'stops') syncStopAmenitiesVisibility();
-      }
+      if (chip.dataset.layer === 'roads' && on) signals3d.setCalmingVisible(uiMode === 'stops' || driverViewActive);
+      applyLayerChipState(chip, on);
       saveLayerChips();
     });
   }
