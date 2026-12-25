@@ -1031,6 +1031,50 @@ function addReferenceRouteIds(ids: number[]): number {
   return added;
 }
 
+/** Перетаскивание .gpx файлов в окно сайта — добавить их в ориентиры. */
+function bindGpxDropZone(): void {
+  const overlay = document.getElementById('gpx-drop-overlay');
+  let dragDepth = 0;
+  const hasFiles = (event: DragEvent): boolean => {
+    const dt = event.dataTransfer;
+    if (!dt) return false;
+    if (dt.types && Array.from(dt.types).includes('Files')) return true;
+    return !!dt.files && dt.files.length > 0;
+  };
+  const show = (): void => { overlay?.classList.remove('hidden'); };
+  const hide = (): void => { dragDepth = 0; overlay?.classList.add('hidden'); };
+  window.addEventListener('dragenter', (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth++;
+    show();
+  });
+  window.addEventListener('dragover', (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    show();
+  });
+  window.addEventListener('dragleave', (event) => {
+    if (!hasFiles(event)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) hide();
+  });
+  window.addEventListener('drop', (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    hide();
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    const gpxFiles = files.filter((file) => /\.gpx$/i.test(file.name) || /gpx|xml/i.test(file.type));
+    if (gpxFiles.length === 0) {
+      setStatus('Перетащите GPX-файл (.gpx) — он добавится в ориентиры', 'error');
+      return;
+    }
+    void loadGpxTrackFiles(gpxFiles);
+  });
+  window.addEventListener('blur', hide);
+}
+
 async function loadGpxTrackFiles(files: File[], opts: { fit?: boolean; quiet?: boolean } = {}): Promise<{ added: GpxTrack[]; errors: string[] }> {
   const added: GpxTrack[] = [];
   const errors: string[] = [];
@@ -30637,6 +30681,7 @@ map.on('load', async () => {
   setSignalsVisible(roadsChip ? roadsChip.classList.contains('active') : true);
   syncStopAmenitiesVisibility();
   bindUi();
+  bindGpxDropZone();
   updateGpxUi();
   syncGpxTrackLayer();
   updateDraftReferenceUi();
