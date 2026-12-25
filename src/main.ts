@@ -87,6 +87,95 @@ const isFigureVehicle = (kind: VehicleKind | null | undefined): boolean =>
 // и маршрут не приближался.
 const hadInitialUrlHash = /^#\d/.test(window.location.hash);
 
+/**
+ * Крупные города СНГ и их центральные площади/точки: на «пустом» входе
+ * (без хэша карты, параметров ссылки и локального черновика) показываем случайный город.
+ */
+interface StartupCity { name: string; country: string; lon: number; lat: number; }
+const CIS_CITIES: StartupCity[] = [
+  // Россия
+  { name: 'Москва', country: 'ru', lon: 37.6208, lat: 55.7539 },
+  { name: 'Санкт-Петербург', country: 'ru', lon: 30.3146, lat: 59.9386 },
+  { name: 'Казань', country: 'ru', lon: 49.1089, lat: 55.7963 },
+  { name: 'Нижний Новгород', country: 'ru', lon: 44.0050, lat: 56.3269 },
+  { name: 'Екатеринбург', country: 'ru', lon: 60.5975, lat: 56.8389 },
+  { name: 'Новосибирск', country: 'ru', lon: 82.9204, lat: 55.0302 },
+  { name: 'Самара', country: 'ru', lon: 50.1002, lat: 53.1998 },
+  { name: 'Ростов-на-Дону', country: 'ru', lon: 39.7126, lat: 47.2249 },
+  { name: 'Челябинск', country: 'ru', lon: 61.4028, lat: 55.1599 },
+  { name: 'Омск', country: 'ru', lon: 73.3682, lat: 54.9893 },
+  { name: 'Уфа', country: 'ru', lon: 55.9581, lat: 54.7247 },
+  { name: 'Красноярск', country: 'ru', lon: 92.8662, lat: 56.0095 },
+  { name: 'Пермь', country: 'ru', lon: 56.2330, lat: 58.0100 },
+  { name: 'Воронеж', country: 'ru', lon: 39.2006, lat: 51.6606 },
+  { name: 'Волгоград', country: 'ru', lon: 44.5136, lat: 48.7071 },
+  { name: 'Саратов', country: 'ru', lon: 46.0340, lat: 51.5331 },
+  { name: 'Тюмень', country: 'ru', lon: 65.5272, lat: 57.1522 },
+  { name: 'Владивосток', country: 'ru', lon: 131.8882, lat: 43.1163 },
+  { name: 'Хабаровск', country: 'ru', lon: 135.0719, lat: 48.4802 },
+  { name: 'Иркутск', country: 'ru', lon: 104.2806, lat: 52.2885 },
+  { name: 'Томск', country: 'ru', lon: 84.9475, lat: 56.4846 },
+  { name: 'Калининград', country: 'ru', lon: 20.5106, lat: 54.7105 },
+  { name: 'Сочи', country: 'ru', lon: 39.7248, lat: 43.5855 },
+  { name: 'Махачкала', country: 'ru', lon: 47.5047, lat: 42.9835 },
+  { name: 'Грозный', country: 'ru', lon: 45.6978, lat: 43.3187 },
+  { name: 'Якутск', country: 'ru', lon: 129.7326, lat: 62.0278 },
+  { name: 'Ставрополь', country: 'ru', lon: 41.9691, lat: 45.0453 },
+  { name: 'Тольятти', country: 'ru', lon: 49.3648, lat: 53.5078 },
+  // Беларусь
+  { name: 'Минск', country: 'by', lon: 27.5487, lat: 53.8945 },
+  { name: 'Гомель', country: 'by', lon: 30.9760, lat: 52.4345 },
+  { name: 'Брест', country: 'by', lon: 23.7002, lat: 52.0937 },
+  { name: 'Витебск', country: 'by', lon: 30.2052, lat: 55.1932 },
+  { name: 'Гродно', country: 'by', lon: 23.8309, lat: 53.6786 },
+  { name: 'Могилёв', country: 'by', lon: 30.3319, lat: 53.9007 },
+  // Казахстан
+  { name: 'Астана', country: 'kz', lon: 71.4306, lat: 51.1281 },
+  { name: 'Алматы', country: 'kz', lon: 76.9457, lat: 43.2382 },
+  { name: 'Шымкент', country: 'kz', lon: 69.5932, lat: 42.3176 },
+  { name: 'Караганда', country: 'kz', lon: 73.0924, lat: 49.8046 },
+  { name: 'Актобе', country: 'kz', lon: 57.1670, lat: 50.2839 },
+  { name: 'Павлодар', country: 'kz', lon: 76.9525, lat: 52.2873 },
+  { name: 'Атырау', country: 'kz', lon: 51.9200, lat: 47.0945 },
+  { name: 'Тараз', country: 'kz', lon: 71.3669, lat: 42.9000 },
+  { name: 'Усть-Каменогорск', country: 'kz', lon: 82.6065, lat: 49.9483 },
+  { name: 'Костанай', country: 'kz', lon: 63.6246, lat: 53.2194 },
+  // Узбекистан
+  { name: 'Ташкент', country: 'uz', lon: 69.2797, lat: 41.3111 },
+  { name: 'Самарканд', country: 'uz', lon: 66.9759, lat: 39.6542 },
+  { name: 'Бухара', country: 'uz', lon: 64.4140, lat: 39.7757 },
+  { name: 'Наманган', country: 'uz', lon: 71.6722, lat: 40.9983 },
+  { name: 'Андижан', country: 'uz', lon: 72.3442, lat: 40.7829 },
+  { name: 'Фергана', country: 'uz', lon: 71.7864, lat: 40.3842 },
+  // Кыргызстан
+  { name: 'Бишкек', country: 'kg', lon: 74.5880, lat: 42.8746 },
+  { name: 'Ош', country: 'kg', lon: 72.7985, lat: 40.5284 },
+  // Таджикистан
+  { name: 'Душанбе', country: 'tj', lon: 68.7790, lat: 38.5600 },
+  { name: 'Худжанд', country: 'tj', lon: 69.6222, lat: 40.2833 },
+  // Армения
+  { name: 'Ереван', country: 'am', lon: 44.5111, lat: 40.1776 },
+  { name: 'Гюмри', country: 'am', lon: 43.8450, lat: 40.7920 },
+  // Азербайджан
+  { name: 'Баку', country: 'az', lon: 49.8671, lat: 40.4093 },
+  { name: 'Гянджа', country: 'az', lon: 46.3606, lat: 40.6828 },
+  // Молдова
+  { name: 'Кишинёв', country: 'md', lon: 28.8290, lat: 47.0050 },
+  { name: 'Бельцы', country: 'md', lon: 27.9290, lat: 47.7620 },
+];
+function pickStartupCity(): StartupCity | null {
+  if (hadInitialUrlHash) return null;
+  if (window.location.search && window.location.search.length > 1) return null;
+  try {
+    if (localStorage.getItem('otc.localDraft.v1')) return null;
+  } catch { /* приватный режим */ }
+  if (CIS_CITIES.length === 0) return null;
+  return CIS_CITIES[Math.floor(Math.random() * CIS_CITIES.length)];
+}
+const startupCity = pickStartupCity();
+const startupCenter: [number, number] = startupCity ? [startupCity.lon, startupCity.lat] : [49.105, 55.774];
+const startupZoom = startupCity ? 15.5 : 15.2;
+
 /** Плоский 2D-режим (лёгкий Canvas 2D для слабых ПК и телефонов). */
 const use2D = is2DPreferred();
 if (use2D) document.body.classList.add('render-2d');
@@ -129,8 +218,8 @@ if (!use2D) {
 const map = (use2D
   ? new Map2D({
     container: 'map',
-    center: [49.105, 55.774],
-    zoom: 15.2,
+    center: startupCenter,
+    zoom: startupZoom,
     pitch: 0,
     bearing: 0,
     hash: true,
@@ -138,8 +227,8 @@ const map = (use2D
   : new modules3d!.maplibre.Map({
     container: 'map',
     style: baseStyle(),
-    center: [49.105, 55.774],
-    zoom: 15.2,
+    center: startupCenter,
+    zoom: startupZoom,
     pitch: 55,
     bearing: -24,
     attributionControl: false,
@@ -31817,6 +31906,17 @@ map.on('load', async () => {
       writeBBox(KAZAN);
       void loadArea(KAZAN);
     }
+  } else if (startupCity) {
+    // Пустой вход: случайный крупный город СНГ — грузим область вокруг его центральной площади.
+    setDetectedCountry(startupCity.country);
+    const cityBBox: BBox = {
+      west: startupCity.lon - 0.008,
+      south: startupCity.lat - 0.006,
+      east: startupCity.lon + 0.008,
+      north: startupCity.lat + 0.006,
+    };
+    writeBBox(cityBBox);
+    void loadArea(cityBBox);
   } else {
     writeBBox(KAZAN);
     void loadArea(KAZAN);
