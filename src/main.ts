@@ -25973,11 +25973,13 @@ function followCameraPose(view: FollowViewMode, lon: number, lat: number, headin
     return { center: [lon, lat], bearing: 0, pitch: 55, zoom: 19, offsetForward: 0 };
   }
   if (view === 'driver') {
-    // Высота глаз водителя над дорогой; центр экрана — на земле впереди камеры.
-    const eyeHeight = 2.35;
-    const pitchDeg = 80;
+    // Высота глаз водителя автобуса над дорогой; камера стоит в кабине (в точке транспорта),
+    // а центр кадра — на земле впереди неё. Pitch в MapLibre отсчитывается от вертикали,
+    // поэтому угол ниже горизонта = 90° − pitch, а расстояние до центра = h·tan(pitch).
+    const eyeHeight = 2.55;
+    const pitchDeg = 84;
     const pitchRad = pitchDeg * Math.PI / 180;
-    const groundAhead = eyeHeight / Math.tan(pitchRad);
+    const groundAhead = eyeHeight * Math.tan(pitchRad);
     const zoom = use2D ? 19 : driverCameraZoomForHeight(lat, eyeHeight, pitchDeg);
     return { center: pointOffsetMeters(lon, lat, heading, groundAhead), bearing: heading, pitch: pitchDeg, zoom, offsetForward: groundAhead };
   }
