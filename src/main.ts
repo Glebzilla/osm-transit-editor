@@ -14674,8 +14674,15 @@ function renderStopEditFields(): void {
   deleteButton.title = deleteButtonTooltip(isDeleted);
   areaButton.disabled = area || (!stop.platform && !draftPlatform) || isDeleted;
   areaButton.textContent = 'отношение';
-  (document.getElementById('make-platform') as HTMLButtonElement).disabled =
-    !!stop.platform || !!draftPlatform || !!draftArea || isDeleted;
+  // Автоматическая «ближайшая» платформа (без stop_area/пары в маршруте) не должна
+  // запрещать создать свою платформу в нужной точке — блокируем только явную пару.
+  const hasExplicitPlatform = !!stop.platform && stop.platformExplicit === true;
+  const makePlatformBtn = document.getElementById('make-platform') as HTMLButtonElement;
+  makePlatformBtn.title = hasExplicitPlatform
+    ? 'У остановки уже есть платформа в stop_area/маршруте'
+    : (draftPlatform || draftArea ? 'У остановки уже есть новая платформа в черновике' : 'Создать платформу рядом с остановкой');
+  makePlatformBtn.disabled =
+    hasExplicitPlatform || !!draftPlatform || !!draftArea || isDeleted;
   const makeStopButton = document.getElementById('make-stop') as HTMLButtonElement;
   makeStopButton.disabled = true;
   makeStopButton.title = 'Остановку создают для платформы: выберите платформу на карте';

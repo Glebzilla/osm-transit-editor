@@ -9,6 +9,8 @@ export interface PlatformRef {
 export interface StopCandidate {
   node: OsmNode;
   platform?: PlatformRef;
+  /** Платформа привязана явно (stop_area / пара в маршруте), а не просто ближайшая по расстоянию. */
+  platformExplicit?: boolean;
   label: string;
   lon: number;
   lat: number;
@@ -155,7 +157,7 @@ function platformForIndexed(
   nodePoint: LonLat,
   index: PlatformLookupIndex,
   explicit?: Map<string, { ref: PlatformRef; score: number }>,
-): PlatformRef | undefined {
+): { ref: PlatformRef; explicit: boolean } | undefined {
   const platformPointOf = (ref: PlatformRef): LonLat | null => {
     if (ref.type === 'node') {
       const found = index.nodes.find((item) => item.id === ref.id);
@@ -180,7 +182,7 @@ function platformForIndexed(
     }).filter((item) => Number.isFinite(item.dist));
     if (ranked.length > 0) {
       ranked.sort((a, b) => b.score - a.score || a.dist - b.dist);
-      return ranked[0].ref;
+      return { ref: ranked[0].ref, explicit: true };
     }
   }
   // 2) Иначе — ближайшая платформа в радиусе 80 м, без фильтра по виду транспорта.
@@ -203,7 +205,7 @@ function platformForIndexed(
       best = { type: 'way', id: way.id };
     }
   }
-  return best;
+  return best ? { ref: best, explicit: false } : undefined;
 }
 
 function isClosedCoords(coords: LonLat[]): boolean {
@@ -299,9 +301,11 @@ export function collectStops(data: OsmData, resolve?: NodePointResolver, refined
     const isTram = node.tags.railway === 'tram_stop';
     if (!isStop && !isBus && !isTram) continue;
     const point = privatePoint(data, node.id, resolve) ?? [node.lon, node.lat];
+    const platformMatch = platformForIndexed(node, point, platformIndex, explicitLinks.get(node.id));
     out.push({
       node,
-      platform: platformForIndexed(node, point, platformIndex, explicitLinks.get(node.id)),
+      platform: platformMatch?.ref,
+      ...(platformMatch ? { platformExplicit: platformMatch.explicit } : {}),
       label: node.tags.name || node.tags.ref || ('Остановка ' + node.id),
       lon: point[0],
       lat: point[1],
