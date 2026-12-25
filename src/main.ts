@@ -239,6 +239,29 @@ const map = (use2D
 const map2d = use2D ? (map as unknown as Map2D) : null;
 // Местоположение/координаты в панели «Данные» обновляем при движении карты.
 map.on('move', scheduleGeoReadout);
+
+/**
+ * MapLibre/Map2D пишут хэш вида только на moveend, а при старте без движения
+ * хэш в адресе не появляется — жёсткая перезагрузка (Ctrl+Shift+R) снова
+ * выбирала случайный город. Сразу фиксируем стартовый вид в адресе.
+ */
+function persistStartupViewInHash(): void {
+  const center = map.getCenter();
+  const zoom = Math.round(map.getZoom() * 100) / 100;
+  const lat = Number(center.lat.toFixed(6));
+  const lng = Number(center.lng.toFixed(6));
+  const bearing = map.getBearing();
+  const pitch = use2D ? 0 : (map as unknown as { getPitch?: () => number }).getPitch?.() ?? 0;
+  let hash = '#' + zoom + '/' + lat + '/' + lng;
+  if (bearing || pitch) hash += '/' + Math.round(bearing * 10) / 10;
+  if (pitch) hash += '/' + Math.round(pitch);
+  try {
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + hash);
+  } catch {
+    window.location.hash = hash.slice(1);
+  }
+}
+if (startupCity) persistStartupViewInHash();
 if (!use2D) {
   const m3 = map as unknown as { setMaxPitch?: (value: number) => void; setMaxZoom?: (value: number) => void };
   m3.setMaxPitch?.(85);
