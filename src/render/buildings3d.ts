@@ -3,6 +3,8 @@ import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodI
 import type { OsmData, OsmWay } from '../osm/types';
 import { computeHeights } from '../vendor/simple3d/heights';
 import { buildTriangles, type LocalPolygon } from '../vendor/simple3d/building-geometry';
+import { buildFlatSymbolData, createFlatSymbolImages, type FlatIcon } from './flatSymbols';
+import { CURRENT_SEASON, type Season } from '../season';
 
 const NAMED_COLORS: Record<string, string> = {
   white: '#f1efe9', black: '#2b2b2e', gray: '#9a9a9a', grey: '#9a9a9a',
@@ -35,7 +37,12 @@ function hashId(id: number): number {
 
 interface BuildingRecord { way: OsmWay; coords: Array<[number, number]>; }
 
-/** Каркасные 3D-здания из контуров OSM (генератор геометрии — simple3d, ISC). Видны в режиме «За рулём». */
+/**
+ * 3D-окружение для вида «За рулём»: дома (геометрия simple3d, ISC) и плоские
+ * объекты OSM (деревья, кусты, фонари, столбы, вышки) как вертикальные
+ * перекрёстные билборды в ОДНОМ THREE-сцене с общим z-буфером.
+ * Благодаря этому фонарь перед домом виден, а фонарь за домом — скрыт домом.
+ */
 export class Buildings3DLayer implements CustomLayerInterface {
   readonly id = 'buildings-3d-real';
   readonly type = 'custom' as const;
@@ -53,6 +60,10 @@ export class Buildings3DLayer implements CustomLayerInterface {
   private pendingData: OsmData | null = null;
   private lastSignature = '';
   private mesh: THREE.Mesh | null = null;
+  private flatMeshes: THREE.Mesh[] = [];
+  private iconTextures = new Map<string, THREE.CanvasTexture>();
+  private iconSeason: Season | null = null;
+  private iconInfos: Map<string, FlatIcon> | null = null;
 
   constructor() {
     this.camera.matrixAutoUpdate = false;
@@ -74,7 +85,9 @@ export class Buildings3DLayer implements CustomLayerInterface {
 
   onRemove(): void {
     this.map?.off('resize', this.resize);
-    this.disposeMesh();
+    this.disposeContent();
+    for (const tex of this.iconTextures.values()) tex.dispose();
+    this.iconTextures.clear();
     this.root.clear();
     this.renderer?.dispose();
   }
@@ -100,16 +113,27 @@ export class Buildings3DLayer implements CustomLayerInterface {
       if (!way.tags.building && !way.tags['building:part']) continue;
       acc = (Math.imul(acc, 31) + way.id + way.version * 131 + way.nodes.length * 7) | 0;
     }
-    return sig + ':' + acc;
+    return sig + ':' + acc + ':' + CURRENT_SEASON;
   }
 
-  private disposeMesh(): void {
-    if (!this.mesh) return;
-    this.root.remove(this.root.children[0]);
-    this.mesh.geometry.dispose();
-    const mat = this.mesh.material;
-    if (Array.isArray(mat)) for (const m of mat) m.dispose(); else mat.dispose();
-    this.mesh = null;
+  private disposeContent(): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    for (const child of [...this.root.children]) this.root.remove(child);
+    if (this.mesh) {
+      geometries.add(this.mesh.geometry);
+      const mat = this.mesh.material;
+      if (Array.isArray(mat)) for (const m of mat) materials.add(m); else materials.add(mat);
+      this.mesh = null;
+    }
+    for (const m of this.flatMeshes) {
+      geometries.add(m.geometry);
+      const mat = m.material;
+      if (Array.isArray(mat)) for (const x of mat) materials.add(x); else materials.add(mat);
+    }
+    this.flatMeshes = [];
+    for (const g of geometries) g.dispose();
+    for (const m of materials) m.dispose();
   }
 
   private rebuildIfNeeded(data: OsmData): void {
@@ -119,8 +143,32 @@ export class Buildings3DLayer implements CustomLayerInterface {
     this.rebuild(data);
   }
 
+  private iconInfoMap(season: Season): Map<string, FlatIcon> {
+    if (this.iconInfos && this.iconSeason === season) return this.iconInfos;
+    this.iconSeason = season;
+    const map = new Map<string, FlatIcon>();
+    for (const icon of createFlatSymbolImages(season)) map.set(icon.id, icon);
+    this.iconInfos = map;
+    for (const tex of this.iconTextures.values()) tex.dispose();
+    this.iconTextures.clear();
+    return map;
+  }
+
+  private iconTexture(icon: FlatIcon): THREE.CanvasTexture {
+    let tex = this.iconTextures.get(icon.id);
+    if (tex) return tex;
+    tex = new THREE.CanvasTexture(icon.canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    this.iconTextures.set(icon.id, tex);
+    return tex;
+  }
+
   private rebuild(data: OsmData): void {
-    this.disposeMesh();
+    this.disposeContent();
     const records: BuildingRecord[] = [];
     let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
     for (const way of data.ways.values()) {
@@ -142,9 +190,17 @@ export class Buildings3DLayer implements CustomLayerInterface {
       }
       if (coords.length >= 3) records.push({ way, coords });
     }
-    if (records.length === 0) {
+    const season = CURRENT_SEASON;
+    const flatData = buildFlatSymbolData(data, season);
+    const flatFeatures = [...flatData.high.features, ...flatData.veg.features];
+    if (records.length === 0 && flatFeatures.length === 0) {
       this.map?.triggerRepaint();
       return;
+    }
+    if (!Number.isFinite(minLon)) {
+      const c = this.map?.getCenter();
+      minLon = maxLon = c?.lng ?? 49.105;
+      minLat = maxLat = c?.lat ?? 55.774;
     }
     const refLon = (minLon + maxLon) / 2;
     const refLat = (minLat + maxLat) / 2;
@@ -156,14 +212,14 @@ export class Buildings3DLayer implements CustomLayerInterface {
       const c = new THREE.Color(hex);
       for (let i = 0; i < count; i++) colors.push(c.r, c.g, c.b);
     };
+    const toLocal = (lon: number, lat: number): [number, number] => {
+      const m = MercatorCoordinate.fromLngLat([lon, lat], 0);
+      return [(m.x - this.refOrigin.x) / this.unit, -(m.y - this.refOrigin.y) / this.unit];
+    };
     for (const rec of records) {
       const { way, coords } = rec;
-      const local: Array<[number, number]> = [];
+      const local: Array<[number, number]> = coords.map(([lon, lat]) => toLocal(lon, lat));
       let signed = 0;
-      for (const [lon, lat] of coords) {
-        const m = MercatorCoordinate.fromLngLat([lon, lat], 0);
-        local.push([(m.x - this.refOrigin.x) / this.unit, -(m.y - this.refOrigin.y) / this.unit]);
-      }
       for (let i = 0; i < local.length; i++) {
         const a = local[i], b = local[(i + 1) % local.length];
         signed += a[0] * b[1] - b[0] * a[1];
@@ -190,31 +246,84 @@ export class Buildings3DLayer implements CustomLayerInterface {
       append(tri.walls, wall);
       append(tri.roof, roof);
     }
-    if (positions.length === 0) {
-      this.map?.triggerRepaint();
-      return;
-    }
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    geom.computeVertexNormals();
-    const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh(geom, material);
-    mesh.frustumCulled = false;
+    // Модель (rotation.x = +90° переводит локальные (восток, высота, север) в Mercator).
     const model = new THREE.Group();
     model.rotation.x = Math.PI / 2;
     model.scale.setScalar(this.unit);
-    model.add(mesh);
-    this.root.add(model);
-    this.mesh = mesh;
+
+    if (positions.length > 0) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geom.computeVertexNormals();
+      const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geom, material);
+      mesh.frustumCulled = false;
+      model.add(mesh);
+      this.mesh = mesh;
+    }
+
+    // Плоские объекты (деревья, кусты, фонари, столбы, вышки) — перекрёстные
+    // вертикальные билборды в той же сцене: z-буфер общий с домами.
+    const icons = this.iconInfoMap(season);
+    const buckets = new Map<string, { pos: number[]; uv: number[] }>();
+    const addQuad = (bucket: { pos: number[]; uv: number[] }, corners: Array<[number, number, number]>): void => {
+      // corners: [bottomLeft, bottomRight, topRight, topLeft] в локальных (восток, высота, север)
+      const [bl, br, tr, tl] = corners;
+      const add = (p: [number, number, number], u: number, v: number): void => {
+        bucket.pos.push(p[0], p[1], p[2]);
+        bucket.uv.push(u, v);
+      };
+      add(bl, 0, 0); add(br, 1, 0); add(tr, 1, 1);
+      add(bl, 0, 0); add(tr, 1, 1); add(tl, 0, 1);
+    };
+    for (const feature of flatFeatures) {
+      const geom = feature.geometry;
+      if (!geom || geom.type !== 'Point') continue;
+      const coords = geom.coordinates as number[];
+      const lon = Number(coords[0]); const lat = Number(coords[1]);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      const props = (feature.properties ?? {}) as { icon?: string; h?: number };
+      const iconId = String(props.icon ?? '');
+      const info = icons.get(iconId);
+      if (!info) continue;
+      const h = Math.max(0.3, Number(props.h) || 3);
+      const aspect = info.canvas.width / Math.max(1, info.canvas.height);
+      const w = Math.max(0.25, h * aspect);
+      const [x, z] = toLocal(lon, lat);
+      let bucket = buckets.get(iconId);
+      if (!bucket) { bucket = { pos: [], uv: [] }; buckets.set(iconId, bucket); }
+      // Плоскость 1: вдоль восток–запад; плоскость 2: вдоль север–юг.
+      addQuad(bucket, [[x - w / 2, 0, z], [x + w / 2, 0, z], [x + w / 2, h, z], [x - w / 2, h, z]]);
+      addQuad(bucket, [[x, 0, z - w / 2], [x, 0, z + w / 2], [x, h, z + w / 2], [x, h, z - w / 2]]);
+    }
+    for (const [iconId, bucket] of buckets) {
+      const info = icons.get(iconId);
+      if (!info) continue;
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(bucket.pos, 3));
+      geom.setAttribute('uv', new THREE.Float32BufferAttribute(bucket.uv, 2));
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.iconTexture(info),
+        alphaTest: 0.35,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 2;
+      model.add(mesh);
+      this.flatMeshes.push(mesh);
+    }
+
+    if (model.children.length > 0) this.root.add(model);
     this.map?.triggerRepaint();
   }
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
-    if (!this.renderer || !this.visible || !this.map || !this.mesh) return;
+    if (!this.renderer || !this.visible || !this.map || (!this.mesh && this.flatMeshes.length === 0)) return;
     const center = this.map.getCenter();
     this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
-    // Клиппинг по близкой плоскости: далёкие здания не нужны, но камера кабины у земли — near мал.
     this.root.position.set(
       this.refOrigin.x - this.origin.x,
       this.refOrigin.y - this.origin.y,

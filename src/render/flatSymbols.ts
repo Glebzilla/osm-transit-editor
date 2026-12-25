@@ -740,6 +740,8 @@ export class FlatSymbolsManager {
   private groups: Record<FlatSymbolGroup, boolean> = { high: false, veg: false };
   /** Вид «За рулём»: реальные размеры деревьев/столбов/вышек. */
   private driverRealScale = false;
+  /** В 3D-виде из кабины нативные плоские слои скрыты: их рисует Buildings3DLayer с общим z-буфером. */
+  private nativeHidden = false;
   private sizeLat: number | null = null;
   private failed = false;
   private pendingData: OsmData | null = null;
@@ -842,6 +844,12 @@ export class FlatSymbolsManager {
     this.map.triggerRepaint();
   }
 
+  setNativeHidden(on: boolean): void {
+    if (this.nativeHidden === on) return;
+    this.nativeHidden = on;
+    this.applyVisibility();
+  }
+
   private applySizeExpression(): void {
     if (!this.attached) return;
     const lat = this.sizeLat ?? this.map.getCenter().lat;
@@ -861,7 +869,7 @@ export class FlatSymbolsManager {
     if (!this.attached) return;
     for (const def of FLAT_LAYER_DEFS) {
       if (!this.map.getLayer(def.id)) continue;
-      const on = this.groups[def.group];
+      const on = this.groups[def.group] && !this.nativeHidden;
       this.map.setLayoutProperty(def.id, 'visibility', on ? 'visible' : 'none');
     }
     this.map.triggerRepaint();

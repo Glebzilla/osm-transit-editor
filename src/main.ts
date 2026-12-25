@@ -26459,6 +26459,9 @@ function syncDriverViewLayers(): void {
   }
   // Реальные размеры окружения только для вида из кабины (в обзорных видах остаётся прежний масштаб).
   (flatSymbols as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
+  // В 3D-кабине деревья/фонари/столбы рисует Buildings3DLayer (общий z-буфер с домами),
+  // поэтому нативные symbol-слои скрываем; в 2D остаются обычные.
+  flatSymbols.setNativeHidden(active && !!buildings3d);
   (stopAmenities3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   (stopDomes3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   signals3d.setDriverRealScale(active);
