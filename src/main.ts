@@ -25897,14 +25897,80 @@ function driverCameraZoomForHeight(lat: number, eyeHeightM: number, pitchDeg: nu
   return Math.log2(metersPerPixelAtZoom0 / metersPerPixel);
 }
 
-function followCameraPose(view: FollowViewMode, lon: number, lat: number, heading: number): {
-  center: LonLat; bearing: number; pitch: number; zoom: number;
-} {
+interface FollowCameraPose {
+  center: LonLat;
+  bearing: number;
+  pitch: number;
+  zoom: number;
+  /** На сколько метров вперёд от транспорта стоит центр кадра (для плавного перехода). */
+  offsetForward: number;
+}
+interface FollowFreeAngle { bearing: number; pitch: number; zoom: number; }
+/** Свободный угол вида «Сбоку»: при входе — ручной угол камеры до поездки, затем — как его крутит пользователь. */
+let freeSideCamera: FollowFreeAngle | null = null;
+let followTransition: {
+  start: number; duration: number;
+  fromBearing: number; fromPitch: number; fromZoom: number; fromOffset: number;
+} | null = null;
+let lastFollowOffset = 0;
+
+function readMapCamera(): { bearing: number; pitch: number; zoom: number } {
+  if (map2d) return { bearing: map2d.getBearing(), pitch: 0, zoom: map2d.getZoom() };
+  const m3 = map as unknown as { getBearing(): number; getPitch(): number; getZoom(): number };
+  return { bearing: m3.getBearing(), pitch: m3.getPitch(), zoom: m3.getZoom() };
+}
+function normalizeDeg(value: number): number {
+  return ((value % 360) + 360) % 360;
+}
+function shortestAngleDelta(from: number, to: number): number {
+  return ((to - from + 540) % 360) - 180;
+}
+
+/**
+ * Перед началом поездки запомнить ручной угол камеры пользователя: если он менял
+ * наклон/поворот до поездки, свободный вид «Сбоку» стартует с тем же углом.
+ */
+function prepareFollowSessionCamera(): void {
+  lastFollowOffset = 0;
+  followTransition = null;
+  const cam = readMapCamera();
+  let manual = false;
+  if (map2d) {
+    manual = Math.abs(shortestAngleDelta(0, cam.bearing)) > 0.5;
+  } else {
+    // Стартовый вид 3D-карты: bearing -24°, pitch 55°.
+    manual = Math.abs(shortestAngleDelta(-24, cam.bearing)) > 0.5 || Math.abs(cam.pitch - 55) > 0.5;
+  }
+  freeSideCamera = manual ? { bearing: cam.bearing, pitch: cam.pitch, zoom: 19 } : null;
+}
+
+/** Плавно перевести камеру из текущего положения в позу выбранного вида. */
+function beginFollowCameraTransition(duration = 700): void {
+  const cam = readMapCamera();
+  followTransition = {
+    start: performance.now(),
+    duration,
+    fromBearing: cam.bearing,
+    fromPitch: cam.pitch,
+    fromZoom: cam.zoom,
+    fromOffset: lastFollowOffset,
+  };
+  followCameraForceApply = true;
+}
+
+function followCameraPose(view: FollowViewMode, lon: number, lat: number, heading: number): FollowCameraPose {
   if (view === 'side') {
-    return { center: [lon, lat], bearing: heading + 90, pitch: 55, zoom: 19 };
+    const free = freeSideCamera;
+    return {
+      center: [lon, lat],
+      bearing: free ? free.bearing : heading + 90,
+      pitch: free ? free.pitch : 55,
+      zoom: free ? free.zoom : 19,
+      offsetForward: 0,
+    };
   }
   if (view === 'side-north') {
-    return { center: [lon, lat], bearing: 0, pitch: 55, zoom: 19 };
+    return { center: [lon, lat], bearing: 0, pitch: 55, zoom: 19, offsetForward: 0 };
   }
   if (view === 'driver') {
     // Высота глаз водителя над дорогой; центр экрана — на земле впереди камеры.
@@ -25913,33 +25979,65 @@ function followCameraPose(view: FollowViewMode, lon: number, lat: number, headin
     const pitchRad = pitchDeg * Math.PI / 180;
     const groundAhead = eyeHeight / Math.tan(pitchRad);
     const zoom = use2D ? 19 : driverCameraZoomForHeight(lat, eyeHeight, pitchDeg);
-    return { center: pointOffsetMeters(lon, lat, heading, groundAhead), bearing: heading, pitch: pitchDeg, zoom };
+    return { center: pointOffsetMeters(lon, lat, heading, groundAhead), bearing: heading, pitch: pitchDeg, zoom, offsetForward: groundAhead };
   }
   // chase: вид сзади, как в GTA — модель чуть ниже центра, впереди видна дорога
-  return { center: pointOffsetMeters(lon, lat, heading, 16), bearing: heading, pitch: 60, zoom: 18.8 };
+  const chaseOffset = 16;
+  return { center: pointOffsetMeters(lon, lat, heading, chaseOffset), bearing: heading, pitch: 60, zoom: 18.8, offsetForward: chaseOffset };
 }
 
 function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, heading: number, force = false): void {
   if (!Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(heading)) return;
   const pose = followCameraPose(view, lon, lat, heading);
-  const forceNow = force || followCameraForceApply;
+  const now = performance.now();
+  if (followTransition) {
+    const tr = followTransition;
+    const t = Math.min(1, Math.max(0, (now - tr.start) / tr.duration));
+    const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    const bearing = normalizeDeg(tr.fromBearing + shortestAngleDelta(tr.fromBearing, pose.bearing) * e);
+    const pitch = tr.fromPitch + (pose.pitch - tr.fromPitch) * e;
+    const zoom = tr.fromZoom + (pose.zoom - tr.fromZoom) * e;
+    const offset = tr.fromOffset + (pose.offsetForward - tr.fromOffset) * e;
+    const center = pointOffsetMeters(lon, lat, heading, offset);
+    if (map2d) {
+      const mode2d = map2d as unknown as { rotationMode?: string; setRotationMode: (mode: 'north' | 'heading') => void };
+      if (mode2d.rotationMode !== 'heading') mode2d.setRotationMode('heading');
+    }
+    const opts: Record<string, unknown> = { center, bearing, zoom };
+    if (!use2D) opts.pitch = pitch;
+    map.jumpTo(opts as never);
+    if (map2d) map2d.setFollowHeading(bearing);
+    lastFollowOffset = offset;
+    if (t >= 1) {
+      followTransition = null;
+      followCameraForceApply = false;
+      if (view === 'side') {
+        const cur = readMapCamera();
+        freeSideCamera = { bearing: cur.bearing, pitch: cur.pitch, zoom: cur.zoom };
+      }
+    }
+    return;
+  }
   // «Сбоку» — свободный обзор: камера едет за моделью, но угол (bearing/pitch)
-  // и приближение задаёт пользователь мышью/жестами. При входе в вид лишь один раз
-  // ставим удобный стартовый ракурс 90° к курсу, дальше их не перезаписываем.
+  // и приближение задаёт пользователь мышью/жестами; после перехода не перезаписываем их.
   if (view === 'side') {
+    const forceNow = force || followCameraForceApply;
     const options: Record<string, unknown> = { center: pose.center };
     if (forceNow) {
       options.bearing = pose.bearing;
       if (!use2D) options.pitch = pose.pitch;
       options.zoom = use2D ? Math.min(pose.zoom, 19) : pose.zoom;
-    }
-    if (map2d && forceNow) {
-      const mode2d = map2d as unknown as { rotationMode?: string; setRotationMode: (mode: 'north' | 'heading') => void };
-      if (mode2d.rotationMode !== 'heading') mode2d.setRotationMode('heading');
+      if (map2d) {
+        const mode2d = map2d as unknown as { rotationMode?: string; setRotationMode: (mode: 'north' | 'heading') => void };
+        if (mode2d.rotationMode !== 'heading') mode2d.setRotationMode('heading');
+      }
     }
     map.jumpTo(options as never);
     if (map2d && forceNow) map2d.setFollowHeading(pose.bearing);
-    if (forceNow) followCameraForceApply = false;
+    followCameraForceApply = false;
+    lastFollowOffset = 0;
+    const cur = readMapCamera();
+    freeSideCamera = { bearing: cur.bearing, pitch: cur.pitch, zoom: cur.zoom };
     return;
   }
   const options: Record<string, unknown> = {
@@ -25958,6 +26056,7 @@ function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, headi
     if (mode2d.rotationMode !== wantMode) mode2d.setRotationMode(wantMode);
   }
   map.jumpTo(options as never);
+  lastFollowOffset = pose.offsetForward;
   if (map2d) map2d.setFollowHeading(pose.bearing);
 }
 
@@ -26057,6 +26156,8 @@ function updateFollowViewButton(): void {
   const btn = followViewButton();
   const visible = !!(routeRun || fleetFollow);
   syncDriverViewLayers();
+  const cockpit = document.getElementById('driver-cockpit');
+  if (cockpit) cockpit.classList.toggle('on', visible && followCameraView === 'driver');
   btn.classList.toggle('hidden', !visible);
   if (!visible) return;
   const label = FOLLOW_VIEW_LABELS[followCameraView].replace(/^\S+\s*/, '');
@@ -26075,10 +26176,10 @@ function cycleFollowCameraView(): void {
   const idx = FOLLOW_VIEW_MODES.indexOf(followCameraView);
   followCameraView = FOLLOW_VIEW_MODES[(idx + 1) % FOLLOW_VIEW_MODES.length];
   try { localStorage.setItem(FOLLOW_VIEW_KEY, followCameraView); } catch { /* не критично */ }
-  followCameraForceApply = true;
+  beginFollowCameraTransition(750);
   syncFollowedVehicleHidden();
   updateFollowViewButton();
-  setDriveStatus('Вид при слежении: ' + FOLLOW_VIEW_LABELS[followCameraView].replace(/^📷\s*/, ''));
+  setDriveStatus('Вид при слежении: ' + FOLLOW_VIEW_LABELS[followCameraView].replace(/^\S+\s*/, ''));
 }
 
 let routeRun: RouteRun | null = null;
@@ -26384,6 +26485,8 @@ function releaseFleetFollow(message = false): void {
   if (!fleetFollow) return;
   cancelAnimationFrame(fleetFollow.raf);
   fleetFollow = null;
+  followTransition = null;
+  lastFollowOffset = 0;
   (fleet3d as unknown as { setFollowedHidden?: (hidden: boolean) => void }).setFollowedHidden?.(false);
   fleet3d.setFollowed(null);
   updateRunBoard();
@@ -26396,6 +26499,7 @@ function startFleetFollow(pick: FleetPick): void {
   if (!fleetActive()) return;
   const group = visibleGroups().find((entry) => entry.key === pick.key);
   if (!group) return;
+  if (!fleetFollow) prepareFollowSessionCamera();
   if (fleetFollow) cancelAnimationFrame(fleetFollow.raf);
   const built = buildFollowStops(group);
   fleetFollow = {
@@ -26411,7 +26515,7 @@ function startFleetFollow(pick: FleetPick): void {
     misses: 0,
   };
   fleet3d.setFollowed(pick.id);
-  followCameraForceApply = true;
+  beginFollowCameraTransition(700);
   syncFollowedVehicleHidden();
   updateFollowViewButton();
   // Панель маршрута и его остановки — как при ручном выборе; ensureFullRelation вызовется внутри.
@@ -26746,6 +26850,8 @@ function stopRouteRun(message = true): void {
   if (!routeRun) return;
   cancelAnimationFrame(routeRun.raf);
   routeRun = null;
+  followTransition = null;
+  lastFollowOffset = 0;
   updateFollowViewButton();
   document.getElementById('route-stop')?.classList.remove('active');
   hideRunGo();
@@ -26761,6 +26867,7 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
     setDriveStatus('Сначала выберите маршрут');
     return;
   }
+  if (!routeRun && !fleetFollow) prepareFollowSessionCamera();
   stopRouteRun(false);
   releaseFleetFollow(false);
   // Одиночный автобус-просмотр не смешиваем с общим слоем транспорта.
@@ -26811,7 +26918,7 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
   const nextIndex = run.stops.findIndex((stop) => stop.distance > run.distance + 1);
   run.next = nextIndex < 0 ? run.stops.length : nextIndex;
   routeRun = run;
-  followCameraForceApply = true;
+  beginFollowCameraTransition(700);
   updateRunButtons();
   updateFollowViewButton();
   document.getElementById('route-stop')?.classList.remove('active');

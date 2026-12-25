@@ -4214,3 +4214,23 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
 @media (max-width: 700px) {
   .follow-view-btn { width: 32px; height: 32px; font-size: 16px; }
 }
+
+/* Кокпит водителя автобуса для вида «За рулём»: PNG с прозрачным лобовым стеклом поверх карты */
+.driver-cockpit {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  object-fit: cover;
+  object-position: center bottom;
+  pointer-events: none;
+  user-select: none;
+  z-index: 5;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0.3s ease;
+}
+.driver-cockpit.on { opacity: 1; visibility: visible; }
+@media (prefers-reduced-motion: reduce) {
+  .driver-cockpit { transition: none; }
+}
