@@ -14826,11 +14826,15 @@ function platformNameFromStopTags(stopTags: Record<string, string> | undefined, 
 }
 
 function beginPlatformForStop(): void {
-  if (!selectedStop || selectedStop.platform) return;
+  if (!selectedStop) return;
+  // Явная пара из stop_area/маршрута — платформа уже есть; автоматически
+  // найденная ближайшая платформа (platformExplicit !== true) не запрещает создать свою.
+  if (selectedStop.platform && selectedStop.platformExplicit === true) return;
   pendingPlatformForStop = selectedStop;
   pendingStopForPlatform = null;
+  pendingStopForDraftPlatform = null;
   map.getCanvas().style.cursor = 'crosshair';
-  setDriveStatus('Кликните рядом с «' + selectedStop.label + '» — где платформа · Esc — отмена');
+  setDriveStatus('Кликните на карте, где поставить платформу для «' + selectedStop.label + '» · Esc — отмена');
 }
 
 function beginStopForPlatform(): void {
@@ -29587,11 +29591,17 @@ function bindUi(): void {
     }
 
     if (uiMode === 'stops') {
-      const areaFeatures = map.queryRenderedFeatures(event.point, { layers: ['stop-area-fill'] });
-      const areaFeature = areaFeatures.find((item) => Number.isFinite(Number(item.properties?.id)));
-      if (areaFeature) {
-        selectArea(areaFeature as unknown as { geometry: { coordinates: number[][][] }; properties: Record<string, unknown> });
-        return;
+      // Пока идёт размещение платформы/остановки, клик по контуру stop_area не должен
+      // перехватывать выделение — он относится к выбранной точке платформы.
+      const placementPending = !!(pendingPlatformForStop || pendingStopForPlatform || pendingStopForDraftPlatform
+        || routePlatformPickForStop || addStopMode || platformTarget || pickingStartPlatformFor);
+      if (!placementPending) {
+        const areaFeatures = map.queryRenderedFeatures(event.point, { layers: ['stop-area-fill'] });
+        const areaFeature = areaFeatures.find((item) => Number.isFinite(Number(item.properties?.id)));
+        if (areaFeature) {
+          selectArea(areaFeature as unknown as { geometry: { coordinates: number[][][] }; properties: Record<string, unknown> });
+          return;
+        }
       }
     }
 
