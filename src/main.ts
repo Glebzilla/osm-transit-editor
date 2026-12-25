@@ -26133,6 +26133,158 @@ function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
   }
 }
 
+// ── Небо из кабины: случайные абстрактные облака на canvas за картой ─────────
+let driverSkyActive = false;
+let driverSkyRaf = 0;
+let driverSkyOff: HTMLCanvasElement | null = null;
+let driverSkyOffset = 0;
+let driverSkyLast = 0;
+let driverSkyW = 0;
+let driverSkyH = 0;
+let driverSkyDpr = 1;
+
+function buildDriverSky(): void {
+  const canvas = document.getElementById('driver-sky') as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.max(1, window.innerWidth);
+  const H = Math.max(1, window.innerHeight);
+  driverSkyW = W; driverSkyH = H; driverSkyDpr = dpr;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  const off = document.createElement('canvas');
+  off.width = Math.round(2 * W * dpr);
+  off.height = Math.round(H * dpr);
+  const g = off.getContext('2d');
+  if (!g) return;
+  g.scale(dpr, dpr);
+  // Абстрактный градиент неба
+  const sky = g.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#2f6fb8');
+  sky.addColorStop(0.28, '#5b9bd7');
+  sky.addColorStop(0.55, '#9bc6eb');
+  sky.addColorStop(0.8, '#c7e0f5');
+  sky.addColorStop(1, '#dcebf8');
+  g.fillStyle = sky;
+  g.fillRect(0, 0, 2 * W, H);
+  // Мягкое случайное солнце/засветка
+  const sunX = W * (0.15 + Math.random() * 0.7);
+  const sunY = H * (0.06 + Math.random() * 0.16);
+  const sunR = Math.max(W, H) * (0.22 + Math.random() * 0.18);
+  const glow = g.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR);
+  glow.addColorStop(0, 'rgba(255,249,225,0.6)');
+  glow.addColorStop(0.45, 'rgba(255,246,215,0.22)');
+  glow.addColorStop(1, 'rgba(255,246,215,0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, 2 * W, H);
+  // Случайные абстрактные облака: несколько «кучек» из мягких пухов
+  const cloudCount = Math.max(9, Math.round(W / 105));
+  interface Puff { dx: number; dy: number; r: number; a: number; }
+  interface Cluster { cx: number; cy: number; scale: number; stretch: number; alpha: number; puffs: Puff[]; shade: number; }
+  const clusters: Cluster[] = [];
+  for (let i = 0; i < cloudCount; i++) {
+    const puffs: Puff[] = [];
+    const n = 5 + Math.floor(Math.random() * 5);
+    const span = 50 + Math.random() * 100;
+    for (let j = 0; j < n; j++) {
+      const t = n > 1 ? (j / (n - 1)) * 2 - 1 : 0;
+      puffs.push({
+        dx: t * span * 0.75 + (Math.random() - 0.5) * 34,
+        dy: (Math.random() - 0.5) * 26 - (1 - Math.abs(t)) * 10,
+        r: 26 + Math.random() * 34 + (1 - Math.abs(t)) * 18,
+        a: 0.5 + Math.random() * 0.35,
+      });
+    }
+    clusters.push({
+      cx: Math.random() * W,
+      cy: H * (0.02 + Math.random() * 0.62),
+      scale: 0.55 + Math.random() * 1.25,
+      stretch: 1.35 + Math.random() * 0.8,
+      alpha: 0.32 + Math.random() * 0.46,
+      puffs,
+      shade: 0.16 + Math.random() * 0.14,
+    });
+  }
+  const drawCluster = (cluster: Cluster, shiftX: number): void => {
+    g.save();
+    g.translate(cluster.cx + shiftX, cluster.cy);
+    g.scale(cluster.scale * cluster.stretch, cluster.scale * 0.62);
+    // голубоватая тень снизу
+    g.globalCompositeOperation = 'source-over';
+    for (const p of cluster.puffs) {
+      const sh = g.createRadialGradient(p.dx, p.dy + p.r * 0.28, 0, p.dx, p.dy + p.r * 0.28, p.r * 1.05);
+      sh.addColorStop(0, 'rgba(74,116,168,' + (cluster.shade * p.a).toFixed(3) + ')');
+      sh.addColorStop(0.65, 'rgba(92,132,178,' + (cluster.shade * p.a * 0.35).toFixed(3) + ')');
+      sh.addColorStop(1, 'rgba(92,132,178,0)');
+      g.fillStyle = sh;
+      g.beginPath(); g.arc(p.dx, p.dy + p.r * 0.28, p.r * 1.05, 0, Math.PI * 2); g.fill();
+    }
+    // светлые пушистые части
+    for (const p of cluster.puffs) {
+      const gr = g.createRadialGradient(p.dx - p.r * 0.18, p.dy - p.r * 0.22, p.r * 0.08, p.dx, p.dy, p.r);
+      const a = (cluster.alpha * p.a).toFixed(3);
+      gr.addColorStop(0, 'rgba(255,255,255,' + a + ')');
+      gr.addColorStop(0.55, 'rgba(248,252,255,' + (Number(a) * 0.72).toFixed(3) + ')');
+      gr.addColorStop(1, 'rgba(235,245,255,0)');
+      g.fillStyle = gr;
+      g.beginPath(); g.arc(p.dx, p.dy, p.r, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+  };
+  for (const cluster of clusters) {
+    drawCluster(cluster, -W);
+    drawCluster(cluster, 0);
+    drawCluster(cluster, W);
+  }
+  // Лёгкая дымка у горизонта
+  const haze = g.createLinearGradient(0, H * 0.55, 0, H);
+  haze.addColorStop(0, 'rgba(226,240,252,0)');
+  haze.addColorStop(1, 'rgba(232,242,252,0.42)');
+  g.fillStyle = haze;
+  g.fillRect(0, 0, 2 * W, H);
+  driverSkyOff = off;
+}
+
+function drawDriverSky(now: number): void {
+  const canvas = document.getElementById('driver-sky') as HTMLCanvasElement | null;
+  if (!canvas || !driverSkyOff) return;
+  if (canvas.clientWidth !== driverSkyW || canvas.clientHeight !== driverSkyH) buildDriverSky();
+  const off = driverSkyOff;
+  if (!off) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const dt = Math.min(0.05, Math.max(0, (now - driverSkyLast) / 1000));
+  driverSkyLast = now;
+  driverSkyOffset = (driverSkyOffset + dt * 7) % driverSkyW;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(off, -Math.round(driverSkyOffset * driverSkyDpr), 0);
+}
+
+function driverSkyTick(now: number): void {
+  if (!driverSkyActive) { driverSkyRaf = 0; return; }
+  drawDriverSky(now);
+  driverSkyRaf = requestAnimationFrame(driverSkyTick);
+}
+
+function setDriverSkyActive(on: boolean): void {
+  if (driverSkyActive === on) return;
+  driverSkyActive = on;
+  const canvas = document.getElementById('driver-sky') as HTMLCanvasElement | null;
+  if (on) {
+    buildDriverSky();
+    driverSkyOffset = 0;
+    driverSkyLast = performance.now();
+    canvas?.classList.add('on');
+    drawDriverSky(driverSkyLast);
+    if (!driverSkyRaf) driverSkyRaf = requestAnimationFrame(driverSkyTick);
+  } else {
+    canvas?.classList.remove('on');
+    if (driverSkyRaf) { cancelAnimationFrame(driverSkyRaf); driverSkyRaf = 0; }
+    driverSkyOff = null;
+  }
+}
+
 /**
  * Вид «из-за руля»: временно включаем всё окружение — дороги/светофоры/переходы,
  * тропы, указатели улиц, деревья/кусты, фонари/вышки/столбы и 3D-обстановку остановок.
@@ -26142,6 +26294,10 @@ function syncDriverViewLayers(): void {
   const active = (!!routeRun || !!fleetFollow) && followCameraView === 'driver';
   if (active === driverViewActive) return;
   driverViewActive = active;
+  setDriverSkyActive(active);
+  if (map.getLayer('vector-bg')) {
+    try { map.setPaintProperty('vector-bg', 'background-opacity', active ? 0 : 1); } catch { /* не критично */ }
+  }
   // Реальные размеры окружения только для вида из кабины (в обзорных видах остаётся прежний масштаб).
   (flatSymbols as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   (stopAmenities3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);

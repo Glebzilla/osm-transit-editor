@@ -28,6 +28,7 @@ html, body {
 #map {
   position: absolute;
   inset: 0;
+  z-index: 1;
 }
 
 #panel {
@@ -4233,4 +4234,22 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
 .driver-cockpit.on { opacity: 1; visibility: visible; }
 @media (prefers-reduced-motion: reduce) {
   .driver-cockpit { transition: none; }
+}
+
+/* Небо с процедурными облаками в виде из кабины: рисуется за прозрачными участками карты */
+.driver-sky {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  display: block;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s ease, visibility 0.4s ease;
+}
+.driver-sky.on { opacity: 1; visibility: visible; }
+@media (prefers-reduced-motion: reduce) {
+  .driver-sky { transition: none; }
 }
