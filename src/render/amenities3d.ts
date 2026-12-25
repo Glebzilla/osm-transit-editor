@@ -154,7 +154,9 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
   private root = new THREE.Group();
   private renderer?: THREE.WebGLRenderer;
   private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
-  private models: Array<{ outer: THREE.Group; merc: MercatorCoordinate }> = [];
+  private models: Array<{ outer: THREE.Group; model: THREE.Group; merc: MercatorCoordinate; unit: number }> = [];
+  /** Вид «За рулём»: реальный масштаб (1:1) вместо увеличенного для обзорной карты. */
+  private realScale = false;
   private signature: string | null = null;
   private visible = true;
 
@@ -200,6 +202,19 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     if (this.visible === on) return;
     this.visible = on;
     this.map?.triggerRepaint();
+  }
+
+  /** Реальные размеры обстановки остановок в виде из кабины (без обзорного множителя SCALE). */
+  setDriverRealScale(on: boolean): void {
+    if (this.realScale === on) return;
+    this.realScale = on;
+    this.applyModelScale();
+    this.map?.triggerRepaint();
+  }
+
+  private applyModelScale(): void {
+    const factor = this.realScale ? 1 : SCALE;
+    for (const item of this.models) item.model.scale.setScalar(item.unit * factor);
   }
 
   /** Пересобрать 3D-объекты, если изменились платформы или их теги. */
@@ -376,7 +391,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     outer.position.set(merc.x - this.origin.x, merc.y - this.origin.y, 0);
     const model = new THREE.Group();
     model.rotation.x = Math.PI / 2;
-    model.scale.setScalar(unit * SCALE);
+    model.scale.setScalar(unit * (this.realScale ? 1 : SCALE));
     outer.add(model);
     const local = new THREE.Group();
     // По умолчанию — к своей парной stop_position; если пары нет или она неоднозначна,
@@ -608,7 +623,7 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
     }
 
     this.root.add(outer);
-    this.models.push({ outer, merc });
+    this.models.push({ outer, model, merc, unit });
   }
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {

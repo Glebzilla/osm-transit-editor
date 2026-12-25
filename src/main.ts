@@ -26121,6 +26121,11 @@ function syncDriverViewLayers(): void {
   const active = (!!routeRun || !!fleetFollow) && followCameraView === 'driver';
   if (active === driverViewActive) return;
   driverViewActive = active;
+  // Реальные размеры окружения только для вида из кабины (в обзорных видах остаётся прежний масштаб).
+  (flatSymbols as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
+  (stopAmenities3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
+  (stopDomes3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
+  signals3d.setDriverRealScale(active);
   if (active) {
     const chips: Record<string, boolean> = {};
     for (const group of DRIVER_FORCED_CHIPS) {

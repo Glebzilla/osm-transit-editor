@@ -723,9 +723,23 @@ export function iconSizeExpression(lat: number): unknown {
 
 type MapLike = Pick<MapLibreMap, 'getSource' | 'addSource' | 'getLayer' | 'addLayer' | 'setLayoutProperty' | 'hasImage' | 'addImage' | 'getCenter' | 'triggerRepaint'>;
 
+/**
+ * Размер иконок в виде «За рулём»: реальная высота h (м) под перспективу кабины
+ * (высота глаз 2,35 м). Символьный слой не знает глубину, поэтому считаем экранный
+ * размер как у объекта на опорном расстоянии ~35 м: px = focal * h / D.
+ */
+function driverFlatIconSizeExpression(canvasH: number): unknown {
+  const fov = 0.6435011087932844;
+  const focal = 0.5 * Math.max(240, canvasH) / Math.tan(fov / 2);
+  const k = focal / (35 * LOGICAL_H);
+  return ['min', 4.5, ['max', 0.02, ['*', ['get', 'h'], Number(k.toFixed(10))]]];
+}
+
 export class FlatSymbolsManager {
   private attached = false;
   private groups: Record<FlatSymbolGroup, boolean> = { high: false, veg: false };
+  /** Вид «За рулём»: реальные размеры деревьев/столбов/вышек. */
+  private driverRealScale = false;
   private sizeLat: number | null = null;
   private failed = false;
   private pendingData: OsmData | null = null;
@@ -774,6 +788,7 @@ export class FlatSymbolsManager {
         else map.addLayer(layer as never);
       }
       this.attached = true;
+      this.applySizeExpression();
       this.applyVisibility();
       if (this.pendingData) { const ready = this.pendingData; this.pendingData = null; this.setData(ready); }
     } catch (error) {
@@ -805,10 +820,7 @@ export class FlatSymbolsManager {
       const lat = map.getCenter().lat;
       if (this.sizeLat === null || Math.abs(lat - this.sizeLat) > 1) {
         this.sizeLat = lat;
-        const sizeExpr = iconSizeExpression(lat);
-        for (const def of FLAT_LAYER_DEFS) {
-          if (map.getLayer(def.id)) map.setLayoutProperty(def.id, 'icon-size', sizeExpr as never);
-        }
+        this.applySizeExpression();
       }
       map.triggerRepaint();
     } catch (error) {
@@ -820,6 +832,29 @@ export class FlatSymbolsManager {
     if (this.groups[group] === on) return;
     this.groups[group] = on;
     this.applyVisibility();
+  }
+
+  /** Реальные размеры деревьев/столбов/вышек в виде из кабины. */
+  setDriverRealScale(on: boolean): void {
+    if (this.driverRealScale === on) return;
+    this.driverRealScale = on;
+    this.applySizeExpression();
+    this.map.triggerRepaint();
+  }
+
+  private applySizeExpression(): void {
+    if (!this.attached) return;
+    const lat = this.sizeLat ?? this.map.getCenter().lat;
+    let expr: unknown;
+    if (this.driverRealScale) {
+      const canvas = (this.map as unknown as { getCanvas?: () => { clientHeight?: number } }).getCanvas?.();
+      expr = driverFlatIconSizeExpression(canvas?.clientHeight ?? 800);
+    } else {
+      expr = iconSizeExpression(lat);
+    }
+    for (const def of FLAT_LAYER_DEFS) {
+      if (this.map.getLayer(def.id)) this.map.setLayoutProperty(def.id, 'icon-size', expr as never);
+    }
   }
 
   private applyVisibility(): void {

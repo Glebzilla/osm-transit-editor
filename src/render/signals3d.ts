@@ -1233,6 +1233,8 @@ export class Signals3DLayer {
   private attached = false;
   private signature: string | null = null;
   private visible = true;
+  /** Вид «За рулём»: светофоры/знаки крупнее, в масштабе реальной высоты (3–4 м). */
+  private driverRealScale = false;
   private crossingHighlight = false;
   /** Шахматная разметка неровностей показывается только в режиме «Остановки». */
   private calmingVisible = false;
@@ -1319,9 +1321,25 @@ export class Signals3DLayer {
       });
     }
     this.attached = true;
+    this.applyIconSize();
     this.applyData();
     this.applyVisibility();
     this.applyCrossingColors();
+  }
+
+  /** В виде из кабины иконки светофоров/знаков должны быть реальной высоты, а не 45 px. */
+  setDriverRealScale(on: boolean): void {
+    if (this.driverRealScale === on) return;
+    this.driverRealScale = on;
+    this.applyIconSize();
+  }
+
+  private applyIconSize(): void {
+    if (!this.map?.getLayer(this.iconLayerId)) return;
+    const expr = this.driverRealScale
+      ? ['interpolate', ['linear'], ['zoom'], 17, 0.42, 18, 0.48, 19, 0.56, 20, 0.66, 22, 1.25, 24, 2.1, 25, 2.3]
+      : ['interpolate', ['linear'], ['zoom'], 17, 0.42, 18, 0.48, 19, 0.56, 20, 0.66, 22, 0.78];
+    this.map.setLayoutProperty(this.iconLayerId, 'icon-size', expr as never);
   }
 
   private ensureImages(map: MapLibreMap): void {

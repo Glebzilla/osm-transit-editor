@@ -30,6 +30,7 @@ interface DomeEntry {
   merc: MercatorCoordinate;
   radius: number;
   height: number;
+  unit: number;
 }
 
 const ORIGIN: [number, number] = [49.105, 55.774];
@@ -52,6 +53,8 @@ export class StopDomes3DLayer implements CustomLayerInterface {
   private coneModels: ConeModelEntry[] = [];
   private entries: DomeEntry[] = [];
   private mats = new Map<string, THREE.Material>();
+  /** В виде «За рулём» полусферы-подсветки сжимаются до реального размера (~0.35 м). */
+  private driverRealScale = false;
 
   constructor() {
     // Основание конуса на земле (y=0), вершина сверху (y=1).
@@ -96,6 +99,30 @@ export class StopDomes3DLayer implements CustomLayerInterface {
     return mat;
   }
 
+  /** Реальный масштаб маркеров остановок для вида из кабины. */
+  setDriverRealScale(on: boolean): void {
+    if (this.driverRealScale === on) return;
+    this.driverRealScale = on;
+    this.applyScales();
+    this.map?.triggerRepaint();
+  }
+
+  private scaleFor(entry: { isCone: boolean }): number {
+    if (!this.driverRealScale) return 1;
+    return entry.isCone ? 0.25 : 0.09;
+  }
+
+  private applyScales(): void {
+    for (const entry of this.entries) {
+      const factor = this.scaleFor(entry);
+      if (entry.isCone) {
+        entry.model.scale.set(entry.unit * entry.radius * factor, entry.unit * entry.height * factor, entry.unit * entry.radius * factor);
+      } else {
+        entry.model.scale.setScalar(entry.unit * entry.radius * factor);
+      }
+    }
+  }
+
   setPoints(points: StopDomePoint[]): void {
     // Переиспользуем меши по индексу: при выборе остановок/платформ и обновлении
     // черновика не пересоздаём сотни групп/мешей (и не мигаем reference-конусами).
@@ -119,10 +146,11 @@ export class StopDomes3DLayer implements CustomLayerInterface {
         model.add(mesh);
         outer.add(model);
         this.root.add(outer);
-        entry = { outer, model, mesh, isCone, merc, radius: 0, height: 0 };
+        entry = { outer, model, mesh, isCone, merc, radius: 0, height: 0, unit };
         this.entries[i] = entry;
       }
       entry.merc = merc;
+      entry.unit = unit;
       entry.radius = points[i].radius ?? DEFAULT_RADIUS_M;
       entry.height = points[i].height ?? 8;
       entry.outer.position.set(merc.x - this.origin.x, merc.y - this.origin.y, 0.12 * unit);
@@ -132,11 +160,12 @@ export class StopDomes3DLayer implements CustomLayerInterface {
       const height = point.height ?? 8;
       const mat = this.material(point.color, point.opacity ?? (isCone ? 0.34 : 0.4));
       entry.mesh.material = mat;
+      const factor = this.scaleFor(entry);
       if (isCone) {
-        entry.model.scale.set(unit * radius, unit * height, unit * radius);
+        entry.model.scale.set(unit * radius * factor, unit * height * factor, unit * radius * factor);
         this.coneModels.push({ model: entry.model, unit, radius, height });
       } else {
-        entry.model.scale.setScalar(unit * radius);
+        entry.model.scale.setScalar(unit * radius * factor);
       }
     }
     this.map?.triggerRepaint();
@@ -158,11 +187,12 @@ export class StopDomes3DLayer implements CustomLayerInterface {
     // Конусы-ориентиры держим заметными на любом зуме (на обзорном масштабе они крупнее в метрах).
     const zoom = this.map.getZoom();
     const coneFactor = Math.max(0.8, Math.min(16, Math.pow(2, 16 - zoom)));
+    const driverConeFactor = this.driverRealScale ? 0.25 : 1;
     for (const entry of this.coneModels) {
       entry.model.scale.set(
-        entry.unit * entry.radius * coneFactor,
-        entry.unit * entry.height * coneFactor,
-        entry.unit * entry.radius * coneFactor,
+        entry.unit * entry.radius * coneFactor * driverConeFactor,
+        entry.unit * entry.height * coneFactor * driverConeFactor,
+        entry.unit * entry.radius * coneFactor * driverConeFactor,
       );
     }
     const projection = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix);
