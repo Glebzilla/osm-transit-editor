@@ -25908,6 +25908,13 @@ interface FollowCameraPose {
 interface FollowFreeAngle { bearing: number; pitch: number; zoom: number; }
 /** Свободный угол вида «Сбоку»: при входе — ручной угол камеры до поездки, затем — как его крутит пользователь. */
 let freeSideCamera: FollowFreeAngle | null = null;
+/** Камера до входа в просмотр транспорта (угол/зум для возврата при выходе). */
+let preFollowCamera: FollowFreeAngle | null = null;
+/** Использовался ли в текущей поездке свободный вид «Сбоку». */
+let sideFreeUsed = false;
+/** Последняя точка транспорта (куда вернуть центр при выходе в свободный угол). */
+let lastFollowPose: LonLat | null = null;
+let followVisiblePrev = false;
 let followTransition: {
   start: number; duration: number;
   fromBearing: number; fromPitch: number; fromZoom: number; fromOffset: number;
@@ -25933,7 +25940,10 @@ function shortestAngleDelta(from: number, to: number): number {
 function prepareFollowSessionCamera(): void {
   lastFollowOffset = 0;
   followTransition = null;
+  lastFollowPose = null;
+  sideFreeUsed = false;
   const cam = readMapCamera();
+  preFollowCamera = { bearing: cam.bearing, pitch: cam.pitch, zoom: cam.zoom };
   let manual = false;
   if (map2d) {
     manual = Math.abs(shortestAngleDelta(0, cam.bearing)) > 0.5;
@@ -25990,6 +26000,8 @@ function followCameraPose(view: FollowViewMode, lon: number, lat: number, headin
 
 function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, heading: number, force = false): void {
   if (!Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(heading)) return;
+  lastFollowPose = [lon, lat];
+  if (view === 'side') sideFreeUsed = true;
   const pose = followCameraPose(view, lon, lat, heading);
   const now = performance.now();
   if (followTransition) {
@@ -26159,9 +26171,48 @@ function syncDriverViewLayers(): void {
   map.triggerRepaint();
 }
 
+/**
+ * Выход из любого вида слежения (сзади / север сверху / из кабины / сбоку):
+ * возвращаемся в режим свободного угла с углом, который был до входа в просмотр
+ * транспорта, либо с углом, выбранным в свободном виде «Сбоку» во время поездки.
+ */
+function finishFollowCameraOnExit(): void {
+  const fallback = readMapCamera();
+  const target: FollowFreeAngle = (sideFreeUsed && freeSideCamera)
+    ? { bearing: freeSideCamera.bearing, pitch: freeSideCamera.pitch, zoom: freeSideCamera.zoom }
+    : (preFollowCamera ? { ...preFollowCamera } : { bearing: fallback.bearing, pitch: fallback.pitch, zoom: fallback.zoom });
+  followCameraView = 'side';
+  try { localStorage.setItem(FOLLOW_VIEW_KEY, followCameraView); } catch { /* не критично */ }
+  followTransition = null;
+  followCameraForceApply = false;
+  lastFollowOffset = 0;
+  syncFollowedVehicleHidden();
+  freeSideCamera = { ...target };
+  const center: LonLat = lastFollowPose
+    ? [lastFollowPose[0], lastFollowPose[1]]
+    : [map.getCenter().lng, map.getCenter().lat];
+  if (map2d) {
+    const mode2d = map2d as unknown as { rotationMode?: string; setRotationMode: (mode: 'north' | 'heading') => void };
+    const wantMode = Math.abs(shortestAngleDelta(0, target.bearing)) > 0.5 ? 'heading' : 'north';
+    if (mode2d.rotationMode !== wantMode) mode2d.setRotationMode(wantMode);
+  }
+  const options: Record<string, unknown> = {
+    center,
+    bearing: target.bearing,
+    zoom: use2D ? Math.min(target.zoom, 19) : target.zoom,
+    duration: 650,
+  };
+  if (!use2D) options.pitch = target.pitch;
+  const cam = map as unknown as { easeTo?: (o: unknown) => void; jumpTo: (o: unknown) => void };
+  if (typeof cam.easeTo === 'function') cam.easeTo(options);
+  else cam.jumpTo(options);
+}
+
 function updateFollowViewButton(): void {
   const btn = followViewButton();
   const visible = !!(routeRun || fleetFollow);
+  if (followVisiblePrev && !visible) finishFollowCameraOnExit();
+  followVisiblePrev = visible;
   syncDriverViewLayers();
   const cockpit = document.getElementById('driver-cockpit');
   if (cockpit) cockpit.classList.toggle('on', visible && followCameraView === 'driver');
