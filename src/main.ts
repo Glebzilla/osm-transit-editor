@@ -230,10 +230,12 @@ const stopDomes3d = (pixelLayers ? pixelLayers.domes : new modules3d!.domes.Stop
 const flatSymbols = new FlatSymbolsManager(map as never);
 // Страны с левосторонним движением: полосы 2D-линий и смещение моделек
 // на двухсторонних улицах зеркальны (влево вместо вправо).
+let leftHandTraffic = false;
 {
   let storedCountry = '';
   try { storedCountry = (localStorage.getItem('otc.countryCode') ?? '').trim().toLowerCase(); } catch { /* ignore */ }
   const leftHand = isLeftHandTrafficCountry(storedCountry);
+  leftHandTraffic = leftHand;
   routes3d.setLeftHandTraffic(leftHand);
   fleet3d.setLeftHandTraffic(leftHand);
 }
@@ -1517,6 +1519,7 @@ function setDetectedCountry(code: string | null | undefined): void {
   detectedCountryCode = cc;
   try { localStorage.setItem(COUNTRY_KEY, cc); } catch { /* не критично */ }
   const leftHand = isLeftHandTrafficCountry(cc);
+  leftHandTraffic = leftHand;
   routes3d.setLeftHandTraffic(leftHand);
   fleet3d.setLeftHandTraffic(leftHand);
   refreshRouteTagPlaceholders();
@@ -25788,6 +25791,8 @@ interface RouteRun {
   cum: number[];
   /** Высота мостов (layer>0) в точках маршрута, м (с плавными рампами). */
   elevations: number[];
+  /** 1 — двусторонний участок дороги (не oneway): модель едет по своей стороне, а не по центру. */
+  segmentTwoWay?: Uint8Array;
   total: number;
   stops: RunStop[];
   distance: number;
@@ -26365,13 +26370,19 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
   const cum: number[] = [];
   const teleports: number[] = [];
   const elevations: number[] = [];
+  const segmentTwoWay: number[] = [];
   let total = 0;
   for (let li = 0; li < ordered.length; li++) {
     const elevated = elevateRouteLine(ordered[li].coords, ordered[li].segmentLevels);
     const line = elevated.coords;
+    const oneway = ordered[li].segmentOneway ?? [];
     for (let p = 0; p < line.length; p++) {
       if (p === 0 && li > 0 && coords.length > 0) teleports.push(total);
-      if (p > 0) total += distanceMeters(line[p - 1], line[p]);
+      if (p > 0) {
+        total += distanceMeters(line[p - 1], line[p]);
+        const src = elevated.segmentSources?.[p - 1] ?? (p - 1);
+        segmentTwoWay.push(oneway[src] === true ? 0 : 1);
+      }
       coords.push([line[p][0], line[p][1]]);
       cum.push(total);
       elevations.push(elevated.elevations[p] ?? 0);
@@ -26399,6 +26410,7 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
     coords,
     cum,
     elevations,
+    segmentTwoWay: Uint8Array.from(segmentTwoWay),
     total,
     teleports,
     teleportIndex: 0,
@@ -26445,8 +26457,8 @@ function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number
   const t = Math.max(0, Math.min(1, (distance - run.cum[i - 1]) / segLength));
   const a = run.coords[i - 1];
   const b = run.coords[i];
-  const lon = a[0] + (b[0] - a[0]) * t;
-  const lat = a[1] + (b[1] - a[1]) * t;
+  let lon = a[0] + (b[0] - a[0]) * t;
+  let lat = a[1] + (b[1] - a[1]) * t;
   const altA = run.elevations[i - 1] ?? 0;
   const altB = run.elevations[i] ?? 0;
   const altitude = altA + (altB - altA) * t;
@@ -26454,6 +26466,28 @@ function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number
     (b[0] - a[0]) * Math.cos((lat * Math.PI) / 180),
     b[1] - a[1],
   ) * 180 / Math.PI;
+  // Как и в общем слое транспорта: на двусторонней дороге (не oneway) автобус,
+  // электробус и троллейбус едут по своей стороне — правее курса (левее при левостороннем движении),
+  // трамваи/поезда/метро остаются на рельсах по центру.
+  const kind = run.vehicle ?? 'bus';
+  const isRoadVehicle = kind === 'bus' || kind === 'ebus' || kind === 'trolleybus';
+  if (isRoadVehicle && run.segmentTwoWay && run.segmentTwoWay[i - 1] === 1 && segLength > 1e-9) {
+    const latRad = (lat * Math.PI) / 180;
+    const kx = 111320 * Math.cos(latRad);
+    const ky = 110540;
+    const dx = (b[0] - a[0]) * kx;
+    const dy = (b[1] - a[1]) * ky;
+    const len = Math.hypot(dx, dy);
+    if (len > 1e-6) {
+      const side = leftHandTraffic ? -1 : 1;
+      // В геокоординатах (X восток, Y север) правая нормаль к курсу — (dy, -dx).
+      const rx = (dy / len) * side;
+      const ry = (-dx / len) * side;
+      const shift = 1.75;
+      lon += (rx * shift) / Math.max(1, kx);
+      lat += (ry * shift) / ky;
+    }
+  }
   return { lon, lat, heading: (heading + 360) % 360, altitude };
 }
 
