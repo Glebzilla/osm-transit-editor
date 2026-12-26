@@ -1633,6 +1633,7 @@ function markGeoResolved(lon: number, lat: number): void {
   geoResolvedPoint = [lon, lat];
   try { localStorage.setItem(GEO_POINT_KEY, JSON.stringify(geoResolvedPoint)); } catch { /* не критично */ }
 }
+let geoLookupSeq = 0;
 function cityFromAddress(addr: Record<string, string> | undefined): string {
   if (!addr) return '';
   return (addr.city || addr.town || addr.village || addr.municipality || addr.county || '').trim();
@@ -1665,7 +1666,8 @@ function setDetectedCountry(code: string | null | undefined): void {
   if (nameBox) nameBox.textContent = routeTagValue('name') || routeTagDefaultName();
   updateGeoReadout();
 }
-async function resolveCityForPoint(lat: number, lon: number, timeoutMs = 5000): Promise<string | null> {
+async function resolveCityForPoint(lat: number, lon: number, timeoutMs = 5000, updateGlobal = true): Promise<string | null> {
+  const seq = updateGlobal ? ++geoLookupSeq : 0;
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -1675,10 +1677,14 @@ async function resolveCityForPoint(lat: number, lon: number, timeoutMs = 5000): 
     window.clearTimeout(timer);
     if (!res.ok) return null;
     const data = await res.json() as { address?: Record<string, string> };
-    markGeoResolved(lon, lat);
-    setDetectedCountry(data.address?.country_code);
     const city = cityFromAddress(data.address);
-    setDetectedCity(city);
+    // Устаревший ответ (пока грузили, центр карты уже переехал) не должен перетирать подпись места.
+    if (updateGlobal && seq !== geoLookupSeq) return city || null;
+    if (updateGlobal) {
+      markGeoResolved(lon, lat);
+      setDetectedCountry(data.address?.country_code);
+      setDetectedCity(city);
+    }
     return city || null;
   } catch {
     return null;
@@ -1696,7 +1702,11 @@ let cityLookupAt = 0;
 function maybeResolveCityForView(lat: number, lon: number): void {
   const now = Date.now();
   const dist = Number.isFinite(cityLookupLat) ? distanceMeters([cityLookupLon, cityLookupLat], [lon, lat]) : Infinity;
-  if (now - cityLookupAt < 15000 || dist < 10000) return;
+  const farFromResolved = !geoResolvedPoint || distanceMeters([lon, lat], geoResolvedPoint) > 30000;
+  // Ту же область не запрашиваем чаще раза в 15 с; но если центр уехал в другой город
+  // дальше 10 км от прошлого запроса — уточняем сразу, не дожидаясь таймера.
+  if (dist < 10000) return;
+  if (now - cityLookupAt < 15000 && !farFromResolved) return;
   cityLookupLat = lat;
   cityLookupLon = lon;
   cityLookupAt = now;
@@ -2582,6 +2592,7 @@ async function quickJump(): Promise<void> {
     const lat = Number(hit.lat);
     const lon = Number(hit.lon);
     suppressFollowUntil = Date.now() + 1500;
+    if (hit.address?.country_code || cityFromAddress(hit.address)) markGeoResolved(lon, lat);
     if (hit.address?.country_code) setDetectedCountry(hit.address.country_code);
     const hitCity = cityFromAddress(hit.address);
     if (hitCity) setDetectedCity(hitCity);
@@ -17830,6 +17841,7 @@ async function updateWelcomeLocation(): Promise<void> {
       display_name?: string;
     };
     const addr = data.address ?? {};
+    markGeoResolved(lon, lat);
     setDetectedCountry(addr.country_code);
     const city = addr.city || addr.town || addr.village || addr.municipality || addr.county || '';
     setDetectedCity(city);
@@ -17901,15 +17913,15 @@ function updateGeoReadout(): void {
       && distanceMeters([center.lng, center.lat], geoResolvedPoint) <= 30000;
     if (!nearResolved) {
       // Карта в другом месте (или геокодирование ещё не ответило) — не показываем устаревший город.
-      placeEl.textContent = 'Местоположение: уточняется…';
-      placeEl.title = placeEl.textContent;
+      placeEl.textContent = 'Местоположение центра: уточняется…';
+      placeEl.title = 'Определяется обратным геокодированием по координатам центра карты';
       maybeResolveCityForView(center.lat, center.lng);
     } else {
       const city = detectedCity.trim();
       const country = geoCountryName(detectedCountryCode);
       const place = city && country ? city + ', ' + country : (city || country);
-      placeEl.textContent = 'Местоположение: ' + (place || 'уточняется…');
-      placeEl.title = city ? city : placeEl.textContent;
+      placeEl.textContent = 'Местоположение центра: ' + (place || 'уточняется…');
+      placeEl.title = 'Определяется по координатам центра карты (Nominatim)' + (city ? ': ' + city : '');
     }
   }
 }
@@ -17989,6 +18001,7 @@ async function welcomeJump(): Promise<void> {
     const lat = Number(hit.lat);
     const lon = Number(hit.lon);
     suppressFollowUntil = Date.now() + 1500;
+    if (hit.address?.country_code || cityFromAddress(hit.address)) markGeoResolved(lon, lat);
     if (hit.address?.country_code) setDetectedCountry(hit.address.country_code);
     const hitCity = cityFromAddress(hit.address);
     if (hitCity) setDetectedCity(hitCity);
@@ -25257,10 +25270,10 @@ async function openUploadModal(): Promise<void> {
     let uploadCity: string | undefined;
     if (anchor) {
       setUploadStatus('Определяем город правок…');
-      const resolved = await resolveCityForPoint(anchor[1], anchor[0], 4000);
+      // Город правок нужен только для комментария changeset и НЕ должен менять
+      // подпись «Местоположение» текущего вида карты.
+      const resolved = await resolveCityForPoint(anchor[1], anchor[0], 4000, false);
       const city = resolved || cityFromLoadedDataNear(anchor) || '';
-      if (city) setDetectedCity(city);
-      else setDetectedCity('');
       uploadCity = city;
       setUploadStatus('');
     }
