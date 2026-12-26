@@ -26682,7 +26682,7 @@ function syncDriverViewLayers(): void {
   const active = (!!routeRun || !!fleetFollow) && followCameraView === 'driver';
   if (active === driverViewActive) return;
   driverViewActive = active;
-  setDriverSkyActive(active);
+  setDriverSkyActive(active && !use2D);
   if (map.getLayer('vector-bg')) {
     try { map.setPaintProperty('vector-bg', 'background-opacity', active ? 0 : 1); } catch { /* не критично */ }
   }
@@ -26895,7 +26895,8 @@ function updateFollowViewButton(): void {
   followVisiblePrev = visible;
   syncDriverViewLayers();
   // У вело/пеших/конных/лыжных маршрутов табло водителя нет — кокпит и шкалы не показываем.
-  const showCockpit = visible && followCameraView === 'driver' && followHasDriverCockpit();
+  // В плоском 2D-режиме интерфейс салона тоже не нужен — там просто карта.
+  const showCockpit = visible && followCameraView === 'driver' && !use2D && followHasDriverCockpit();
   const cockpit = document.getElementById('driver-cockpit');
   if (cockpit) cockpit.classList.toggle('on', showCockpit);
   setCockpitGaugesVisible(showCockpit);
