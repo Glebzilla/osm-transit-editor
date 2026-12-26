@@ -12359,6 +12359,9 @@ async function loadRoute(id: number, fitView = true): Promise<void> {
     reapplyRoadEdits();
     if (!routeIds.includes(id)) routeIds.push(id);
     if (!partialLoad) fullRelations.add(id);
+    // При неполной загрузке по ссылке/из списка догружаем видимую геометрию,
+    // начало/конец маршрута и ВСЕ остановки/платформы отношения.
+    if (partialLoad) void ensurePartialRelationById(id, { silent: true });
     refreshGraph(false);
     refreshAltLangInputs();
     render();
