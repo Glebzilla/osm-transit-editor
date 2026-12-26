@@ -9288,6 +9288,16 @@ async function applyRouteModification(): Promise<void> {
         addCut(returnProj.wayId, returnPoint, returnNodeId);
       }
     }
+    // Свободное изменение/продление: если последняя остановка чуть впереди конца записи
+    // (остановились по радиусу захвата), дотягиваем путь до неё по линии way.
+    if (isFree && alignDraftEndToLastStop(draft)) {
+      updateDraftLine(draft.path);
+      refreshDraftStops();
+    }
+    if ((extension === 'end' || (!extension && !isFree && mod.startStopIndex >= 0)) && alignDraftEndToLastStop(draft)) {
+      updateDraftLine(draft.path);
+      refreshDraftStops();
+    }
     // Продление в начало: если проехали первую остановку дальше, обрезаем
     // записанный хвост по ней. Иначе перееханные way попадут и в новую часть,
     // и в старый suffix, а соединитель создаст дубль улицы.
@@ -21278,6 +21288,32 @@ function alignNewRouteToStops(next: RouteDraft): boolean {
     }
   }
   return changed;
+}
+
+/**
+ * Если последняя остановка черновика оказалась чуть дальше конца записанного пути
+ * (автобус остановился по радиусу захвата, не доехав 5–25 м до stop_position),
+ * дотягиваем путь по геометрии последнего way до проекции остановки.
+ */
+function alignDraftEndToLastStop(next: RouteDraft): boolean {
+  if (next.ways.length === 0 || next.path.length < 2) return false;
+  const last = draftEndpointStop(next, 'last');
+  if (!last) return false;
+  const entries = orientedRouteWaysAlongPath(next.ways, data, next.path);
+  if (entries.length === 0) return false;
+  const chainProj = projectPointOnChainDetailed(entries, last.point, true);
+  if (!chainProj || chainProj.dist > 35) return false;
+  const endPoint = next.path[next.path.length - 1];
+  const endProj = projectPointOnChainDetailed(entries, endPoint, true);
+  if (!endProj || chainProj.distance <= endProj.distance + 0.3) return false;
+  const ext = coordsAlongChain(entries, endProj.distance, chainProj.distance, undefined, chainProj.nearest);
+  const merged = next.path.slice();
+  for (const p of ext) {
+    if (!merged.length || distanceMeters(merged[merged.length - 1], p) > 0.2) merged.push(p);
+  }
+  if (merged.length <= next.path.length) return false;
+  next.path = merged;
+  return true;
 }
 
 /** Куда вставить члена: по порядку вдоль записанного маршрута, а не в конец. */
