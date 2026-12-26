@@ -26366,7 +26366,7 @@ function beginFollowCameraTransition(duration = 700): void {
   followCameraForceApply = true;
 }
 
-function followCameraPose(view: FollowViewMode, lon: number, lat: number, heading: number): FollowCameraPose {
+function followCameraPose(view: FollowViewMode, lon: number, lat: number, heading: number, altitude = 0): FollowCameraPose {
   if (view === 'side') {
     const free = freeSideCamera;
     return {
@@ -26381,10 +26381,11 @@ function followCameraPose(view: FollowViewMode, lon: number, lat: number, headin
     return { center: [lon, lat], bearing: 0, pitch: 55, zoom: 19, offsetForward: 0 };
   }
   if (view === 'driver') {
-    // Высота глаз водителя автобуса над дорогой; камера стоит в кабине (в точке транспорта),
-    // а центр кадра — на земле впереди неё. Pitch в MapLibre отсчитывается от вертикали,
-    // поэтому угол ниже горизонта = 90° − pitch, а расстояние до центра = h·tan(pitch).
-    const eyeHeight = 2.55;
+    // Высота глаз водителя автобуса над дорогой + высота полотна (мост/тоннель):
+    // камера поднимается вместе с транспортом на эстакаду. Pitch в MapLibre
+    // отсчитывается от вертикали, поэтому угол ниже горизонта = 90° − pitch,
+    // а расстояние до центра = h·tan(pitch).
+    const eyeHeight = Math.max(0.9, 2.55 + (Number.isFinite(altitude) ? altitude : 0));
     const pitchDeg = 84;
     const pitchRad = pitchDeg * Math.PI / 180;
     const groundAhead = eyeHeight * Math.tan(pitchRad);
@@ -26396,7 +26397,7 @@ function followCameraPose(view: FollowViewMode, lon: number, lat: number, headin
   return { center: pointOffsetMeters(lon, lat, heading, chaseOffset), bearing: heading, pitch: 60, zoom: 18.8, offsetForward: chaseOffset };
 }
 
-function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, heading: number, force = false): void {
+function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, heading: number, force = false, altitude = 0): void {
   if (!Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(heading)) return;
   lastFollowPose = [lon, lat];
   if (view === 'side') sideFreeUsed = true;
@@ -26414,7 +26415,7 @@ function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, headi
     driverSmoothAt = now;
     heading = driverSmoothHeading;
   }
-  const pose = followCameraPose(view, lon, lat, heading);
+  const pose = followCameraPose(view, lon, lat, heading, altitude);
   const now = performance.now();
   if (followTransition) {
     const tr = followTransition;
@@ -27373,7 +27374,7 @@ function followFrame(): void {
   follow.lastHeading += delta;
   followJumping = true;
   try {
-    applyFollowCamera(followCameraView, state.lon, state.lat, follow.lastHeading);
+    applyFollowCamera(followCameraView, state.lon, state.lat, follow.lastHeading, false, state.altitude ?? 0);
   } finally {
     followJumping = false;
   }
@@ -27625,7 +27626,7 @@ function runFrame(now: number): void {
   } else {
     bus3d.setBus(pose.lon, pose.lat, pose.heading, run.vehicle ?? 'bus', figureRun ? [] : (run.colors ?? []), run.liveryBody, run.liveryRoof, terminalBreak, figureRun ? '' : (run.roofLabel ?? ''), pose.altitude);
   }
-  if (!driving) applyFollowCamera(followCameraView, pose.lon, pose.lat, pose.heading);
+  if (!driving) applyFollowCamera(followCameraView, pose.lon, pose.lat, pose.heading, false, pose.altitude);
   if (!driving && run.areaReloadAt && now >= run.areaReloadAt) {
     run.areaReloadAt = 0;
     loadAreaAroundMapNow();

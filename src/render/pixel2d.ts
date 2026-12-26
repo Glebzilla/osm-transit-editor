@@ -912,12 +912,12 @@ export class PixelFleetLayer {
       heading: base.heading,
     };
   }
-  followState(): { id: string; key: string; index: number; lon: number; lat: number; heading: number; distance: number; total: number } | null {
+  followState(): { id: string; key: string; index: number; lon: number; lat: number; heading: number; altitude: number; distance: number; total: number } | null {
     if (!this.followedId) return null;
     const v = this.vehicles.find((item) => item.id === this.followedId);
     if (!v) return null;
     const pose = this.fleetPose(v);
-    return { id: v.id, key: v.key, index: v.index, lon: pose.lon, lat: pose.lat, heading: pose.heading, distance: v.distance, total: v.total };
+    return { id: v.id, key: v.key, index: v.index, lon: pose.lon, lat: pose.lat, heading: pose.heading, altitude: 0, distance: v.distance, total: v.total };
   }
   pickVehicle(clientX: number, clientY: number, radiusPx = 24): { id: string; key: string; index: number; distancePx: number } | null {
     if (!this.visible || this.vehicles.length === 0) return null;

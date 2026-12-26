@@ -1002,9 +1002,10 @@ interface FleetVehicle {
   /** Базовая локальная высота таблички маршрута (м) и кольца слежения. */
   labelBaseZ?: number;
   ringBaseZ?: number;
-  /** Текущее положение вдоль линии (м от начала), курс (градусы от севера) и координаты. */
+  /** Текущее положение вдоль линии (м от начала), курс (градусы от севера), высота (м) и координаты. */
   dist: number;
   heading: number;
+  altitude: number;
   lon: number;
   lat: number;
 }
@@ -1081,6 +1082,8 @@ export interface FleetFollowState {
   lat: number;
   /** Курс по часовой стрелке от севера, градусы 0..360. */
   heading: number;
+  /** Высота полотна над землёй (м): мост >0, тоннель <0. */
+  altitude: number;
   /** Пройденная дистанция по линии маршрута, м. */
   distance: number;
   total: number;
@@ -1413,6 +1416,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
     return {
       id: v.id, key: v.key, index: v.index,
       lon: v.lon, lat: v.lat, heading: v.heading,
+      altitude: v.altitude,
       distance: v.dist, total: v.path.total,
     };
   }
@@ -1663,6 +1667,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
           nextStopIndex,
           dist: offset,
           heading: 0,
+          altitude: 0,
           lon: 0,
           lat: 0,
         });
@@ -1879,6 +1884,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
         vehicle.ring.position.z = (vehicle.ringBaseZ ?? 0.3) + Math.max(0, -altitude);
       }
       vehicle.root.position.set(gx, gy, altitude * path.unit);
+      vehicle.altitude = altitude;
       // В Mercator Y растёт на юг, поэтому север — это -dy; курс по часовой от севера.
       const course = Math.atan2(dx, -dy);
       if (!vehicle.sprite) vehicle.holder.rotation.y = course;
