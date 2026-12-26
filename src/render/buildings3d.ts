@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
-import type { OsmData, OsmWay } from '../osm/types';
+import { wayCoords, type OsmData, type OsmWay } from '../osm/types';
 import { computeHeights } from '../vendor/simple3d/heights';
 import { buildTriangles, type LocalPolygon } from '../vendor/simple3d/building-geometry';
 import { buildFlatSymbolData, createFlatSymbolImages, type FlatIcon } from './flatSymbols';
@@ -340,6 +340,42 @@ export class Buildings3DLayer implements CustomLayerInterface {
     const buckets = new Map<string, { pos: number[]; uv: number[] }>();
     const lampPos: number[] = [];
     const lampCol: number[] = [];
+    // Отрезки автомобильных дорог в локальных метрах — чтобы фонарям без тега направления
+    // по умолчанию направлять кронштейн к ближайшей дороге, а не в случайную сторону.
+    let roadSegsCache: Array<[number, number, number, number]> | null = null;
+    const roadSegs = (): Array<[number, number, number, number]> => {
+      if (roadSegsCache) return roadSegsCache;
+      const segs: Array<[number, number, number, number]> = [];
+      const skip = new Set(['footway', 'path', 'steps', 'pedestrian', 'cycleway', 'bridleway', 'construction', 'proposed']);
+      for (const way of data.ways.values()) {
+        const hw = way.tags.highway;
+        if (!hw || skip.has(hw)) continue;
+        const coords = wayCoords(way, data);
+        if (coords.length < 2) continue;
+        const pts = coords.map((c) => toLocal(c[0], c[1]));
+        for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]]);
+      }
+      roadSegsCache = segs;
+      return segs;
+    };
+    const defaultLampDir = (x: number, z: number): number => {
+      let best = Infinity;
+      let bx = 0;
+      let bz = 0;
+      for (const [ax, az, cx, cz] of roadSegs()) {
+        const dx = cx - ax;
+        const dz = cz - az;
+        const l2 = dx * dx + dz * dz;
+        let t = l2 > 1e-9 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0;
+        t = Math.max(0, Math.min(1, t));
+        const px = ax + dx * t;
+        const pz = az + dz * t;
+        const d2 = (px - x) * (px - x) + (pz - z) * (pz - z);
+        if (d2 < best) { best = d2; bx = px; bz = pz; }
+      }
+      if (!Number.isFinite(best) || best > 80 * 80) return 90; // по умолчанию на восток
+      return (Math.atan2(bx - x, bz - z) * 180) / Math.PI;
+    };
     const addQuad = (bucket: { pos: number[]; uv: number[] }, corners: Array<[number, number, number]>): void => {
       // corners: [bottomLeft, bottomRight, topRight, topLeft] в локальных (восток, высота, север)
       const [bl, br, tr, tl] = corners;
@@ -362,10 +398,13 @@ export class Buildings3DLayer implements CustomLayerInterface {
       if (!info) continue;
       const h = Math.max(0.3, Number(props.h) || 3);
       const [x, z] = toLocal(lon, lat);
-      // Фонарь с заданным направлением (light:direction/lamp:direction/direction):
-      // рисуем объёмный столб с кронштейном, развёрнутым по азимуту (без «наклона» всего значка).
-      if (props.cat === 'lamp' && typeof props.dir === 'number' && Number.isFinite(props.dir)) {
-        const az = (props.dir * Math.PI) / 180;
+      // Фонари в кабине — всегда объёмный столб с кронштейном и лампой (никаких скрещенных
+      // билбордов). Направление берём из тега, а без тега — к ближайшей дороге.
+      if (props.cat === 'lamp' || iconId.startsWith('flat-lamp-')) {
+        const dirDeg = typeof props.dir === 'number' && Number.isFinite(props.dir)
+          ? props.dir
+          : defaultLampDir(x, z);
+        const az = (dirDeg * Math.PI) / 180;
         const dx = Math.sin(az);
         const dz = Math.cos(az);
         const poleRadius = Math.max(0.05, Math.min(0.22, h * 0.012));
