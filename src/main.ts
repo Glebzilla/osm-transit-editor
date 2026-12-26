@@ -28914,8 +28914,15 @@ function bindUi(): void {
   document.getElementById('upload-confirm')?.addEventListener('click', () => void confirmUpload());
   document.getElementById('upload-login-btn')?.addEventListener('click', () => {
     saveLocalDraftNow();
-    setUploadStatus('Переход в OpenStreetMap…');
-    void beginOsmLogin().catch((error) => {
+    setUploadStatus('Открыто окно входа OpenStreetMap…');
+    void beginOsmLogin().then((user) => {
+      if (!user) return;
+      osmUser = user;
+      refreshOsmAuthUi();
+      setStatus('OpenStreetMap: выполнен вход как ' + user.displayName);
+      setUploadStatus('Вход выполнен как ' + user.displayName + ' — готовим загрузку…');
+      void openUploadModal();
+    }).catch((error) => {
       setUploadStatus(error instanceof Error ? error.message : String(error), 'error');
     });
   });
@@ -29510,8 +29517,14 @@ function bindUi(): void {
       return;
     }
     if (localDraftReady) saveLocalDraftNow();
-    void beginOsmLogin().catch((error) => {
-      setStatus('Не удалось начать вход OSM: ' + (error instanceof Error ? error.message : String(error)), 'error');
+    setStatus('Вход в OpenStreetMap — в отдельном окне…');
+    void beginOsmLogin().then((user) => {
+      if (!user) return;
+      osmUser = user;
+      refreshOsmAuthUi();
+      setStatus('OpenStreetMap: выполнен вход как ' + user.displayName);
+    }).catch((error) => {
+      setStatus('Не удалось войти через OSM: ' + (error instanceof Error ? error.message : String(error)), 'error');
     });
   });
   refreshOsmAuthUi();

@@ -31,6 +31,33 @@
     <link rel="alternate" hreflang="zh" href="https://glebzilla.github.io/osm-transit-editor/?lang=zh" />
     <link rel="alternate" hreflang="ar" href="https://glebzilla.github.io/osm-transit-editor/?lang=ar" />
     <link rel="alternate" hreflang="x-default" href="https://glebzilla.github.io/osm-transit-editor/" />
+    <script>
+      // Callback OAuth-попапа: OSM возвращает сюда ?code&state, окно передаёт результат
+      // основному окну (postMessage + localStorage) и закрывается — приложение не перезагружается.
+      (function () {
+        try {
+          if (window.name !== 'osm-transit-oauth') return;
+          var p = new URLSearchParams(window.location.search);
+          var code = p.get('code'), state = p.get('state'), error = p.get('error');
+          if (!code && !error) return;
+          var payload = {
+            type: 'osm-oauth-result',
+            code: code || '',
+            state: state || '',
+            error: error || '',
+            error_description: p.get('error_description') || '',
+            at: Date.now()
+          };
+          try { localStorage.setItem('otc.osm.oauthResult', JSON.stringify(payload)); } catch (e) {}
+          try { if (window.opener) window.opener.postMessage(payload, window.location.origin); } catch (e) {}
+          try { window.close(); } catch (e) {}
+          if (!window.closed) {
+            try { window.stop(); } catch (e) {}
+            document.documentElement.innerHTML = '<head><meta charset="utf-8"><title>Вход через OpenStreetMap</title></head><body style="font-family:system-ui,sans-serif;background:#0f1622;color:#e7e9ee;padding:24px">Вход выполнен. Это окно можно закрыть.</body>';
+          }
+        } catch (e) { /* ignore */ }
+      })();
+    </script>
   </head>
   <body>
     <div id="splash" aria-hidden="true">

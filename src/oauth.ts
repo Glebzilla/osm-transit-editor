@@ -12,6 +12,7 @@ const TOKEN_KEY = 'otc.osm.token';
 const USER_KEY = 'otc.osm.user';
 const VERIFIER_KEY = 'otc.osm.verifier';
 const STATE_KEY = 'otc.osm.state';
+const RESULT_KEY = 'otc.osm.oauthResult';
 
 export interface OsmUser {
   id: number;
@@ -71,55 +72,127 @@ export function getOsmToken(): string | null {
   }
 }
 
-export async function beginOsmLogin(): Promise<void> {
+export async function beginOsmLogin(): Promise<OsmUser | null> {
   const clientId = osmClientId();
   if (!clientId) throw new Error('OSM_CLIENT_ID_NOT_CONFIGURED');
+  // Окно входа открываем СИНХРОННО (до await), иначе браузер заблокирует popup.
+  let popup: Window | null = null;
+  try {
+    const sw = Math.min(680, Math.max(420, window.screen?.availWidth ?? 680));
+    const sh = Math.min(820, Math.max(560, window.screen?.availHeight ?? 820));
+    const left = Math.max(0, Math.round(((window.screen?.availWidth ?? sw) - sw) / 2));
+    const top = Math.max(0, Math.round(((window.screen?.availHeight ?? sh) - sh) / 2));
+    popup = window.open('about:blank', 'osm-transit-oauth',
+      'width=' + sw + ',height=' + sh + ',left=' + left + ',top=' + top + ',menubar=no,toolbar=no,location=yes,status=no,resizable=yes,scrollbars=yes');
+  } catch { popup = null; }
+  let challenge: string;
   const verifier = randomToken(64);
   const state = randomToken(24);
-  const challenge = await pkceChallenge(verifier);
-  sessionStorage.setItem(VERIFIER_KEY, verifier);
-  sessionStorage.setItem(STATE_KEY, state);
-  const params = new URLSearchParams({
-    response_type: 'code',
-    client_id: clientId,
-    redirect_uri: osmRedirectUri(),
-    scope: OSM_SCOPE,
-    state,
-    code_challenge: challenge,
-    code_challenge_method: 'S256',
-  });
-  window.location.assign(OSM_AUTH_URL + '?' + params.toString());
-}
-
-function cleanAuthParamsFromUrl(): void {
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has('code') && !url.searchParams.has('state') && !url.searchParams.has('error')) return;
-  url.searchParams.delete('code');
-  url.searchParams.delete('state');
-  url.searchParams.delete('error');
-  url.searchParams.delete('error_description');
-  window.history.replaceState(window.history.state, '', url);
-}
-
-/** Завершает вход после возврата с osm.org. Возвращает пользователя или null, если это обычная загрузка. */
-export async function completeOsmLogin(): Promise<OsmUser | null> {
-  const params = new URLSearchParams(window.location.search);
-  const error = params.get('error');
-  if (error) {
-    const description = params.get('error_description') || error;
-    cleanAuthParamsFromUrl();
-    throw new Error(description);
+  try {
+    challenge = await pkceChallenge(verifier);
+    sessionStorage.setItem(VERIFIER_KEY, verifier);
+    sessionStorage.setItem(STATE_KEY, state);
+    try { localStorage.removeItem(RESULT_KEY); } catch { /* ignore */ }
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: osmRedirectUri(),
+      scope: OSM_SCOPE,
+      state,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+    });
+    const authUrl = OSM_AUTH_URL + '?' + params.toString();
+    if (!popup) {
+      // Popup заблокирован — старый полноэкранный переход.
+      window.location.assign(authUrl);
+      return null;
+    }
+    popup.location.replace(authUrl);
+    return await waitForOsmPopup(popup, state);
+  } catch (error) {
+    try { popup?.close(); } catch { /* ignore */ }
+    throw error;
   }
-  const code = params.get('code');
-  if (!code) return null;
-  const state = params.get('state') || '';
+}
+
+interface PopupOAuthPayload {
+  code?: string;
+  state?: string;
+  error?: string;
+  error_description?: string;
+}
+
+/** Ждём результат OAuth из popup: через postMessage, storage-событие или опрос localStorage. */
+function waitForOsmPopup(popup: Window, expectedState: string): Promise<OsmUser> {
+  return new Promise<OsmUser>((resolve, reject) => {
+    let done = false;
+    let poll = 0;
+    const cleanup = (): void => {
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('storage', onStorage);
+      if (poll) window.clearInterval(poll);
+      try { if (!popup.closed) popup.close(); } catch { /* ignore */ }
+    };
+    const finish = (fn: () => void): void => {
+      if (done) return;
+      done = true;
+      cleanup();
+      fn();
+    };
+    const readStored = (): PopupOAuthPayload | null => {
+      try {
+        const raw = localStorage.getItem(RESULT_KEY);
+        if (!raw) return null;
+        localStorage.removeItem(RESULT_KEY);
+        return JSON.parse(raw) as PopupOAuthPayload;
+      } catch { return null; }
+    };
+    const handle = (payload: PopupOAuthPayload | null): void => {
+      if (!payload || done) return;
+      if (payload.state && payload.state !== expectedState) return;
+      if (payload.error) {
+        finish(() => reject(new Error(payload.error_description || payload.error || 'OAuth error')));
+        return;
+      }
+      if (!payload.code) return;
+      const code = payload.code;
+      finish(() => {
+        completeOsmLoginWithCode(code, expectedState).then(resolve, reject);
+      });
+    };
+    const onMessage = (event: MessageEvent): void => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as (PopupOAuthPayload & { type?: string }) | null;
+      if (!data || data.type !== 'osm-oauth-result') return;
+      handle(data);
+    };
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== RESULT_KEY || !event.newValue) return;
+      try { handle(JSON.parse(event.newValue) as PopupOAuthPayload); } catch { /* ignore */ }
+    };
+    window.addEventListener('message', onMessage);
+    window.addEventListener('storage', onStorage);
+    poll = window.setInterval(() => {
+      if (done) return;
+      const stored = readStored();
+      if (stored) { handle(stored); return; }
+      if (popup.closed) {
+        const late = readStored();
+        if (late) { handle(late); return; }
+        finish(() => reject(new Error('Вход через OpenStreetMap отменён')));
+      }
+    }, 400);
+  });
+}
+
+async function completeOsmLoginWithCode(code: string, state: string): Promise<OsmUser> {
   const expectedState = sessionStorage.getItem(STATE_KEY) || '';
   const verifier = sessionStorage.getItem(VERIFIER_KEY) || '';
   sessionStorage.removeItem(VERIFIER_KEY);
   sessionStorage.removeItem(STATE_KEY);
-  cleanAuthParamsFromUrl();
   if (!expectedState || state !== expectedState) throw new Error('OAuth state не совпал');
-  if (!verifier) throw new Error('Нет PKCE verifier — попробуйте войти заново');
+  if (!verifier) throw new Error('Нет PKCE verifier — начните вход заново');
   const clientId = osmClientId();
   if (!clientId) throw new Error('OSM_CLIENT_ID не настроен');
   const body = new URLSearchParams({
@@ -151,6 +224,34 @@ export async function completeOsmLogin(): Promise<OsmUser | null> {
   localStorage.setItem(TOKEN_KEY, token);
   localStorage.setItem(USER_KEY, JSON.stringify(user));
   return user;
+}
+
+function cleanAuthParamsFromUrl(): void {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('code') && !url.searchParams.has('state') && !url.searchParams.has('error')) return;
+  url.searchParams.delete('code');
+  url.searchParams.delete('state');
+  url.searchParams.delete('error');
+  url.searchParams.delete('error_description');
+  window.history.replaceState(window.history.state, '', url);
+}
+
+/** Завершает вход после возврата с osm.org. Возвращает пользователя или null, если это обычная загрузка. */
+export async function completeOsmLogin(): Promise<OsmUser | null> {
+  // В popup-сценарии callback перехватывает ранний скрипт в index.html и закрывает окно;
+  // сюда попадаем только при полноэкранном fallback-переходе.
+  const params = new URLSearchParams(window.location.search);
+  const error = params.get('error');
+  if (error) {
+    const description = params.get('error_description') || error;
+    cleanAuthParamsFromUrl();
+    throw new Error(description);
+  }
+  const code = params.get('code');
+  if (!code) return null;
+  const state = params.get('state') || '';
+  cleanAuthParamsFromUrl();
+  return completeOsmLoginWithCode(code, state);
 }
 
 export function logoutOsm(): void {
