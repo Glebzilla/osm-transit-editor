@@ -1692,6 +1692,33 @@ export class DriveController {
   }
 
   /** Все доступные остановки и платформы в радиусе стоянки на текущем ребре. */
+  /**
+   * Платформа стоит у текущей дороги, даже если ближе к ней проходит параллельный
+   * проезд/сервисная дорога или она сдвинута на тротуар в 10–25 м от оси.
+   * Разрешаем такую платформу, только если её проекция на продолжение текущей
+   * дороги приходится на середину ребра (платформы боковых улиц у перекрёстка
+   * проецируются в конец/начало ребра и по-прежнему отсекаются).
+   */
+  private platformBesideCurrentRoad(platform: PlatformCandidate): boolean {
+    const center: LonLat = [platform.lon, platform.lat];
+    if (this.pointBelongsToCurrentRoad(center, 2.5)) return true;
+    const edges = this.continuationEdges();
+    const own = this.distanceToEdges(center, edges);
+    if (!Number.isFinite(own) || own > 30) return false;
+    for (const edge of edges) {
+      const coords = edge.coords;
+      for (let i = 1; i < coords.length; i++) {
+        const a = coords[i - 1];
+        const b = coords[i];
+        const hit = nearestPointOnSegment(center, a, b);
+        if (hit.dist > own + 0.5) continue;
+        if (distanceMeters(a, b) < 1) continue;
+        if (distanceMeters(a, hit.point) >= 4 && distanceMeters(b, hit.point) >= 4) return true;
+      }
+    }
+    return false;
+  }
+
   private collectNear(position: LonLat): NearStop[] {
     const found: Array<{ near: NearStop; dist: number }> = [];
     const edgeA = this.edge.coords[0];
@@ -1749,7 +1776,7 @@ export class DriveController {
       // Платформа должна относиться к текущей проезжей части: проверяем по её
       // центру/ноде, а не только по проекции на продолжение нашего ребра.
       // Иначе платформа с боковой улицы за перекрёстком подсвечивается до поворота.
-      if (!this.pointBelongsToCurrentRoad([platform.lon, platform.lat], 2.5)) continue;
+      if (!this.platformBesideCurrentRoad(platform)) continue;
       addNear({
         kind: 'platform',
         label: platform.label,
