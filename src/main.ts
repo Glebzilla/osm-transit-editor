@@ -17913,14 +17913,14 @@ function updateGeoReadout(): void {
       && distanceMeters([center.lng, center.lat], geoResolvedPoint) <= 30000;
     if (!nearResolved) {
       // Карта в другом месте (или геокодирование ещё не ответило) — не показываем устаревший город.
-      placeEl.textContent = 'Местоположение центра: уточняется…';
+      placeEl.textContent = 'Местоположение: уточняется…';
       placeEl.title = 'Определяется обратным геокодированием по координатам центра карты';
       maybeResolveCityForView(center.lat, center.lng);
     } else {
       const city = detectedCity.trim();
       const country = geoCountryName(detectedCountryCode);
       const place = city && country ? city + ', ' + country : (city || country);
-      placeEl.textContent = 'Местоположение центра: ' + (place || 'уточняется…');
+      placeEl.textContent = 'Местоположение: ' + (place || 'уточняется…');
       placeEl.title = 'Определяется по координатам центра карты (Nominatim)' + (city ? ': ' + city : '');
     }
   }
