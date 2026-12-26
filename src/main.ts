@@ -24972,9 +24972,8 @@ function buildAutoUploadComment(cityOverride?: string): string {
   if (disabledRoutes.size) otherBits.push('выключено маршрутов: ' + disabledRoutes.size);
   if (otherBits.length) bits.push(otherBits.join(', '));
 
-  const city = cityOverride !== undefined ? cityOverride.trim() : detectedCity;
-  const cityPart = city ? city + ' — ' : '';
-  let text = 'OSM Transit Editor: ' + cityPart + (bits.length ? bits.join('; ') : 'правки остановок и маршрутов');
+  // Без названия программы в начале — только перечисление сделанных правок.
+  let text = bits.length ? bits.join('; ') : 'правки остановок и маршрутов';
   if (text.length > 240) text = text.slice(0, 237).trimEnd() + '…';
   return text;
 }
@@ -25701,7 +25700,7 @@ async function confirmUpload(): Promise<void> {
   setUploadStatus('Загрузка…');
   try {
     const comment = ((document.getElementById('upload-comment') as HTMLInputElement | null)?.value ?? '').trim()
-      || 'OSM Transit Editor: правки маршрутов и остановок';
+      || 'правки маршрутов и остановок';
     const review = !!(document.getElementById('upload-review') as HTMLInputElement | null)?.checked;
     const extraTags = review ? { review_requested: 'yes' } : undefined;
     const conflictNotices: string[] = [];
