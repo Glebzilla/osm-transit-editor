@@ -35,60 +35,134 @@ interface RouteNameWords {
   circular: string;
 }
 
-/** Слова автоназвания маршрута по языкам (OSM-названия в стране). */
+export type RouteNameKind = 'bus' | 'ebus' | 'trolleybus' | 'tram' | 'rail' | 'subway';
+
+/** Слова автоназвания маршрута по языкам (OSM-названия в стране/регионе). */
 const ROUTE_NAME_WORDS: Record<string, RouteNameWords> = {
   ru: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', ebus: 'Электробус', rail: 'Поезд', subway: 'Метро', colon: ': ', circular: 'кольцевой' },
-  uk: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', colon: ': ', circular: 'кільцевий' },
-  be: { bus: 'Аўтобус', tram: 'Трамвай', trolleybus: 'Тралейбус', colon: ': ', circular: 'кальцавы' },
-  en: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'E-bus', rail: 'Train', subway: 'Subway', colon: ': ', circular: 'circular' },
+  uk: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', ebus: 'Електробус', rail: 'Потяг', subway: 'Метро', colon: ': ', circular: 'кільцевий' },
+  be: { bus: 'Аўтобус', tram: 'Трамвай', trolleybus: 'Тралейбус', ebus: 'Электробус', rail: 'Цягнік', subway: 'Метро', colon: ': ', circular: 'кальцавы' },
+  pl: { bus: 'Autobus', tram: 'Tramwaj', trolleybus: 'Trolejbus', ebus: 'Autobus elektryczny', rail: 'Pociąg', subway: 'Metro', colon: ': ', circular: 'okrężny' },
+  cs: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', ebus: 'Elektrobus', rail: 'Vlak', subway: 'Metro', colon: ': ', circular: 'okružní' },
+  sk: { bus: 'Autobus', tram: 'Električka', trolleybus: 'Trolejbus', ebus: 'Elektrobus', rail: 'Vlak', subway: 'Metro', colon: ': ', circular: 'okružná' },
+  hu: { bus: 'Autóbusz', tram: 'Villamos', trolleybus: 'Trolibusz', ebus: 'Elektromos autóbusz', rail: 'Vonat', subway: 'Metró', colon: ': ', circular: 'körjárat' },
+  ro: { bus: 'Autobuz', tram: 'Tramvai', trolleybus: 'Troleibuz', ebus: 'Autobuz electric', rail: 'Tren', subway: 'Metrou', colon: ': ', circular: 'circular' },
+  bg: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', ebus: 'Електробус', rail: 'Влак', subway: 'Метро', colon: ': ', circular: 'кръгов' },
+  el: { bus: 'Λεωφορείο', tram: 'Τραμ', trolleybus: 'Τρόλεϊ', ebus: 'Ηλεκτρικό λεωφορείο', rail: 'Τρένο', subway: 'Μετρό', colon: ': ', circular: 'κυκλικό' },
+  tr: { bus: 'Otobüs', tram: 'Tramvay', trolleybus: 'Troleybüs', ebus: 'Elektrikli otobüs', rail: 'Tren', subway: 'Metro', colon: ': ', circular: 'dairesel' },
+  de: { bus: 'Bus', tram: 'Straßenbahn', trolleybus: 'Trolleybus', ebus: 'Elektrobus', rail: 'Zug', subway: 'U-Bahn', colon: ': ', circular: 'Ringlinie' },
   fr: { bus: 'Bus', tram: 'Tramway', trolleybus: 'Trolleybus', ebus: 'Bus électrique', rail: 'Train', subway: 'Métro', colon: ' : ', circular: 'circulaire' },
-  de: { bus: 'Bus', tram: 'Straßenbahn', trolleybus: 'Trolleybus', colon: ': ', circular: 'Ringlinie' },
   es: { bus: 'Autobús', tram: 'Tranvía', trolleybus: 'Trolebús', ebus: 'Autobús eléctrico', rail: 'Tren', subway: 'Metro', colon: ': ', circular: 'circular' },
-  it: { bus: 'Autobus', tram: 'Tram', trolleybus: 'Filobus', colon: ': ', circular: 'circolare' },
-  pt: { bus: 'Autocarro', tram: 'Elétrico', trolleybus: 'Trólei', colon: ': ', circular: 'circular' },
-  nl: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', colon: ': ', circular: 'cirkellijn' },
-  pl: { bus: 'Autobus', tram: 'Tramwaj', trolleybus: 'Trolejbus', colon: ': ', circular: 'okrężny' },
-  cs: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ', circular: 'okružní' },
-  sk: { bus: 'Autobus', tram: 'Električka', trolleybus: 'Trolejbus', colon: ': ', circular: 'okružná' },
-  tr: { bus: 'Otobüs', tram: 'Tramvay', trolleybus: 'Troleybüs', colon: ': ', circular: 'dairesel' },
-  ro: { bus: 'Autobuz', tram: 'Tramvai', trolleybus: 'Troleibuz', colon: ': ', circular: 'circular' },
-  hu: { bus: 'Autóbusz', tram: 'Villamos', trolleybus: 'Trolibusz', colon: ': ', circular: 'körjárat' },
-  bg: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Тролейбус', colon: ': ', circular: 'кръгов' },
-  el: { bus: 'Λεωφορείο', tram: 'Τραμ', trolleybus: 'Τρόλεϊ', colon: ': ', circular: 'κυκλικό' },
-  sv: { bus: 'Buss', tram: 'Spårvagn', trolleybus: 'Trådbuss', colon: ': ', circular: 'cirkulär' },
-  no: { bus: 'Buss', tram: 'Trikk', trolleybus: 'Trolleybuss', colon: ': ', circular: 'ringlinje' },
-  da: { bus: 'Bus', tram: 'Sporvogn', trolleybus: 'Trolleybus', colon: ': ', circular: 'ringlinje' },
-  fi: { bus: 'Bussi', tram: 'Raitiovaunu', trolleybus: 'Johdinauto', colon: ': ', circular: 'rengaslinja' },
-  et: { bus: 'Buss', tram: 'Tramm', trolleybus: 'Troll', colon: ': ', circular: 'ringliin' },
-  lv: { bus: 'Autobuss', tram: 'Tramvajs', trolleybus: 'Trolejbuss', colon: ': ', circular: 'apļveida' },
-  lt: { bus: 'Autobusas', tram: 'Tramvajus', trolleybus: 'Troleibusas', colon: ': ', circular: 'žiedinis' },
-  hr: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ', circular: 'kružni' },
-  sr: { bus: 'Аутобус', tram: 'Трамвај', trolleybus: 'Тролејбус', colon: ': ', circular: 'кружни' },
-  sl: { bus: 'Avtobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', colon: ': ', circular: 'krožni' },
-  he: { bus: 'אוטובוס', tram: 'חשמלית', trolleybus: 'טרוליבוס', colon: ': ', circular: 'מעגלי' },
+  pt: { bus: 'Autocarro', tram: 'Elétrico', trolleybus: 'Trólei', ebus: 'Autocarro elétrico', rail: 'Comboio', subway: 'Metro', colon: ': ', circular: 'circular' },
+  'pt-br': { bus: 'Ônibus', tram: 'Bonde', trolleybus: 'Trólebus', ebus: 'Ônibus elétrico', rail: 'Trem', subway: 'Metrô', colon: ': ', circular: 'circular' },
+  it: { bus: 'Autobus', tram: 'Tram', trolleybus: 'Filobus', ebus: 'Autobus elettrico', rail: 'Treno', subway: 'Metropolitana', colon: ': ', circular: 'circolare' },
+  nl: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'Elektrische bus', rail: 'Trein', subway: 'Metro', colon: ': ', circular: 'cirkellijn' },
+  sv: { bus: 'Buss', tram: 'Spårvagn', trolleybus: 'Trådbuss', ebus: 'Elbuss', rail: 'Tåg', subway: 'Tunnelbana', colon: ': ', circular: 'cirkulär' },
+  no: { bus: 'Buss', tram: 'Trikk', trolleybus: 'Trolleybuss', ebus: 'Elbuss', rail: 'Tog', subway: 'T-bane', colon: ': ', circular: 'ringlinje' },
+  da: { bus: 'Bus', tram: 'Sporvogn', trolleybus: 'Trolleybus', ebus: 'Elbus', rail: 'Tog', subway: 'Metro', colon: ': ', circular: 'ringlinje' },
+  fi: { bus: 'Bussi', tram: 'Raitiovaunu', trolleybus: 'Johdinauto', ebus: 'Sähköbussi', rail: 'Juna', subway: 'Metro', colon: ': ', circular: 'rengaslinja' },
+  is: { bus: 'Strætó', tram: 'Sporvagn', trolleybus: 'Trolleybuss', ebus: 'Rafmagnsstrætó', rail: 'Lest', subway: 'Metro', colon: ': ', circular: 'hringlaga' },
+  et: { bus: 'Buss', tram: 'Tramm', trolleybus: 'Troll', ebus: 'Elektribuss', rail: 'Rong', subway: 'Metro', colon: ': ', circular: 'ringliin' },
+  lv: { bus: 'Autobuss', tram: 'Tramvajs', trolleybus: 'Trolejbuss', ebus: 'Elektrobuss', rail: 'Vilciens', subway: 'Metro', colon: ': ', circular: 'apļveida' },
+  lt: { bus: 'Autobusas', tram: 'Tramvajus', trolleybus: 'Troleibusas', ebus: 'Elektrobusas', rail: 'Traukinys', subway: 'Metro', colon: ': ', circular: 'žiedinis' },
+  hr: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', ebus: 'Električni autobus', rail: 'Vlak', subway: 'Metro', colon: ': ', circular: 'kružni' },
+  sr: { bus: 'Аутобус', tram: 'Трамвај', trolleybus: 'Тролејбус', ebus: 'Електрични аутобус', rail: 'Воз', subway: 'Метро', colon: ': ', circular: 'кружни' },
+  bs: { bus: 'Autobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', ebus: 'Električni autobus', rail: 'Voz', subway: 'Metro', colon: ': ', circular: 'kružni' },
+  sl: { bus: 'Avtobus', tram: 'Tramvaj', trolleybus: 'Trolejbus', ebus: 'Električni avtobus', rail: 'Vlak', subway: 'Metro', colon: ': ', circular: 'krožni' },
+  mk: { bus: 'Автобус', tram: 'Трамвај', trolleybus: 'Тролејбус', ebus: 'Електробус', rail: 'Воз', subway: 'Метро', colon: ': ', circular: 'кружен' },
+  sq: { bus: 'Autobuz', tram: 'Tramvaj', trolleybus: 'Trolejbus', ebus: 'Autobus elektrik', rail: 'Tren', subway: 'Metro', colon: ': ', circular: 'rrethor' },
+  mt: { bus: 'Xarabank', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'Xarabank elettriku', rail: 'Ferrovija', subway: 'Metro', colon: ': ', circular: 'ċirkolari' },
+  ga: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'Bus leictreach', rail: 'Traein', subway: 'Meitreo', colon: ': ', circular: 'ciorclach' },
+  ca: { bus: 'Autobús', tram: 'Tramvia', trolleybus: 'Troleybús', ebus: 'Autobús elèctric', rail: 'Tren', subway: 'Metro', colon: ': ', circular: 'circular' },
+  lb: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'Elektresche Bus', rail: 'Zuch', subway: 'Metro', colon: ': ', circular: 'Ronn' },
+  hy: { bus: 'Ավտոբուս', tram: 'Տրամվայ', trolleybus: 'Տրոլեյբուս', ebus: 'Էլեկտրոավտոբուս', rail: 'Գնացք', subway: 'Մետրո', colon: ': ', circular: 'շրջանաձև' },
+  ka: { bus: 'ავტობუსი', tram: 'ტრამვაი', trolleybus: 'ტროლეიბუსი', ebus: 'ელექტროავტობუსი', rail: 'მატარებელი', subway: 'მეტრო', colon: ': ', circular: 'წრიული' },
+  az: { bus: 'Avtobus', tram: 'Tramvay', trolleybus: 'Trolleybus', ebus: 'Elektrik avtobus', rail: 'Qatar', subway: 'Metro', colon: ': ', circular: 'dairəvi' },
+  kk: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', ebus: 'Электробус', rail: 'Пойыз', subway: 'Метро', colon: ': ', circular: 'айналмалы' },
+  ky: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', ebus: 'Электробус', rail: 'Поезд', subway: 'Метро', colon: ': ', circular: 'тегерек' },
+  uz: { bus: 'Avtobus', tram: 'Tramvay', trolleybus: 'Trolleybus', ebus: 'Elektrobus', rail: 'Poyezd', subway: 'Metro', colon: ': ', circular: 'aylanma' },
+  tg: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', ebus: 'Электробус', rail: 'Қатора', subway: 'Метро', colon: ': ', circular: 'даврагӣ' },
+  tk: { bus: 'Awtobus', tram: 'Tramwaý', trolleybus: 'Trolleýbus', ebus: 'Elektrobus', rail: 'Otly', subway: 'Metro', colon: ': ', circular: 'tegelek' },
+  mn: { bus: 'Автобус', tram: 'Трамвай', trolleybus: 'Троллейбус', ebus: 'Цахилгаан автобус', rail: 'Галт тэрэг', subway: 'Метро', colon: ': ', circular: 'цагираг' },
+  he: { bus: 'אוטובוס', tram: 'חשמלית', trolleybus: 'טרוליבוס', ebus: 'אוטובוס חשמלי', rail: 'רכבת', subway: 'מטרו', colon: ': ', circular: 'מעגלי' },
   ar: { bus: 'حافلة', tram: 'ترام', trolleybus: 'ترولي باص', ebus: 'حافلة كهربائية', rail: 'قطار', subway: 'مترو', colon: ': ', circular: 'دائري' },
+  fa: { bus: 'اتوبوس', tram: 'تراموا', trolleybus: 'ترولی‌باس', ebus: 'اتوبوس برقی', rail: 'قطار', subway: 'مترو', colon: ': ', circular: 'دایره‌ای' },
+  ps: { bus: 'بس', tram: 'ټرام', trolleybus: 'ټرولی‌بس', ebus: 'بریښنایی بس', rail: 'ریل', subway: 'میټرو', colon: ': ', circular: 'ګرد' },
+  ur: { bus: 'بس', tram: 'ٹرام', trolleybus: 'ٹرالی بس', ebus: 'الیکٹرک بس', rail: 'ٹرین', subway: 'میٹرو', colon: ': ', circular: 'دائرہ دار' },
+  hi: { bus: 'बस', tram: 'ट्राम', trolleybus: 'ट्रॉलीबस', ebus: 'इलेक्ट्रिक बस', rail: 'ट्रेन', subway: 'मेट्रो', colon: ': ', circular: 'गोलाकार' },
+  bn: { bus: 'বাস', tram: 'ট্রাম', trolleybus: 'ট্রলিবাস', ebus: 'বৈদ্যুতিক বাস', rail: 'ট্রেন', subway: 'মেট্রো', colon: ': ', circular: 'বৃত্তাকার' },
+  ne: { bus: 'बस', tram: 'ट्राम', trolleybus: 'ट्रलीबस', ebus: 'विद्युतीय बस', rail: 'रेल', subway: 'मेट्रो', colon: ': ', circular: 'गोलाकार' },
+  si: { bus: 'බස් රථය', tram: 'ට්‍රෑම්', trolleybus: 'ට්‍රොලිබස්', ebus: 'විදුලි බස්', rail: 'දුම්රිය', subway: 'මෙට්‍රෝ', colon: ': ', circular: 'වෘත්තාකාර' },
+  ta: { bus: 'பேருந்து', tram: 'டிராம்', trolleybus: 'ட்ரோலிபஸ்', ebus: 'மின்சார பேருந்து', rail: 'ரயில்', subway: 'மெட்ரோ', colon: ': ', circular: 'வட்டமான' },
   zh: { bus: '公交车', tram: '有轨电车', trolleybus: '无轨电车', ebus: '电动公交车', rail: '列车', subway: '地铁', colon: ': ', circular: '环线' },
-  ja: { bus: 'バス', tram: '路面電車', trolleybus: 'トロリーバス', colon: ': ', circular: '循環' },
-  ko: { bus: '버스', tram: '트램', trolleybus: '트롤리버스', colon: ': ', circular: '순환' },
+  ja: { bus: 'バス', tram: '路面電車', trolleybus: 'トロリーバス', ebus: '電気バス', rail: '列車', subway: '地下鉄', colon: ': ', circular: '循環' },
+  ko: { bus: '버스', tram: '트램', trolleybus: '트롤리버스', ebus: '전기버스', rail: '기차', subway: '지하철', colon: ': ', circular: '순환' },
+  vi: { bus: 'Xe buýt', tram: 'Tàu điện', trolleybus: 'Xe điện bánh hơi', ebus: 'Xe buýt điện', rail: 'Tàu hỏa', subway: 'Tàu điện ngầm', colon: ': ', circular: 'vòng tròn' },
+  th: { bus: 'รถประจำทาง', tram: 'รถราง', trolleybus: 'รถโทรลลี่บัส', ebus: 'รถบัสไฟฟ้า', rail: 'รถไฟ', subway: 'รถไฟใต้ดิน', colon: ': ', circular: 'วงกลม' },
+  lo: { bus: 'ລົດເມ', tram: 'ລົດລາງ', trolleybus: 'ລົດເມໄຟຟ້າ', ebus: 'ລົດເມໄຟຟ້າ', rail: 'ລົດໄຟ', subway: 'ລົດໄຟໃຕ້ດິນ', colon: ': ', circular: 'ວົງກົມ' },
+  km: { bus: 'រថយន្តក្រុង', tram: 'រថភ្លើងក្រុង', trolleybus: 'រថយន្តក្រុងអគ្គិសនី', ebus: 'រថយន្តក្រុងអគ្គិសនី', rail: 'រថភ្លើង', subway: 'រថភ្លើងក្រោមដី', colon: ': ', circular: 'វិលជុំ' },
+  my: { bus: 'ဘတ်စ်ကား', tram: 'ထရမ်း', trolleybus: 'ထရိုလီဘတ်စ်', ebus: 'လျှပ်စစ်ဘတ်စ်ကား', rail: 'ရထား', subway: 'မြေအောက်ရထား', colon: ': ', circular: 'ပတ်လမ်း' },
+  id: { bus: 'Bus', tram: 'Trem', trolleybus: 'Bus troli', ebus: 'Bus listrik', rail: 'Kereta api', subway: 'Kereta bawah tanah', colon: ': ', circular: 'melingkar' },
+  ms: { bus: 'Bas', tram: 'Trem', trolleybus: 'Bas troli', ebus: 'Bas elektrik', rail: 'Kereta api', subway: 'Metro', colon: ': ', circular: 'bulat' },
+  tl: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'Electric bus', rail: 'Tren', subway: 'Metro', colon: ': ', circular: 'pabilog' },
+  sw: { bus: 'Basi', tram: 'Tramu', trolleybus: 'Trolibasi', ebus: 'Basi la umeme', rail: 'Treni', subway: 'Metro', colon: ': ', circular: 'mviringo' },
+  am: { bus: 'አውቶቡስ', tram: 'ትራም', trolleybus: 'ትሮሊባስ', ebus: 'ኤሌክትሪክ አውቶቡስ', rail: 'ባቡር', subway: 'ሜትሮ', colon: ': ', circular: 'ክብ' },
+  so: { bus: 'Bas', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'Bas koronto', rail: 'Tareen', subway: 'Metro', colon: ': ', circular: 'wareeg' },
+  ha: { bus: 'Bas', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'Bas na lantarki', rail: 'Jirgin ƙasa', subway: 'Metro', colon: ': ', circular: "da'ira" },
+  rw: { bus: 'Bisi', tram: 'Tramu', trolleybus: 'Trolibisi', ebus: "Bisi y'amashanyarazi", rail: 'Gari ya moshi', subway: 'Metro', colon: ': ', circular: 'uruziga' },
+  mg: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'Bus elektrika', rail: 'Fiaran-dalamby', subway: 'Metro', colon: ': ', circular: 'boribory' },
+  af: { bus: 'Bus', tram: 'Trem', trolleybus: 'Trolleybus', ebus: 'Elektriese bus', rail: 'Trein', subway: 'Metro', colon: ': ', circular: 'sirkelvormig' },
+  ht: { bus: 'Bis', tram: 'Tram', trolleybus: 'Trolibis', ebus: 'Bis elektrik', rail: 'Tren', subway: 'Metro', colon: ': ', circular: 'sikilè' },
+  en: { bus: 'Bus', tram: 'Tram', trolleybus: 'Trolleybus', ebus: 'E-bus', rail: 'Train', subway: 'Subway', colon: ': ', circular: 'circular' },
 };
 
-/** Страна (ISO 3166-1 alpha-2) → язык автоназвания маршрута. */
+/**
+ * Страна (ISO 3166-1 alpha-2) → язык местного автоназвания маршрута.
+ * Для многоязычных стран выбран основной/наиболее распространённый местный язык.
+ */
 const COUNTRY_ROUTE_LANG: Record<string, string> = {
-  ru: 'ru', by: 'ru', kz: 'ru', kg: 'ru', uz: 'ru', tj: 'ru', md: 'ru',
-  ua: 'uk',
-  fr: 'fr', mc: 'fr', lu: 'fr',
-  de: 'de', at: 'de', li: 'de', ch: 'de',
-  es: 'es', mx: 'es', ar: 'es', co: 'es', cl: 'es', pe: 'es', ve: 'es', ec: 'es', gt: 'es', cu: 'es', bo: 'es', do: 'es', hn: 'es', py: 'es', sv: 'es', ni: 'es', cr: 'es', pa: 'es', uy: 'es', pr: 'es',
-  it: 'it', sm: 'it',
-  pt: 'pt', br: 'pt', ao: 'pt', mz: 'pt', cv: 'pt', gw: 'pt', tl: 'pt',
-  nl: 'nl', sr: 'nl',
-  pl: 'pl', cz: 'cs', sk: 'sk',
-  tr: 'tr', ro: 'ro', hu: 'hu', bg: 'bg', gr: 'el', cy: 'el',
-  se: 'sv', no: 'no', dk: 'da', fi: 'fi', is: 'en',
-  ee: 'et', lv: 'lv', lt: 'lt', hr: 'hr', rs: 'sr', si: 'sl', ba: 'hr', me: 'sr', mk: 'sr',
-  il: 'he', sa: 'ar', ae: 'ar', eg: 'ar', ma: 'ar', dz: 'ar', tn: 'ar', jo: 'ar', lb: 'ar', kw: 'ar', qa: 'ar', bh: 'ar', om: 'ar', ye: 'ar', iq: 'ar', sy: 'ar', ly: 'ar', sd: 'ar', ps: 'ar',
+  // СНГ и постсоветское пространство
+  ru: 'ru', by: 'be', kz: 'kk', kg: 'ky', uz: 'uz', tj: 'tg', tm: 'tk', md: 'ro', ua: 'uk',
+  am: 'hy', ge: 'ka', az: 'az',
+  ee: 'et', lv: 'lv', lt: 'lt',
+  // Европа
+  pl: 'pl', cz: 'cs', sk: 'sk', hu: 'hu', ro: 'ro', bg: 'bg', gr: 'el', cy: 'el', tr: 'tr',
+  de: 'de', at: 'de', ch: 'de', li: 'de', lu: 'lb',
+  fr: 'fr', mc: 'fr', be: 'nl', nl: 'nl',
+  gb: 'en', ie: 'ga', im: 'en', je: 'en', gg: 'en', gi: 'en',
+  se: 'sv', no: 'no', sj: 'no', dk: 'da', fi: 'fi', is: 'is', ax: 'sv', fo: 'da', gl: 'da',
+  es: 'es', pt: 'pt', ad: 'ca', it: 'it', sm: 'it', va: 'it', mt: 'mt',
+  al: 'sq', mk: 'mk', me: 'sr', rs: 'sr', ba: 'bs', hr: 'hr', si: 'sl', xk: 'sq',
+  // Азия
   cn: 'zh', tw: 'zh', hk: 'zh', mo: 'zh', sg: 'zh',
-  jp: 'ja', kr: 'ko',
+  jp: 'ja', kp: 'ko', kr: 'ko',
+  mn: 'mn', in: 'hi', pk: 'ur', bd: 'bn', lk: 'si', np: 'ne', bt: 'en', mv: 'en',
+  af: 'fa', ir: 'fa', iq: 'ar', sy: 'ar', lb: 'ar', jo: 'ar', il: 'he', ps: 'ar',
+  sa: 'ar', ae: 'ar', qa: 'ar', bh: 'ar', kw: 'ar', om: 'ar', ye: 'ar',
+  th: 'th', la: 'lo', kh: 'km', mm: 'my', my: 'ms', bn: 'ms',
+  id: 'id', ph: 'tl', tl: 'pt', vn: 'vi',
+  // Африка
+  ma: 'ar', dz: 'ar', tn: 'ar', ly: 'ar', eg: 'ar', sd: 'ar', mr: 'ar', ss: 'en', eh: 'ar',
+  et: 'am', er: 'en', dj: 'fr', so: 'so', ke: 'sw', ug: 'sw', tz: 'sw',
+  rw: 'rw', bi: 'fr', cd: 'fr', cg: 'fr', ga: 'fr', cm: 'fr', cf: 'fr', td: 'fr',
+  ne: 'fr', ng: 'ha', gh: 'en', ci: 'fr', lr: 'en', sl: 'en', gn: 'fr', gw: 'pt',
+  sn: 'fr', gm: 'en', cv: 'pt', ml: 'fr', bf: 'fr', bj: 'fr', tg: 'fr', gq: 'es',
+  re: 'fr', yt: 'fr', mq: 'fr', gp: 'fr', mf: 'fr', bl: 'fr', pm: 'fr', wf: 'fr', tf: 'fr',
+  ao: 'pt', mz: 'pt', zm: 'en', zw: 'en', mw: 'en', na: 'en', bw: 'en', za: 'en',
+  ls: 'en', sz: 'en', mg: 'mg', mu: 'en', sc: 'fr', km: 'fr', st: 'pt',
+  // Америка
+  us: 'en', ca: 'en', mx: 'es', gt: 'es', bz: 'en', sv: 'es', hn: 'es', ni: 'es',
+  cr: 'es', pa: 'es', cu: 'es', jm: 'en', ht: 'ht', do: 'es', pr: 'es',
+  bs: 'en', bb: 'en', tt: 'en', gd: 'en', lc: 'en', vc: 'en', dm: 'en', ag: 'en', kn: 'en',
+  ai: 'en', bm: 'en', io: 'en', ky: 'en', ms: 'en', tc: 'en', vg: 'en', vi: 'en',
+  aw: 'nl', bq: 'nl', cw: 'nl', sx: 'nl',
+  co: 'es', ve: 'es', gy: 'en', sr: 'nl', gf: 'fr', ec: 'es', pe: 'es',
+  bo: 'es', py: 'es', uy: 'es', ar: 'es', cl: 'es', fk: 'en', br: 'pt-br',
+  // Океания
+  au: 'en', nz: 'en', pg: 'en', fj: 'en', sb: 'en', vu: 'en', nc: 'fr', pf: 'fr',
+  ws: 'en', to: 'en', ki: 'en', tv: 'en', nr: 'en', pw: 'en', fm: 'en', mh: 'en',
+  ck: 'en', nu: 'en', tk: 'en', as: 'en', gu: 'en', mp: 'en',
+  aq: 'en', cc: 'en', cx: 'en', hm: 'en', nf: 'en', pn: 'en', sh: 'en', um: 'en', gs: 'en', bv: 'no',
 };
 
 /** Язык автоназвания по коду страны; без страны — русский (прежнее поведение), для незнакомых стран — английский. */
@@ -96,6 +170,18 @@ export function routeNameLanguageForCountry(countryCode: string | null | undefin
   if (!countryCode || !countryCode.trim()) return 'ru';
   const lang = COUNTRY_ROUTE_LANG[countryCode.trim().toLowerCase()];
   return lang && ROUTE_NAME_WORDS[lang] ? lang : 'en';
+}
+
+/** Название вида транспорта для автоназвания маршрута на заданном языке. */
+export function routeKindNameForLanguage(kind: RouteNameKind, language?: string): string {
+  const lang = language && ROUTE_NAME_WORDS[language] ? language : 'ru';
+  const words = ROUTE_NAME_WORDS[lang];
+  if (kind === 'tram') return words.tram;
+  if (kind === 'trolleybus') return words.trolleybus;
+  if (kind === 'subway') return words.subway ?? words.bus;
+  if (kind === 'rail') return words.rail ?? words.bus;
+  if (kind === 'ebus') return words.ebus ?? words.bus;
+  return words.bus;
 }
 
 /** Название по умолчанию: «Трамвай 5: откуда → куда» (или «Bus 5 : …» для подходящего языка/страны). */

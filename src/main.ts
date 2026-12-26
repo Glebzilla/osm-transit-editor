@@ -27,7 +27,7 @@ import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './ro
 import { gpxTrackBounds, parseGpxTrack, type GpxTrack } from './route/gpx';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
-import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteDraftMembers, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, routeNameLanguageForCountry, groupedRouteStopsForAccess, type RouteMeta, type StopAreaDraft } from './route/export';
+import { buildDisabledRoutesOsm, buildMastersOsm, buildRouteDraftMembers, buildRouteModificationOsm, buildRouteOsm, buildStopsOsm, defaultAreaTags, defaultPlatformTags, defaultRouteName, defaultStopTags, attachCreatedStopsToWays, buildCreatedNodesOsm, downloadOsm, mergeOsm, orderRouteStops, refinedPlatformTags, refinedStopTags, routeNameLanguageForCountry, routeKindNameForLanguage, groupedRouteStopsForAccess, type RouteMeta, type StopAreaDraft } from './route/export';
 import {
   buildSplitOsm,
   buildSplitPlan,
@@ -8926,7 +8926,7 @@ function buildCopyTags(relation: OsmRelation, props: RoutePropEdits | undefined)
     else delete tags.roundtrip;
     const name = tags.name ?? '';
     if (name.includes(': ')) {
-      tags.name = ROUTE_PROP_KIND_LABELS[props.kind] + (ref ? ' ' + ref : '') + name.slice(name.indexOf(': '));
+      tags.name = routeKindNameForLanguage(props.kind, routeNameLanguage()) + (ref ? ' ' + ref : '') + name.slice(name.indexOf(': '));
     } else if (!name && ref) {
       tags.name = defaultRouteName({
         ref,
@@ -17307,7 +17307,7 @@ function applyRoutePropEdits(tags: Record<string, string>, relation: OsmRelation
   const name = tags.name ?? '';
   if ((props.kind !== origKind || ref !== origRef) && name.includes(': ')) {
     const colon = name.indexOf(': ');
-    tags.name = ROUTE_PROP_KIND_LABELS[props.kind] + (ref ? ' ' + ref : '') + name.slice(colon);
+    tags.name = routeKindNameForLanguage(props.kind, routeNameLanguage()) + (ref ? ' ' + ref : '') + name.slice(colon);
   }
 }
 
