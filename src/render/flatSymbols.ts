@@ -635,9 +635,10 @@ export function buildFlatSymbolData(data: OsmData, season: Season, options?: { d
   }
 
   // В виде из кабины лес/аллеи/кусты рисуются заметно гуще (больше деревьев на ту же площадь).
-  let forestBudget = denseForest ? 3200 : 600;
-  let scrubBudget = denseForest ? 900 : 500;
-  let rowBudget = denseForest ? 2400 : 750;
+  // В кабине лес должен быть реально густым: ~5–10 м между деревьями (≈55 м² на дерево).
+  let forestBudget = denseForest ? 12000 : 600;
+  let scrubBudget = denseForest ? 1400 : 500;
+  let rowBudget = denseForest ? 3200 : 750;
 
   for (const way of data.ways.values()) {
     const t = way.tags;
@@ -651,11 +652,11 @@ export function buildFlatSymbolData(data: OsmData, season: Season, options?: { d
       const coords = wayCoords(way, data);
       if (coords.length < 2) continue;
       let acc = 0;
-      let nextAt = denseForest ? 3 : 6;
+      let nextAt = denseForest ? 5 : 6;
       let count = 0;
-      const rowStepBase = denseForest ? 6 : 12;
-      const rowStepVar = denseForest ? 4 : 6;
-      const rowMax = denseForest ? 320 : 140;
+      const rowStepBase = denseForest ? 5 : 12;
+      const rowStepVar = denseForest ? 5 : 6;
+      const rowMax = denseForest ? 420 : 140;
       for (let i = 1; i < coords.length && rowBudget > 0; i++) {
         const a = coords[i - 1]; const b = coords[i];
         const segLen = Math.hypot((b[0] - a[0]) * 111320 * Math.cos(a[1] * Math.PI / 180), (b[1] - a[1]) * 110540);
@@ -683,7 +684,7 @@ export function buildFlatSymbolData(data: OsmData, season: Season, options?: { d
       if (Math.hypot((last[0] - first[0]) * 111320 * Math.cos(first[1] * Math.PI / 180), (last[1] - first[1]) * 110540) > 2) continue;
       const area = ringAreaM2(coords);
       // Плотнее примерно на треть (+31%): 5100 / 1.31 ≈ 3900; потолок и общий запас тоже ×1.31–1.33.
-      const target = Math.max(1, Math.min(denseForest ? 90 : 20, Math.round(area / (denseForest ? 750 : 3900))));
+      const target = Math.max(1, Math.min(denseForest ? 650 : 20, Math.round(area / (denseForest ? 55 : 3900))));
       const points = sampleInsideRing(coords, Math.min(target, forestBudget), 'f' + way.id);
       const leafType = (t.leaf_type ?? '').toLowerCase();
       const fallback: 'broad' | 'mixed' | 'conifer' = leafType === 'needleleaved' ? 'conifer' : leafType === 'broadleaved' ? 'broad' : 'mixed';
