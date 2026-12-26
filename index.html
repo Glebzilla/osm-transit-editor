@@ -655,7 +655,13 @@
     <button id="pb-pause" type="button" class="pb-btn pb-pause" title="Пауза / продолжить">⏸</button>
     <button id="pb-stop" type="button" class="pb-btn pb-stop" title="Закончить запись / просмотр">⏹</button>
     <button id="drive-manual-toggle" type="button" class="pb-btn hidden" title="Переключить автоматическое движение и движение с зажатыми W/A/S/D">Ручн.</button>
-    <button id="drive-add-stop-btn" type="button" class="pb-btn hidden" title="Пока автобус стоит: добавить новую платформу и stop_position">➕ Остановка</button>
+    <span id="drive-add-stop-wrap" class="pb-add-stop-wrap">
+      <button id="drive-add-stop-btn" type="button" class="pb-btn hidden" aria-label="Добавить остановку">➕ Остановка</button>
+      <div id="drive-add-stop-pop" class="pb-pop hidden" role="dialog" aria-label="Добавление остановки">
+        <div id="drive-add-stop-pop-text" class="pb-pop-text"></div>
+        <button id="drive-add-stop-pop-manual" type="button" class="pb-btn pb-pop-btn hidden">Ручн.</button>
+      </div>
+    </span>
     <span class="pb-sep" aria-hidden="true"></span>
     <button type="button" class="pb-btn pb-speed" data-speed="1" title="Скорость ×1">×1</button>
     <button type="button" class="pb-btn pb-speed active" data-speed="4" title="Скорость ×4">×4</button>

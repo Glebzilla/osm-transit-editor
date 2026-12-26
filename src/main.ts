@@ -2062,7 +2062,7 @@ const routeCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'bas
 let pendingPlatformForStop: StopCandidate | null = null;
 let pendingStopForPlatform: ExistingPlatformSel | null = null;
 type PlatformStopChoice = 'auto' | 'manual' | 'skip' | { existingStopId: number };
-type PlatformStopContextKind = 'simple' | 'freeEdit' | 'routeStopsEdit';
+type PlatformStopContextKind = 'simple' | 'freeEdit' | 'routeStopsEdit' | 'newRoute';
 interface PlatformStopContext {
   kind: PlatformStopContextKind;
   relationId?: number;
@@ -2079,6 +2079,7 @@ let pendingStopForDraftPlatform: CreatedPlatformNode | null = null;
 let pendingPlatformStopContext: PlatformStopContext | null = null;
 let platformStopModalResolve: ((choice: PlatformStopChoice) => void) | null = null;
 let drivingAddPlatformPending = false;
+let drivingAddStopPopPinned = false;
 
 function captureFreeStopEditSnapshot(): FreeStopEditSnapshot {
   return {
@@ -6484,6 +6485,8 @@ interface RouteNewStopDraft {
   forStopLabel?: string;
   /** Свободное редактирование/перерисовка: платформа + выбор stop_position. */
   freeEdit?: boolean;
+  /** Новый маршрут: остановка добавляется прямо в черновик. */
+  newRoute?: boolean;
   beforeSnap?: FreeStopEditSnapshot;
 }
 let routeNewStopDraft: RouteNewStopDraft | null = null;
@@ -16650,7 +16653,7 @@ function handleExistingStopForNewPlatform(platform: CreatedPlatformNode, stopId:
   const label = stop?.label || stopLabelForModify(stopId) || platform.name;
   ensureStopAreaForResolvedPair(stopId, { type: 'node', id: platform.tempId }, label);
   platform.stopId = stopId;
-  if (context.kind === 'freeEdit') {
+  if (context.kind === 'freeEdit' || context.kind === 'newRoute') {
     if (!stopPoint || !isStopPointOnEditedRoute(context.relationId, stopPoint)) {
       renderCreatedStops();
       render();
@@ -16702,7 +16705,7 @@ function autoPlaceStopForDraftPlatform(platform: CreatedPlatformNode, context?: 
   let attachWay: CreatedStop['attachWay'] | undefined;
   let mode: CreatedStop['mode'] | undefined = platform.mode;
   let onRoute = false;
-  if (ctx.kind === 'freeEdit' || ctx.kind === 'routeStopsEdit') {
+  if (ctx.kind === 'freeEdit' || ctx.kind === 'routeStopsEdit' || ctx.kind === 'newRoute') {
     const near = freeRouteLineProjection(relationId, anchor);
     if (near && near.dist <= ROUTE_STOPS_EDIT_CORRIDOR_M) {
       point = near.point;
@@ -16744,7 +16747,7 @@ function autoPlaceStopForDraftPlatform(platform: CreatedPlatformNode, context?: 
   if (!point) return;
   const created = createStopPositionForDraftPlatform(platform, point, { attachWay, mode });
   if (!created) return;
-  if (ctx.kind === 'freeEdit') {
+  if (ctx.kind === 'freeEdit' || ctx.kind === 'newRoute') {
     if (onRoute) {
       appendPlatformStopToEditDraft(platform, routeDraftStopMemberForCreated(created));
       finalizePlatformContextHistory(ctx, platform, 'Платформа «' + platform.name + '» и stop_position поставлены автоматически и добавлены в маршрут');
@@ -16790,7 +16793,7 @@ function completePlatformStopChoice(platform: CreatedPlatformNode, choice: Platf
     return;
   }
   if (choice === 'skip') {
-    if (context.kind === 'freeEdit' || context.kind === 'routeStopsEdit') {
+    if (context.kind === 'freeEdit' || context.kind === 'routeStopsEdit' || context.kind === 'newRoute') {
       renderCreatedStops();
       render();
       finalizePlatformContextHistory(context, platform, 'Платформа «' + platform.name + '» создана без stop_position и в маршрут не добавлена');
@@ -16817,7 +16820,7 @@ function completeManualStopForDraftPlatform(click: { lng: number; lat: number })
   pendingPlatformStopContext = null;
   map.getCanvas().style.cursor = '';
   updateActiveStop(map, null, null);
-  if (context.kind === 'freeEdit') {
+  if (context.kind === 'freeEdit' || context.kind === 'newRoute') {
     if (isStopPointOnEditedRoute(context.relationId, point)) {
       appendPlatformStopToEditDraft(platform, routeDraftStopMemberForCreated(created));
       finalizePlatformContextHistory(context, platform, 'Платформа «' + platform.name + '» и stop_position добавлены в маршрут вручную');
@@ -19587,6 +19590,40 @@ function askDraftChoice(wayCount: number, stopCount: number): Promise<'continue'
   });
 }
 
+function syncDriveAddStopPop(): void {
+  const on = !!drive && driving;
+  const wrap = document.getElementById('drive-add-stop-wrap');
+  const pop = document.getElementById('drive-add-stop-pop');
+  if (wrap) wrap.classList.toggle('hidden', !on);
+  if (!on || !pop) {
+    if (pop) pop.classList.add('hidden');
+    if (!on) drivingAddStopPopPinned = false;
+    return;
+  }
+  const manual = !!drive?.isManualMode();
+  const standing = !!drive?.isStandingForAddStop();
+  const text = document.getElementById('drive-add-stop-pop-text');
+  if (text) {
+    text.textContent = !manual
+      ? 'Чтобы добавить остановку, переключитесь на ручное управление.'
+      : !standing
+        ? 'Отпустите W, чтобы автобус остановился, затем нажмите «Остановка».'
+        : 'Нажмите «Остановка» и кликните на карте место платформы.';
+  }
+  const popManualBtn = document.getElementById('drive-add-stop-pop-manual') as HTMLButtonElement | null;
+  if (popManualBtn) popManualBtn.classList.toggle('hidden', manual);
+}
+function showDriveAddStopPop(pin = false): void {
+  if (!drive || !driving) return;
+  if (pin) drivingAddStopPopPinned = true;
+  syncDriveAddStopPop();
+  document.getElementById('drive-add-stop-pop')?.classList.remove('hidden');
+}
+function hideDriveAddStopPop(force = false): void {
+  if (drivingAddStopPopPinned && !force) return;
+  drivingAddStopPopPinned = false;
+  document.getElementById('drive-add-stop-pop')?.classList.add('hidden');
+}
 function updateDriveControls(): void {
   const on = !!drive && driving;
   const manualBtn = document.getElementById('drive-manual-toggle') as HTMLButtonElement | null;
@@ -19600,10 +19637,10 @@ function updateDriveControls(): void {
   }
   const addStopBtn = document.getElementById('drive-add-stop-btn') as HTMLButtonElement | null;
   if (addStopBtn) {
-    const canAdd = on && !!(routeModification || routeRedraw) && !!drive?.isStandingForAddStop();
-    addStopBtn.classList.toggle('hidden', !canAdd);
-    addStopBtn.disabled = !canAdd;
+    addStopBtn.classList.toggle('hidden', !on);
+    addStopBtn.disabled = false;
   }
+  syncDriveAddStopPop();
   const junction = drive?.hasJunction() ?? false;
   (document.getElementById('turn-w') as HTMLButtonElement).disabled = !on || !junction;
   (document.getElementById('turn-a') as HTMLButtonElement).disabled = !on || !junction;
@@ -19615,6 +19652,20 @@ function updateDriveControls(): void {
   if (stopSkip) stopSkip.disabled = !on;
   // Нижняя кнопка «⏹» должна становиться активной сразу после старта/продолжения записи.
   syncPlaybackBar();
+}
+
+function toggleDriveManualMode(force?: boolean): void {
+  if (!drive || !driving) return;
+  const next = force ?? !drive.isManualMode();
+  drive.setManualMode(next);
+  drive.setManualForward(false);
+  drive.setManualTurn(null);
+  if (!next) drivingAddStopPopPinned = false;
+  updateDriveControls();
+  setDriveStatus(next
+    ? 'Ручное движение: удерживайте W — движение с постоянной скоростью, отпустите — остановка'
+    : 'Автоматическое движение');
+  if (!next) hideDriveAddStopPop(true);
 }
 
 function memberRole(member: RouteStop): string {
@@ -20729,8 +20780,8 @@ function cancelRouteNewStopModal(): void {
 function confirmRouteNewStopModal(): void {
   const draftData = routeNewStopDraft;
   if (!draftData) return;
-  const relation = data.relations.get(draftData.relationId);
-  if (!relation) {
+  const relation = draftData.newRoute ? undefined : data.relations.get(draftData.relationId);
+  if (!draftData.newRoute && !relation) {
     cancelRouteNewStopModal();
     return;
   }
@@ -20739,7 +20790,7 @@ function confirmRouteNewStopModal(): void {
   const nameInput = document.getElementById('route-new-stop-name') as HTMLInputElement | null;
   const fallbackName = draftData.forStopLabel || ('Новая платформа ' + (createdPlatforms.length + 1));
   const name = nameInput?.value.trim() || draftData.forStopLabel || routeStopsNewStopName.trim() || fallbackName;
-  const relMode = routeMode(relation);
+  const relMode = relation ? routeMode(relation) : recordingKind();
   const mode: CreatedStop['mode'] = relMode === 'subway' ? 'rail' : (relMode === 'tram' || relMode === 'trolleybus' || relMode === 'rail' ? relMode : 'bus');
   const base = rptEnabled ? refinedPlatformTags(name, mode) : defaultPlatformTags(name, mode);
   const altTags = readAltNamesFromRows(document.getElementById('route-new-stop-alts'));
@@ -20776,7 +20827,13 @@ function confirmRouteNewStopModal(): void {
     renderStopEdit();
     updateExportButton();
     scheduleLocalDraftSave();
-    startPlatformStopChoice(platform, { kind: 'freeEdit', relationId: relation.id, beforeSnap });
+    startPlatformStopChoice(platform, draftData.newRoute
+      ? { kind: 'newRoute' }
+      : { kind: 'freeEdit', relationId: relation!.id, beforeSnap });
+    return;
+  }
+  if (!relation) {
+    cancelRouteNewStopModal();
     return;
   }
   if (draftData.forStopId !== undefined) {
@@ -29244,25 +29301,45 @@ function bindUi(): void {
     ?.addEventListener('click', () => void quickJump());
   // Нижняя панель управления: пауза и скорость для всех режимов.
   document.getElementById('drive-manual-toggle')?.addEventListener('click', () => {
-    if (!drive || !driving) return;
-    const next = !drive.isManualMode();
-    drive.setManualMode(next);
-    drive.setManualForward(false);
-    drive.setManualTurn(null);
-    updateDriveControls();
-    setDriveStatus(next
-      ? 'Ручное движение: удерживайте W — движение с постоянной скоростью, отпустите — остановка'
-      : 'Автоматическое движение');
+    toggleDriveManualMode();
   });
   document.getElementById('drive-add-stop-btn')?.addEventListener('click', () => {
-    if (!drive || !driving || !(routeModification || routeRedraw)) return;
+    if (!drive || !driving) return;
+    if (!drive.isManualMode()) {
+      showDriveAddStopPop(true);
+      setDriveStatus('Чтобы добавить остановку, переключитесь на ручное управление');
+      return;
+    }
     if (!drive.isStandingForAddStop()) {
+      showDriveAddStopPop(true);
       setDriveStatus('Остановите автобус (отпустите W), чтобы добавить платформу и остановку');
       return;
     }
+    hideDriveAddStopPop(true);
     drivingAddPlatformPending = true;
     map.getCanvas().style.cursor = 'crosshair';
     setDriveStatus('Кликните на карте место платформы (навес/остановочная площадка) · Esc — отмена');
+  });
+  document.getElementById('drive-add-stop-pop-manual')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleDriveManualMode(true);
+    if (drive && driving) {
+      syncDriveAddStopPop();
+      document.getElementById('drive-add-stop-pop')?.classList.remove('hidden');
+    }
+  });
+  const addStopWrapEl = document.getElementById('drive-add-stop-wrap');
+  addStopWrapEl?.addEventListener('mouseenter', () => showDriveAddStopPop(false));
+  addStopWrapEl?.addEventListener('mouseleave', () => hideDriveAddStopPop(false));
+  addStopWrapEl?.addEventListener('focusin', () => showDriveAddStopPop(false));
+  addStopWrapEl?.addEventListener('focusout', (event) => {
+    const next = event.relatedTarget as Node | null;
+    if (!next || !addStopWrapEl.contains(next)) hideDriveAddStopPop(false);
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!drivingAddStopPopPinned) return;
+    if (addStopWrapEl && event.target instanceof Node && addStopWrapEl.contains(event.target)) return;
+    hideDriveAddStopPop(true);
   });
   document.getElementById('pb-pause')?.addEventListener('click', () => togglePlaybackPause());
   document.getElementById('pb-stop')?.addEventListener('click', () => {
@@ -30116,11 +30193,13 @@ function bindUi(): void {
       drivingAddPlatformPending = false;
       map.getCanvas().style.cursor = '';
       const relId = routeModification?.relationId ?? routeRedraw?.relationId ?? null;
-      if (relId === null) return;
+      if (relId === null && !draft) return;
       const lng = event.lngLat.lng;
       const lat = event.lngLat.lat;
       routeNewStopBoard = '';
-      routeNewStopDraft = { relationId: relId, click: [lng, lat], stopPoint: [lng, lat], freeEdit: true };
+      routeNewStopDraft = relId === null
+        ? { relationId: 0, click: [lng, lat], stopPoint: [lng, lat], freeEdit: true, newRoute: true }
+        : { relationId: relId, click: [lng, lat], stopPoint: [lng, lat], freeEdit: true };
       openRouteNewStopModal(lng, lat, { name: 'Платформа ' + (createdPlatforms.length + 1) });
       setDriveStatus('Настройте платформу и нажмите «Создать», затем выберите stop_position');
       return;
