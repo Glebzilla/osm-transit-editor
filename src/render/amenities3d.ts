@@ -571,8 +571,8 @@ export class StopAmenities3DLayer implements CustomLayerInterface {
           this.box(g, 0.72, 0.09, 0.07, -0.28, 2.95, rz, this.glow(0x4dd8ff));
           this.box(g, 0.16, 0.16, 0.09, 0.56, 3.36, fz, this.glow(0xff3b30));
         } else if (kind === 'delay') {
-          // «Задержки»: чёрный экран с оранжевой, красной и жёлтой строками.
-          this.box(g, 1.48, 0.76, 0.05, 0, 3.15, sz, this.lambert(0x05070a));
+          // «Задержки»: белый экран с оранжевой, красной и жёлтой строками.
+          this.box(g, 1.48, 0.76, 0.05, 0, 3.15, sz, this.glow(0xffffff));
           this.box(g, 1.04, 0.12, 0.07, -0.14, 3.36, rz, this.glow(0xffa53d));
           this.box(g, 0.90, 0.10, 0.07, -0.21, 3.15, rz, this.glow(0xff5a4d));
           this.box(g, 0.66, 0.09, 0.07, -0.33, 2.95, rz, this.glow(0xffe14d));
