@@ -236,6 +236,10 @@ const map = (use2D
     zoom: startupZoom,
     pitch: 55,
     bearing: -24,
+    // Эти лимиты должны быть заданы ДО разбора hash: иначе хэш с pitch 84°
+    // (вид из кабины) не проходит _isValidHash и карта сбрасывается в Казань.
+    maxPitch: 85,
+    maxZoom: 25,
     attributionControl: false,
     // координаты, зум и углы вида в адресе: #zoom/lat/lon/bearing/pitch
     hash: true,
