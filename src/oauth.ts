@@ -129,11 +129,13 @@ function waitForOsmPopup(popup: Window, expectedState: string): Promise<OsmUser>
   return new Promise<OsmUser>((resolve, reject) => {
     let done = false;
     let poll = 0;
+    let timeoutTimer = 0;
     const cleanup = (): void => {
       window.removeEventListener('message', onMessage);
       window.removeEventListener('storage', onStorage);
       if (poll) window.clearInterval(poll);
-      try { localStorage.removeItem(PENDING_KEY); } catch { /* ignore */ }
+      if (timeoutTimer) window.clearTimeout(timeoutTimer);
+      try { localStorage.removeItem(PENDING_KEY); localStorage.removeItem(RESULT_KEY); } catch { /* ignore */ }
       try { if (!popup.closed) popup.close(); } catch { /* ignore */ }
     };
     const finish = (fn: () => void): void => {
@@ -175,15 +177,16 @@ function waitForOsmPopup(popup: Window, expectedState: string): Promise<OsmUser>
     };
     window.addEventListener('message', onMessage);
     window.addEventListener('storage', onStorage);
+    // Не reject-им по popup.closed: при строгих политикам (COOP) ссылка на окно может
+    // считаться закрытой, пока пользователь ещё вводит пароль на osm.org. Ждём результат
+    // в localStorage до таймаута; окно-попап закрывается само после callback.
+    timeoutTimer = window.setTimeout(() => {
+      finish(() => reject(new Error('Время ожидания входа через OpenStreetMap истекло — попробуйте ещё раз')));
+    }, 10 * 60 * 1000);
     poll = window.setInterval(() => {
       if (done) return;
       const stored = readStored();
-      if (stored) { handle(stored); return; }
-      if (popup.closed) {
-        const late = readStored();
-        if (late) { handle(late); return; }
-        finish(() => reject(new Error('Вход через OpenStreetMap отменён')));
-      }
+      if (stored) handle(stored);
     }, 400);
   });
 }

@@ -169,7 +169,7 @@ function pickStartupCity(): StartupCity | null {
   // Случайный город выбираем, только если ссылка не задаёт конкретный объект/область.
   // Безобидные параметры вроде mode/fleet/2d/lang/test не должны сбрасывать выбор на Казань.
   const params = new URLSearchParams(window.location.search);
-  const explicit = ['rel', 'edit', 'view', 'stop', 'platform', 'node', 'way', 'area', 'bbox', 'lat', 'lon', 'q'];
+  const explicit = ['rel', 'edit', 'view', 'stop', 'platform', 'node', 'way', 'area', 'bbox', 'lat', 'lon', 'q', 'code', 'state', 'error'];
   if (explicit.some((key) => params.has(key))) return null;
   try {
     if (localStorage.getItem('otc.localDraft.v1')) return null;
