@@ -3298,8 +3298,7 @@ async function ensurePartialRelationById(id: number, options?: { silent?: boolea
       let relation = data.relations.get(id);
       if (!relation) return;
       const wayMembers = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role));
-      const stopMembers = relation.members.filter((member) => member.type === 'node' && isStopRole(member.role));
-      const platformMembers = relation.members.filter((member) => member.type === 'node' && isPlatformMemberRole(member.role));
+      const platformWayMembers = relation.members.filter((member) => member.type === 'way' && isPlatformMemberRole(member.role));
       const missingWays = new Set<number>();
       const addWay = (wayId: number): void => {
         if (wayId > 0 && !data.ways.has(wayId)) missingWays.add(wayId);
@@ -3309,6 +3308,8 @@ async function ensurePartialRelationById(id: number, options?: { silent?: boolea
         addWay(wayMembers[0].ref);
         if (wayMembers.length > 1) addWay(wayMembers[wayMembers.length - 1].ref);
       }
+      // Платформы-линии — нужны для подписей/пар остановок даже при неполной загрузке путей.
+      for (const member of platformWayMembers) addWay(member.ref);
       const missingNodes = new Set<number>();
       let changed = false;
       for (const batch of chunkIdList([...missingWays], 500)) {
@@ -3333,17 +3334,13 @@ async function ensurePartialRelationById(id: number, options?: { silent?: boolea
           }
         });
       }
-      // Крайние остановки/платформы
-      const endpointNodes: number[] = [];
-      const firstStop = stopMembers[0];
-      const lastStop = stopMembers[stopMembers.length - 1];
-      if (firstStop) endpointNodes.push(firstStop.ref);
-      if (lastStop && lastStop.ref !== firstStop?.ref) endpointNodes.push(lastStop.ref);
-      const firstPlatform = platformMembers[0];
-      const lastPlatform = platformMembers[platformMembers.length - 1];
-      if (firstPlatform) endpointNodes.push(firstPlatform.ref);
-      if (lastPlatform && lastPlatform.ref !== firstPlatform?.ref) endpointNodes.push(lastPlatform.ref);
-      for (const nodeId of endpointNodes) {
+      // Все остановки и платформы-точки отношения (не только крайние): иначе в списке
+      // остановок маршрута при неполной загрузке показывались бы голые id вместо названий,
+      // а остановки на карте не отображались бы.
+      for (const member of relation.members) {
+        if (member.type !== 'node') continue;
+        if (!isStopRole(member.role) && !isPlatformMemberRole(member.role)) continue;
+        const nodeId = member.ref;
         if (nodeId > 0 && (!data.nodes.has(nodeId) || Object.keys(data.nodes.get(nodeId)?.tags ?? {}).length === 0)) {
           missingNodes.add(nodeId);
         }
