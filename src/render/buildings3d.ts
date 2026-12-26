@@ -233,8 +233,10 @@ export class Buildings3DLayer implements CustomLayerInterface {
       let tri;
       try { tri = buildTriangles([poly], h, tags); } catch { continue; }
       const hash = hashId(way.id);
-      const wall = parseColor(tags['building:colour'] ?? tags.colour) ?? WALL_PALETTE[hash % WALL_PALETTE.length];
-      const roof = parseColor(tags['roof:colour']) ?? (tags['roof:colour'] ? wall : ROOF_PALETTE[(hash >>> 4) % ROOF_PALETTE.length]);
+      // В виде из кабины все дома «ледяные», исходные цвета OSM не используем.
+      const wall = WALL_PALETTE[hash % WALL_PALETTE.length];
+      const roof = ROOF_PALETTE[(hash >>> 4) % ROOF_PALETTE.length];
+      void parseColor;
       const append = (arr: number[], hex: number): void => {
         const verts = Math.floor(arr.length / 3);
         if (verts === 0) return;
