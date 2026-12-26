@@ -434,6 +434,21 @@ interface FlatProps extends Record<string, unknown> {
   icon: string;
   h: number;
   cat: string;
+  /** Направление фонаря/стрелы в градусах от севера (0–360), если задано тегом. */
+  dir?: number;
+}
+
+/** Направление из тегов light:direction / lamp:direction / direction (градусы или румб). */
+function parseLampDirection(tags: Record<string, string>): number | undefined {
+  const raw = (tags['light:direction'] ?? tags['lamp:direction'] ?? tags.direction ?? '').trim().toLowerCase();
+  if (!raw) return undefined;
+  const num = parseFloat(raw.replace(',', '.'));
+  if (Number.isFinite(num)) return ((num % 360) + 360) % 360;
+  const compass: Record<string, number> = {
+    n: 0, ne: 45, e: 90, se: 135, s: 180, sw: 225, w: 270, nw: 315,
+    'с': 0, 'св': 45, 'в': 90, 'юв': 135, 'ю': 180, 'юз': 225, 'з': 270, 'сз': 315,
+  };
+  return compass[raw];
 }
 
 function hash32(text: string): number {
@@ -567,7 +582,8 @@ function emptyFC(): FeatureCollection {
   return { type: 'FeatureCollection', features: [] };
 }
 
-export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolData {
+export function buildFlatSymbolData(data: OsmData, season: Season, options?: { denseForest?: boolean }): FlatSymbolData {
+  const denseForest = !!options?.denseForest;
   const high: Feature[] = [];
   const veg: Feature[] = [];
   const pushPoint = (arr: Feature[], lon: number, lat: number, props: FlatProps): void => {
@@ -587,7 +603,11 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
       else if (src.includes('sodium') || colour === 'orange' || colour === 'yellow') icon = 'flat-lamp-sodium';
       const mount = (t.lamp_mount ?? t.support ?? '').toLowerCase();
       const defaultH = mount === 'high_mast' ? 30 : 9;
-      pushPoint(high, node.lon, node.lat, { icon, h: parseHeightTag(t, defaultH, 2, 80), cat: 'lamp' });
+      const lampDir = parseLampDirection(t);
+      pushPoint(high, node.lon, node.lat, {
+        icon, h: parseHeightTag(t, defaultH, 2, 80), cat: 'lamp',
+        ...(lampDir !== undefined ? { dir: lampDir } : {}),
+      });
     } else if (t.man_made === 'antenna') {
       pushPoint(high, node.lon, node.lat, { icon: 'flat-antenna', h: parseHeightTag(t, 8, 1.5, 80), cat: 'tall' });
     } else if (t.man_made === 'mast' || t.man_made === 'communication_mast') {
@@ -614,9 +634,10 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
     }
   }
 
-  let forestBudget = 600;
-  let scrubBudget = 500;
-  let rowBudget = 750;
+  // В виде из кабины лес/аллеи/кусты рисуются заметно гуще (больше деревьев на ту же площадь).
+  let forestBudget = denseForest ? 3200 : 600;
+  let scrubBudget = denseForest ? 900 : 500;
+  let rowBudget = denseForest ? 2400 : 750;
 
   for (const way of data.ways.values()) {
     const t = way.tags;
@@ -630,13 +651,16 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
       const coords = wayCoords(way, data);
       if (coords.length < 2) continue;
       let acc = 0;
-      let nextAt = 6;
+      let nextAt = denseForest ? 3 : 6;
       let count = 0;
+      const rowStepBase = denseForest ? 6 : 12;
+      const rowStepVar = denseForest ? 4 : 6;
+      const rowMax = denseForest ? 320 : 140;
       for (let i = 1; i < coords.length && rowBudget > 0; i++) {
         const a = coords[i - 1]; const b = coords[i];
         const segLen = Math.hypot((b[0] - a[0]) * 111320 * Math.cos(a[1] * Math.PI / 180), (b[1] - a[1]) * 110540);
         if (segLen <= 0.01) continue;
-        while (nextAt <= acc + segLen && rowBudget > 0 && count < 140) {
+        while (nextAt <= acc + segLen && rowBudget > 0 && count < rowMax) {
           const frac = (nextAt - acc) / segLen;
           const lon = a[0] + (b[0] - a[0]) * frac;
           const lat = a[1] + (b[1] - a[1]) * frac;
@@ -644,7 +668,7 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
           pushPoint(veg, lon, lat, { icon: tree.icon, h: tree.h, cat: 'tree_row' });
           rowBudget--;
           count++;
-          nextAt += 12 + ((wayHash + count * 7) % 6);
+          nextAt += rowStepBase + ((wayHash + count * 7) % rowStepVar);
         }
         acc += segLen;
       }
@@ -659,7 +683,7 @@ export function buildFlatSymbolData(data: OsmData, season: Season): FlatSymbolDa
       if (Math.hypot((last[0] - first[0]) * 111320 * Math.cos(first[1] * Math.PI / 180), (last[1] - first[1]) * 110540) > 2) continue;
       const area = ringAreaM2(coords);
       // Плотнее примерно на треть (+31%): 5100 / 1.31 ≈ 3900; потолок и общий запас тоже ×1.31–1.33.
-      const target = Math.max(1, Math.min(20, Math.round(area / 3900)));
+      const target = Math.max(1, Math.min(denseForest ? 90 : 20, Math.round(area / (denseForest ? 750 : 3900))));
       const points = sampleInsideRing(coords, Math.min(target, forestBudget), 'f' + way.id);
       const leafType = (t.leaf_type ?? '').toLowerCase();
       const fallback: 'broad' | 'mixed' | 'conifer' = leafType === 'needleleaved' ? 'conifer' : leafType === 'broadleaved' ? 'broad' : 'mixed';

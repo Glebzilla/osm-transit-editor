@@ -38,6 +38,61 @@ function hashId(id: number): number {
 
 interface BuildingRecord { way: OsmWay; coords: Array<[number, number]>; }
 
+function pushGeomColor(colors: number[], hex: number, count: number): void {
+  const c = new THREE.Color(hex);
+  for (let i = 0; i < count; i++) colors.push(c.r, c.g, c.b);
+}
+
+/** Призма (цилиндр) между точками a и b в локальных координатах (восток, высота, север). */
+function addGeomPrism(pos: number[], colors: number[], a: [number, number, number], b: [number, number, number], radius: number, sides: number, hex: number): void {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const len = dir.length();
+  if (len < 1e-4) return;
+  dir.multiplyScalar(1 / len);
+  const helperVec = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const u = new THREE.Vector3().crossVectors(dir, helperVec).normalize();
+  const v = new THREE.Vector3().crossVectors(dir, u).normalize();
+  const ring = (t: number): Array<[number, number, number]> => {
+    const cx = a[0] + (b[0] - a[0]) * t;
+    const cy = a[1] + (b[1] - a[1]) * t;
+    const cz = a[2] + (b[2] - a[2]) * t;
+    const pts: Array<[number, number, number]> = [];
+    for (let i = 0; i < sides; i++) {
+      const ang = (i / sides) * Math.PI * 2;
+      const ca = Math.cos(ang) * radius;
+      const sa = Math.sin(ang) * radius;
+      pts.push([cx + u.x * ca + v.x * sa, cy + u.y * ca + v.y * sa, cz + u.z * ca + v.z * sa]);
+    }
+    return pts;
+  };
+  const r0 = ring(0);
+  const r1 = ring(1);
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides;
+    const p = r0[i], q = r0[j], s = r1[j], w = r1[i];
+    pos.push(...p, ...q, ...s, ...p, ...s, ...w);
+    pushGeomColor(colors, hex, 6);
+  }
+}
+
+/** Октаэдр-лампочка. */
+function addGeomOcta(pos: number[], colors: number[], cx: number, cy: number, cz: number, r: number, hex: number): void {
+  const px: [number, number, number] = [cx + r, cy, cz];
+  const nx: [number, number, number] = [cx - r, cy, cz];
+  const py: [number, number, number] = [cx, cy + r, cz];
+  const ny: [number, number, number] = [cx, cy - r, cz];
+  const pz: [number, number, number] = [cx, cy, cz + r];
+  const nz: [number, number, number] = [cx, cy, cz - r];
+  const tris: Array<[[number, number, number], [number, number, number], [number, number, number]]> = [
+    [px, py, pz], [pz, py, nx], [nx, py, nz], [nz, py, px],
+    [pz, ny, px], [nx, ny, pz], [nz, ny, nx], [px, ny, nz],
+  ];
+  for (const [a, b, c] of tris) {
+    pos.push(...a, ...b, ...c);
+    pushGeomColor(colors, hex, 3);
+  }
+}
+
 /**
  * 3D-окружение для вида «За рулём»: дома (геометрия simple3d, ISC) и плоские
  * объекты OSM (деревья, кусты, фонари, столбы, вышки) как вертикальные
@@ -192,7 +247,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
       if (coords.length >= 3) records.push({ way, coords });
     }
     const season = CURRENT_SEASON;
-    const flatData = buildFlatSymbolData(data, season);
+    const flatData = buildFlatSymbolData(data, season, { denseForest: true });
     const flatFeatures = [...flatData.high.features, ...flatData.veg.features];
     if (records.length === 0 && flatFeatures.length === 0) {
       this.map?.triggerRepaint();
@@ -283,6 +338,8 @@ export class Buildings3DLayer implements CustomLayerInterface {
     // вертикальные билборды в той же сцене: z-буфер общий с домами.
     const icons = this.iconInfoMap(season);
     const buckets = new Map<string, { pos: number[]; uv: number[] }>();
+    const lampPos: number[] = [];
+    const lampCol: number[] = [];
     const addQuad = (bucket: { pos: number[]; uv: number[] }, corners: Array<[number, number, number]>): void => {
       // corners: [bottomLeft, bottomRight, topRight, topLeft] в локальных (восток, высота, север)
       const [bl, br, tr, tl] = corners;
@@ -299,14 +356,32 @@ export class Buildings3DLayer implements CustomLayerInterface {
       const coords = geom.coordinates as number[];
       const lon = Number(coords[0]); const lat = Number(coords[1]);
       if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
-      const props = (feature.properties ?? {}) as { icon?: string; h?: number };
+      const props = (feature.properties ?? {}) as { icon?: string; h?: number; dir?: number; cat?: string };
       const iconId = String(props.icon ?? '');
       const info = icons.get(iconId);
       if (!info) continue;
       const h = Math.max(0.3, Number(props.h) || 3);
+      const [x, z] = toLocal(lon, lat);
+      // Фонарь с заданным направлением (light:direction/lamp:direction/direction):
+      // рисуем объёмный столб с кронштейном, развёрнутым по азимуту (без «наклона» всего значка).
+      if (props.cat === 'lamp' && typeof props.dir === 'number' && Number.isFinite(props.dir)) {
+        const az = (props.dir * Math.PI) / 180;
+        const dx = Math.sin(az);
+        const dz = Math.cos(az);
+        const poleRadius = Math.max(0.05, Math.min(0.22, h * 0.012));
+        const armLength = Math.max(0.5, Math.min(5.5, h * 0.18));
+        const poleTop = h * 0.94;
+        const poleHex = 0x3a4049;
+        addGeomPrism(lampPos, lampCol, [x, 0, z], [x, poleTop, z], poleRadius, 6, poleHex);
+        const endX = x + dx * armLength;
+        const endZ = z + dz * armLength;
+        addGeomPrism(lampPos, lampCol, [x, poleTop, z], [endX, poleTop, endZ], Math.max(0.035, poleRadius * 0.55), 5, poleHex);
+        const bulbHex = iconId.includes('led') ? 0xf4f8ff : iconId.includes('sodium') ? 0xffc46b : 0xffe7a6;
+        addGeomOcta(lampPos, lampCol, endX, poleTop - 0.05, endZ, Math.max(0.16, Math.min(0.5, h * 0.028)), bulbHex);
+        continue;
+      }
       const aspect = info.canvas.width / Math.max(1, info.canvas.height);
       const w = Math.max(0.25, h * aspect);
-      const [x, z] = toLocal(lon, lat);
       let bucket = buckets.get(iconId);
       if (!bucket) { bucket = { pos: [], uv: [] }; buckets.set(iconId, bucket); }
       // Плоскость 1: вдоль восток–запад; плоскость 2: вдоль север–юг.
@@ -332,6 +407,17 @@ export class Buildings3DLayer implements CustomLayerInterface {
       this.flatMeshes.push(mesh);
     }
 
+    if (lampPos.length > 0) {
+      const lampGeom = new THREE.BufferGeometry();
+      lampGeom.setAttribute('position', new THREE.Float32BufferAttribute(lampPos, 3));
+      lampGeom.setAttribute('color', new THREE.Float32BufferAttribute(lampCol, 3));
+      lampGeom.computeVertexNormals();
+      const lampMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+      const lampMesh = new THREE.Mesh(lampGeom, lampMat);
+      lampMesh.frustumCulled = false;
+      model.add(lampMesh);
+      this.flatMeshes.push(lampMesh);
+    }
     if (model.children.length > 0) this.root.add(model);
     this.map?.triggerRepaint();
   }
