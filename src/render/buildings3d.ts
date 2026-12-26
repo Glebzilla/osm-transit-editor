@@ -25,8 +25,9 @@ function parseColor(raw: string | undefined): number | null {
   return null;
 }
 
-const WALL_PALETTE = [0xd9d2c5, 0xcfc6b8, 0xe3ddd2, 0xc9b8a6, 0xd6d0d8, 0xb9c1c9, 0xd8c3a5, 0xc4b5a5];
-const ROOF_PALETTE = [0x8b6b58, 0x7a6558, 0x6f6f74, 0x8a5a4a, 0x847d76, 0x5f6b72, 0x7c6a5a];
+// Ледяные оттенки для 3D-домов в виде из кабины: светлые голубовато-белые стены и более синие крыши.
+const WALL_PALETTE = [0xcfefff, 0xbfe7ff, 0xd9f4ff, 0xaedcff, 0xe6f9ff, 0xb6e2fa];
+const ROOF_PALETTE = [0x8fd0ee, 0x7cc4e6, 0x9bd8f2, 0x6fb9df, 0xaee2f5];
 
 function hashId(id: number): number {
   let h = (id ^ 0x9e3779b9) >>> 0;
@@ -256,7 +257,20 @@ export class Buildings3DLayer implements CustomLayerInterface {
       geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
       geom.computeVertexNormals();
-      const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+      // «Лёд»: полупрозрачный голубоватый материал с бликом, без записи глубины —
+      // сквозь стены видны объекты позади, но ближние билборды (фонари/деревья)
+      // остаются перед домом, потому что пишут глубину в непрозрачном проходе.
+      const material = new THREE.MeshPhongMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        shininess: 95,
+        specular: 0xe8fbff,
+        emissive: 0x2a6f92,
+        emissiveIntensity: 0.3,
+      });
       const mesh = new THREE.Mesh(geom, material);
       mesh.frustumCulled = false;
       model.add(mesh);
