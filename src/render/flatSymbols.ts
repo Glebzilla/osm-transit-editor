@@ -635,7 +635,7 @@ export function buildFlatSymbolData(data: OsmData, season: Season, options?: { d
   }
 
   // В виде из кабины лес/аллеи/кусты рисуются заметно гуще (больше деревьев на ту же площадь).
-  // В кабине лес должен быть реально густым: ~5–10 м между деревьями (≈55 м² на дерево).
+  // В кабине лес умеренной густоты: ~10–15 м между деревьями (≈200 м² на дерево; шаг сетки ≈11–12 м).
   let forestBudget = denseForest ? 12000 : 600;
   let scrubBudget = denseForest ? 1400 : 500;
   let rowBudget = denseForest ? 3200 : 750;
@@ -684,7 +684,7 @@ export function buildFlatSymbolData(data: OsmData, season: Season, options?: { d
       if (Math.hypot((last[0] - first[0]) * 111320 * Math.cos(first[1] * Math.PI / 180), (last[1] - first[1]) * 110540) > 2) continue;
       const area = ringAreaM2(coords);
       // Плотнее примерно на треть (+31%): 5100 / 1.31 ≈ 3900; потолок и общий запас тоже ×1.31–1.33.
-      const target = Math.max(1, Math.min(denseForest ? 650 : 20, Math.round(area / (denseForest ? 55 : 3900))));
+      const target = Math.max(1, Math.min(denseForest ? 650 : 20, Math.round(area / (denseForest ? 200 : 3900))));
       const points = sampleInsideRing(coords, Math.min(target, forestBudget), 'f' + way.id);
       const leafType = (t.leaf_type ?? '').toLowerCase();
       const fallback: 'broad' | 'mixed' | 'conifer' = leafType === 'needleleaved' ? 'conifer' : leafType === 'broadleaved' ? 'broad' : 'mixed';
