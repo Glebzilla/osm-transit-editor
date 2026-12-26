@@ -7065,14 +7065,14 @@ function startExtensionModification(mode: 'start' | 'end'): void {
 }
 
 /** Начать полную перерисовку выбранного маршрута: запись с нуля как нового маршрута. */
-function startFullRouteRedraw(): void {
-  const group = selectedGroup();
+function startFullRouteRedraw(preGroup?: RouteGroup, preProps?: RoutePropEdits): void {
+  const group = preGroup ?? selectedGroup();
   if (!group || !isTransitGroup(group)) return;
   if (driving || routeModification || routeRedraw) return;
   const error = document.getElementById('modify-error');
   if (error) error.textContent = '';
-  const copyInfo = routeCopy;
-  const modalProps = readModifyProps();
+  const copyInfo = preGroup ? null : routeCopy;
+  const modalProps = preProps ?? readModifyProps();
   const finalProps: RoutePropEdits = copyInfo
     ? { ...modalProps, ...(copyInfo.ebusType ? { ebusType: copyInfo.ebusType } : {}) }
     : modalProps;
@@ -7106,6 +7106,40 @@ function startFullRouteRedraw(): void {
   openStartChoice(true);
   setDriveStatus('Полная перерисовка «' + group.label + '»: выберите стартовую остановку или точку и проедьте весь маршрут заново · Esc — отмена');
   scheduleLocalDraftSave();
+}
+
+/** «Полная перерисовка» из окна старого маршрута (не PTv2): запускаем сразу, без промежуточного окна. */
+async function startOldSchemeFullRedraw(): Promise<void> {
+  const initialGroup = selectedGroup();
+  if (!initialGroup || !isTransitGroup(initialGroup)) return;
+  closeOldRoutePrompt();
+  if (driving || routeModification || routeRedraw) return;
+  if (initialGroup.relation.id > 0 && !fullRelations.has(initialGroup.relation.id) && !partialLoadingActive()) {
+    setStatus('Загружаем полный маршрут…');
+    await ensureFullRelation(initialGroup.key);
+    if (!fullRelations.has(initialGroup.relation.id)) {
+      setStatus('Не удалось загрузить полный маршрут', 'error');
+      return;
+    }
+  }
+  const group = selectedGroup() ?? initialGroup;
+  const reason = modificationBlockReason(group);
+  if (reason) {
+    updateRouteEditHint(reason);
+    setStatus(reason, 'error');
+    setDriveStatus(reason);
+    return;
+  }
+  const relation = group.relation;
+  const tokens = bulbTokensFromTags(relation.tags);
+  const props: RoutePropEdits = {
+    kind: routeKindFromTags(relation.tags),
+    ref: (relation.tags.ref ?? '').trim(),
+    bulbs: tokens.slice(0, 2),
+    roundtrip: isRoundtripTags(relation.tags),
+  };
+  routeCopy = null;
+  startFullRouteRedraw(group, props);
 }
 
 /** Окно завершения полной перерисовки: применяем замену всех членов отношения. */
@@ -28915,14 +28949,7 @@ function bindUi(): void {
     if (Number.isFinite(relationId)) convertOldRouteToPtv2(relationId);
   });
   document.getElementById('old-route-redraw')?.addEventListener('click', () => {
-    closeOldRoutePrompt();
-    void openModifyModal().then(() => {
-      const btn = document.getElementById('modify-redraw') as HTMLButtonElement | null;
-      if (btn && !document.getElementById('modify-modal')?.classList.contains('hidden')) {
-        btn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-        btn.focus();
-      }
-    });
+    void startOldSchemeFullRedraw();
   });
   document.getElementById('old-route-delete')?.addEventListener('click', () => {
     closeOldRoutePrompt();
