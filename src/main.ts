@@ -14643,7 +14643,7 @@ function renderStopEditFields(): void {
   const makeExistingBtn = document.getElementById('make-platform-existing') as HTMLButtonElement | null;
   if (makeExistingBtn) { makeExistingBtn.classList.add('hidden'); makeExistingBtn.disabled = true; }
   const removeAreaBtn = document.getElementById('stop-area-remove') as HTMLButtonElement | null;
-  const setRemoveArea = (visible: boolean, label = 'разрушить', title = 'Удалить отношение остановки (stop_area)'): void => {
+  const setRemoveArea = (visible: boolean, label = 'Удалить stop_area', title = 'Удалить отношение остановки stop_area'): void => {
     if (!removeAreaBtn) return;
     removeAreaBtn.classList.toggle('hidden', !visible);
     removeAreaBtn.disabled = !visible;
@@ -14781,7 +14781,7 @@ function renderStopEditFields(): void {
     }
     setRemoveArea(
       platformAreas.length > 0 || platformDrafts.length > 0,
-      platformAreas.length === 0 && platformDrafts.length > 0 ? 'удалить черновик' : 'разрушить',
+      platformAreas.length === 0 && platformDrafts.length > 0 ? 'Удалить черновик' : 'Удалить stop_area',
       platformAreas.length > 0
         ? 'Удалить отношение остановки #' + platformAreas.map((rel) => rel.id).join(', #') + ' — уйдёт при экспорте/загрузке'
         : 'Удалить черновик отношения остановки',
@@ -14796,7 +14796,7 @@ function renderStopEditFields(): void {
     deleteButton.disabled = !canEdit;
     deleteButton.classList.toggle('active', canEdit && platformDeleted);
     deleteButton.title = deleteButtonTooltip(platformDeleted, canEdit ? '' : 'Удаление платформы-линии пока не поддержано');
-    areaButton.textContent = 'отношение';
+    areaButton.textContent = 'stop_area';
     const hasPlatformArea = platformAreas.length > 0 || platformDrafts.length > 0;
     areaButton.disabled = !linkedStop || hasPlatformArea;
     areaButton.title = hasPlatformArea
@@ -14827,7 +14827,7 @@ function renderStopEditFields(): void {
     deleteButton.classList.remove('active');
     deleteButton.title = deleteButtonTooltip(false, '', true);
     areaButton.disabled = true;
-    areaButton.textContent = 'отношение';
+    areaButton.textContent = 'stop_area';
     areaButton.title = 'Остановку и платформу можно двигать по отдельности';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = true;
     (document.getElementById('make-stop') as HTMLButtonElement).disabled = true;
@@ -14887,13 +14887,13 @@ function renderStopEditFields(): void {
     deleteButton.classList.remove('active');
     deleteButton.title = deleteButtonTooltip(false, '', true);
     areaButton.disabled = true;
-    areaButton.textContent = 'отношение';
+    areaButton.textContent = 'stop_area';
     areaButton.title = 'У новых остановок отношение остановки создаётся вместе с платформой';
     const createdRelations = stopAreaRelationIdsForStop(created.tempId);
     const createdDrafts = stopAreaDraftsForStop(created.tempId);
     setRemoveArea(
       createdRelations.length > 0 || createdDrafts.length > 0,
-      createdRelations.length === 0 && createdDrafts.length > 0 ? 'удалить черновик' : 'разрушить',
+      createdRelations.length === 0 && createdDrafts.length > 0 ? 'Удалить черновик' : 'Удалить stop_area',
       createdRelations.length > 0 ? 'Удалить отношение остановки #' + createdRelations.join(', #') : 'Удалить черновик отношения остановки',
     );
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = !!created.platform
@@ -14932,7 +14932,7 @@ function renderStopEditFields(): void {
     deleteButton.classList.remove('active');
     deleteButton.title = deleteButtonTooltip(false, '', true);
     areaButton.disabled = true;
-    areaButton.textContent = 'отношение';
+    areaButton.textContent = 'stop_area';
     areaButton.title = 'Отношение остановки уже создано вместе с платформой';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = true;
     (document.getElementById('make-stop') as HTMLButtonElement).disabled = true;
@@ -15010,7 +15010,7 @@ function renderStopEditFields(): void {
   deleteButton.classList.toggle('active', isDeleted);
   deleteButton.title = deleteButtonTooltip(isDeleted);
   areaButton.disabled = area || (!stop.platform && !draftPlatform) || isDeleted;
-  areaButton.textContent = 'отношение';
+  areaButton.textContent = 'stop_area';
   // Автоматическая «ближайшая» платформа (без stop_area/пары в маршруте) не должна
   // запрещать создать свою платформу в нужной точке — блокируем только явную пару.
   const hasExplicitPlatform = !!stop.platform && stop.platformExplicit === true;
@@ -15027,7 +15027,7 @@ function renderStopEditFields(): void {
   const stopDrafts = stopAreaDraftsForStop(id);
   setRemoveArea(
     !isDeleted && (stopRelations.length > 0 || stopDrafts.length > 0),
-    stopRelations.length === 0 && stopDrafts.length > 0 ? 'удалить черновик' : 'разрушить',
+    stopRelations.length === 0 && stopDrafts.length > 0 ? 'Удалить черновик' : 'Удалить stop_area',
     stopRelations.length > 0 ? 'Удалить отношение остановки #' + stopRelations.join(', #') : 'Удалить черновик отношения остановки',
   );
   areaButton.title = stop.platform || draftArea ? '' : 'Сначала нужна платформа или выберите существующую';

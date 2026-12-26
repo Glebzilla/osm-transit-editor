@@ -2674,6 +2674,12 @@ body:not(.pro-ui) .route-subtitle:empty { display: none; }
 .history-transfer-actions { margin-top: 6px; }
 .history-transfer-actions button { min-width: 0; }
 
+/* Кнопки карточки остановки переносятся по строкам и не уезжают за край панели */
+#stop-edit .actions { flex-wrap: wrap; align-items: stretch; }
+#stop-edit .actions > button,
+#stop-edit .actions > .split-btn { flex: 1 1 calc(50% - 3px); min-width: 0; }
+#stop-edit .actions > .split-btn > button:first-child { flex: 1 1 auto; min-width: 0; }
+#stop-edit .actions > button { white-space: normal; }
 #stop-area-remove { color: #ffb0a0; border-color: #6b3a3a; }
 #stop-area-remove:hover { background: #3a2020; border-color: #a25252; }
 
