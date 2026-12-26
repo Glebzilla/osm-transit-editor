@@ -26314,6 +26314,9 @@ let followTransition: {
   start: number; duration: number;
   fromBearing: number; fromPitch: number; fromZoom: number; fromOffset: number;
 } | null = null;
+/** Сглаженный курс камеры в виде «За рулём» (плавные повороты на перекрёстках). */
+let driverSmoothHeading = 0;
+let driverSmoothAt = 0;
 let lastFollowOffset = 0;
 
 function readMapCamera(): { bearing: number; pitch: number; zoom: number } {
@@ -26397,6 +26400,20 @@ function applyFollowCamera(view: FollowViewMode, lon: number, lat: number, headi
   if (!Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(heading)) return;
   lastFollowPose = [lon, lat];
   if (view === 'side') sideFreeUsed = true;
+  if (view === 'driver') {
+    const now = performance.now();
+    if (driverSmoothAt === 0 || now - driverSmoothAt > 600 || force) {
+      driverSmoothHeading = heading;
+    } else {
+      const dt = Math.min(0.1, Math.max(0.001, (now - driverSmoothAt) / 1000));
+      const delta = shortestAngleDelta(driverSmoothHeading, heading);
+      // Резкий разворот/телепорт (>120°) не сглаживаем — иначе камера долго крутилась бы на месте.
+      if (Math.abs(delta) > 120) driverSmoothHeading = heading;
+      else driverSmoothHeading = normalizeDeg(driverSmoothHeading + delta * (1 - Math.exp(-dt / 0.32)));
+    }
+    driverSmoothAt = now;
+    heading = driverSmoothHeading;
+  }
   const pose = followCameraPose(view, lon, lat, heading);
   const now = performance.now();
   if (followTransition) {
@@ -26918,6 +26935,7 @@ function cycleFollowCameraView(): void {
   const idx = FOLLOW_VIEW_MODES.indexOf(followCameraView);
   followCameraView = FOLLOW_VIEW_MODES[(idx + 1) % FOLLOW_VIEW_MODES.length];
   try { localStorage.setItem(FOLLOW_VIEW_KEY, followCameraView); } catch { /* не критично */ }
+  if (followCameraView === 'driver') driverSmoothAt = 0;
   beginFollowCameraTransition(750);
   syncFollowedVehicleHidden();
   updateFollowViewButton();
