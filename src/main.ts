@@ -6912,29 +6912,10 @@ function pickModifyStartAt(lng: number, lat: number): void {
     startPoint = [snap.lon, snap.lat];
     startLabel = 'свободный старт';
   }
-  // Свободный старт — только на линии редактируемого маршрута; снаружи это уже полная перерисовка.
-  {
-    const entries = freeEditEntriesForRelation(relation);
-    const pointOnRoute = (pt: LonLat): boolean => {
-      const proj = projectPointOnChainDetailed(entries, pt);
-      return !!proj && proj.dist <= FREE_EDIT_ON_ROUTE_M;
-    };
-    let allowed = false;
-    if (stopCand) {
-      allowed = relation.members.some((m) => m.type === 'node' && m.ref === stopCand!.node.id) || pointOnRoute(startPoint);
-    } else if (platformCand) {
-      const ref = platformCand.ref;
-      allowed = relation.members.some((m) => m.type === ref.type && m.ref === ref.id) || pointOnRoute(startPoint);
-    } else {
-      allowed = pointOnRoute(startPoint);
-    }
-    if (!allowed) {
-      const msg = 'Старт должен лежать на линии редактируемого маршрута. Чтобы начать снаружи или перерисовать маршрут целиком, используйте «Полная перерисовка маршрута».';
-      setDriveStatus(msg);
-      setStatus(msg, 'error');
-      return;
-    }
-  }
+  // Свободный старт можно выбрать в любом месте: состыковка с маршрутом допускается
+  // либо по старту, либо по финишу (второй конец может быть снаружи — продление маршрута).
+  // Проверка «хотя бы один конец на линии» выполняется при применении изменения.
+  void relation;
   const startStopIndex = startStopId !== null
     ? groups.findIndex((group) => group.stopId === startStopId)
     : -1;
@@ -9051,19 +9032,20 @@ function freeEditEntriesForRelation(relation: OsmRelation): RouteWayChainEntry[]
 }
 
 /**
- * Проверка свободного редактирования: и старт, и финиш обязаны лежать строго
- * на линии старого маршрута. Начать раньше/закончить позже маршрута — это уже
- * полная перерисовка, а не изменение участка.
+ * Проверка свободного редактирования: для состыковки достаточно, чтобы на линии
+ * старого маршрута лежал хотя бы один конец записи — старт (тогда можно продлить
+ * или изменить хвост, уехав за пределы маршрута) либо финиш (можно продлить в
+ * начало, начав снаружи). Если оба конца вне маршрута — это уже не изменение
+ * участка, а полная перерисовка.
  */
 function freeEditBoundaryError(draftPath: LonLat[], entries: RouteWayChainEntry[]): string | null {
   if (draftPath.length < 2) return null;
   const startCheck = projectPointOnChainDetailed(entries, draftPath[0]);
-  if (!startCheck || startCheck.dist > FREE_EDIT_ON_ROUTE_M) {
-    return 'Старт должен лежать на линии редактируемого маршрута. Чтобы начать снаружи или перерисовать маршрут целиком, используйте «Полная перерисовка маршрута».';
-  }
   const finishCheck = projectPointOnChainDetailed(entries, draftPath[draftPath.length - 1]);
-  if (!finishCheck || finishCheck.dist > FREE_EDIT_ON_ROUTE_M) {
-    return 'Финиш должен лежать на линии редактируемого маршрута. Чтобы закончить снаружи или перерисовать маршрут целиком, используйте «Полная перерисовка маршрута».';
+  const startOnOld = !!startCheck && startCheck.dist <= FREE_EDIT_ON_ROUTE_M;
+  const finishOnOld = !!finishCheck && finishCheck.dist <= FREE_EDIT_ON_ROUTE_M;
+  if (!startOnOld && !finishOnOld) {
+    return 'Хотя бы старт или финиш должен лежать на линии редактируемого маршрута (нужна одна точка состыковки). Чтобы проехать всё с нуля, используйте «Полная перерисовка маршрута».';
   }
   return null;
 }
@@ -9260,7 +9242,7 @@ async function applyRouteModification(): Promise<void> {
       if (boundaryError) throw new Error(boundaryError);
       freeInfo = analyzeFreeEditContacts(draft.path, originalEntries);
       if (!freeInfo) {
-        throw new Error('Старт и финиш должны лежать на линии старого маршрута — для нового проезда с нуля используйте «Полная перерисовка маршрута»');
+        throw new Error('Нужна хотя бы одна точка состыковки с редактируемым маршрутом: старт или финиш на его линии (для проезда с нуля — «Полная перерисовка маршрута»)');
       }
       if (freeInfo.finishOldDist + 0.5 < freeInfo.startOldDist) {
         throw new Error('Новый участок должен идти в направлении старого маршрута');
