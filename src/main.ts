@@ -10201,7 +10201,9 @@ function pendingDeletedRouteNames(): string {
     if (!rel) continue;
     const isRoute = rel.tags.type === 'route' || rel.tags.type === 'route_master' || !!rel.tags.route || !!rel.tags.route_master;
     if (!isRoute) continue;
-    names.push((rel.tags.name || rel.tags.ref || ('#' + id)).trim());
+    names.push(rel.tags.route || rel.tags.ref || rel.tags.name
+      ? commentRouteDisplay(rel.tags.route || 'bus', rel.tags.ref || '', rel.tags.name || '', rel.tags.electric_bus === 'yes')
+      : ('#' + id));
   }
   return [...new Set(names)].join(', ');
 }
@@ -24886,8 +24888,13 @@ function routeKindWord(route: string | undefined, mode?: string): string {
 }
 function commentRouteDisplay(route: string, ref: string, name: string, electricBus = false): string {
   const word = routeKindWord(route, electricBus ? 'ebus' : undefined);
-  const r = ref.trim();
+  let r = ref.trim();
   const n = name.trim();
+  // Если тег ref почему-то пуст, пробуем вытащить номер из названия («Автобус № 39: …»).
+  if (!r && n) {
+    const m = n.match(/(?:№|No\.?|N)\s*([0-9A-Za-zА-Яа-яЁё][0-9A-Za-zА-Яа-яЁё-]*)/);
+    if (m) r = m[1];
+  }
   return word + (r ? ' ' + r : n ? ' «' + n + '»' : '');
 }
 
@@ -25024,8 +25031,10 @@ function buildAutoUploadComment(cityOverride?: string): string {
   if (disabledRoutes.size) otherBits.push('выключено маршрутов: ' + disabledRoutes.size);
   if (otherBits.length) bits.push(otherBits.join(', '));
 
-  // Без названия программы в начале — только перечисление сделанных правок.
-  let text = bits.length ? bits.join('; ') : 'правки остановок и маршрутов';
+  // Без названия программы: город (как раньше) + перечисление сделанных правок.
+  const city = cityOverride !== undefined ? cityOverride.trim() : detectedCity;
+  const cityPart = city ? city + ' — ' : '';
+  let text = cityPart + (bits.length ? bits.join('; ') : 'правки остановок и маршрутов');
   if (text.length > 240) text = text.slice(0, 237).trimEnd() + '…';
   return text;
 }
