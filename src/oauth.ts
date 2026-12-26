@@ -13,6 +13,7 @@ const USER_KEY = 'otc.osm.user';
 const VERIFIER_KEY = 'otc.osm.verifier';
 const STATE_KEY = 'otc.osm.state';
 const RESULT_KEY = 'otc.osm.oauthResult';
+const PENDING_KEY = 'otc.osm.oauthPending';
 
 export interface OsmUser {
   id: number;
@@ -92,7 +93,7 @@ export async function beginOsmLogin(): Promise<OsmUser | null> {
     challenge = await pkceChallenge(verifier);
     sessionStorage.setItem(VERIFIER_KEY, verifier);
     sessionStorage.setItem(STATE_KEY, state);
-    try { localStorage.removeItem(RESULT_KEY); } catch { /* ignore */ }
+    try { localStorage.removeItem(RESULT_KEY); localStorage.setItem(PENDING_KEY, JSON.stringify({ state, popup: !!popup, at: Date.now() })); } catch { /* ignore */ }
     const params = new URLSearchParams({
       response_type: 'code',
       client_id: clientId,
@@ -132,6 +133,7 @@ function waitForOsmPopup(popup: Window, expectedState: string): Promise<OsmUser>
       window.removeEventListener('message', onMessage);
       window.removeEventListener('storage', onStorage);
       if (poll) window.clearInterval(poll);
+      try { localStorage.removeItem(PENDING_KEY); } catch { /* ignore */ }
       try { if (!popup.closed) popup.close(); } catch { /* ignore */ }
     };
     const finish = (fn: () => void): void => {
@@ -187,6 +189,7 @@ function waitForOsmPopup(popup: Window, expectedState: string): Promise<OsmUser>
 }
 
 async function completeOsmLoginWithCode(code: string, state: string): Promise<OsmUser> {
+  try { localStorage.removeItem(PENDING_KEY); } catch { /* ignore */ }
   const expectedState = sessionStorage.getItem(STATE_KEY) || '';
   const verifier = sessionStorage.getItem(VERIFIER_KEY) || '';
   sessionStorage.removeItem(VERIFIER_KEY);

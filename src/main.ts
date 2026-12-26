@@ -166,7 +166,11 @@ const CIS_CITIES: StartupCity[] = [
 ];
 function pickStartupCity(): StartupCity | null {
   if (hadInitialUrlHash) return null;
-  if (window.location.search && window.location.search.length > 1) return null;
+  // Случайный город выбираем, только если ссылка не задаёт конкретный объект/область.
+  // Безобидные параметры вроде mode/fleet/2d/lang/test не должны сбрасывать выбор на Казань.
+  const params = new URLSearchParams(window.location.search);
+  const explicit = ['rel', 'edit', 'view', 'stop', 'platform', 'node', 'way', 'area', 'bbox', 'lat', 'lon', 'q'];
+  if (explicit.some((key) => params.has(key))) return null;
   try {
     if (localStorage.getItem('otc.localDraft.v1')) return null;
   } catch { /* приватный режим */ }
@@ -261,7 +265,7 @@ function persistStartupViewInHash(): void {
     window.location.hash = hash.slice(1);
   }
 }
-if (startupCity) persistStartupViewInHash();
+// Стартовый вид фиксируем в хэше в конце инициализации (ниже), когда применён и черновик/ссылка.
 if (!use2D) {
   const m3 = map as unknown as { setMaxPitch?: (value: number) => void; setMaxZoom?: (value: number) => void };
   m3.setMaxPitch?.(85);
@@ -1614,6 +1618,21 @@ try { detectedCountryCode = (localStorage.getItem(COUNTRY_KEY) ?? '').trim().toL
 const CITY_KEY = 'otc.city';
 let detectedCity = '';
 try { detectedCity = (localStorage.getItem(CITY_KEY) ?? '').trim(); } catch { /* приватный режим */ }
+// Координаты, для которых определены detectedCity/detectedCountryCode: не показываем
+// старое название города из localStorage, если карта уже в другом месте.
+const GEO_POINT_KEY = 'otc.geoPoint';
+let geoResolvedPoint: LonLat | null = null;
+try {
+  const rawGeo = JSON.parse(localStorage.getItem(GEO_POINT_KEY) ?? 'null');
+  if (Array.isArray(rawGeo) && rawGeo.length >= 2 && Number.isFinite(Number(rawGeo[0])) && Number.isFinite(Number(rawGeo[1]))) {
+    geoResolvedPoint = [Number(rawGeo[0]), Number(rawGeo[1])];
+  }
+} catch { /* приватный режим */ }
+function markGeoResolved(lon: number, lat: number): void {
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+  geoResolvedPoint = [lon, lat];
+  try { localStorage.setItem(GEO_POINT_KEY, JSON.stringify(geoResolvedPoint)); } catch { /* не критично */ }
+}
 function cityFromAddress(addr: Record<string, string> | undefined): string {
   if (!addr) return '';
   return (addr.city || addr.town || addr.village || addr.municipality || addr.county || '').trim();
@@ -1656,6 +1675,7 @@ async function resolveCityForPoint(lat: number, lon: number, timeoutMs = 5000): 
     window.clearTimeout(timer);
     if (!res.ok) return null;
     const data = await res.json() as { address?: Record<string, string> };
+    markGeoResolved(lon, lat);
     setDetectedCountry(data.address?.country_code);
     const city = cityFromAddress(data.address);
     setDetectedCity(city);
@@ -17877,11 +17897,20 @@ function updateGeoReadout(): void {
     coordsEl.textContent = 'Координаты центра: ' + lat + ', ' + lon;
   }
   if (placeEl) {
-    const city = detectedCity.trim();
-    const country = geoCountryName(detectedCountryCode);
-    const place = city && country ? city + ', ' + country : (city || country);
-    placeEl.textContent = 'Местоположение: ' + (place || 'уточняется…');
-    placeEl.title = city ? city : placeEl.textContent;
+    const nearResolved = !!geoResolvedPoint
+      && distanceMeters([center.lng, center.lat], geoResolvedPoint) <= 30000;
+    if (!nearResolved) {
+      // Карта в другом месте (или геокодирование ещё не ответило) — не показываем устаревший город.
+      placeEl.textContent = 'Местоположение: уточняется…';
+      placeEl.title = placeEl.textContent;
+      maybeResolveCityForView(center.lat, center.lng);
+    } else {
+      const city = detectedCity.trim();
+      const country = geoCountryName(detectedCountryCode);
+      const place = city && country ? city + ', ' + country : (city || country);
+      placeEl.textContent = 'Местоположение: ' + (place || 'уточняется…');
+      placeEl.title = city ? city : placeEl.textContent;
+    }
   }
 }
 function scheduleGeoReadout(): void {
@@ -17895,9 +17924,12 @@ function scheduleGeoReadout(): void {
 function showWelcome(): void {
   welcomeJumpStandalone = false;
   // Страну/город для автоназвания маршрута по-прежнему определяем тихо, без вопроса пользователю.
-  if (!detectedCountryCode || !detectedCity) {
+  {
     const center = map.getCenter();
-    void resolveCountryForPoint(center.lat, center.lng);
+    const stale = !geoResolvedPoint || distanceMeters([center.lng, center.lat], geoResolvedPoint) > 30000;
+    if (!detectedCountryCode || !detectedCity || stale) {
+      void resolveCountryForPoint(center.lat, center.lng);
+    }
   }
   if (!shouldShowWelcomeActions()) {
     document.getElementById('welcome-modal')?.classList.add('hidden');
@@ -32312,6 +32344,7 @@ map.on('load', async () => {
     }
   } else if (startupCity) {
     // Пустой вход: случайный крупный город СНГ — грузим область вокруг его центральной площади.
+    markGeoResolved(startupCity.lon, startupCity.lat);
     setDetectedCountry(startupCity.country);
     setDetectedCity(startupCity.name);
     const cityBBox: BBox = {
@@ -32326,6 +32359,7 @@ map.on('load', async () => {
     writeBBox(KAZAN);
     void loadArea(KAZAN);
   }
+  if (!hadInitialUrlHash) persistStartupViewInHash();
   syncRelationUrl();
   updateGeoReadout();
   showWelcome();
