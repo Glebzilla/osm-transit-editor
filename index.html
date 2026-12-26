@@ -53,7 +53,8 @@
           try { window.close(); } catch (e) {}
           if (!window.closed) {
             try { window.stop(); } catch (e) {}
-            document.documentElement.innerHTML = '<head><meta charset="utf-8"><title>Вход через OpenStreetMap</title></head><body style="font-family:system-ui,sans-serif;background:#0f1622;color:#e7e9ee;padding:24px">Вход выполнен. Это окно можно закрыть.</body>';
+            document.body.style.cssText = 'font-family:system-ui,sans-serif;background:#0f1622;color:#e7e9ee;padding:24px';
+            document.body.textContent = 'Вход выполнен. Это окно можно закрыть.';
           }
         } catch (e) { /* ignore */ }
       })();
