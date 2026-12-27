@@ -5819,7 +5819,7 @@ function updateRoadNodeUi(): void {
     insertBtn.title = active
       ? (roadInsertMode
         ? 'Отменить добавление точки (N или Esc)'
-        : 'Добавить точку: кликните по карте — рядом с линией точка примагнитится к ней, в стороне — встанет без линии (N)')
+        : 'Добавить точку/платформу: кликните по карте — рядом с линией (до 8 м) точка примагнитится к ней, в стороне — встанет без линии (1 или N)')
       : 'Недоступно вне режима «Остановки»';
   }
   // маркер выбранной точки
@@ -6363,7 +6363,7 @@ function toggleRoadInsertMode(): void {
   syncStopsCursor();
   updateRoadNodeUi();
   setDriveStatus(roadInsertMode
-    ? 'Кликните по карте: рядом с линией точка примагнитится к дороге, в стороне — встанет без линии · N или Esc — отмена'
+    ? 'Кликните по карте: рядом с линией (до 8 м) точка примагнитится к дороге, в стороне — встанет без линии · 1/N или Esc — отмена'
     : 'Добавление точки отменено');
 }
 function deleteRoadNode(id: number): void {
@@ -6428,7 +6428,7 @@ function handleRoadNodeActiveClick(event: any): boolean {
     return true;
   }
   if (roadInsertMode) {
-    const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, 30);
+    const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, 8);
     if (hit) insertRoadNodeAt(hit);
     else insertFreeRoadNodeAt(event.lngLat.lng, event.lngLat.lat);
     return true;
@@ -13065,8 +13065,8 @@ const PRO_TIPS = [
   '🚌 Вождение: W — ехать вперёд и пропустить остановку, Space — включить остановку, A — налево, D — направо, S — назад / сбросить, Esc — остановить запись.',
   '🛑 Esc отменяет текущее действие: размещение платформы или остановки, выбор старта, визуальный режим, окно или запись маршрута.',
   '🚏 В «Остановках» клавиша M включает перемещение выбранной остановки/платформы, Esc — выключает.',
-  '⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге («Остановки»), M — переместить точку/остановку как вершину линии, E — извлечь точку/stop_position на другую линию, Delete — удалить, / — поиск по активному списку, Esc — отмена.',
-  '📍 Pro-редактор точек дорог: M — двигать выбранную вершину, N или Insert — вставить точку, Delete — удалить нетэгированную вершину, Esc — выход.',
+  '⌨ Горячие клавиши: 1 или N — добавить точку (у линии примагнитится, в стороне — без линии; платформа выбирается типом точки), M — переместить точку/остановку как вершину линии, E — извлечь точку/stop_position на другую линию, Delete — удалить, / — поиск по активному списку, Esc — отмена.',
+  '📍 Редактор точек и остановок: M — двигать выбранную вершину, 1 или N — добавить точку, E — извлечь на другую линию, Delete — удалить, Esc — выход.',
   '🏷️ Визуальный редактор тегов остановки/платформы доступен и в простом, и в Pro-режиме; сырые теги — в сворачиваемом блоке «Все теги».',
   '📟 Табло на платформе различается по departures_board: realtime — зелёный экран с LIVE, delay — белый экран с оранжево-красными строками, timetable — светлый с сеткой, no — без табло.',
   '🪑 На каждой платформе есть 3D-человечки (1–3 с обустройством, минимум один на «голой»), цвета и вид детерминированы ключом платформы.',
@@ -29800,11 +29800,6 @@ function bindUi(): void {
     if (event.key === '1' && !modalOpen && !driving && !routeModification && !routeRedraw) {
       event.preventDefault();
       if (uiMode !== 'stops') setMode('stops');
-      setAddStopMode(!addStopMode);
-      return;
-    }
-    if (event.key === '2' && !modalOpen && !driving && !routeModification && !routeRedraw && uiMode === 'stops') {
-      event.preventDefault();
       toggleRoadInsertMode();
       return;
     }
@@ -31620,9 +31615,10 @@ function bindUi(): void {
     const isInsertKey = event.code === 'KeyN' || event.code === 'Insert'
       || event.key.toLowerCase() === 'n' || event.key === 'Insert';
     if (isInsertKey && !event.ctrlKey && !event.metaKey && !event.altKey
-        && roadNodeEdit && uiMode === 'stops'
+        && !driving && !routeModification && !routeRedraw
         && !document.querySelector('.split-modal:not(.hidden)')) {
       event.preventDefault();
+      if (uiMode !== 'stops') setMode('stops');
       toggleRoadInsertMode();
       return;
     }
