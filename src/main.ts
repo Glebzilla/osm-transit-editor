@@ -15043,6 +15043,54 @@ function appendStopAreaWithOsmLinks(container: HTMLElement, stopId: number): voi
   });
 }
 
+/** Валидатор трамвайной остановки: есть ли у неё обязательный railway=tram_stop. */
+function stopNeedsTramStopTag(stopId: number): boolean {
+  const node = data.nodes.get(stopId);
+  if (!node) return false;
+  const tags = editedNodes.get(stopId) ?? node.tags;
+  if (tags.public_transport !== 'stop_position' && tags.railway !== 'tram_stop') return false;
+  if (tags.railway === 'tram_stop') return false;
+  const isTram = tags.tram === 'yes' || tags.railway === 'tram'
+    || nodeWaysWithId(stopId).some((way) => {
+      const r = (way.tags.railway ?? '').toLowerCase();
+      return r === 'tram' || r === 'light_rail' || way.tags.tram === 'yes';
+    });
+  return isTram;
+}
+/** Автоисправление: добавить railway=tram_stop выбранной трамвайной остановке. */
+function fixTramStopRailwayTag(stopId: number): void {
+  const node = data.nodes.get(stopId);
+  if (!node) return;
+  const prevTags = { ...node.tags };
+  const prevEdited = stopId > 0 ? editedNodes.get(stopId) : undefined;
+  const prevEditedCopy = prevEdited ? { ...prevEdited } : undefined;
+  const nextTags = { ...node.tags, railway: 'tram_stop' };
+  const nextEdited = { ...nextTags };
+  const apply = (tags: Record<string, string>, edited: Record<string, string> | undefined): void => {
+    node.tags = { ...tags };
+    if (stopId > 0) {
+      if (edited) editedNodes.set(stopId, { ...edited });
+      else editedNodes.delete(stopId);
+    }
+    stopTagsTargetKey = null;
+  };
+  apply(nextTags, stopId > 0 ? nextEdited : undefined);
+  pushHistory('добавлен railway=tram_stop у остановки #' + stopId, () => {
+    apply(prevTags, prevEditedCopy);
+    render();
+    renderStopEdit();
+  }, () => {
+    apply(nextTags, stopId > 0 ? nextEdited : undefined);
+    render();
+    renderStopEdit();
+  });
+  render();
+  renderStopEdit();
+  updateExportButton();
+  scheduleLocalDraftSave();
+  setDriveStatus('Остановке #' + stopId + ' добавлен railway=tram_stop');
+}
+
 /** Подсказка для кнопки «Переместить» с клавишами M / Esc. */
 function moveButtonTooltip(moving: boolean, disabledReason = ''): string {
   if (disabledReason) return disabledReason;
@@ -15437,6 +15485,19 @@ function renderStopEditFields(): void {
   if (isDeleted) metaEl.append(' · будет удалена');
   if (stopOffLine) metaEl.append(' · не на линии дороги');
   if (stopMoving) metaEl.append(stopMoveExtract ? ' · режим извлечения на другую линию: кликайте по линии, E или Esc — выключить' : ' · режим перемещения (M): кликайте по карте, линия изогнётся, M или Esc — выключить');
+  if (stopNeedsTramStopTag(id) && !isDeleted) {
+    const warn = document.createElement('div');
+    warn.className = 'stop-railway-fix';
+    warn.append('⚠ Трамвайная остановка: не хватает railway=tram_stop. ');
+    const fixBtn = document.createElement('button');
+    fixBtn.type = 'button';
+    fixBtn.className = 'link-btn';
+    fixBtn.textContent = 'Добавить railway=tram_stop';
+    fixBtn.title = 'Автоисправление: добавить railway=tram_stop в теги остановки #' + id;
+    fixBtn.addEventListener('click', () => fixTramStopRailwayTag(id));
+    warn.append(fixBtn);
+    metaEl.append(warn);
+  }
   if (stopOffLine && !isDeleted) {
     const lineBtn = document.createElement('button');
     lineBtn.type = 'button';

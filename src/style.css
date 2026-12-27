@@ -4546,3 +4546,13 @@ body:not(.pro-ui) #road-node-edit #point-add-toggle { min-height: 48px; font-siz
 }
 .last-changeset-link a { color: #8fb8ff; text-decoration: underline; text-underline-offset: 2px; }
 .last-changeset-link a:hover { color: #b7ffdb; }
+
+/* Маленький валидатор/автоисправление railway=tram_stop в карточке остановки */
+.stop-railway-fix {
+  display: block;
+  margin-top: 4px;
+  color: #f0c27a;
+  font-size: 10px;
+  line-height: 1.35;
+}
+.stop-railway-fix .link-btn { font-size: 10px; }
