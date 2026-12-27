@@ -608,10 +608,21 @@ function setupFlatChips(): void {
 
 function stopModeForRpt(tags: Record<string, string>): string {
   const railway = (tags.railway ?? '').toLowerCase();
-  if (railway === 'tram' || tags.tram === 'yes' || railway === 'tram_stop') return 'tram';
+  if (railway === 'tram' || railway === 'tram_stop' || tags.tram === 'yes'
+      || (railway === 'light_rail' && tags.tram !== 'no')) return 'tram';
   if (railway || tags.train === 'yes' || tags.subway === 'yes') return 'rail';
   if (tags.trolleybus === 'yes') return 'trolleybus';
   return 'bus';
+}
+/** Тип транспорта по тегам платформы; generic railway=platform не считаем признаком «ЖД». */
+function preferredStopModeFromTags(tags: Record<string, string> | undefined): CreatedStop['mode'] | undefined {
+  if (!tags) return undefined;
+  const railway = (tags.railway ?? '').toLowerCase();
+  if (railway === 'tram' || railway === 'tram_stop' || tags.tram === 'yes') return 'tram';
+  if (railway === 'rail' || railway === 'narrow_gauge' || tags.train === 'yes') return 'rail';
+  if (tags.trolleybus === 'yes') return 'trolleybus';
+  if (tags.bus === 'yes' || tags.highway === 'bus_stop') return 'bus';
+  return undefined;
 }
 /** Пешеходные/недорожные линии, которые нельзя выбирать для stop_position. */
 const STOP_SNAP_EXCLUDED_HIGHWAYS = new Set([
@@ -623,8 +634,9 @@ const STOP_SNAP_LOW_PRIORITY_HIGHWAYS = new Set(['service', 'track', 'driveway',
 const STOP_SNAP_LOW_PRIORITY_PENALTY_M = 12;
 function stopWayTransportMode(tags: Record<string, string>): CreatedStop['mode'] | null {
   const railway = (tags.railway ?? '').toLowerCase();
-  if (railway === 'tram' || railway === 'light_rail' || railway === 'subway') return 'tram';
-  if (railway === 'rail' || railway === 'narrow_gauge') return 'rail';
+  if (railway === 'tram' || railway === 'tram_stop' || tags.tram === 'yes'
+      || (railway === 'light_rail' && tags.tram !== 'no')) return 'tram';
+  if (railway === 'rail' || railway === 'narrow_gauge' || railway === 'subway') return 'rail';
   const highway = (tags.highway ?? '').toLowerCase();
   if (!highway || railway) return null;
   if (STOP_SNAP_EXCLUDED_HIGHWAYS.has(highway) || highway === 'platform') return null;
@@ -5352,7 +5364,7 @@ function setWayNodesEdited(wayId: number, nodes: number[]): void {
   }
 }
 const ROAD_NODE_SPECIAL_KEYS = [
-  'public_transport', 'bus', 'tram', 'train', 'subway', 'direction',
+  'public_transport', 'bus', 'tram', 'train', 'trolleybus', 'subway', 'direction',
   'traffic_calming', 'crossing', 'crossing:signals', 'crossing:markings',
   'traffic_signals', 'traffic_signals:direction',
 ];
@@ -5587,9 +5599,13 @@ function setRoadNodeKind(kind: string): void {
     ? 'backward' : rawTrafficDirection === 'both' ? 'both' : 'forward';
   if (kind === 'stop_position') {
     tags.public_transport = 'stop_position';
-    const way = selectedRoadWayId ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(node.id)[0];
-    if (way?.tags.railway === 'tram') tags.tram = 'yes';
-    else if (way?.tags.railway) tags.train = 'yes';
+    const ways = nodeWaysWithId(node.id);
+    const selectedWay = selectedRoadWayId !== null ? data.ways.get(selectedRoadWayId) : undefined;
+    const way = selectedWay && ways.includes(selectedWay) ? selectedWay : ways[0];
+    const mode = way ? stopWayTransportMode(way.tags) : null;
+    if (mode === 'tram') tags.tram = 'yes';
+    else if (mode === 'rail') tags.train = 'yes';
+    else if (mode === 'trolleybus') tags.trolleybus = 'yes';
     else tags.bus = 'yes';
   } else if (kind === 'crossing') {
     tags.highway = 'crossing';
@@ -15753,10 +15769,8 @@ function autoPlaceStopForPlatform(): void {
     wayId = best.proj.wayId;
   } else {
     const targetTags = draftPlatform ? undefined : (target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags);
-    let preferredMode: CreatedStop['mode'] | undefined = draftPlatform?.mode;
-    if (!preferredMode && targetTags && (targetTags.railway || targetTags.tram === 'yes' || targetTags.train === 'yes' || targetTags.bus === 'yes' || targetTags.trolleybus === 'yes')) {
-      preferredMode = stopModeForRpt(targetTags) as CreatedStop['mode'];
-    } else if (!preferredMode && serving.length > 0) {
+    let preferredMode: CreatedStop['mode'] | undefined = draftPlatform?.mode ?? preferredStopModeFromTags(targetTags);
+    if (!preferredMode && serving.length > 0) {
       const gm = serving[0].mode;
       preferredMode = gm === 'rail' ? 'rail' : (gm === 'tram' || gm === 'subway') ? 'tram' : gm === 'trolleybus' ? 'trolleybus' : 'bus';
     }
@@ -30999,8 +31013,7 @@ function bindUi(): void {
       const draftTarget = target.type === 'node' && target.id < 0
         ? createdPlatforms.find((item) => item.tempId === target.id) : undefined;
       const targetTags = draftTarget ? undefined : (target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags);
-      const preferred = draftTarget?.mode ?? (targetTags && (targetTags.railway || targetTags.tram === 'yes' || targetTags.train === 'yes' || targetTags.bus === 'yes' || targetTags.trolleybus === 'yes')
-        ? stopModeForRpt(targetTags) as CreatedStop['mode'] : undefined);
+      const preferred = draftTarget?.mode ?? preferredStopModeFromTags(targetTags);
       const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 60, preferred);
       const point: LonLat = snap ? [snap.lon, snap.lat] : [event.lngLat.lng, event.lngLat.lat];
       // Ручная остановка от платформы тоже привязывается к дороге: при экспорте её узел
@@ -31487,8 +31500,7 @@ function bindUi(): void {
         const draftTarget = pendingTarget.type === 'node' && pendingTarget.id < 0
           ? createdPlatforms.find((item) => item.tempId === pendingTarget.id) : undefined;
         const pendingTags = draftTarget ? undefined : (pendingTarget.type === 'node' ? data.nodes.get(pendingTarget.id)?.tags : data.ways.get(pendingTarget.id)?.tags);
-        const preferred = draftTarget?.mode ?? (pendingTags && (pendingTags.railway || pendingTags.tram === 'yes' || pendingTags.train === 'yes' || pendingTags.bus === 'yes' || pendingTags.trolleybus === 'yes')
-          ? stopModeForRpt(pendingTags) as CreatedStop['mode'] : undefined);
+        const preferred = draftTarget?.mode ?? preferredStopModeFromTags(pendingTags);
         const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 40, preferred);
         updateActiveStop(map, [snap ? snap.lon : event.lngLat.lng, snap ? snap.lat : event.lngLat.lat], null);
         map.getCanvas().style.cursor = 'crosshair';
