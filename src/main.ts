@@ -27088,14 +27088,19 @@ function setDriverSkyActive(on: boolean): void {
  * тропы, указатели улиц, деревья/кусты, фонари/вышки/столбы и 3D-обстановку остановок.
  * При выходе из этого вида возвращаем прежние состояния слоёв.
  */
+function syncWorldSky(): void {
+  // То же процедурное небо с облаками, что и в виде «За рулём», теперь работает во всём 3D-режиме.
+  const skyOn = !use2D;
+  setDriverSkyActive(skyOn);
+  if (map.getLayer('vector-bg')) {
+    try { map.setPaintProperty('vector-bg', 'background-opacity', skyOn ? 0 : 1); } catch { /* не критично */ }
+  }
+}
 function syncDriverViewLayers(): void {
+  syncWorldSky();
   const active = (!!routeRun || !!fleetFollow) && followCameraView === 'driver';
   if (active === driverViewActive) return;
   driverViewActive = active;
-  setDriverSkyActive(active && !use2D);
-  if (map.getLayer('vector-bg')) {
-    try { map.setPaintProperty('vector-bg', 'background-opacity', active ? 0 : 1); } catch { /* не критично */ }
-  }
   // Реальные размеры окружения только для вида из кабины (в обзорных видах остаётся прежний масштаб).
   (flatSymbols as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   // В 3D-кабине деревья/фонари/столбы рисует Buildings3DLayer (общий z-буфер с домами),
