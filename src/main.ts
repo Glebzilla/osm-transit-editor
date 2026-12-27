@@ -1839,7 +1839,7 @@ let roadNodeAction: 'move' | 'extract' = 'move';
 let stopMoveExtract = false;
 let platformExtractMode = false;
 /** Радиус примагничивания новой точки к линии, м. */
-const ROAD_POINT_SNAP_METERS = 4;
+const ROAD_POINT_SNAP_METERS = 2;
 let roadNodePreviewMarker: MapMarkerLike | null = null;
 let roadNodePreviewEl: HTMLDivElement | null = null;
 let roadNodePreviewKey = '';
@@ -5923,7 +5923,7 @@ function updateRoadNodeUi(): void {
     insertBtn.title = active
       ? (roadInsertMode
         ? 'Отменить добавление точки (N или Esc)'
-        : 'Добавить точку/платформу: кликните по карте — рядом с линией (до 4 м) точка примагнитится к ней, в стороне — встанет без линии (1 или N)')
+        : 'Добавить точку/платформу: кликните по карте — рядом с линией (до 2 м) точка примагнитится к ней, в стороне — встанет без линии (1 или N)')
       : 'Недоступно вне режима «Остановки»';
   }
   // маркер выбранной точки
@@ -6520,7 +6520,7 @@ function toggleRoadInsertMode(): void {
   updateRoadNodeUi();
   if (!roadInsertMode) hideRoadInsertPreview();
   setDriveStatus(roadInsertMode
-    ? 'Кликните по карте: рядом с линией (до 4 м) точка примагнитится к дороге, в стороне — встанет без линии · 1/N или Esc — отмена'
+    ? 'Кликните по карте: рядом с линией (до 2 м) точка примагнитится к дороге, в стороне — встанет без линии · 1/N или Esc — отмена'
     : 'Добавление точки отменено');
 }
 function deleteRoadNode(id: number): void {
