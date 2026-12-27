@@ -16029,8 +16029,10 @@ function autoPlaceStopForPlatform(): void {
     point = best.proj.nearest;
     wayId = best.proj.wayId;
   } else {
-    const targetTags = draftPlatform ? undefined : (target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags);
-    let preferredMode: CreatedStop['mode'] | undefined = draftPlatform?.mode ?? preferredStopModeFromTags(targetTags);
+    const targetTags = draftPlatform ? undefined : (liveTagsFor(target.type, target.id) ?? (target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags));
+    let preferredMode: CreatedStop['mode'] | undefined = draftPlatform
+      ? (preferredStopModeFromTags(draftPlatform.tags) ?? draftPlatform.mode)
+      : preferredStopModeFromTags(targetTags);
     if (!preferredMode && serving.length > 0) {
       const gm = serving[0].mode;
       preferredMode = gm === 'rail' ? 'rail' : (gm === 'tram' || gm === 'subway') ? 'tram' : gm === 'trolleybus' ? 'trolleybus' : 'bus';
@@ -17470,7 +17472,7 @@ function autoPlaceStopForDraftPlatform(platform: CreatedPlatformNode, context?: 
   const relationId = ctx.relationId;
   let point: LonLat | null = null;
   let attachWay: CreatedStop['attachWay'] | undefined;
-  let mode: CreatedStop['mode'] | undefined = platform.mode;
+  let mode: CreatedStop['mode'] | undefined = preferredStopModeFromTags(platform.tags) ?? platform.mode;
   let onRoute = false;
   if (ctx.kind === 'freeEdit' || ctx.kind === 'routeStopsEdit' || ctx.kind === 'newRoute') {
     const near = freeRouteLineProjection(relationId, anchor);
@@ -17479,7 +17481,7 @@ function autoPlaceStopForDraftPlatform(platform: CreatedPlatformNode, context?: 
       onRoute = true;
       let wayId = near.wayId;
       if (wayId === null) {
-        const snap = snapToStopWay(point[0], point[1], 30, platform.mode);
+        const snap = snapToStopWay(point[0], point[1], 30, mode);
         wayId = snap?.wayId ?? null;
         if (snap?.mode) mode = snap.mode;
       }
@@ -17490,7 +17492,7 @@ function autoPlaceStopForDraftPlatform(platform: CreatedPlatformNode, context?: 
         attachWay = wayAttachInfo(wayId!, point);
       }
     } else {
-      const snap = snapToStopWay(anchor[0], anchor[1], 40, platform.mode);
+      const snap = snapToStopWay(anchor[0], anchor[1], 40, mode);
       if (!snap) {
         beginStopForDraftPlatform(platform, ctx);
         setDriveStatus('Рядом не найдена подходящая линия (без пешеходных) — кликните место stop_position вручную · Esc — отмена');
@@ -17501,7 +17503,7 @@ function autoPlaceStopForDraftPlatform(platform: CreatedPlatformNode, context?: 
       mode = snap.mode;
     }
   } else {
-    const snap = snapToStopWay(anchor[0], anchor[1], 40, platform.mode);
+    const snap = snapToStopWay(anchor[0], anchor[1], 40, mode);
     if (!snap) {
       beginStopForDraftPlatform(platform);
       setDriveStatus('Рядом не найдена подходящая линия (без пешеходных) — кликните место stop_position вручную · Esc — отмена');
@@ -17578,10 +17580,11 @@ function completeManualStopForDraftPlatform(click: { lng: number; lat: number })
   const platform = pendingStopForDraftPlatform;
   if (!platform) return;
   const context = pendingPlatformStopContext ?? { kind: 'simple' as const };
-  const snap = snapToStopWay(click.lng, click.lat, 40, platform.mode);
+  const draftMode = preferredStopModeFromTags(platform.tags) ?? platform.mode;
+  const snap = snapToStopWay(click.lng, click.lat, 40, draftMode);
   const point: LonLat = snap ? [snap.lon, snap.lat] : [click.lng, click.lat];
   const attachWay = snap ? wayAttachInfo(snap.wayId, point) : undefined;
-  const mode = snap?.mode ?? platform.mode;
+  const mode = snap?.mode ?? draftMode;
   const created = createStopPositionForDraftPlatform(platform, point, { attachWay, mode });
   if (!created) return;
   pendingPlatformStopContext = null;
@@ -31355,8 +31358,10 @@ function bindUi(): void {
       const target = pendingStopForPlatform;
       const draftTarget = target.type === 'node' && target.id < 0
         ? createdPlatforms.find((item) => item.tempId === target.id) : undefined;
-      const targetTags = draftTarget ? undefined : (target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags);
-      const preferred = draftTarget?.mode ?? preferredStopModeFromTags(targetTags);
+      const targetTags = draftTarget ? undefined : (liveTagsFor(target.type, target.id) ?? (target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags));
+      const preferred = draftTarget
+        ? (preferredStopModeFromTags(draftTarget.tags) ?? draftTarget.mode)
+        : preferredStopModeFromTags(targetTags);
       const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 60, preferred);
       const point: LonLat = snap ? [snap.lon, snap.lat] : [event.lngLat.lng, event.lngLat.lat];
       // Ручная остановка от платформы тоже привязывается к дороге: при экспорте её узел
@@ -31827,7 +31832,8 @@ function bindUi(): void {
         return;
       }
       if (pendingStopForDraftPlatform) {
-        const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 40, pendingStopForDraftPlatform.mode);
+        const pendingDraftMode = preferredStopModeFromTags(pendingStopForDraftPlatform.tags) ?? pendingStopForDraftPlatform.mode;
+        const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 40, pendingDraftMode);
         updateActiveStop(map, snap ? [snap.lon, snap.lat] : [event.lngLat.lng, event.lngLat.lat], [pendingStopForDraftPlatform.lon, pendingStopForDraftPlatform.lat]);
         map.getCanvas().style.cursor = 'crosshair';
         return;
@@ -31842,8 +31848,10 @@ function bindUi(): void {
         const pendingTarget = pendingStopForPlatform;
         const draftTarget = pendingTarget.type === 'node' && pendingTarget.id < 0
           ? createdPlatforms.find((item) => item.tempId === pendingTarget.id) : undefined;
-        const pendingTags = draftTarget ? undefined : (pendingTarget.type === 'node' ? data.nodes.get(pendingTarget.id)?.tags : data.ways.get(pendingTarget.id)?.tags);
-        const preferred = draftTarget?.mode ?? preferredStopModeFromTags(pendingTags);
+        const pendingTags = draftTarget ? undefined : (liveTagsFor(pendingTarget.type, pendingTarget.id) ?? (pendingTarget.type === 'node' ? data.nodes.get(pendingTarget.id)?.tags : data.ways.get(pendingTarget.id)?.tags));
+        const preferred = draftTarget
+          ? (preferredStopModeFromTags(draftTarget.tags) ?? draftTarget.mode)
+          : preferredStopModeFromTags(pendingTags);
         const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 40, preferred);
         updateActiveStop(map, [snap ? snap.lon : event.lngLat.lng, snap ? snap.lat : event.lngLat.lat], null);
         map.getCanvas().style.cursor = 'crosshair';
