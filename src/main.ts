@@ -6312,15 +6312,6 @@ function relocateNodeToOtherWay(
   const prevPoint = { lon: node.lon, lat: node.lat };
   const prevMoved = movedStops.get(id);
   const oldWays = nodeWaysWithId(id);
-  const isEndpointIn = (way: OsmWay): boolean => way.nodes.length > 0 && (way.nodes[0] === id || way.nodes[way.nodes.length - 1] === id);
-  const needsReplacement = oldWays.some((way) => isEndpointIn(way));
-  const replacementId = needsReplacement ? nextRoadNodeId-- : null;
-  const replacementNode: OsmNode | null = replacementId !== null
-    ? {
-      type: 'node', id: replacementId, version: 0, lat: prevPoint.lat, lon: prevPoint.lon,
-      tags: roadNodeKind(node.tags) === 'stop_position' ? geometryReplacementTags(node.tags) : {},
-    }
-    : null;
   let relocateMode: CreatedStop['mode'] | undefined;
   const kind = roadNodeKind(node.tags);
   if (kind === 'stop_position') {
@@ -6332,6 +6323,18 @@ function relocateNodeToOtherWay(
   const targetWayId = hit?.wayId ?? null;
   const targetWay = targetWayId !== null ? data.ways.get(targetWayId) : undefined;
   if (options?.requireAttached && (!targetWay || targetWayId === null)) return null;
+  // Если точка уходит из way (на другую линию или вне линии), старая линия должна
+  // сохранить геометрию: в старом месте остаётся обычная безымянная вершина.
+  const reinsertsIntoTargetOldWay = !options?.forbidAttach && targetWayId !== null
+    && oldWays.some((way) => way.id === targetWayId);
+  const needsReplacement = oldWays.some((way) => !(reinsertsIntoTargetOldWay && way.id === targetWayId));
+  const replacementId = needsReplacement ? nextRoadNodeId-- : null;
+  const replacementNode: OsmNode | null = replacementId !== null
+    ? {
+      type: 'node', id: replacementId, version: 0, lat: prevPoint.lat, lon: prevPoint.lon,
+      tags: roadNodeKind(node.tags) === 'stop_position' ? geometryReplacementTags(node.tags) : {},
+    }
+    : null;
   const affectedWayIds = new Set<number>(oldWays.map((way) => way.id));
   if (targetWayId !== null) affectedWayIds.add(targetWayId);
   interface WaySnapshot { nodes: number[]; edited?: number[]; original?: number[] }
@@ -6366,9 +6369,9 @@ function relocateNodeToOtherWay(
 
   const nextWayNodes = new Map<number, number[]>();
   for (const way of oldWays) {
-    const endpoint = isEndpointIn(way);
+    const preserveGeometry = !(reinsertsIntoTargetOldWay && way.id === targetWayId);
     const next = way.nodes
-      .map((nodeId) => (nodeId === id && endpoint && replacementId !== null ? replacementId : nodeId))
+      .map((nodeId) => (nodeId === id && preserveGeometry && replacementId !== null ? replacementId : nodeId))
       .filter((nodeId) => nodeId !== id);
     nextWayNodes.set(way.id, next);
   }
