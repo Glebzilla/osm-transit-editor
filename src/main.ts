@@ -619,7 +619,7 @@ function preferredStopModeFromTags(tags: Record<string, string> | undefined): Cr
   if (!tags) return undefined;
   const railway = (tags.railway ?? '').toLowerCase();
   if (railway === 'tram' || railway === 'tram_stop' || tags.tram === 'yes') return 'tram';
-  if (railway === 'rail' || railway === 'narrow_gauge' || tags.train === 'yes') return 'rail';
+  if (railway === 'rail' || railway === 'narrow_gauge' || railway === 'halt' || tags.train === 'yes') return 'rail';
   if (tags.trolleybus === 'yes') return 'trolleybus';
   if (tags.bus === 'yes' || tags.highway === 'bus_stop') return 'bus';
   return undefined;
@@ -5599,12 +5599,13 @@ function setRoadNodeKind(kind: string): void {
     ? 'backward' : rawTrafficDirection === 'both' ? 'both' : 'forward';
   if (kind === 'stop_position') {
     tags.public_transport = 'stop_position';
+    delete tags.railway;
     const ways = nodeWaysWithId(node.id);
     const selectedWay = selectedRoadWayId !== null ? data.ways.get(selectedRoadWayId) : undefined;
     const way = selectedWay && ways.includes(selectedWay) ? selectedWay : ways[0];
     const mode = way ? stopWayTransportMode(way.tags) : null;
-    if (mode === 'tram') tags.tram = 'yes';
-    else if (mode === 'rail') tags.train = 'yes';
+    if (mode === 'tram') { tags.tram = 'yes'; tags.railway = 'tram_stop'; }
+    else if (mode === 'rail') { tags.train = 'yes'; tags.railway = 'halt'; }
     else if (mode === 'trolleybus') tags.trolleybus = 'yes';
     else tags.bus = 'yes';
   } else if (kind === 'crossing') {
@@ -5622,6 +5623,7 @@ function setRoadNodeKind(kind: string): void {
   } else if (kind === 'calming') {
     tags.traffic_calming = oldKind === 'calming' ? oldCalming : (oldRaised ? 'table' : 'bump');
   }
+  if (kind !== 'stop_position' && (tags.railway === 'tram_stop' || tags.railway === 'halt')) delete tags.railway;
   commitRoadNodeTags('тип точки #' + node.id + ': ' + kind, tags);
 }
 function migrateLegacyCrossing(): void {

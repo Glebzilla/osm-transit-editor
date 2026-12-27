@@ -231,11 +231,16 @@ function relationRole(member: RouteStop, base: 'stop' | 'platform'): string {
 
 /** Теги новой остановки по умолчанию; правка в редакторе кладёт полный набор в stop.tags. */
 export function defaultStopTags(stop: CreatedStop): Record<string, string> {
-  return {
+  const tags: Record<string, string> = {
     public_transport: 'stop_position',
     name: stop.name,
     [MODE_TAG[stop.mode] ?? 'bus']: 'yes',
   };
+  // Трамвайная остановка/stop_position в OSM обязательно дополняется railway=tram_stop;
+  // для ЖД-остановки — railway=halt (как в PTv3-схеме refinedStopTags).
+  if (stop.mode === 'tram') tags.railway = 'tram_stop';
+  else if (stop.mode === 'rail') tags.railway = 'halt';
+  return tags;
 }
 
 /**
