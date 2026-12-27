@@ -4556,3 +4556,22 @@ body:not(.pro-ui) #road-node-edit #point-add-toggle { min-height: 48px; font-siz
   line-height: 1.35;
 }
 .stop-railway-fix .link-btn { font-size: 10px; }
+
+/* Поле названия stop_position в карточке выбранной точки */
+.road-node-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 5px 0 2px;
+}
+.road-node-name-row label { flex: none; color: var(--muted); font-size: 10px; }
+.road-node-name-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #0f1622;
+  color: var(--text);
+  font-size: 11px;
+}

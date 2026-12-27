@@ -5593,6 +5593,27 @@ function openPlatformDialogForSelectedRoadNode(): void {
   updateRoadNodeUi();
   setDriveStatus('Диалог платформы открыт: платформа создастся отдельно от линии в этой точке');
 }
+/** Название ближайшей подходящей платформы/остановки рядом с точкой (для авто-имени stop_position). */
+function nearbyStopNameForPoint(point: LonLat, maxMeters = 40, excludeNodeId?: number): string {
+  let best = '';
+  let bestDist = maxMeters;
+  for (const platform of platformCandidates) {
+    const name = platform.label.trim();
+    if (!name || /^(Платформа|Остановка)\s+-?\d+$/i.test(name)) continue;
+    const d = distanceMeters(point, [platform.lon, platform.lat]);
+    if (d < bestDist) { bestDist = d; best = name; }
+  }
+  if (!best) {
+    for (const stop of stopCandidates) {
+      if (excludeNodeId !== undefined && stop.node.id === excludeNodeId) continue;
+      const name = stop.label.trim();
+      if (!name || /^(Платформа|Остановка)\s+-?\d+$/i.test(name)) continue;
+      const d = distanceMeters(point, [stop.lon, stop.lat]);
+      if (d < bestDist) { bestDist = d; best = name; }
+    }
+  }
+  return best;
+}
 function setRoadNodeKind(kind: string): void {
   if (selectedRoadNodeId === null) return;
   const node = data.nodes.get(selectedRoadNodeId);
@@ -5623,6 +5644,11 @@ function setRoadNodeKind(kind: string): void {
     else if (mode === 'rail') { tags.train = 'yes'; tags.railway = 'halt'; }
     else if (mode === 'trolleybus') tags.trolleybus = 'yes';
     else tags.bus = 'yes';
+    if (!(tags.name ?? '').trim()) {
+      const point = liveNodePoint(node.id) ?? [node.lon, node.lat];
+      const nearbyName = nearbyStopNameForPoint(point, 40, node.id);
+      if (nearbyName) tags.name = nearbyName;
+    }
   } else if (kind === 'crossing') {
     tags.highway = 'crossing';
     tags['crossing:signals'] = oldKind === 'crossing' ? oldSignals : 'no';
@@ -5988,6 +6014,7 @@ function updateRoadNodeUi(): void {
     }
     clearRoadTagEditor();
     document.getElementById('road-legacy-hint')?.classList.add('hidden');
+    document.getElementById('road-node-name-row')?.classList.add('hidden');
     return;
   }
   const isNew = createdRoadNodes.includes(node);
@@ -6004,6 +6031,17 @@ function updateRoadNodeUi(): void {
   const tagPairs = Object.entries(node.tags).filter(([k]) => k !== 'type');
   const deleteBlock = roadNodeDeleteBlockReason(node.id);
   const nodeTagCount = roadNodeTagEntries(node.id).length;
+  const nameRow = document.getElementById('road-node-name-row');
+  const nameInput = document.getElementById('road-node-name') as HTMLInputElement | null;
+  if (nameRow && nameInput) {
+    const showName = kind === 'stop_position';
+    nameRow.classList.toggle('hidden', !showName);
+    if (showName) {
+      const currentName = node.tags.name ?? '';
+      if (document.activeElement !== nameInput && nameInput.value !== currentName) nameInput.value = currentName;
+      nameInput.placeholder = nearbyStopNameForPoint(liveNodePoint(node.id) ?? [node.lon, node.lat], 40, node.id) || 'Название остановки';
+    }
+  }
   if (meta) {
     meta.textContent = (way ? 'way #' + way.id + (way.tags.name ? ' «' + way.tags.name + '»' : '') : 'вне way')
       + (proUi
@@ -30519,6 +30557,23 @@ function bindUi(): void {
     }
   });
   (document.getElementById('road-insert-toggle') as HTMLButtonElement).addEventListener('click', () => toggleRoadInsertMode());
+  const roadNodeNameInput = document.getElementById('road-node-name') as HTMLInputElement | null;
+  const commitRoadNodeName = (): void => {
+    if (selectedRoadNodeId === null || !roadNodeNameInput) return;
+    const node = data.nodes.get(selectedRoadNodeId);
+    if (!node) return;
+    const value = roadNodeNameInput.value.trim();
+    const tags = { ...node.tags };
+    if (value) tags.name = value;
+    else delete tags.name;
+    if ((node.tags.name ?? '') === value) return;
+    commitRoadNodeTags(value ? 'название точки #' + selectedRoadNodeId : 'удалено название точки #' + selectedRoadNodeId, tags);
+  };
+  roadNodeNameInput?.addEventListener('change', commitRoadNodeName);
+  roadNodeNameInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); roadNodeNameInput.blur(); }
+    if (event.key === 'Escape') { event.preventDefault(); roadNodeNameInput.blur(); }
+  });
   (document.getElementById('road-node-move') as HTMLButtonElement).addEventListener('click', () => toggleRoadNodeMoveMode('move'));
   (document.getElementById('road-node-extract') as HTMLButtonElement).addEventListener('click', () => toggleRoadNodeMoveMode('extract'));
   (document.getElementById('road-node-delete') as HTMLButtonElement).addEventListener('click', () => void requestDeleteRoadNode());
