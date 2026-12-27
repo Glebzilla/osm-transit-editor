@@ -26014,9 +26014,23 @@ function exportDraft(): void {
 
 const COLLAPSED_KEY = 'otc.collapsed';
 
+const MOBILE_PANEL_KEYS = ['panel.left', 'panel.right', 'panel.info', 'panel.history'] as const;
+const panelToggleAppliers = new Map<string, () => void>();
+
 function loadCollapsed(): Set<string> {
   try {
     const raw = localStorage.getItem(COLLAPSED_KEY);
+    if (raw === null) {
+      // Первый запуск на телефоне: все панели свёрнуты в компактные плашки,
+      // чтобы они не перекрывали карту и друг друга.
+      const defaults = window.innerWidth <= 700
+        ? new Set<string>(MOBILE_PANEL_KEYS)
+        : new Set<string>();
+      if (defaults.size > 0) {
+        try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...defaults])); } catch { /* не критично */ }
+      }
+      return defaults;
+    }
     return new Set<string>(raw ? (JSON.parse(raw) as string[]) : []);
   } catch {
     return new Set<string>();
@@ -26043,76 +26057,82 @@ function layoutMobileHistoryPanel(): void {
   const info = document.getElementById('info-panel');
   const route = document.getElementById('route-panel');
   const history = document.getElementById('history-panel');
+  const menu = document.getElementById('panel');
   if (!history) return;
+  const clearRectStyles = (el: HTMLElement | null): void => {
+    if (!el) return;
+    el.style.left = '';
+    el.style.right = '';
+    el.style.top = '';
+    el.style.bottom = '';
+  };
   if (window.innerWidth > 700) {
     // На компьютере нижние панели не перекладываем: чистим только мобильные
     // координаты и не сбрасываем max-height панели маршрутов, который выставил layoutPanels().
-    history.style.left = '';
-    history.style.right = '';
-    history.style.bottom = '';
+    clearRectStyles(history);
     history.style.maxHeight = '';
     if (route) {
-      // Сбрасываем и left/right: их выставлял мобильный layout, когда окно было узким
-      // (например, окно развернули на пол-экрана) — иначе «Списки» оставались слева поверх «Меню».
       route.style.left = '';
       route.style.right = '';
+      route.style.top = '';
       route.style.bottom = '';
+    }
+    if (info) {
+      clearRectStyles(info);
+      info.style.maxHeight = '';
     }
     return;
   }
-  history.style.left = '';
-  history.style.right = '';
-  history.style.bottom = '';
-  history.style.maxHeight = '';
-  if (route) {
-    route.style.bottom = '';
-    route.style.maxHeight = '';
-  }
   const vh = window.innerHeight;
-  const gap = 8;
   const safe = getSafeAreaInsets();
-  const margin = 12 + safe.left;
-  const topLimit = 8 + safe.top;
-  interface Placed { rect: DOMRect }
-  const placed: Placed[] = [];
-  const overlaps = (a: DOMRect, b: DOMRect): boolean =>
-    a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0
-    && a.left < b.right + 6 && a.right > b.left - 6 && a.top < b.bottom + 6 && a.bottom > b.top - 6;
-  if (info) {
-    const r = info.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) placed.push({ rect: r });
+  const left = 12 + safe.left;
+  const gap = 6;
+  const items: Array<{ el: HTMLElement; collapsed: boolean }> = [];
+  if (route) items.push({ el: route, collapsed: route.classList.contains('minimized') });
+  if (info) items.push({ el: info, collapsed: info.classList.contains('collapsed') });
+  if (history) items.push({ el: history, collapsed: history.classList.contains('minimized') });
+  for (const item of items) {
+    clearRectStyles(item.el);
+    item.el.style.maxHeight = '';
   }
-  const place = (el: HTMLElement | null): void => {
-    if (!el) return;
-    let r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return;
-    let bottom = Math.round(vh - r.bottom);
-    let moved = false;
-    for (let pass = 0; pass < 4; pass++) {
-      let liftedTo = bottom;
-      for (const p of placed) {
-        if (!overlaps(r, p.rect)) continue;
-        liftedTo = Math.max(liftedTo, Math.round(vh - p.rect.top + gap));
-      }
-      if (liftedTo === bottom) break;
-      bottom = liftedTo;
-      moved = true;
-      el.style.left = margin + 'px';
-      el.style.right = 'auto';
-      el.style.bottom = bottom + 'px';
-      r = el.getBoundingClientRect();
+  // Нижняя граница — над панелью скоростей.
+  const playback = document.getElementById('playback-bar');
+  const pbRect = playback ? playback.getBoundingClientRect() : null;
+  const pbTop = pbRect && pbRect.height > 0 ? pbRect.top : vh - 44;
+  let cursor = Math.max(8, Math.round(vh - pbTop + 8));
+  // Сначала раскрытая панель (одна благодаря «гармошке»), затем свёрнутые плашки.
+  const expanded = items.filter((item) => !item.collapsed);
+  const pills = items.filter((item) => item.collapsed);
+  const ordered = [...expanded, ...pills];
+  const topReserve = Math.round(8 + safe.top + 44); // верхняя свёрнутая плашка «Меню»
+  const expandedMax = Math.max(120, Math.round(vh * 0.44));
+  for (const item of ordered) {
+    const collapsed = item.collapsed;
+    item.el.style.left = left + 'px';
+    item.el.style.right = 'auto';
+    item.el.style.top = 'auto';
+    item.el.style.bottom = cursor + 'px';
+    if (!collapsed) item.el.style.maxHeight = expandedMax + 'px';
+    let rect = item.el.getBoundingClientRect();
+    while (!collapsed && rect.width > 0 && rect.top < topReserve && rect.height > 130) {
+      const nextMax = Math.max(120, rect.height - (topReserve - rect.top) - 2);
+      if (Math.abs(nextMax - rect.height) < 2) break;
+      item.el.style.maxHeight = nextMax + 'px';
+      rect = item.el.getBoundingClientRect();
     }
-    if (moved && !el.classList.contains('minimized')) {
-      const maxH = Math.max(90, vh - bottom - topLimit);
-      if (r.top < topLimit || r.height > maxH) {
-        el.style.maxHeight = maxH + 'px';
-        r = el.getBoundingClientRect();
-      }
+    cursor += Math.round(rect.height) + gap;
+  }
+  // Верхнее «Меню»: раскрытое не должно залезать на нижний док.
+  if (menu) {
+    const dockTop = vh - cursor + gap;
+    if (menu.classList.contains('minimized')) {
+      menu.style.maxHeight = '';
+    } else {
+      const top = 12 + safe.top;
+      const available = Math.max(140, dockTop - top - gap);
+      menu.style.maxHeight = Math.max(140, Math.min(Math.round(vh * 0.46), available)) + 'px';
     }
-    placed.push({ rect: r });
-  };
-  if (route) place(route);
-  place(history);
+  }
 }
 
 function layoutPanels(): void {
@@ -26167,12 +26187,20 @@ function attachToggle(
     button.textContent = isCollapsed ? (mode === 'panel' ? '▣' : '+') : '−';
     button.title = isCollapsed ? 'Развернуть' : 'Свернуть в квадратик';
   };
+  panelToggleAppliers.set(key, apply);
   button.addEventListener('click', (event) => {
     event.stopPropagation();
+    const willExpand = collapsedKeys.has(key);
     if (collapsedKeys.has(key)) collapsedKeys.delete(key);
     else collapsedKeys.add(key);
+    // На телефоне панели работают как гармошка: одновременно раскрыта только одна.
+    if (willExpand && window.innerWidth <= 700 && (MOBILE_PANEL_KEYS as readonly string[]).includes(key)) {
+      for (const other of MOBILE_PANEL_KEYS) {
+        if (other !== key) collapsedKeys.add(other);
+      }
+    }
     saveCollapsed();
-    apply();
+    for (const applyOther of panelToggleAppliers.values()) applyOther();
     layoutPanels();
   });
   apply();
@@ -29658,7 +29686,9 @@ function bindUi(): void {
     const infoEl = document.getElementById('info-panel');
     if (infoEl) new ResizeObserver(() => { layoutMobileHistoryPanel(); positionMasterDock(); }).observe(infoEl);
     const historyEl = document.getElementById('history-panel');
-    if (historyEl) new ResizeObserver(() => { if (window.innerWidth > 700) layoutPanels(); }).observe(historyEl);
+    if (historyEl) new ResizeObserver(() => { if (window.innerWidth > 700) layoutPanels(); else layoutMobileHistoryPanel(); }).observe(historyEl);
+    const routeEl = document.getElementById('route-panel');
+    if (routeEl) new ResizeObserver(() => { if (window.innerWidth <= 700) layoutMobileHistoryPanel(); }).observe(routeEl);
     const dockObserver = new ResizeObserver(() => positionMasterDock());
     for (const id of ['playback-bar', 'tip-panel', 'tip-toast', 'info-panel', 'history-panel', 'master-dock']) {
       const el = document.getElementById(id);

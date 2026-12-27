@@ -4354,3 +4354,84 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
 @media (prefers-reduced-motion: reduce) {
   .driver-cockpit-gauges { transition: none; }
 }
+
+/* ── Телефон: единая раскладка панелей (колонка слева + кнопка 2D/3D справа) ── */
+@media (max-width: 700px) {
+  /* Круглая кнопка 2D/3D всегда в правом верхнем углу, вне панелей и их кнопок сворачивания. */
+  #mode-2d-toggle,
+  body:has(#panel.minimized) #mode-2d-toggle {
+    left: auto !important;
+    right: calc(10px + var(--safe-right)) !important;
+    top: calc(12px + var(--safe-top)) !important;
+    width: 40px !important;
+    height: 40px !important;
+    font-size: 13px !important;
+  }
+  .map2d-controls,
+  body:has(#panel.minimized) .map2d-controls {
+    left: auto !important;
+    right: calc(10px + var(--safe-right)) !important;
+    top: calc(60px + var(--safe-top)) !important;
+  }
+  /* Панели не заходят в правую полосу с кнопкой 2D/3D и зумом. */
+  #panel, #route-panel, #info-panel, #history-panel {
+    box-sizing: border-box;
+    left: calc(12px + var(--safe-left));
+    right: auto;
+  }
+  #panel:not(.minimized),
+  #route-panel:not(.minimized),
+  #info-panel:not(.collapsed),
+  #history-panel:not(.minimized) {
+    width: min(320px, calc(100vw - 76px - var(--safe-left) - var(--safe-right))) !important;
+    max-width: calc(100vw - 76px - var(--safe-left) - var(--safe-right)) !important;
+  }
+  #panel.minimized,
+  #route-panel.minimized,
+  #info-panel.collapsed,
+  #history-panel.minimized {
+    width: fit-content !important;
+    max-width: calc(100vw - 76px - var(--safe-left) - var(--safe-right)) !important;
+  }
+  #panel { top: calc(12px + var(--safe-top)); }
+  /* Нижние панели ставит layoutMobileHistoryPanel() стеком над панелью скоростей. */
+  #route-panel, #route-panel.minimized,
+  #info-panel, #info-panel.collapsed,
+  #history-panel, #history-panel.minimized,
+  body:has(#panel.minimized) #history-panel,
+  body.render-2d #history-panel,
+  body.render-2d:has(#panel.minimized) #history-panel {
+    top: auto;
+    left: calc(12px + var(--safe-left));
+    right: auto;
+  }
+  #history-panel.minimized,
+  body:has(#panel.minimized) #history-panel.minimized,
+  body.render-2d #history-panel.minimized,
+  body.render-2d:has(#panel.minimized) #history-panel.minimized {
+    top: auto;
+    left: calc(12px + var(--safe-left));
+    right: auto;
+  }
+  /* Индикатор занятия — рядом с плашкой «Меню», не залезая на кнопку 2D/3D. */
+  .activity-indicator,
+  body:has(#route-panel.minimized) .activity-indicator {
+    left: calc(12px + var(--safe-left) + var(--panel-mini-width, 44px) + 8px) !important;
+    right: auto !important;
+    top: calc(12px + var(--safe-top)) !important;
+    max-width: calc(100vw - var(--panel-mini-width, 44px) - 76px - var(--safe-left) - var(--safe-right)) !important;
+  }
+  /* Свёрнутые панели — компактные, кнопка разворота всегда видна первой. */
+  #panel.minimized > header,
+  #route-panel.minimized > header,
+  #info-panel.collapsed > header,
+  #history-panel.minimized > header {
+    gap: 6px;
+    min-height: 26px;
+  }
+  #history-panel.minimized header { justify-content: flex-start; }
+  #route-panel.minimized > header > .panel-toggle { order: -1; }
+  #history-panel.minimized > header > .panel-toggle { order: 1; }
+  #panel.minimized, #route-panel.minimized { overflow: hidden; }
+  #panel.minimized .mini-title, #route-panel.minimized .mini-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
