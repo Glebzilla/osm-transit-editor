@@ -613,6 +613,60 @@ function stopModeForRpt(tags: Record<string, string>): string {
   if (tags.trolleybus === 'yes') return 'trolleybus';
   return 'bus';
 }
+/** Дороги, на которые нельзя автоматически вешать stop_position (пешеходные, служебные и т.п.). */
+const STOP_SNAP_EXCLUDED_HIGHWAYS = new Set([
+  'footway', 'path', 'steps', 'pedestrian', 'cycleway', 'corridor', 'bridleway',
+  'service', 'track', 'parking_aisle', 'driveway', 'construction', 'proposed',
+]);
+function stopWayTransportMode(tags: Record<string, string>): CreatedStop['mode'] | null {
+  const railway = (tags.railway ?? '').toLowerCase();
+  if (railway === 'tram' || railway === 'light_rail' || railway === 'subway') return 'tram';
+  if (railway === 'rail' || railway === 'narrow_gauge') return 'rail';
+  const highway = (tags.highway ?? '').toLowerCase();
+  if (!highway || railway) return null;
+  if (STOP_SNAP_EXCLUDED_HIGHWAYS.has(highway) || highway === 'platform') return null;
+  if (tags.trolley_wire === 'yes' || tags.trolleybus === 'yes') return 'trolleybus';
+  return 'bus';
+}
+function stopModeCompatible(preferred: CreatedStop['mode'] | undefined, wayMode: CreatedStop['mode']): boolean {
+  if (!preferred) return true;
+  if (preferred === 'rail') return wayMode === 'rail';
+  if (preferred === 'tram') return wayMode === 'tram';
+  // Автобус/троллейбус — только по автомобильным дорогам (без рельсов).
+  return wayMode === 'bus' || wayMode === 'trolleybus';
+}
+/**
+ * Ближайшая подходящая линия для автоматической/ручной постановки stop_position:
+ * без пешеходных и service-дорожек, с учётом типа транспорта (трамвай — к рельсам, автобус — к дорогам).
+ */
+function snapToStopWay(
+  lon: number,
+  lat: number,
+  maxMeters: number,
+  preferredMode?: CreatedStop['mode'],
+): SnapResult | null {
+  let best: SnapResult | null = null;
+  for (const way of data.ways.values()) {
+    const tags = way.tags;
+    if (!tags) continue;
+    if ((tags.highway ?? '') === 'platform' || tags.railway === 'platform' || tags.public_transport === 'platform') continue;
+    if (isAreaWay(way)) continue;
+    const mode = stopWayTransportMode(tags);
+    if (!mode || !stopModeCompatible(preferredMode, mode)) continue;
+    const nodes = way.nodes;
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const a = liveNodePoint(nodes[i]);
+      const b = liveNodePoint(nodes[i + 1]);
+      if (!a || !b) continue;
+      const p = projectOnSegmentLonLat(lon, lat, a, b);
+      const d = distanceMeters([lon, lat], p);
+      if (d <= maxMeters && (!best || d < best.distance)) {
+        best = { lon: p[0], lat: p[1], wayId: way.id, mode, distance: d };
+      }
+    }
+  }
+  return best;
+}
 
 // Режим интерфейса: простой игровой (минимум кнопок, по умолчанию) и Pro (все поля/теги/слои/история).
 const PRO_UI_KEY = 'otc.uiPro';
@@ -5108,15 +5162,15 @@ function nodeWaysWithId(id: number): OsmWay[] {
 }
 
 /** Ближайший подходящий отрезок дороги/рельсов для привязки stop_position (без платформ и площадей). */
-function nearestStopWaySegment(lon: number, lat: number, maxMeters: number): RoadSegmentHit | null {
-  const slowHighways = new Set(['footway', 'path', 'steps', 'pedestrian', 'cycleway', 'corridor', 'bridleway']);
-  let best: (RoadSegmentHit & { score: number }) | null = null;
+function nearestStopWaySegment(lon: number, lat: number, maxMeters: number, mode?: CreatedStop['mode']): RoadSegmentHit | null {
+  let best: RoadSegmentHit | null = null;
   for (const way of data.ways.values()) {
     if (!way.tags.highway && !way.tags.railway) continue;
-    const highway = way.tags.highway ?? '';
-    if (highway === 'platform' || way.tags.railway === 'platform' || way.tags.public_transport === 'platform') continue;
+    const tags = way.tags;
+    if ((tags.highway ?? '') === 'platform' || tags.railway === 'platform' || tags.public_transport === 'platform') continue;
     if (isAreaWay(way)) continue;
-    const penalty = slowHighways.has(highway) ? 15 : 0;
+    const wayMode = stopWayTransportMode(tags);
+    if (!wayMode || !stopModeCompatible(mode, wayMode)) continue;
     const nodes = way.nodes;
     for (let i = 0; i < nodes.length - 1; i++) {
       const a = liveNodePoint(nodes[i]);
@@ -5124,12 +5178,12 @@ function nearestStopWaySegment(lon: number, lat: number, maxMeters: number): Roa
       if (!a || !b) continue;
       const p = projectOnSegmentLonLat(lon, lat, a, b);
       const d = distanceMeters([lon, lat], p);
-      if (d > maxMeters) continue;
-      const score = d + penalty;
-      if (!best || score < best.score) best = { wayId: way.id, index: i, lon: p[0], lat: p[1], distance: d, score };
+      if (d <= maxMeters && (!best || d < best.distance)) {
+        best = { wayId: way.id, index: i, lon: p[0], lat: p[1], distance: d };
+      }
     }
   }
-  return best ? { wayId: best.wayId, index: best.index, lon: best.lon, lat: best.lat, distance: best.distance } : null;
+  return best;
 }
 
 /** Лучший индекс вставки узла в массив вершин way по точке клика. */
@@ -5494,8 +5548,15 @@ function openPlatformDialogForSelectedRoadNode(): void {
   if (!node) return;
   if (isMoving()) endMoveMode();
   const point = liveNodePoint(node.id) ?? [node.lon, node.lat];
-  const snap = snapToWay(data, point[0], point[1], 60);
-  showStopForm(point[0], point[1], (snap?.mode ?? 'bus') as CreatedStop['mode'], snap?.wayId ?? 0);
+  const ownWay = selectedRoadWayId !== null ? data.ways.get(selectedRoadWayId) : nodeWaysWithId(node.id)[0];
+  let mode: CreatedStop['mode'] | null = ownWay ? stopWayTransportMode(ownWay.tags) : null;
+  let wayId = mode && ownWay ? ownWay.id : 0;
+  if (!mode) {
+    const snap = snapToStopWay(point[0], point[1], 40);
+    mode = snap?.mode ?? 'bus';
+    wayId = snap?.wayId ?? 0;
+  }
+  showStopForm(point[0], point[1], mode, wayId);
   render();
   updateRoadNodeUi();
   setDriveStatus('Диалог платформы открыт: платформа создастся отдельно от линии в этой точке');
@@ -6220,7 +6281,14 @@ function relocateNodeToOtherWay(
       tags: roadNodeKind(node.tags) === 'stop_position' ? geometryReplacementTags(node.tags) : {},
     }
     : null;
-  const hit = nearestStopWaySegment(lon, lat, 40);
+  let relocateMode: CreatedStop['mode'] | undefined;
+  const kind = roadNodeKind(node.tags);
+  if (kind === 'stop_position') {
+    relocateMode = stopModeForRpt(node.tags) as CreatedStop['mode'];
+  } else if (kind !== 'normal') {
+    relocateMode = 'bus';
+  }
+  const hit = nearestStopWaySegment(lon, lat, 40, relocateMode);
   const targetWayId = hit?.wayId ?? null;
   const targetWay = targetWayId !== null ? data.ways.get(targetWayId) : undefined;
   if (options?.requireAttached && (!targetWay || targetWayId === null)) return null;
@@ -15639,7 +15707,15 @@ function autoPlaceStopForPlatform(): void {
     point = best.proj.nearest;
     wayId = best.proj.wayId;
   } else {
-    const snap = snapToWay(data, anchor[0], anchor[1], 60);
+    const targetTags = target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags;
+    let preferredMode: CreatedStop['mode'] | undefined;
+    if (targetTags && (targetTags.railway || targetTags.tram === 'yes' || targetTags.train === 'yes' || targetTags.bus === 'yes' || targetTags.trolleybus === 'yes')) {
+      preferredMode = stopModeForRpt(targetTags) as CreatedStop['mode'];
+    } else if (serving.length > 0) {
+      const gm = serving[0].mode;
+      preferredMode = gm === 'rail' ? 'rail' : (gm === 'tram' || gm === 'subway') ? 'tram' : gm === 'trolleybus' ? 'trolleybus' : 'bus';
+    }
+    const snap = snapToStopWay(anchor[0], anchor[1], 40, preferredMode);
     if (snap) {
       point = [snap.lon, snap.lat];
       wayId = snap.wayId;
@@ -15648,7 +15724,7 @@ function autoPlaceStopForPlatform(): void {
   }
   if (!point) {
     beginStopForPlatform();
-    setDriveStatus('Рядом с платформой не найдена линия маршрута или дорога — кликните место остановки вручную · Esc — отмена');
+    setDriveStatus('Рядом с платформой не найдена подходящая линия (рельсы/дорога, без пешеходных и service) — кликните место остановки вручную · Esc — отмена');
     return;
   }
   const way = wayId !== null ? data.ways.get(wayId) : undefined;
@@ -17059,7 +17135,7 @@ function autoPlaceStopForDraftPlatform(platform: CreatedPlatformNode, context?: 
       onRoute = true;
       let wayId = near.wayId;
       if (wayId === null) {
-        const snap = snapToWay(data, point[0], point[1], 30);
+        const snap = snapToStopWay(point[0], point[1], 30, platform.mode);
         wayId = snap?.wayId ?? null;
         if (snap?.mode) mode = snap.mode;
       }
@@ -17070,10 +17146,10 @@ function autoPlaceStopForDraftPlatform(platform: CreatedPlatformNode, context?: 
         attachWay = wayAttachInfo(wayId!, point);
       }
     } else {
-      const snap = snapToWay(data, anchor[0], anchor[1], 60);
+      const snap = snapToStopWay(anchor[0], anchor[1], 40, platform.mode);
       if (!snap) {
         beginStopForDraftPlatform(platform, ctx);
-        setDriveStatus('Рядом не найдена дорога — кликните место stop_position вручную · Esc — отмена');
+        setDriveStatus('Рядом не найдена подходящая линия (без пешеходных и service) — кликните место stop_position вручную · Esc — отмена');
         return;
       }
       point = [snap.lon, snap.lat];
@@ -17081,10 +17157,10 @@ function autoPlaceStopForDraftPlatform(platform: CreatedPlatformNode, context?: 
       mode = snap.mode;
     }
   } else {
-    const snap = snapToWay(data, anchor[0], anchor[1], 60);
+    const snap = snapToStopWay(anchor[0], anchor[1], 40, platform.mode);
     if (!snap) {
       beginStopForDraftPlatform(platform);
-      setDriveStatus('Рядом не найдена дорога — кликните место stop_position вручную · Esc — отмена');
+      setDriveStatus('Рядом не найдена подходящая линия (без пешеходных и service) — кликните место stop_position вручную · Esc — отмена');
       return;
     }
     point = [snap.lon, snap.lat];
@@ -17158,7 +17234,7 @@ function completeManualStopForDraftPlatform(click: { lng: number; lat: number })
   const platform = pendingStopForDraftPlatform;
   if (!platform) return;
   const context = pendingPlatformStopContext ?? { kind: 'simple' as const };
-  const snap = snapToWay(data, click.lng, click.lat, 60);
+  const snap = snapToStopWay(click.lng, click.lat, 40, platform.mode);
   const point: LonLat = snap ? [snap.lon, snap.lat] : [click.lng, click.lat];
   const attachWay = snap ? wayAttachInfo(snap.wayId, point) : undefined;
   const mode = snap?.mode ?? platform.mode;
@@ -30870,7 +30946,10 @@ function bindUi(): void {
     }
     if (pendingStopForPlatform) {
       const target = pendingStopForPlatform;
-      const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
+      const targetTags = target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags;
+      const preferred = targetTags && (targetTags.railway || targetTags.tram === 'yes' || targetTags.train === 'yes' || targetTags.bus === 'yes' || targetTags.trolleybus === 'yes')
+        ? stopModeForRpt(targetTags) as CreatedStop['mode'] : undefined;
+      const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 60, preferred);
       const point: LonLat = snap ? [snap.lon, snap.lat] : [event.lngLat.lng, event.lngLat.lat];
       // Ручная остановка от платформы тоже привязывается к дороге: при экспорте её узел
       // вставляется в way (а не остаётся отдельной точкой рядом с линией).
@@ -31017,7 +31096,7 @@ function bindUi(): void {
       // с существующей остановкой выбирал её вместо создания новой платформы.
       const lng = event.lngLat.lng;
       const lat = event.lngLat.lat;
-      const near = snapToWay(data, lng, lat, 60);
+      const near = snapToStopWay(lng, lat, 40);
       showStopForm(lng, lat, near?.mode ?? 'bus', near?.wayId ?? 0);
       return;
     }
@@ -31340,7 +31419,7 @@ function bindUi(): void {
         return;
       }
       if (pendingStopForDraftPlatform) {
-        const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
+        const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 40, pendingStopForDraftPlatform.mode);
         updateActiveStop(map, snap ? [snap.lon, snap.lat] : [event.lngLat.lng, event.lngLat.lat], [pendingStopForDraftPlatform.lon, pendingStopForDraftPlatform.lat]);
         map.getCanvas().style.cursor = 'crosshair';
         return;
