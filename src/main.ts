@@ -4774,6 +4774,9 @@ function selectRoute(key: string | null, fit = false): void {
   selectedMasterId = null;
   masterTagTargetId = null;
   if (fleetFollow && fleetFollow.key !== key) releaseFleetFollow(false);
+  // Выбрали другой маршрут во время поездки (в т.ч. из вида «За рулём») —
+  // сначала выходим из поездки: кокпит, 3D-окружение и слои водителя должны исчезнуть.
+  if (routeRun && routeRun.key !== key) stopRouteRun(false);
   selectedRouteKey = key;
   selectedRouteRelationId = key
     ? visibleGroups().find((entry) => entry.key === key)?.relation.id ?? null
@@ -26267,6 +26270,8 @@ interface RunStop {
 }
 
 interface RouteRun {
+  /** Ключ маршрута, по которому идёт поездка (чтобы остановить её при выборе другого). */
+  key: string;
   coords: [number, number][];
   cum: number[];
   /** Высота мостов (layer>0) в точках маршрута, м (с плавными рампами). */
@@ -27197,6 +27202,7 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
     if (!unique.length || stop.distance - unique[unique.length - 1].distance > 5) unique.push(stop);
   }
   return {
+    key: group.key,
     coords,
     cum,
     elevations,
