@@ -4476,3 +4476,16 @@ body:not(.pro-ui) .road-seg.road-seg-kinds button[data-road-kind="platform"] {
 .point-add-menu button { width: 100%; padding: 8px 10px; font-size: 12px; text-align: left; }
 body:not(.pro-ui) #road-node-edit #point-add-toggle { min-height: 48px; font-size: 15px; }
 #clear-local-edits { white-space: normal !important; line-height: 1.25; }
+
+/* Пустая заглушка выбранной точки: параметры типа/теги скрыты, пока точка не выбрана */
+.road-node-panel.empty > .road-node-types-title,
+.road-node-panel.empty > .road-preset-table,
+.road-node-panel.empty > .road-node-raw-title,
+.road-node-panel.empty > .road-node-tag-table,
+.road-node-panel.empty > .road-node-raw-actions,
+.road-node-panel.empty > .road-legacy-hint,
+.road-node-panel.empty > .road-legacy-legend,
+.road-node-panel.empty > #road-node-status {
+  display: none !important;
+}
+.road-node-empty { display: none !important; }

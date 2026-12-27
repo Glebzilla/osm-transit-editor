@@ -5839,17 +5839,11 @@ function updateRoadNodeUi(): void {
   if (!panel) return;
   const otherSelected = !!(selectedStop || selectedCreated || selectedExistingPlatform
     || selectedDraftPlatform || selectedNewPlatform || selectedArea);
-  // Параметры/теги/картинку показываем только у выбранной точки; без выбора — короткая подсказка.
-  panel.classList.toggle('hidden', !active || otherSelected || !node);
-  if (emptyHint) {
-    const showEmpty = active && !otherSelected && !node;
-    emptyHint.classList.toggle('hidden', !showEmpty);
-    if (showEmpty) {
-      emptyHint.textContent = roadInsertMode
-        ? 'Кликните по карте: рядом с линией точка примагнитится и вставится в way, в стороне — создастся без линии'
-        : 'Выберите точку или остановку на карте — появятся кнопки «Переместить (M)», «Извлечь (E)» и параметры точки';
-    }
-  }
+  // Без выбранной точки оставляем компактную заглушку (заголовок, подсказка, кнопки, картинка),
+  // а параметры типа/теги показываем только после выбора точки.
+  panel.classList.toggle('hidden', !active || otherSelected);
+  panel.classList.toggle('empty', !node);
+  if (emptyHint) emptyHint.classList.add('hidden');
   const artCanvas = document.getElementById('road-node-art') as HTMLCanvasElement | null;
   if (!active) return;
   const nodeForArt = selectedRoadNodeId !== null ? data.nodes.get(selectedRoadNodeId) : undefined;
