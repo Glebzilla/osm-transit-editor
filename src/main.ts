@@ -15002,6 +15002,45 @@ function openStopCardAt(point: { x: number; y: number }): boolean {
   return false;
 }
 
+/** Прямая ссылка на объект OpenStreetMap (node/way/relation); для черновых/отрицательных id — null. */
+function osmObjectAnchor(type: 'node' | 'way' | 'relation', id: number, label: string): HTMLAnchorElement | null {
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const a = document.createElement('a');
+  a.className = 'link-btn osm-link';
+  a.href = 'https://www.openstreetmap.org/' + type + '/' + id;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.textContent = label;
+  a.title = 'Открыть ' + type + ' #' + id + ' в OpenStreetMap (новая вкладка)';
+  return a;
+}
+function appendPlatformRefWithOsmLink(container: HTMLElement, ref: { type: 'node' | 'way'; id: number }): void {
+  container.append(ref.type === 'way' ? 'линия ' : 'точка ');
+  const anchor = osmObjectAnchor(ref.type, ref.id, '#' + ref.id);
+  if (anchor) container.append(anchor);
+  else container.append('#' + ref.id);
+  const tags = ref.type === 'node' ? data.nodes.get(ref.id)?.tags : data.ways.get(ref.id)?.tags;
+  const name = tags?.name?.trim();
+  if (name) container.append(' «' + name + '»');
+}
+function appendStopAreaWithOsmLinks(container: HTMLElement, stopId: number): void {
+  const relations = stopAreaRelationIdsForStop(stopId);
+  const drafts = stopAreaDraftsForStop(stopId);
+  if (relations.length === 0) {
+    container.append(drafts.length > 0 ? 'есть · новый черновик' : 'нет');
+    return;
+  }
+  container.append('есть · ');
+  relations.forEach((relId, index) => {
+    if (index > 0) container.append(', ');
+    const rel = data.relations.get(relId);
+    const anchor = osmObjectAnchor('relation', relId, '#' + relId);
+    if (anchor) container.append(anchor);
+    else container.append('#' + relId);
+    if (rel?.tags.name) container.append(' «' + rel.tags.name + '»');
+  });
+}
+
 /** Подсказка для кнопки «Переместить» с клавишами M / Esc. */
 function moveButtonTooltip(moving: boolean, disabledReason = ''): string {
   if (disabledReason) return disabledReason;
@@ -15062,8 +15101,14 @@ function renderStopEditFields(): void {
     const prefix = selectedArea.kind === 'existing'
       ? 'Отношение остановки «'
       : selectedArea.kind === 'pair' ? 'Пара «' : 'Новое отношение «';
-    titleEl.textContent = prefix + (selectedArea.name || 'без названия') + '»'
-      + (selectedArea.id ? ' · #' + selectedArea.id : '');
+    titleEl.textContent = prefix + (selectedArea.name || 'без названия') + '»';
+    if (selectedArea.id) {
+      titleEl.append(' · ');
+      const areaAnchor = selectedArea.kind === 'existing'
+        ? osmObjectAnchor('relation', Number(selectedArea.id), '#' + selectedArea.id) : null;
+      if (areaAnchor) titleEl.append(areaAnchor);
+      else titleEl.append('#' + selectedArea.id);
+    }
     metaEl.textContent = selectedArea.kind === 'pair'
       ? 'отношения остановки ещё нет'
       : selectedArea.kind === 'existing'
@@ -15135,13 +15180,25 @@ function renderStopEditFields(): void {
     const linkedStop = platformLinkedStop(platform);
     const nearby = nearbyStopFor(platform);
     section.classList.remove('hidden');
-    (document.getElementById('stop-edit-title') as HTMLElement).textContent =
-      'Платформа «' + platform.name + '» · #' + platform.id;
+    const platformTitleEl = document.getElementById('stop-edit-title') as HTMLElement;
+    platformTitleEl.textContent = 'Платформа «' + platform.name + '» · ';
+    const platformIdAnchor = osmObjectAnchor(platform.type, platform.id, '#' + platform.id);
+    if (platformIdAnchor) platformTitleEl.append(platformIdAnchor);
+    else platformTitleEl.append('#' + platform.id);
     const metaElPlatform = document.getElementById('stop-edit-meta') as HTMLElement;
-    metaElPlatform.textContent =
-      'остановка: ' + (linkedStop ? linkedStop.label + ' #' + linkedStop.node.id : 'нет')
-      + ' · отношение остановки: ' + (linkedStop ? stopAreaStatusText(linkedStop.node.id) : 'нет')
-      + (!linkedStop && nearby ? ' · рядом «' + nearby.label + '» без отношения остановки' : '');
+    metaElPlatform.textContent = 'остановка: ';
+    if (linkedStop) {
+      metaElPlatform.append(linkedStop.label + ' ');
+      const stopAnchor = osmObjectAnchor('node', linkedStop.node.id, '#' + linkedStop.node.id);
+      if (stopAnchor) metaElPlatform.append(stopAnchor);
+      else metaElPlatform.append('#' + linkedStop.node.id);
+    } else {
+      metaElPlatform.append('нет');
+    }
+    metaElPlatform.append(' · отношение остановки: ');
+    if (linkedStop) appendStopAreaWithOsmLinks(metaElPlatform, linkedStop.node.id);
+    else metaElPlatform.append('нет');
+    if (!linkedStop && nearby) metaElPlatform.append(' · рядом «' + nearby.label + '» без отношения остановки');
     if (linkedStop) {
       const link = document.createElement('button');
       link.type = 'button';
@@ -15347,23 +15404,32 @@ function renderStopEditFields(): void {
   const area = coveredStops().has(id);
   const stopMoving = moveTarget === stop;
 
-  (document.getElementById('stop-edit-title') as HTMLElement).textContent =
-    'Остановка «' + stop.label + '» · #' + id;
+  const stopTitleEl = document.getElementById('stop-edit-title') as HTMLElement;
+  stopTitleEl.textContent = 'Остановка «' + stop.label + '» · ';
+  const stopIdAnchor = osmObjectAnchor('node', id, '#' + id);
+  if (stopIdAnchor) stopTitleEl.append(stopIdAnchor);
+  else stopTitleEl.append('#' + id);
   const draftPlatform = draftPlatformFor(stop.node.id);
   const platformRef = stop.platform ?? (draftArea ? { type: draftArea.platformType, id: draftArea.platformId } : null);
-  const parts: string[] = [
-    'платформа: ' + (stop.platform
-      ? platformRefText(stop.platform)
-      : draftPlatform ? 'новая (черновик)' : platformRef ? platformRefText(platformRef) + ' (выбрана, черновик)' : 'нет'),
-    'отношение остановки: ' + stopAreaStatusText(id),
-  ];
-  if (isMoved) parts.push('перемещена');
-  if (isDeleted) parts.push('будет удалена');
   const stopOffLine = isStopPositionOffLine(stop, buildWayNodeIdSet());
-  if (stopOffLine) parts.push('не на линии дороги');
-  if (stopMoving) parts.push(stopMoveExtract ? 'режим извлечения на другую линию: кликайте по линии, E или Esc — выключить' : 'режим перемещения (M): кликайте по карте, линия изогнётся, M или Esc — выключить');
   const metaEl = document.getElementById('stop-edit-meta') as HTMLElement;
-  metaEl.textContent = parts.join(' · ');
+  metaEl.textContent = 'платформа: ';
+  if (stop.platform) {
+    appendPlatformRefWithOsmLink(metaEl, stop.platform);
+  } else if (draftPlatform) {
+    metaEl.append('новая (черновик)');
+  } else if (platformRef) {
+    appendPlatformRefWithOsmLink(metaEl, platformRef);
+    metaEl.append(' (выбрана, черновик)');
+  } else {
+    metaEl.append('нет');
+  }
+  metaEl.append(' · отношение остановки: ');
+  appendStopAreaWithOsmLinks(metaEl, id);
+  if (isMoved) metaEl.append(' · перемещена');
+  if (isDeleted) metaEl.append(' · будет удалена');
+  if (stopOffLine) metaEl.append(' · не на линии дороги');
+  if (stopMoving) metaEl.append(stopMoveExtract ? ' · режим извлечения на другую линию: кликайте по линии, E или Esc — выключить' : ' · режим перемещения (M): кликайте по карте, линия изогнётся, M или Esc — выключить');
   if (stopOffLine && !isDeleted) {
     const lineBtn = document.createElement('button');
     lineBtn.type = 'button';

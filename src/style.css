@@ -4528,3 +4528,8 @@ body:not(.pro-ui) #road-node-edit #point-add-toggle { min-height: 48px; font-siz
 }
 .road-node-preview.snap span { border-color: #8d7428; color: #ffe08a; }
 .road-node-preview.free span { border-color: #8a4a3a; color: #ffc7b8; }
+
+/* Прямые ссылки на объекты OSM в карточках остановок и платформ */
+.osm-link { text-decoration: underline; text-underline-offset: 2px; }
+.osm-link:hover { color: #b7ffdb; }
+.stop-edit-title .osm-link { color: #8fb8ff; }
