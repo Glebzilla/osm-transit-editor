@@ -4533,3 +4533,16 @@ body:not(.pro-ui) #road-node-edit #point-add-toggle { min-height: 48px; font-siz
 .osm-link { text-decoration: underline; text-underline-offset: 2px; }
 .osm-link:hover { color: #b7ffdb; }
 .stop-edit-title .osm-link { color: #8fb8ff; }
+
+/* Ссылка на последний загруженный changeset в блоке «Правки» (до перезагрузки) */
+.last-changeset-link {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.last-changeset-link a { color: #8fb8ff; text-decoration: underline; text-underline-offset: 2px; }
+.last-changeset-link a:hover { color: #b7ffdb; }

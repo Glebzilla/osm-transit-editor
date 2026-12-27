@@ -25521,6 +25521,35 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
 let uploadPendingXml: string | null = null;
 let uploading = false;
 
+/** Последний загруженный changeset в этой сессии (показывается в блоке «Правки» до перезагрузки страницы). */
+let lastUploadedChangeset: { id: number; url: string } | null = null;
+function renderLastChangesetLink(): void {
+  const box = document.getElementById('last-changeset-link') as HTMLDivElement | null;
+  if (!box) return;
+  box.textContent = '';
+  if (!lastUploadedChangeset) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  const label = document.createElement('span');
+  label.textContent = 'Последняя правка в OSM: ';
+  const link = document.createElement('a');
+  link.href = lastUploadedChangeset.url || ('https://www.openstreetmap.org/changeset/' + lastUploadedChangeset.id);
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = 'changeset #' + lastUploadedChangeset.id;
+  link.title = 'Открыть последнюю загруженную правку (changeset) в OpenStreetMap в новой вкладке';
+  box.append(label, link);
+}
+function setLastUploadedChangeset(id: number, url?: string): void {
+  lastUploadedChangeset = {
+    id,
+    url: url && /^https:\/\/www\.openstreetmap\.org\/changeset\/\d+/.test(url)
+      ? url : ('https://www.openstreetmap.org/changeset/' + id),
+  };
+  renderLastChangesetLink();
+}
 function setUploadStatus(text: string, kind: 'info' | 'error' | 'ok' = 'info'): void {
   const el = document.getElementById('upload-status');
   if (!el) return;
@@ -26477,6 +26506,7 @@ async function confirmUpload(): Promise<void> {
       const newId = diffEntries.get('relation:' + oldId)?.newId ?? oldId;
       if (newId > 0 && !targetRouteIds.includes(newId)) targetRouteIds.push(newId);
     }
+    setLastUploadedChangeset(result.changesetId, result.url);
     const statusEl = document.getElementById('upload-status');
     if (statusEl) {
       statusEl.className = 'feedback-status ok';
