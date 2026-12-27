@@ -15294,7 +15294,7 @@ function renderStopEditFields(): void {
     (document.getElementById('stop-edit-meta') as HTMLElement).textContent =
       (platform.stopId !== 0
         ? (platform.stopId > 0 ? 'stop_position: #' + platform.stopId : 'stop_position: новая (черновик)')
-        : 'stop_position создастся автоматически при выборе платформы на маршруте')
+        : 'stop_position: нет — создайте кнопкой «+ Остановка»')
       + (amenity ? ' · ' + amenity : '')
       + (moveTargetDraftPlatform === platform ? ' · режим перемещения: кликайте по карте, M или Esc — выключить' : '');
     const draftPlatformMoving = moveTargetDraftPlatform === platform;
@@ -15308,9 +15308,11 @@ function renderStopEditFields(): void {
     deleteButton.title = deleteButtonTooltip(false, '', true);
     areaButton.disabled = true;
     areaButton.textContent = 'stop_area';
-    areaButton.title = 'Отношение остановки уже создано вместе с платформой';
+    areaButton.title = 'Отношение остановки создастся вместе со stop_position';
     (document.getElementById('make-platform') as HTMLButtonElement).disabled = true;
-    (document.getElementById('make-stop') as HTMLButtonElement).disabled = true;
+    const draftMakeStop = document.getElementById('make-stop') as HTMLButtonElement;
+    draftMakeStop.disabled = platform.stopId !== 0;
+    draftMakeStop.title = 'Автоматически поставить stop_position для новой платформы «' + platform.name + '» на подходящую линию/дорогу (или выберите «Вручную» в меню ▾)';
     if (makeExistingBtn) { makeExistingBtn.classList.add('hidden'); makeExistingBtn.disabled = true; }
     updateExportButton();
     return;
@@ -15567,11 +15569,22 @@ function beginPlatformForStop(): void {
 }
 
 function beginStopForPlatform(): void {
-  if (!selectedExistingPlatform) return;
-  pendingStopForPlatform = selectedExistingPlatform;
+  let target: ExistingPlatformSel | null = selectedExistingPlatform;
+  if (!target && selectedDraftPlatform) {
+    if (selectedDraftPlatform.stopId !== 0) return;
+    target = {
+      id: selectedDraftPlatform.tempId,
+      type: 'node',
+      name: selectedDraftPlatform.name,
+      lon: selectedDraftPlatform.lon,
+      lat: selectedDraftPlatform.lat,
+    };
+  }
+  if (!target) return;
+  pendingStopForPlatform = target;
   pendingPlatformForStop = null;
-  map.getCanvas().style.cursor = 'crosshair';
-  setDriveStatus('Кликните, где поставить остановку для платформы «' + selectedExistingPlatform.name + '» · Esc — отмена');
+  syncStopsCursor();
+  setDriveStatus('Кликните, где поставить stop_position для платформы «' + target.name + '» (по дороге/рельсам) · Esc — отмена');
 }
 
 function closeMakeStopMenu(): void {
@@ -15704,10 +15717,24 @@ function addCreatedStopToServingRoutes(
 }
 
 function autoPlaceStopForPlatform(): void {
-  const target = selectedExistingPlatform;
+  let target: ExistingPlatformSel | null = selectedExistingPlatform;
+  let draftPlatform: CreatedPlatformNode | undefined;
+  if (!target && selectedDraftPlatform) {
+    if (selectedDraftPlatform.stopId !== 0) return;
+    draftPlatform = selectedDraftPlatform;
+    target = {
+      id: draftPlatform.tempId,
+      type: 'node',
+      name: draftPlatform.name,
+      lon: draftPlatform.lon,
+      lat: draftPlatform.lat,
+    };
+  }
   if (!target) return;
-  const anchor = livePlatformPoint({ type: target.type, id: target.id }) ?? [target.lon, target.lat] as LonLat;
-  const serving = stopServingGroups(new Set([target.type + ':' + target.id]));
+  const anchor: LonLat = draftPlatform
+    ? [draftPlatform.lon, draftPlatform.lat]
+    : (livePlatformPoint({ type: target.type, id: target.id }) ?? [target.lon, target.lat] as LonLat);
+  const serving = draftPlatform ? [] : stopServingGroups(new Set([target.type + ':' + target.id]));
   let best: { proj: { dist: number; wayId: number; nearest: LonLat }; group: RouteGroup } | null = null;
   for (const group of serving) {
     const rel = data.relations.get(group.relation.id);
@@ -15720,16 +15747,16 @@ function autoPlaceStopForPlatform(): void {
   }
   let point: LonLat | null = null;
   let wayId: number | null = null;
-  let mode: CreatedStop['mode'] | undefined;
+  let mode: CreatedStop['mode'] | undefined = draftPlatform?.mode;
   if (best) {
     point = best.proj.nearest;
     wayId = best.proj.wayId;
   } else {
-    const targetTags = target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags;
-    let preferredMode: CreatedStop['mode'] | undefined;
-    if (targetTags && (targetTags.railway || targetTags.tram === 'yes' || targetTags.train === 'yes' || targetTags.bus === 'yes' || targetTags.trolleybus === 'yes')) {
+    const targetTags = draftPlatform ? undefined : (target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags);
+    let preferredMode: CreatedStop['mode'] | undefined = draftPlatform?.mode;
+    if (!preferredMode && targetTags && (targetTags.railway || targetTags.tram === 'yes' || targetTags.train === 'yes' || targetTags.bus === 'yes' || targetTags.trolleybus === 'yes')) {
       preferredMode = stopModeForRpt(targetTags) as CreatedStop['mode'];
-    } else if (serving.length > 0) {
+    } else if (!preferredMode && serving.length > 0) {
       const gm = serving[0].mode;
       preferredMode = gm === 'rail' ? 'rail' : (gm === 'tram' || gm === 'subway') ? 'tram' : gm === 'trolleybus' ? 'trolleybus' : 'bus';
     }
@@ -30969,16 +30996,18 @@ function bindUi(): void {
     }
     if (pendingStopForPlatform) {
       const target = pendingStopForPlatform;
-      const targetTags = target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags;
-      const preferred = targetTags && (targetTags.railway || targetTags.tram === 'yes' || targetTags.train === 'yes' || targetTags.bus === 'yes' || targetTags.trolleybus === 'yes')
-        ? stopModeForRpt(targetTags) as CreatedStop['mode'] : undefined;
+      const draftTarget = target.type === 'node' && target.id < 0
+        ? createdPlatforms.find((item) => item.tempId === target.id) : undefined;
+      const targetTags = draftTarget ? undefined : (target.type === 'node' ? data.nodes.get(target.id)?.tags : data.ways.get(target.id)?.tags);
+      const preferred = draftTarget?.mode ?? (targetTags && (targetTags.railway || targetTags.tram === 'yes' || targetTags.train === 'yes' || targetTags.bus === 'yes' || targetTags.trolleybus === 'yes')
+        ? stopModeForRpt(targetTags) as CreatedStop['mode'] : undefined);
       const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 60, preferred);
       const point: LonLat = snap ? [snap.lon, snap.lat] : [event.lngLat.lng, event.lngLat.lat];
       // Ручная остановка от платформы тоже привязывается к дороге: при экспорте её узел
       // вставляется в way (а не остаётся отдельной точкой рядом с линией).
       const attachWay = snap ? wayAttachInfo(snap.wayId, point) : undefined;
       const existedArea = stopAreaRelationsForPlatform(target)[0] ?? stopAreaDraftsForPlatform(target)[0] ?? null;
-      const created = createStopPositionForPlatform(target, point, { attachWay, mode: snap?.mode });
+      const created = createStopPositionForPlatform(target, point, { attachWay, mode: snap?.mode ?? preferred });
       if (created) {
         // Ручной режим тоже добавляет новую остановку в маршруты платформы (если точка рядом с их линией) —
         // иначе после удаления старой stop_position в маршруте оставалась бы платформа без остановки.
@@ -31454,7 +31483,13 @@ function bindUi(): void {
         return;
       }
       if (pendingStopForPlatform) {
-        const snap = snapToWay(data, event.lngLat.lng, event.lngLat.lat, 60);
+        const pendingTarget = pendingStopForPlatform;
+        const draftTarget = pendingTarget.type === 'node' && pendingTarget.id < 0
+          ? createdPlatforms.find((item) => item.tempId === pendingTarget.id) : undefined;
+        const pendingTags = draftTarget ? undefined : (pendingTarget.type === 'node' ? data.nodes.get(pendingTarget.id)?.tags : data.ways.get(pendingTarget.id)?.tags);
+        const preferred = draftTarget?.mode ?? (pendingTags && (pendingTags.railway || pendingTags.tram === 'yes' || pendingTags.train === 'yes' || pendingTags.bus === 'yes' || pendingTags.trolleybus === 'yes')
+          ? stopModeForRpt(pendingTags) as CreatedStop['mode'] : undefined);
+        const snap = snapToStopWay(event.lngLat.lng, event.lngLat.lat, 40, preferred);
         updateActiveStop(map, [snap ? snap.lon : event.lngLat.lng, snap ? snap.lat : event.lngLat.lat], null);
         map.getCanvas().style.cursor = 'crosshair';
         return;
