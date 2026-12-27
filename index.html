@@ -238,6 +238,15 @@
   <div id="stop-form" class="stop-form platform-form hidden">
             <div class="platform-form-title">Новая платформа</div>
             <input id="stop-name" placeholder="Название платформы" />
+            <div class="platform-mode-field">
+              <span>Тип платформы</span>
+              <select id="stop-mode" aria-label="Тип транспорта платформы" title="Тип платформы: влияет на теги (bus_stop / railway=platform) и на автоматическую привязку stop_position к дороге или рельсам">
+                <option value="bus">Автобус</option>
+                <option value="trolleybus">Троллейбус</option>
+                <option value="tram">Трамвай</option>
+                <option value="rail">ЖД</option>
+              </select>
+            </div>
             <div class="finish-block-title stop-form-section-title">Названия на других языках</div>
             <div id="stop-alt-rows" class="alt-rows"></div>
             <div class="alt-add-actions"><button type="button" id="stop-alt-add">+ добавить язык</button></div>

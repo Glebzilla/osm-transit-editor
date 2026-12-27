@@ -13387,6 +13387,11 @@ function showStopForm(lon: number, lat: number, mode: CreatedStop['mode'], wayId
   const board = document.getElementById('stop-board') as HTMLSelectElement | null;
   if (board) board.value = '';
   syncStopBoardChoice('');
+  const modeSelect = document.getElementById('stop-mode') as HTMLSelectElement | null;
+  if (modeSelect) {
+    const safeMode = mode === 'tram' || mode === 'rail' || mode === 'trolleybus' ? mode : 'bus';
+    modeSelect.value = safeMode;
+  }
   form.classList.remove('hidden');
   applyStopFormToPlatform(true);
   input.focus();
@@ -13412,8 +13417,14 @@ function applyStopFormToPlatform(renderNow = true): void {
   if (!createdPlatforms.includes(platform)) return;
   const input = document.getElementById('stop-name') as HTMLInputElement | null;
   const name = (input?.value ?? '').trim() || pendingStop.defaultName;
+  const modeSelect = document.getElementById('stop-mode') as HTMLSelectElement | null;
+  const chosenMode = modeSelect?.value;
+  const mode: CreatedStop['mode'] = chosenMode === 'tram' || chosenMode === 'rail' || chosenMode === 'trolleybus' || chosenMode === 'bus'
+    ? chosenMode : pendingStop.mode;
+  pendingStop.mode = mode;
+  platform.mode = mode;
   const altTags = readAltNamesFromRows(document.getElementById('stop-alt-rows'));
-  const base = rptEnabled ? refinedPlatformTags(name, pendingStop.mode) : defaultPlatformTags(name, pendingStop.mode);
+  const base = rptEnabled ? refinedPlatformTags(name, mode) : defaultPlatformTags(name, mode);
   const tags: Record<string, string> = withAltNames(base, altTags);
   const checked = (id: string): boolean => !!(document.getElementById(id) as HTMLInputElement | null)?.checked;
   if (checked('stop-shelter')) tags.shelter = 'yes';
@@ -29843,6 +29854,7 @@ function bindUi(): void {
     if (stopFormApplyTimer !== undefined) { window.clearTimeout(stopFormApplyTimer); stopFormApplyTimer = undefined; }
     applyStopFormToPlatform(true);
   });
+  document.getElementById('stop-mode')?.addEventListener('change', () => applyStopFormToPlatform(true));
   document.getElementById('stop-alt-add')?.addEventListener('click', () => {
     const box = document.getElementById('stop-alt-rows');
     if (!box) return;
