@@ -1837,6 +1837,7 @@ let moveTargetRoadNode: number | null = null;
 /** Что делаем с выбранной точкой/остановкой: M — двигаем как вершину линии, E — извлекаем на другую линию. */
 let roadNodeAction: 'move' | 'extract' = 'move';
 let stopMoveExtract = false;
+let platformExtractMode = false;
 /** Радиус примагничивания новой точки к линии, м. */
 const ROAD_POINT_SNAP_METERS = 4;
 let roadNodePreviewMarker: MapMarkerLike | null = null;
@@ -6303,7 +6304,7 @@ function relocateNodeToOtherWay(
   lon: number,
   lat: number,
   historyLabel: string,
-  options?: { requireAttached?: boolean },
+  options?: { requireAttached?: boolean; forbidAttach?: boolean },
 ): { attachedWayId: number | null; point: { lon: number; lat: number } } | null {
   const node = data.nodes.get(id);
   if (!node) return null;
@@ -6373,7 +6374,7 @@ function relocateNodeToOtherWay(
   }
   let finalPoint: { lon: number; lat: number } = { lon, lat };
   let attachedWayId: number | null = null;
-  if (targetWay && targetWayId !== null) {
+  if (!options?.forbidAttach && targetWay && targetWayId !== null) {
     const base = nextWayNodes.get(targetWayId) ?? targetWay.nodes.filter((nodeId) => nodeId !== id);
     const insert = bestInsertionOnWayNodes(base, lon, lat);
     if (insert && insert.distance <= 40) {
@@ -15265,6 +15266,11 @@ function renderStopEditFields(): void {
     if (linkedStop) appendStopAreaWithOsmLinks(metaElPlatform, linkedStop.node.id);
     else metaElPlatform.append('нет');
     if (!linkedStop && nearby) metaElPlatform.append(' · рядом «' + nearby.label + '» без отношения остановки');
+    if (moveTargetExistingPlatform && moveTargetExistingPlatform.id === platform.id) {
+      metaElPlatform.append(platformExtractMode
+        ? ' · режим извлечения из линии: кликайте новое место, E или Esc — выключить'
+        : ' · режим перемещения: кликайте по карте, M или Esc — выключить');
+    }
     if (linkedStop) {
       const link = document.createElement('button');
       link.type = 'button';
@@ -15303,8 +15309,20 @@ function renderStopEditFields(): void {
     const platformMoving = !!moveTargetExistingPlatform && moveTargetExistingPlatform.id === platform.id;
     moveButton.textContent = 'Переместить';
     moveButton.disabled = !canEdit;
-    moveButton.classList.toggle('active', platformMoving && canEdit);
-    moveButton.title = moveButtonTooltip(platformMoving && canEdit, canEdit ? '' : 'Перенос платформы-линии пока не поддержан');
+    moveButton.classList.toggle('active', platformMoving && canEdit && !platformExtractMode);
+    moveButton.title = moveButtonTooltip(platformMoving && canEdit && !platformExtractMode, canEdit ? '' : 'Перенос платформы-линии пока не поддержан');
+    if (extractButton) {
+      const platformOnLine = canEdit && nodeWaysWithId(platform.id).length > 0;
+      const extractingPlatform = platformMoving && platformExtractMode && canEdit;
+      extractButton.disabled = !platformOnLine;
+      extractButton.classList.toggle('active', extractingPlatform);
+      extractButton.textContent = extractingPlatform ? 'Кликните по карте…' : 'Извлечь';
+      extractButton.title = extractingPlatform
+        ? 'Отменить извлечение платформы из линии (E или Esc)'
+        : platformOnLine
+          ? 'Извлечь платформу из линии (E) · кликните новое место на карте — платформа останется вне линии'
+          : 'Платформа не привязана к линии';
+    }
     const platformDeleted = deletedStops.has(platform.id);
     deleteButton.textContent = 'Удалить';
     deleteButton.disabled = !canEdit;
@@ -16054,6 +16072,7 @@ function endMoveMode(): void {
   moveTargetExistingPlatform = null;
   moveTargetDraftPlatform = null;
   stopMoveExtract = false;
+  platformExtractMode = false;
   syncStopsCursor();
   renderStopEdit();
 }
@@ -16088,14 +16107,36 @@ function canExtractSelectedStop(): boolean {
 }
 /** E в режиме «Остановки»: извлечь stop_position из линии и перенести на другую линию. */
 function toggleStopExtractMode(): void {
-  if (isMoving() && stopMoveExtract) {
+  if (isMoving() && (stopMoveExtract || platformExtractMode)) {
     endMoveMode();
     setDriveStatus('Режим извлечения выключен');
     return;
   }
   if (isMoving()) endMoveMode();
+  if (selectedExistingPlatform) {
+    if (selectedExistingPlatform.type !== 'node') {
+      setDriveStatus('Платформу-линию/полигон пока нельзя извлечь из линии');
+      return;
+    }
+    const platformId = selectedExistingPlatform.id;
+    if (nodeWaysWithId(platformId).length === 0) {
+      setDriveStatus('Платформа уже не привязана к линии — извлекать нечего');
+      return;
+    }
+    moveTargetExistingPlatform = selectedExistingPlatform;
+    moveTarget = null;
+    moveTargetCreated = null;
+    moveTargetNewPlatform = null;
+    moveTargetDraftPlatform = null;
+    stopMoveExtract = false;
+    platformExtractMode = true;
+    syncStopsCursor();
+    setDriveStatus('Кликните новое место для платформы «' + selectedExistingPlatform.name + '» — она будет извлечена из линии и останется вне линии · E или Esc — выключить');
+    renderStopEdit();
+    return;
+  }
   if (!selectedStop) {
-    setDriveStatus('Извлечь можно только stop_position или точку на линии');
+    setDriveStatus('Извлечь можно только stop_position, платформу или точку на линии');
     return;
   }
   if (deletedStops.has(selectedStop.node.id)) {
@@ -16133,6 +16174,7 @@ function beginMove(): void {
     moveTargetCreated = null;
     moveTarget = null;
     stopMoveExtract = false;
+    platformExtractMode = false;
     syncStopsCursor();
     setDriveStatus('Кликните новое место для платформы «' + selectedExistingPlatform.name + '»');
     renderStopEdit();
@@ -31130,6 +31172,17 @@ function bindUi(): void {
     if (moveTargetExistingPlatform) {
       const platform = moveTargetExistingPlatform;
       const id = platform.id;
+      if (platformExtractMode) {
+        const result = relocateNodeToOtherWay(id, event.lngLat.lng, event.lngLat.lat, 'извлечение платформы «' + platform.name + '»', { forbidAttach: true });
+        if (!result) return;
+        platform.lon = result.point.lon;
+        platform.lat = result.point.lat;
+        render();
+        renderStopEdit();
+        if (sideTab === 'stops') updateStopsPanel();
+        setDriveStatus('Платформа «' + platform.name + '» извлечена из линии и стоит вне линии · кликайте дальше · E или Esc — выключить');
+        return;
+      }
       const prev = movedStops.get(id);
       setNodeMovedPoint(id, { lon: event.lngLat.lng, lat: event.lngLat.lat });
       pushHistory('перенос платформы «' + platform.name + '»', () => {
