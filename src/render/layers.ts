@@ -2293,7 +2293,7 @@ export function updateData(
   map: MapLibreMap,
   data: OsmData,
   edits?: DataEdits,
-  options?: { skipBuildings?: boolean; skipRoadVertices?: boolean },
+  options?: { skipBuildings?: boolean; skipRoadVertices?: boolean; extraRoadVertexIds?: Iterable<number> },
 ): void {
   const skipBuildings = !!options?.skipBuildings;
   const skipRoadVertices = !!options?.skipRoadVertices;
@@ -2326,6 +2326,9 @@ export function updateData(
   const topoPois: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const roadVertexIds = new Set<number>();
 
+  if (!skipRoadVertices && options?.extraRoadVertexIds) {
+    for (const id of options.extraRoadVertexIds) roadVertexIds.add(id);
+  }
   for (const way of data.ways.values()) {
     const highway = way.tags.highway;
     const railway = way.tags.railway;

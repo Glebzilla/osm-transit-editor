@@ -1756,6 +1756,7 @@ let xmasAddMode = false;
 /** Pro-редактор точек дорог (только режим «Остановки»). */
 let roadNodeEdit = false;
 let roadInsertMode = false;
+let roadInsertFreeMode = false;
 let selectedRoadNodeId: number | null = null;
 let selectedRoadWayId: number | null = null;
 let moveTargetRoadNode: number | null = null;
@@ -5164,7 +5165,10 @@ function roadNodeDeleteBlockReason(id: number): string {
   const node = data.nodes.get(id);
   if (!node) return 'точка не найдена';
   const ways = nodeWaysWithId(id);
-  if (ways.length === 0) return 'точка не принадлежит ни одной линии';
+  if (ways.length === 0) {
+    if (createdRoadNodes.includes(node) || movedStops.has(id)) return '';
+    return 'точка не принадлежит ни одной линии';
+  }
   if (ways.length > 1) return 'точка является участником другой линии (пересечение нескольких линий)';
   const way = ways[0];
   const index = way.nodes.indexOf(id);
@@ -5805,19 +5809,26 @@ function updateRoadNodeUi(): void {
   signals3d.setCalmingVisible(uiMode === 'stops');
   const toggle = document.getElementById('road-edit-toggle') as HTMLButtonElement | null;
   const insertBtn = document.getElementById('road-insert-toggle') as HTMLButtonElement | null;
+  const freeInsertBtn = document.getElementById('road-insert-free-toggle') as HTMLButtonElement | null;
   if (toggle) {
     toggle.classList.toggle('active', active);
     toggle.textContent = active ? 'Выйти из режима точек' : 'Редактировать точки';
   }
   if (insertBtn) {
     insertBtn.disabled = !active;
-    insertBtn.classList.toggle('active', active && roadInsertMode);
-    insertBtn.textContent = roadInsertMode ? 'Отменить вставку' : '+ Точка';
+    insertBtn.classList.toggle('active', active && roadInsertMode && !roadInsertFreeMode);
+    insertBtn.textContent = '＋ Точка на линии';
     insertBtn.title = active
-      ? (roadInsertMode
-        ? 'Отменить вставку точки (2, N или Esc)'
-        : 'Вставить новую точку в way (2 или N) · затем кликните по дороге')
-      : 'Сначала включите «Редактировать точки» (2)';
+      ? 'Вставить новую вершину в линию (way): кликните по дороге/рельсам — точка примагнитится к линии (N)'
+      : 'Недоступно вне режима «Остановки»';
+  }
+  if (freeInsertBtn) {
+    freeInsertBtn.disabled = !active;
+    freeInsertBtn.classList.toggle('active', active && roadInsertMode && roadInsertFreeMode);
+    freeInsertBtn.textContent = '＋ Точка без линии';
+    freeInsertBtn.title = active
+      ? 'Поставить новую точку в произвольном месте карты без привязки к линии'
+      : 'Недоступно вне режима «Остановки»';
   }
   // маркер выбранной точки
   if (roadNodeMarker) {
@@ -5999,6 +6010,16 @@ function clearSelectedRoadNodeSelection(): void {
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   roadInsertMode = false;
+  roadInsertFreeMode = false;
+}
+/** Доп. вершины для слоя road-vertices: новые свободные точки и извлечённые из линий узлы. */
+function extraRoadVertexIds(): number[] {
+  const out = new Set<number>();
+  for (const node of createdRoadNodes) if (data.nodes.has(node.id)) out.add(node.id);
+  for (const id of movedStops.keys()) {
+    if (data.nodes.has(id) && nodeWaysWithId(id).length === 0) out.add(id);
+  }
+  return [...out];
 }
 function resetRoadNodeEditor(): void {
   roadNodeEdit = false;
@@ -6080,6 +6101,7 @@ function insertRoadNodeAt(hit: RoadSegmentHit): void {
     refreshGraph(true);
   });
   roadInsertMode = false;
+  roadInsertFreeMode = false;
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   selectedRoadNodeId = id;
@@ -6090,6 +6112,42 @@ function insertRoadNodeAt(hit: RoadSegmentHit): void {
   syncStopsCursor();
   syncRelationUrl();
   setDriveStatus('Точка #' + id + ' вставлена в way #' + hit.wayId);
+}
+/** Создать новую свободную точку (не на линии) в кликнутом месте. */
+function insertFreeRoadNodeAt(lon: number, lat: number): void {
+  const id = nextRoadNodeId--;
+  const node: OsmNode = { type: 'node', id, version: 0, lat, lon, tags: {} };
+  const apply = (): void => {
+    data.nodes.set(id, node);
+    if (!createdRoadNodes.includes(node)) createdRoadNodes.push(node);
+  };
+  const revert = (): void => {
+    const idx = createdRoadNodes.indexOf(node);
+    if (idx >= 0) createdRoadNodes.splice(idx, 1);
+    data.nodes.delete(id);
+    if (selectedRoadNodeId === id) clearSelectedRoadNodeSelection();
+  };
+  apply();
+  pushHistory('новая точка без линии', () => {
+    revert();
+    refreshGraph(true);
+  }, () => {
+    apply();
+    refreshGraph(true);
+  });
+  roadInsertMode = false;
+  roadInsertFreeMode = false;
+  moveTargetRoadNode = null;
+  roadNodeAction = 'move';
+  selectedRoadNodeId = id;
+  selectedRoadWayId = null;
+  refreshGraph(true);
+  render();
+  renderStopEdit();
+  updateRoadNodeUi();
+  syncStopsCursor();
+  syncRelationUrl();
+  setDriveStatus('Новая точка #' + id + ' создана без линии · M — перенести, E — привязать к линии, тип — например «Платформа»');
 }
 /**
  * Извлечь точку/stop_position #id из старой линии (не сгибая старые way), привязать
@@ -6291,17 +6349,21 @@ function toggleRoadNodeMoveMode(action: 'move' | 'extract' = 'move'): void {
     setDriveStatus('Режим переноса выключен');
   }
 }
-/** N / Insert в режиме точек: включить/сбросить вставку новой точки (сама точка ставится кликом). */
-function toggleRoadInsertMode(): void {
-  if (!roadNodeEdit || !proUi || uiMode !== 'stops') return;
-  roadInsertMode = !roadInsertMode;
+/** N / Insert или меню «＋ Добавить»: включить/сбросить вставку новой точки на линии или без линии. */
+function toggleRoadInsertMode(free = false): void {
+  if (!roadNodeEdit || uiMode !== 'stops') return;
+  const same = roadInsertMode && roadInsertFreeMode === free;
+  roadInsertMode = !same;
+  roadInsertFreeMode = roadInsertMode ? free : false;
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   if (roadInsertMode && addStopMode) setAddStopMode(false);
   syncStopsCursor();
   updateRoadNodeUi();
   setDriveStatus(roadInsertMode
-    ? 'Кликните по дороге — вставим новую вершину · N или Esc — отмена'
+    ? (free
+      ? 'Кликните по карте — поставим новую точку без привязки к линии · N или Esc — отмена'
+      : 'Кликните по линии/дороге — вставим новую вершину в way (примагнитится к линии) · N или Esc — отмена')
     : 'Вставка точки отменена');
 }
 function deleteRoadNode(id: number): void {
@@ -6311,15 +6373,14 @@ function deleteRoadNode(id: number): void {
   // Теги должны быть снесены заранее (через окно подтверждения), пустая точка удаляется сразу.
   if (roadNodeTagEntries(id).length > 0) return;
   const ways = nodeWaysWithId(id);
-  const way = ways[0];
-  if (!way) return;
-  const oldNodes = way.nodes.slice();
-  const nextNodes = oldNodes.filter((n) => n !== id);
+  const way = ways[0] ?? null;
+  const oldNodes = way ? way.nodes.slice() : [];
+  const nextNodes = way ? oldNodes.filter((n) => n !== id) : [];
   const isNew = createdRoadNodes.includes(node);
   const prevMoved = movedStops.get(id);
   const prevDeletedRoad = deletedRoadNodes.has(id);
   const apply = (): void => {
-    setWayNodesEdited(way.id, nextNodes);
+    if (way) setWayNodesEdited(way.id, nextNodes);
     if (isNew) {
       const idx = createdRoadNodes.indexOf(node);
       if (idx >= 0) createdRoadNodes.splice(idx, 1);
@@ -6330,7 +6391,7 @@ function deleteRoadNode(id: number): void {
     }
   };
   const revert = (): void => {
-    setWayNodesEdited(way.id, oldNodes);
+    if (way) setWayNodesEdited(way.id, oldNodes);
     if (isNew) {
       data.nodes.set(id, node);
       if (!createdRoadNodes.includes(node)) createdRoadNodes.push(node);
@@ -6367,10 +6428,13 @@ function handleRoadNodeActiveClick(event: any): boolean {
     return true;
   }
   if (roadInsertMode) {
-    if (proUi) {
-      const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, 30);
-      if (hit) insertRoadNodeAt(hit);
+    if (roadInsertFreeMode) {
+      insertFreeRoadNodeAt(event.lngLat.lng, event.lngLat.lat);
+      return true;
     }
+    const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, 30);
+    if (hit) insertRoadNodeAt(hit);
+    else setDriveStatus('Рядом нет линии — кликните ближе к дороге/рельсам или выберите «Точка без линии»');
     return true;
   }
   return false;
@@ -12348,7 +12412,7 @@ function render(): void {
     routeStops,
     routePlatformWays,
     routeFocus,
-  }, { skipRoadVertices: uiMode !== 'stops' });
+  }, { skipRoadVertices: uiMode !== 'stops', extraRoadVertexIds: extraRoadVertexIds() });
   updateNewStops(map, createdStops);
   renderOutlines();
   const referenceGroups = referenceGroupsList();
@@ -23058,7 +23122,7 @@ function renderBaseLayers(skipBuildings = false, skipDraftStops = false, skipOut
     selected: selectedStop?.node.id ?? null,
     selectedPlatform: activePlatform,
     routeStops,
-  }, { skipBuildings, skipRoadVertices: uiMode !== 'stops' });
+  }, { skipBuildings, skipRoadVertices: uiMode !== 'stops', extraRoadVertexIds: extraRoadVertexIds() });
   updateNewStops(map, createdStops);
   if (!skipOutlines) renderOutlines();
 }
@@ -29770,7 +29834,7 @@ function bindUi(): void {
     }
     if (event.key === '2' && !modalOpen && !driving && !routeModification && !routeRedraw && uiMode === 'stops') {
       event.preventDefault();
-      if (proUi) toggleRoadInsertMode();
+      toggleRoadInsertMode(false);
       return;
     }
   });
@@ -30051,7 +30115,8 @@ function bindUi(): void {
       updateRoadNodeUi();
     }
   });
-  (document.getElementById('road-insert-toggle') as HTMLButtonElement).addEventListener('click', () => toggleRoadInsertMode());
+  (document.getElementById('road-insert-toggle') as HTMLButtonElement).addEventListener('click', () => toggleRoadInsertMode(false));
+  (document.getElementById('road-insert-free-toggle') as HTMLButtonElement).addEventListener('click', () => toggleRoadInsertMode(true));
   (document.getElementById('road-node-move') as HTMLButtonElement).addEventListener('click', () => toggleRoadNodeMoveMode('move'));
   (document.getElementById('road-node-extract') as HTMLButtonElement).addEventListener('click', () => toggleRoadNodeMoveMode('extract'));
   (document.getElementById('road-node-delete') as HTMLButtonElement).addEventListener('click', () => void requestDeleteRoadNode());
@@ -31580,10 +31645,10 @@ function bindUi(): void {
     const isInsertKey = event.code === 'KeyN' || event.code === 'Insert'
       || event.key.toLowerCase() === 'n' || event.key === 'Insert';
     if (isInsertKey && !event.ctrlKey && !event.metaKey && !event.altKey
-        && roadNodeEdit && proUi && uiMode === 'stops'
+        && roadNodeEdit && uiMode === 'stops'
         && !document.querySelector('.split-modal:not(.hidden)')) {
       event.preventDefault();
-      toggleRoadInsertMode();
+      toggleRoadInsertMode(false);
       return;
     }
     const isDeleteKey = event.key === 'Delete' || event.code === 'Delete';
@@ -31689,6 +31754,7 @@ function bindUi(): void {
         moveTargetRoadNode = null;
         roadNodeAction = 'move';
         roadInsertMode = false;
+        roadInsertFreeMode = false;
         syncStopsCursor();
         updateRoadNodeUi();
         event.preventDefault();
