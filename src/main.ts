@@ -2225,11 +2225,12 @@ function wireClearLocalEditsButton(button: HTMLButtonElement, idleText: string):
   button.addEventListener('click', () => {
     if (!armed) {
       armed = true;
-      button.textContent = 'Точно очистить?';
+      button.textContent = 'Точно сбросить ВСЕ несохранённые правки?';
+      setDriveStatus('Будут удалены все локальные несохранённые изменения: новые остановки/платформы, теги, переносы, маршруты и черновик. В OSM ничего не отправляется. Нажмите кнопку ещё раз для подтверждения');
       timer = window.setTimeout(() => {
         armed = false;
         if (button.isConnected) button.textContent = idleText;
-      }, 4000);
+      }, 5000);
       return;
     }
     if (timer !== undefined) window.clearTimeout(timer);
@@ -5832,7 +5833,9 @@ function updateRoadNodeUi(): void {
   }
   const panel = document.getElementById('road-node-panel');
   if (!panel) return;
-  panel.classList.toggle('hidden', !active || (!node && !roadInsertMode));
+  const otherSelected = !!(selectedStop || selectedCreated || selectedExistingPlatform
+    || selectedDraftPlatform || selectedNewPlatform || selectedArea);
+  panel.classList.toggle('hidden', !active || (otherSelected && !roadInsertMode));
   const artCanvas = document.getElementById('road-node-art') as HTMLCanvasElement | null;
   if (!active) return;
   const nodeForArt = selectedRoadNodeId !== null ? data.nodes.get(selectedRoadNodeId) : undefined;
@@ -13379,6 +13382,13 @@ function renderCreatedStops(): void {
       tags: platform.tags,
     })),
   ]);
+  // Секция «Новые остановки и платформы» нужна только когда в ней что-то есть или открыта форма.
+  const section = box.closest('.stops-new') as HTMLElement | null;
+  if (section) {
+    const form = document.getElementById('stop-form');
+    const formOpen = !!form && !form.classList.contains('hidden');
+    section.classList.toggle('hidden', box.children.length === 0 && !formOpen);
+  }
 }
 
 function platformLinkedStop(platform: ExistingPlatformSel): StopCandidate | null {
@@ -29182,7 +29192,32 @@ function bindUi(): void {
   document.getElementById('draft-delete')?.addEventListener('click', () => deleteDraftFromRepair());
   {
     const clearLocal = document.getElementById('clear-local-edits') as HTMLButtonElement | null;
-    if (clearLocal) wireClearLocalEditsButton(clearLocal, 'Очистить всё');
+    if (clearLocal) wireClearLocalEditsButton(clearLocal, 'Сбросить все несохранённые правки');
+  }
+  {
+    const toggle = document.getElementById('point-add-toggle');
+    const menu = document.getElementById('point-add-menu');
+    const wrap = document.getElementById('point-add-wrap');
+    const setOpen = (open: boolean): void => {
+      menu?.classList.toggle('hidden', !open);
+      toggle?.classList.toggle('active', open);
+      toggle?.setAttribute('aria-expanded', String(open));
+    };
+    toggle?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setOpen(!!menu?.classList.contains('hidden'));
+    });
+    menu?.addEventListener('click', (event) => {
+      if ((event.target as HTMLElement | null)?.closest('button')) setOpen(false);
+    });
+    document.addEventListener('click', (event) => {
+      if (!menu || menu.classList.contains('hidden')) return;
+      if (wrap && event.target instanceof Node && wrap.contains(event.target)) return;
+      setOpen(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') setOpen(false);
+    });
   }
   document.getElementById('route-new-stop-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) cancelRouteNewStopModal();

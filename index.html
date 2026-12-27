@@ -144,10 +144,6 @@
 
       <section class="stops-new" data-modes="stops">
         <label title="Новые остановки и платформы, созданные в локальном черновике, но ещё не загруженные в OSM">Новые остановки и платформы</label>
-        <div class="actions">
-          <button id="add-stop" title="Поставить платформу в реальном месте на карте (клавиша 1); stop_position создастся автоматически при выборе платформы на маршруте">+ Платформа</button>
-          <button id="clear-local-edits" type="button" title="Убрать все локальные несохранённые новые остановки/платформы/отношения и черновик (например, если вы уже загрузили их через JOSM)">Очистить всё</button>
-        </div>
         <div id="stop-form" class="stop-form platform-form hidden">
           <div class="platform-form-title">Новая платформа</div>
           <input id="stop-name" placeholder="Название платформы" />
@@ -271,9 +267,14 @@
 
       <section id="road-node-edit" class="road-node-edit" data-modes="stops">
         <label>Точки и остановки</label>
-        <div class="actions">
-          <button id="road-edit-toggle" type="button" class="hidden" title="Режим точек теперь объединён с режимом «Остановки»">Редактировать точки</button>
-          <button id="road-insert-toggle" type="button" disabled title="Кликните по дороге, чтобы вставить новую точку в way">+ Точка</button>
+        <div class="actions point-add-actions">
+          <span class="point-add-wrap" id="point-add-wrap">
+            <button id="point-add-toggle" type="button" class="primary" aria-haspopup="menu" aria-expanded="false" title="Добавить платформу или новую точку на линии">＋ Добавить</button>
+            <div id="point-add-menu" class="split-menu point-add-menu hidden" role="menu">
+              <button type="button" id="add-stop" role="menuitem" title="Поставить новую платформу в реальном месте на карте (клавиша 1)">＋ Платформа</button>
+              <button type="button" id="road-insert-toggle" role="menuitem" title="Вставить новую точку (вершину) в линию дороги — затем кликните по линии">＋ Точка на линии</button>
+            </div>
+          </span>
         </div>
         <div id="road-node-panel" class="road-node-panel hidden">
           <div id="road-node-title" class="stop-edit-title"></div>
@@ -650,6 +651,9 @@
       </div>
       <div class="history-actions history-transfer-actions import-osm-actions">
         <button id="import-osm-button" type="button" title="Загрузить ранее сохранённый changes.osm (или .osmChange) обратно в редактор: изменения появятся на карте, войдут в экспорт и загрузку в OSM">📂 Импорт .osm</button>
+      </div>
+      <div class="history-actions history-transfer-actions">
+        <button id="clear-local-edits" type="button" title="Удалить все локальные несохранённые изменения: новые остановки и платформы, изменённые теги, перенесённые точки, удалённые/изменённые/новые маршруты и черновик. В OSM ничего не отправляется">Сбросить все несохранённые правки</button>
       </div>
       <input id="import-osm-file" type="file" accept=".osm,.xml,.osmChange,application/xml,text/xml" hidden />
     </aside>

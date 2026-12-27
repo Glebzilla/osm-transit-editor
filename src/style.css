@@ -4457,3 +4457,12 @@ body:not(.pro-ui) .road-seg.road-seg-kinds button[data-road-kind="platform"] {
   opacity: 0.38;
   cursor: not-allowed;
 }
+
+/* Общая кнопка «＋ Добавить» в объединённом разделе точек и остановок */
+.point-add-actions { align-items: stretch; }
+.point-add-wrap { position: relative; display: flex; flex: 1 1 auto; min-width: 0; }
+#point-add-toggle { flex: 1 1 auto; width: 100%; min-height: 34px; padding: 7px 10px; font-size: 12px; font-weight: 700; }
+.point-add-menu { top: calc(100% + 4px); left: 0; right: auto; z-index: 95; min-width: 220px; }
+.point-add-menu button { width: 100%; padding: 8px 10px; font-size: 12px; text-align: left; }
+body:not(.pro-ui) #road-node-edit #point-add-toggle { min-height: 48px; font-size: 15px; }
+#clear-local-edits { white-space: normal !important; line-height: 1.25; }
