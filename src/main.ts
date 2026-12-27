@@ -3217,13 +3217,24 @@ function rememberKnownRoutes(source: OsmData = data): void {
   }
   if (changed) saveKnownRoutesSoon();
 }
-function mergeKnownRoutesInto(target: OsmData): void {
+function mergeKnownRoutesInto(target: OsmData, onlyIds?: Set<number>): void {
   for (const [id, rel] of knownRoutes) {
+    if (onlyIds && !onlyIds.has(id)) continue;
     const current = target.relations.get(id);
     if (!current) target.relations.set(id, rel);
     else if ((rel.version || 0) > (current.version || 0)) target.relations.set(id, rel);
   }
-  rememberKnownRoutes(target);
+}
+
+/** Заменить локальный «блокнотик» маршрутов на отношения текущей загруженной области,
+ *  чтобы в кэше не оседали маршруты из других городов. */
+function replaceKnownRoutes(source: OsmData): void {
+  knownRoutes.clear();
+  for (const rel of source.relations.values()) {
+    if (rel.tags.type !== 'route' && rel.tags.type !== 'route_master') continue;
+    knownRoutes.set(rel.id, rel);
+  }
+  saveKnownRoutesSoon();
 }
 
 /** OSM API сообщает, что объект удалён (410 Gone) или отсутствует (404). */
@@ -12271,12 +12282,31 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     if (seq !== loadSeq) return;
     // Загрузка могла начаться до старта записи — пока едем, граф не подменяем.
     if (driving) return;
+    // Маршруты, которые должны остаться в списке после смены области:
+    // выбранные/закреплённые, редактируемые, ориентиры и локальные новые маршруты.
+    const keepRouteIds = new Set<number>();
+    if (selectedRouteRelationId !== null) keepRouteIds.add(selectedRouteRelationId);
+    if (pendingSelectRelationId !== null) keepRouteIds.add(pendingSelectRelationId);
+    if (routeModification) keepRouteIds.add(routeModification.relationId);
+    if (routeRedraw) keepRouteIds.add(routeRedraw.relationId);
+    if (routeStopsEdit) keepRouteIds.add(routeStopsEdit.relationId);
+    if (finishContext.mode === 'edit') keepRouteIds.add(finishContext.relationId);
+    for (const id of referenceRouteIds) keepRouteIds.add(id);
+    for (const group of visibleGroups()) if (viewPinnedRoutes.has(group.key)) keepRouteIds.add(group.relation.id);
+    for (const rel of locallyModifiedRelations.values()) {
+      if (rel.tags.type === 'route' && routeMode(rel) !== null) keepRouteIds.add(rel.id);
+    }
     data = loaded;
     maybeResolveCityForView((bbox.south + bbox.north) / 2, (bbox.west + bbox.east) / 2);
     const loadedRelationIds = new Set(loaded.relations.keys());
-    // загруженные целиком отношения не должны теряться при смене области
-    for (const cached of fullCache.values()) mergeData(data, cached);
-    mergeKnownRoutesInto(data);
+    // Загруженные целиком отношения нужны для геометрии выбранных/редактируемых маршрутов,
+    // но не тащим в текущую область кэш маршрутов из других городов.
+    for (const [id, cached] of fullCache) {
+      if (!loadedRelationIds.has(id) && !keepRouteIds.has(id)) continue;
+      mergeData(data, cached);
+    }
+    mergeKnownRoutesInto(data, keepRouteIds);
+    replaceKnownRoutes(loaded);
     if (!knownRoutesCheckedThisSession) {
       knownRoutesCheckedThisSession = true;
       const toValidate = [...knownRoutes.keys()].filter((id) => !loadedRelationIds.has(id));
@@ -12302,7 +12332,8 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
     // «неполной загрузки» не знало бы, какие маршруты нужно догрузить полностью.
     setStart(null);
     routeIds = [...data.relations.values()]
-      .filter((r) => r.tags.type === 'route' && routeMode(r) !== null)
+      .filter((r) => r.tags.type === 'route' && routeMode(r) !== null
+        && (loadedRelationIds.has(r.id) || keepRouteIds.has(r.id)))
       .map((r) => r.id);
     refreshGraph(true);
     refreshAltLangInputs();
