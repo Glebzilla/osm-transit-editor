@@ -15295,16 +15295,21 @@ function renderStopEditFields(): void {
       ? { type: createdArea.platformType, id: createdArea.platformId }
       : addedArea?.platform;
     const metaCreated = document.getElementById('stop-edit-meta') as HTMLElement;
-    metaCreated.textContent =
-      'платформа: ' + (created.platform
-        ? 'новая (черновик)'
-        : linkedPlatform ? platformRefText(linkedPlatform) : 'нет')
-      + ' · отношение остановки: ' + (created.platform
-        ? 'создастся вместе с платформой'
-        : createdArea ? 'есть · новый черновик'
-          : addedArea ? 'есть · #' + addedArea.relation.id
-            + (addedArea.relation.tags.name ? ' «' + addedArea.relation.tags.name + '»' : '') : 'нет')
-      + (moveTargetCreated === created ? ' · режим перемещения: кликайте по карте, M или Esc — выключить' : '');
+    metaCreated.textContent = 'платформа: ';
+    if (created.platform) metaCreated.append('новая (черновик)');
+    else if (linkedPlatform) appendPlatformRefWithOsmLink(metaCreated, linkedPlatform);
+    else metaCreated.append('нет');
+    metaCreated.append(' · отношение остановки: ');
+    if (created.platform) metaCreated.append('создастся вместе с платформой');
+    else if (createdArea) metaCreated.append('есть · новый черновик');
+    else if (addedArea) {
+      metaCreated.append('есть · ');
+      const relAnchor = osmObjectAnchor('relation', addedArea.relation.id, '#' + addedArea.relation.id);
+      if (relAnchor) metaCreated.append(relAnchor);
+      else metaCreated.append('#' + addedArea.relation.id);
+      if (addedArea.relation.tags.name) metaCreated.append(' «' + addedArea.relation.tags.name + '»');
+    } else metaCreated.append('нет');
+    if (moveTargetCreated === created) metaCreated.append(' · режим перемещения: кликайте по карте, M или Esc — выключить');
     if (created.platform) {
       const link = document.createElement('button');
       link.type = 'button';
