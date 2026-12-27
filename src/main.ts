@@ -2048,10 +2048,7 @@ function applyPendingUrlSelection(): void {
   if (pending.kind === 'road-node') {
     if (!data.nodes.has(pending.id)) return;
     pendingUrlSelectionActive = false;
-    if (!roadNodeEdit) {
-      roadNodeEdit = true;
-      map.getCanvas().style.cursor = uiMode === 'stops' ? 'grab' : '';
-    }
+    if (uiMode === 'stops') roadNodeEdit = true;
     selectRoadNode(pending.id, pending.wayId);
     render();
     updateRoadNodeUi();
@@ -5319,7 +5316,7 @@ function clearRoadNodeTags(id: number): void {
 }
 /** Delete или кнопка «Удалить» у точки дороги. */
 async function requestDeleteRoadNode(): Promise<void> {
-  if (!roadNodeEdit || selectedRoadNodeId === null) return;
+  if (uiMode !== 'stops' || selectedRoadNodeId === null) return;
   const id = selectedRoadNodeId;
   const node = data.nodes.get(id);
   if (!node) return;
@@ -5875,7 +5872,7 @@ function drawRoadNodeArt(canvas: HTMLCanvasElement, tags: Record<string, string>
 function updateRoadNodeUi(): void {
   const section = document.getElementById('road-node-edit');
   if (!section) return;
-  const active = uiMode === 'stops' && roadNodeEdit;
+  const active = uiMode === 'stops';
   // Старые переходы подсвечиваются оранжевым в режиме «Остановки» при редактировании точек (и в Pro — всегда).
   signals3d.setCrossingHighlight(uiMode === 'stops' && (proUi || roadNodeEdit));
   // Шахматная разметка лежачих полицейских видна в режиме «Остановки».
@@ -6130,9 +6127,11 @@ function extraRoadVertexIds(): number[] {
   return [...out];
 }
 function resetRoadNodeEditor(): void {
-  roadNodeEdit = false;
   clearSelectedRoadNodeSelection();
-  map.getCanvas().style.cursor = '';
+  // В объединённом режиме «Остановки» редактирование точек не выключается от смены Pro/загрузки.
+  roadNodeEdit = uiMode === 'stops';
+  if (uiMode === 'stops') syncStopsCursor();
+  else map.getCanvas().style.cursor = '';
   syncRelationUrl();
 }
 /** Курсор в режиме «Остановки»: ладонь для выбора, перекрестье только для переноса/извлечения/вставки/размещения. */
@@ -6454,7 +6453,7 @@ function extractRoadNodeTo(id: number, lon: number, lat: number): void {
     : tFormat('Точка #{id} перенесена без линии · кликните ближе к линии, чтобы привязать · E или Esc — выключить', { id }));
 }
 function toggleRoadNodeMoveMode(action: 'move' | 'extract' = 'move'): void {
-  if (!roadNodeEdit || selectedRoadNodeId === null) return;
+  if (uiMode !== 'stops' || selectedRoadNodeId === null) return;
   const same = moveTargetRoadNode === selectedRoadNodeId && roadNodeAction === action;
   roadInsertMode = false;
   if (same) {
@@ -6476,7 +6475,7 @@ function toggleRoadNodeMoveMode(action: 'move' | 'extract' = 'move'): void {
 }
 /** N / Insert или кнопка «＋ Точка»: добавить точку — у линии примагнитится, в стороне встанет без линии. */
 function toggleRoadInsertMode(): void {
-  if (!roadNodeEdit || uiMode !== 'stops') return;
+  if (uiMode !== 'stops') return;
   roadInsertMode = !roadInsertMode;
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
@@ -30652,6 +30651,10 @@ function bindUi(): void {
   });
 
   map.on('click', (event) => {
+    // Убираем фокус с полей ввода, чтобы Esc и горячие клавиши снова работали после клика по карте.
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+      document.activeElement.blur();
+    }
     if (pendingStopForDraftPlatform) {
       completeManualStopForDraftPlatform({ lng: event.lngLat.lng, lat: event.lngLat.lat });
       return;
@@ -31712,6 +31715,23 @@ function bindUi(): void {
       event.preventDefault();
       return;
     }
+    // Отмена переноса/извлечения/добавления точки должна работать даже если фокус остался в поле ввода.
+    if ((event.key === 'Escape' || event.code === 'Escape')
+        && !document.querySelector('.split-modal:not(.hidden)')
+        && (isMoving() || moveTargetRoadNode !== null || roadInsertMode)) {
+      if (isMoving()) endMoveMode();
+      if (moveTargetRoadNode !== null || roadInsertMode) {
+        moveTargetRoadNode = null;
+        roadNodeAction = 'move';
+        roadInsertMode = false;
+        hideRoadInsertPreview();
+        syncStopsCursor();
+        updateRoadNodeUi();
+      }
+      setDriveStatus('Режим переноса/добавления выключен');
+      event.preventDefault();
+      return;
+    }
     if (event.target instanceof HTMLInputElement) return;
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement
         || (event.target instanceof HTMLElement && event.target.isContentEditable)) return;
@@ -31886,6 +31906,14 @@ function bindUi(): void {
       if (isMoving()) {
         endMoveMode();
         setDriveStatus('Режим перемещения выключен');
+        event.preventDefault();
+        return;
+      }
+      if (selectedRoadNodeId !== null) {
+        clearSelectedRoadNodeSelection();
+        syncStopsCursor();
+        updateRoadNodeUi();
+        syncRelationUrl();
         event.preventDefault();
         return;
       }
