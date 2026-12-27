@@ -194,7 +194,8 @@
         <button id="area-add-stop" type="button">＋ Добавить stop_position</button>
         <button id="area-delete">Удалить отношение</button>
         <div class="actions">
-          <button id="stop-move">Переместить</button>
+          <button id="stop-move" title="Переместить как вершину линии (M) — линия изогнётся">Переместить</button>
+          <button id="stop-extract" type="button" title="Извлечь из линии и перенести на другую линию (E)" disabled>Извлечь</button>
           <button id="stop-delete">Удалить</button>
         </div>
         <div class="actions">
@@ -269,16 +270,17 @@
       <div id="deleted-stop-alert" class="deleted-stop-alert hidden" role="alert" data-modes="stops"></div>
 
       <section id="road-node-edit" class="road-node-edit" data-modes="stops">
-        <label>Точки дорог</label>
+        <label>Точки и остановки</label>
         <div class="actions">
-          <button id="road-edit-toggle" type="button" title="Редактирование вершин дорог: перемещение, вставка, удаление, типы (только Pro и режим «Остановки»)">Редактировать точки</button>
+          <button id="road-edit-toggle" type="button" class="hidden" title="Режим точек теперь объединён с режимом «Остановки»">Редактировать точки</button>
           <button id="road-insert-toggle" type="button" disabled title="Кликните по дороге, чтобы вставить новую точку в way">+ Точка</button>
         </div>
         <div id="road-node-panel" class="road-node-panel hidden">
           <div id="road-node-title" class="stop-edit-title"></div>
           <div id="road-node-meta" class="stop-edit-meta"></div>
           <div class="actions">
-            <button id="road-node-move" type="button">Переместить</button>
+            <button id="road-node-move" type="button" title="Переместить точку как вершину линии (M) — линия изогнётся">Переместить</button>
+            <button id="road-node-extract" type="button" title="Извлечь точку из линии и перенести на другую линию (E)">Извлечь</button>
             <button id="road-node-delete" type="button">Удалить</button>
           </div>
           <div id="road-legacy-hint" class="road-legacy-hint hidden">
@@ -293,7 +295,8 @@
               <tr data-road-row="kind">
                 <th>Тип</th>
                 <td>
-                  <div class="road-seg" data-road-group="kind">
+                  <div class="road-seg road-seg-kinds" data-road-group="kind">
+                    <button type="button" data-road-kind="platform" class="road-kind-platform" title="Открыть диалог новой платформы в этой точке · платформа создаётся отдельно от линии">🅿 Платформа</button>
                     <button type="button" data-road-kind="normal">Обычная</button>
                     <button type="button" data-road-kind="stop_position">Стоп-позиция</button>
                     <button type="button" data-road-kind="crossing">Переход</button>

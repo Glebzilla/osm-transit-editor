@@ -4435,3 +4435,25 @@ body:not(.pro-ui) .route-relations-body .master-card-actions button { min-height
   #panel.minimized, #route-panel.minimized { overflow: hidden; }
   #panel.minimized .mini-title, #route-panel.minimized .mini-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* Объединённый режим точек/остановок: крупная кнопка «Платформа» первой в списке типов */
+.road-seg.road-seg-kinds button[data-road-kind="platform"] {
+  flex: 1 1 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #eaf2ff;
+  border-color: #4f7fe0;
+  background: linear-gradient(180deg, #2b4b7d 0%, #1d3558 55%, #172a45 100%);
+}
+body:not(.pro-ui) .road-seg.road-seg-kinds button[data-road-kind="platform"] {
+  min-height: 52px;
+  font-size: 16px;
+  border-radius: 12px;
+}
+.road-seg button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
