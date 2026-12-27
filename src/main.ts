@@ -15594,6 +15594,31 @@ function renderStopEditFields(): void {
   updateExportButton();
 }
 
+/** Снять выделение любой выбранной остановки/платформы/stop_area (Esc). */
+function clearStopObjectSelection(): void {
+  if (isMoving()) endMoveMode();
+  selectedStop = null;
+  selectedCreated = null;
+  selectedNewPlatform = null;
+  selectedExistingPlatform = null;
+  selectedDraftPlatform = null;
+  selectedArea = null;
+  moveTarget = null;
+  moveTargetCreated = null;
+  moveTargetNewPlatform = null;
+  moveTargetExistingPlatform = null;
+  moveTargetDraftPlatform = null;
+  pendingStopForPlatform = null;
+  pendingPlatformForStop = null;
+  pickingExistingPlatformFor = null;
+  pickingStopForArea = null;
+  updateActiveStop(map, null, null);
+  map.getCanvas().style.cursor = '';
+  syncStopsCursor();
+  render();
+  renderStopEdit();
+  syncRelationUrl();
+}
 function selectStop(stop: StopCandidate | null): void {
   if (stop) clearSelectedRoadNodeSelection();
   selectedStop = stop;
@@ -31959,6 +31984,16 @@ function bindUi(): void {
       event.preventDefault();
       return;
     }
+    // Esc снимает выделение выбранной остановки/платформы/stop_area (в т.ч. если фокус в поле ввода).
+    if ((event.key === 'Escape' || event.code === 'Escape')
+        && !document.querySelector('.split-modal:not(.hidden)')
+        && (selectedStop || selectedCreated || selectedNewPlatform || selectedExistingPlatform
+          || selectedDraftPlatform || selectedArea)) {
+      clearStopObjectSelection();
+      setDriveStatus('Выделение снято');
+      event.preventDefault();
+      return;
+    }
     if (event.target instanceof HTMLInputElement) return;
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement
         || (event.target instanceof HTMLElement && event.target.isContentEditable)) return;
@@ -32141,6 +32176,13 @@ function bindUi(): void {
         syncStopsCursor();
         updateRoadNodeUi();
         syncRelationUrl();
+        event.preventDefault();
+        return;
+      }
+      if (selectedStop || selectedCreated || selectedNewPlatform || selectedExistingPlatform
+          || selectedDraftPlatform || selectedArea) {
+        clearStopObjectSelection();
+        setDriveStatus('Выделение снято');
         event.preventDefault();
         return;
       }
