@@ -16331,6 +16331,7 @@ interface RelationMemberSnapshot {
   localBefore: OsmRelation | null;
   editedBefore: Record<string, string> | undefined;
   baselineBefore: { members: OsmMember[]; tags: Record<string, string> } | null;
+  deletedBefore: boolean;
 }
 
 /** Отличаются ли составы только ролями stop/platform (авто-роли при вставке остановки). */
@@ -16374,6 +16375,7 @@ function detachCreatedStopReferences(tempId: number): { restore: () => void; rem
       baselineBefore: relationPendingBaseline.has(id)
         ? { members: relationPendingBaseline.get(id)!.members.map((m) => ({ ...m })), tags: { ...relationPendingBaseline.get(id)!.tags } }
         : null,
+      deletedBefore: deletedRelations.has(id),
     });
     rel.members = rel.members.filter((member) => !(member.type === 'node' && member.ref === tempId));
     if (isRouteRelationForCleanup(rel)) {
@@ -16429,6 +16431,8 @@ function detachCreatedStopReferences(tempId: number): { restore: () => void; rem
       } else {
         relationPendingBaseline.delete(snap.rel.id);
       }
+      if (snap.deletedBefore) deletedRelations.add(snap.rel.id);
+      else deletedRelations.delete(snap.rel.id);
     }
     pendingModifiedRouteXmlParts.length = 0;
     pendingModifiedRouteXmlParts.push(...pendingBefore);
@@ -16597,12 +16601,20 @@ function detachExistingStopForDeletion(id: number, label = ''): ExistingStopDeta
       baselineBefore: relationPendingBaseline.has(relId)
         ? { members: relationPendingBaseline.get(relId)!.members.map((m) => ({ ...m })), tags: { ...relationPendingBaseline.get(relId)!.tags } }
         : null,
+      deletedBefore: deletedRelations.has(relId),
     });
     rel.members = rel.members.filter((member) => !(member.type === 'node' && member.ref === id));
     if (isRouteRelationForCleanup(rel)) {
       locallyModifiedRelations.set(relId, rel);
       updatePendingRouteXmlForRelation(rel);
       removedRoutes++;
+    } else if (rel.tags.public_transport === 'stop_area' && rel.members.length === 0) {
+      // Опустевшее stop_area-отношение нельзя оставлять с action=modify: помечаем на удаление.
+      deletedRelations.add(relId);
+      locallyModifiedRelations.delete(relId);
+      editedRelations.delete(relId);
+      relationPendingBaseline.delete(relId);
+      removedAreas++;
     } else if (rel.tags.public_transport === 'stop_area') {
       locallyModifiedRelations.set(relId, rel);
       editedRelations.set(relId, { ...rel.tags });
@@ -16652,6 +16664,8 @@ function detachExistingStopForDeletion(id: number, label = ''): ExistingStopDeta
       } else {
         relationPendingBaseline.delete(snap.rel.id);
       }
+      if (snap.deletedBefore) deletedRelations.add(snap.rel.id);
+      else deletedRelations.delete(snap.rel.id);
     }
     pendingModifiedRouteXmlParts.length = 0;
     pendingModifiedRouteXmlParts.push(...pendingBefore);
@@ -16701,10 +16715,18 @@ function sanitizeOrphanedDraftReferences(): boolean {
   for (const node of createdRoadNodes) validNodeTemps.add(node.id);
   for (const node of createdXmas) validNodeTemps.add(node.id);
   const invalidTempNode = (ref: number): boolean => ref < 0 && !validNodeTemps.has(ref);
+  const invalidNodeRef = (ref: number): boolean => invalidTempNode(ref) || deletedStops.has(ref) || deletedRoadNodes.has(ref);
   let changed = false;
   for (const rel of data.relations.values()) {
-    if (!rel.members.some((member) => member.type === 'node' && invalidTempNode(member.ref))) continue;
-    rel.members = rel.members.filter((member) => !(member.type === 'node' && invalidTempNode(member.ref)));
+    if (!rel.members.some((member) => member.type === 'node' && invalidNodeRef(member.ref))) continue;
+    rel.members = rel.members.filter((member) => !(member.type === 'node' && invalidNodeRef(member.ref)));
+    if (rel.tags.public_transport === 'stop_area' && rel.members.length === 0 && rel.id > 0) {
+      deletedRelations.add(rel.id);
+      locallyModifiedRelations.delete(rel.id);
+      editedRelations.delete(rel.id);
+      changed = true;
+      continue;
+    }
     if (isRouteRelationForCleanup(rel)) {
       locallyModifiedRelations.set(rel.id, rel);
       updatePendingRouteXmlForRelation(rel);
@@ -16737,8 +16759,8 @@ function sanitizeOrphanedDraftReferences(): boolean {
   }
   for (let i = 0; i < pendingModifiedRouteXmlParts.length; i++) {
     const part = pendingModifiedRouteXmlParts[i];
-    const next = part.replace(/^[ \t]*<member type="node" ref="(-\d+)" role="[^"]*"\/>\r?\n/gm, (line, ref) => (
-      invalidTempNode(Number(ref)) ? '' : line
+    const next = part.replace(/^[ \t]*<member type="node" ref="(-?\d+)" role="[^"]*"\/>\r?\n/gm, (line, ref) => (
+      invalidNodeRef(Number(ref)) ? '' : line
     ));
     if (next !== part) {
       pendingModifiedRouteXmlParts[i] = next;
@@ -16758,17 +16780,52 @@ async function toggleDelete(): Promise<void> {
     const id = selectedExistingPlatform.id;
     const name = selectedExistingPlatform.name;
     const wasDeleted = deletedStops.has(id);
-    if (wasDeleted) deletedStops.delete(id);
-    else {
-      deletedStops.add(id);
-      setNodeMovedPoint(id, null);
+    if (wasDeleted) {
+      const snap = existingStopDetachSnapshots.get(id);
+      if (snap) {
+        snap.restore();
+        existingStopDetachSnapshots.delete(id);
+        deletedStopRouteAlerts.delete(id);
+        pushHistory('возврат платформы «' + name + '»', () => {
+          existingStopDetachSnapshots.set(id, detachExistingStopForDeletion(id, name));
+        }, () => {
+          snap.restore();
+          existingStopDetachSnapshots.delete(id);
+        });
+        setDriveStatus('Платформа «' + name + '» возвращена' + (snap.removedRoutes > 0 ? ' · возвращена в маршруты: ' + snap.removedRoutes : ''));
+      } else {
+        deletedStops.delete(id);
+        deletedStopRouteAlerts.delete(id);
+        pushHistory('возврат платформы «' + name + '»', () => { deletedStops.add(id); }, () => { deletedStops.delete(id); });
+        setDriveStatus('Платформа «' + name + '» возвращена');
+      }
+    } else {
+      const detached = detachExistingStopForDeletion(id, name);
+      existingStopDetachSnapshots.set(id, detached);
+      const removedParts: string[] = [];
+      if (detached.removedRoutes > 0) removedParts.push('маршрутов: ' + detached.removedRoutes);
+      if (detached.removedAreas > 0) removedParts.push('stop_area: ' + detached.removedAreas);
+      if (detached.removedWays > 0) removedParts.push('линий: ' + detached.removedWays);
+      pushHistory('удаление платформы «' + name + '»', () => {
+        detached.restore();
+        existingStopDetachSnapshots.delete(id);
+        updateDeletedStopAlertsUi();
+      }, () => {
+        existingStopDetachSnapshots.set(id, detachExistingStopForDeletion(id, name));
+        updateDeletedStopAlertsUi();
+      });
+      setDriveStatus('Платформа «' + name + '» будет удалена при экспорте'
+        + (removedParts.length > 0 ? ' · убрана из ' + removedParts.join(', ') : ''));
     }
-    pushHistory((wasDeleted ? 'возврат платформы «' : 'удаление платформы «') + name + '»', () => {
-      if (wasDeleted) deletedStops.add(id);
-      else deletedStops.delete(id);
-    });
+    refreshStopCandidates();
     render();
+    updateRoutePanel();
+    if (sideTab === 'stops') updateStopsPanel();
     renderStopEdit();
+    updateDeletedStopAlertsUi();
+    renderHistory();
+    updateExportButton();
+    scheduleLocalDraftSave();
     return;
   }
   if (selectedDraftPlatform) {
