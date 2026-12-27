@@ -316,6 +316,17 @@
                   </div>
                 </td>
               </tr>
+              <tr data-road-row="stop">
+                <th>Транспорт</th>
+                <td>
+                  <div class="road-seg" data-road-group="stop-mode">
+                    <button type="button" data-road-stop-mode="bus">Автобус</button>
+                    <button type="button" data-road-stop-mode="trolleybus">Троллейбус</button>
+                    <button type="button" data-road-stop-mode="tram">Трамвай</button>
+                    <button type="button" data-road-stop-mode="rail">ЖД</button>
+                  </div>
+                </td>
+              </tr>
               <tr data-road-row="crossing">
                 <th>Переход</th>
                 <td>
@@ -348,12 +359,14 @@
               </tr>
             </tbody>
           </table>
-          <div class="road-node-types-title road-node-raw-title">Теги</div>
-          <div id="road-node-tag-table" class="road-node-tag-table route-tags-list"></div>
-          <div class="stop-tags-actions road-node-raw-actions">
-            <button type="button" id="road-node-tag-add">+ добавить тег</button>
-          </div>
-          <div class="road-legacy-legend"><i></i> оранжевая вершина — переход со старой схемой тегов</div>
+          <details class="road-node-raw-details">
+            <summary>Все теги (ключ — значение)</summary>
+            <div id="road-node-tag-table" class="road-node-tag-table route-tags-list"></div>
+            <div class="stop-tags-actions road-node-raw-actions">
+              <button type="button" id="road-node-tag-add">+ добавить тег</button>
+            </div>
+            <div class="road-legacy-legend"><i></i> оранжевая вершина — переход со старой схемой тегов</div>
+          </details>
           <div id="road-node-status" class="road-node-status"></div>
         </div>
       </section>

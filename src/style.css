@@ -4575,3 +4575,15 @@ body:not(.pro-ui) #road-node-edit #point-add-toggle { min-height: 48px; font-siz
   color: var(--text);
   font-size: 11px;
 }
+
+/* Подробности выбранного типа точки: раскрывающиеся сырые теги */
+.road-node-raw-details { margin-top: 6px; font-size: 10px; color: var(--muted); }
+.road-node-raw-details > summary {
+  cursor: pointer;
+  padding: 4px 0;
+  color: #b9c6dd;
+  user-select: none;
+}
+.road-node-raw-details .road-node-tag-table { margin-top: 4px; }
+body:not(.pro-ui) .road-node-raw-details { display: none !important; }
+.road-node-panel.empty > .road-node-raw-details { display: none !important; }

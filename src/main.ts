@@ -5667,6 +5667,22 @@ function setRoadNodeKind(kind: string): void {
   if (kind !== 'stop_position' && (tags.railway === 'tram_stop' || tags.railway === 'halt')) delete tags.railway;
   commitRoadNodeTags('тип точки #' + node.id + ': ' + kind, tags);
 }
+/** Переключить тип транспорта у stop_position (с корректными railway/mode-тегами). */
+function setRoadNodeStopMode(mode: CreatedStop['mode']): void {
+  if (selectedRoadNodeId === null) return;
+  const node = data.nodes.get(selectedRoadNodeId);
+  if (!node) return;
+  const tags: Record<string, string> = { ...node.tags, public_transport: 'stop_position' };
+  delete tags.bus;
+  delete tags.tram;
+  delete tags.train;
+  delete tags.trolleybus;
+  if (mode === 'tram') { tags.tram = 'yes'; tags.railway = 'tram_stop'; }
+  else if (mode === 'rail') { tags.train = 'yes'; tags.railway = 'halt'; }
+  else if (mode === 'trolleybus') { tags.trolleybus = 'yes'; delete tags.railway; }
+  else { tags.bus = 'yes'; delete tags.railway; }
+  commitRoadNodeTags('транспорт stop_position #' + node.id + ': ' + mode, tags);
+}
 function migrateLegacyCrossing(): void {
   if (selectedRoadNodeId === null) return;
   const node = data.nodes.get(selectedRoadNodeId);
@@ -6084,6 +6100,7 @@ function updateRoadNodeUi(): void {
     const row = document.querySelector<HTMLElement>('#road-preset-table tr[data-road-row="' + rowKey + '"]');
     if (row) row.classList.toggle('hidden', !visible);
   };
+  setRow('stop', kind === 'stop_position');
   setRow('crossing', kind === 'crossing');
   setRow('direction', kind === 'give_way' || kind === 'stop' || kind === 'traffic_signals');
   setRow('calming', kind === 'calming');
@@ -6109,11 +6126,21 @@ function updateRoadNodeUi(): void {
     : (rawActiveDirection === 'backward' ? 'backward' : 'forward');
   const bothDirBtn = document.getElementById('road-dir-both') as HTMLButtonElement | null;
   if (bothDirBtn) bothDirBtn.classList.toggle('hidden', kind !== 'traffic_signals');
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="stop-mode"] button'))) {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.roadStopMode;
+      if (mode === 'bus' || mode === 'trolleybus' || mode === 'tram' || mode === 'rail') setRoadNodeStopMode(mode);
+    });
+  }
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="direction"] button'))) {
     btn.classList.toggle('active', btn.dataset.roadDir === activeDirection);
   }
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="calming"] button'))) {
     btn.classList.toggle('active', btn.dataset.roadCalming === (node.tags.traffic_calming || 'bump'));
+  }
+  const stopTransportMode = kind === 'stop_position' ? stopModeForRpt(node.tags) : '';
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-road-group="stop-mode"] button'))) {
+    btn.classList.toggle('active', btn.dataset.roadStopMode === stopTransportMode);
   }
   const legacyHint = document.getElementById('road-legacy-hint');
   if (legacyHint) legacyHint.classList.toggle('hidden', !isLegacyCrossing(node.tags));
