@@ -4489,3 +4489,42 @@ body:not(.pro-ui) #road-node-edit #point-add-toggle { min-height: 48px; font-siz
   display: none !important;
 }
 .road-node-empty { display: none !important; }
+
+/* Фантомная точка под курсором при добавлении новой точки */
+.road-node-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+  user-select: none;
+}
+.road-node-preview i {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  box-sizing: border-box;
+}
+.road-node-preview.snap i {
+  background: #ffd45c;
+  box-shadow: 0 0 0 3px rgba(255, 212, 92, 0.3), 0 0 10px rgba(255, 212, 92, 0.95);
+}
+.road-node-preview.free i {
+  background: #ff8a65;
+  box-shadow: 0 0 0 3px rgba(255, 138, 101, 0.28), 0 0 8px rgba(255, 138, 101, 0.8);
+}
+.road-node-preview span {
+  padding: 1px 5px;
+  border: 1px solid #3b5a8a;
+  border-radius: 5px;
+  background: rgba(11, 17, 28, 0.92);
+  color: #eaf2ff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.road-node-preview.snap span { border-color: #8d7428; color: #ffe08a; }
+.road-node-preview.free span { border-color: #8a4a3a; color: #ffc7b8; }

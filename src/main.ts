@@ -1762,6 +1762,11 @@ let moveTargetRoadNode: number | null = null;
 /** Что делаем с выбранной точкой/остановкой: M — двигаем как вершину линии, E — извлекаем на другую линию. */
 let roadNodeAction: 'move' | 'extract' = 'move';
 let stopMoveExtract = false;
+/** Радиус примагничивания новой точки к линии, м. */
+const ROAD_POINT_SNAP_METERS = 4;
+let roadNodePreviewMarker: MapMarkerLike | null = null;
+let roadNodePreviewEl: HTMLDivElement | null = null;
+let roadNodePreviewKey = '';
 let nextRoadNodeId = -8001;
 const createdRoadNodes: OsmNode[] = [];
 const editedWayNodes = new Map<number, number[]>();
@@ -5819,7 +5824,7 @@ function updateRoadNodeUi(): void {
     insertBtn.title = active
       ? (roadInsertMode
         ? 'Отменить добавление точки (N или Esc)'
-        : 'Добавить точку/платформу: кликните по карте — рядом с линией (до 8 м) точка примагнитится к ней, в стороне — встанет без линии (1 или N)')
+        : 'Добавить точку/платформу: кликните по карте — рядом с линией (до 4 м) точка примагнитится к ней, в стороне — встанет без линии (1 или N)')
       : 'Недоступно вне режима «Остановки»';
   }
   // маркер выбранной точки
@@ -6007,6 +6012,44 @@ function clearSelectedRoadNodeSelection(): void {
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   roadInsertMode = false;
+  hideRoadInsertPreview();
+}
+function hideRoadInsertPreview(): void {
+  if (roadNodePreviewMarker) {
+    roadNodePreviewMarker.remove();
+    roadNodePreviewMarker = null;
+  }
+  roadNodePreviewEl = null;
+  roadNodePreviewKey = '';
+}
+/** Фантомная точка под курсором в режиме добавления: показывает, куда встанет объект и примагнитится ли он к линии. */
+function updateRoadInsertPreview(lon: number, lat: number): void {
+  if (!(uiMode === 'stops' && roadNodeEdit && roadInsertMode)) {
+    hideRoadInsertPreview();
+    return;
+  }
+  const hit = nearestRoadSegment(lon, lat, ROAD_POINT_SNAP_METERS);
+  const point: [number, number] = hit ? [hit.lon, hit.lat] : [lon, lat];
+  const snap = !!hit;
+  const key = (snap ? 's:' : 'f:') + point[0].toFixed(7) + ',' + point[1].toFixed(7);
+  if (key === roadNodePreviewKey && roadNodePreviewMarker) return;
+  roadNodePreviewKey = key;
+  if (!roadNodePreviewEl) {
+    const el = document.createElement('div');
+    el.className = 'road-node-preview free';
+    const dot = document.createElement('i');
+    const label = document.createElement('span');
+    el.append(dot, label);
+    roadNodePreviewEl = el;
+  }
+  roadNodePreviewEl.className = 'road-node-preview ' + (snap ? 'snap' : 'free');
+  const label = roadNodePreviewEl.querySelector('span');
+  if (label) label.textContent = snap ? '→ к линии' : 'без линии';
+  if (!roadNodePreviewMarker) {
+    roadNodePreviewMarker = createMapMarker({ element: roadNodePreviewEl, anchor: 'center' }).setLngLat(point).addTo(map);
+  } else {
+    roadNodePreviewMarker.setLngLat(point);
+  }
 }
 /** Доп. вершины для слоя road-vertices: новые свободные точки и извлечённые из линий узлы. */
 function extraRoadVertexIds(): number[] {
@@ -6097,6 +6140,7 @@ function insertRoadNodeAt(hit: RoadSegmentHit): void {
     refreshGraph(true);
   });
   roadInsertMode = false;
+  hideRoadInsertPreview();
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   selectedRoadNodeId = id;
@@ -6131,6 +6175,7 @@ function insertFreeRoadNodeAt(lon: number, lat: number): void {
     refreshGraph(true);
   });
   roadInsertMode = false;
+  hideRoadInsertPreview();
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   selectedRoadNodeId = id;
@@ -6362,8 +6407,9 @@ function toggleRoadInsertMode(): void {
   if (roadInsertMode && addStopMode) setAddStopMode(false);
   syncStopsCursor();
   updateRoadNodeUi();
+  if (!roadInsertMode) hideRoadInsertPreview();
   setDriveStatus(roadInsertMode
-    ? 'Кликните по карте: рядом с линией (до 8 м) точка примагнитится к дороге, в стороне — встанет без линии · 1/N или Esc — отмена'
+    ? 'Кликните по карте: рядом с линией (до 4 м) точка примагнитится к дороге, в стороне — встанет без линии · 1/N или Esc — отмена'
     : 'Добавление точки отменено');
 }
 function deleteRoadNode(id: number): void {
@@ -6428,7 +6474,7 @@ function handleRoadNodeActiveClick(event: any): boolean {
     return true;
   }
   if (roadInsertMode) {
-    const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, 8);
+    const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, ROAD_POINT_SNAP_METERS);
     if (hit) insertRoadNodeAt(hit);
     else insertFreeRoadNodeAt(event.lngLat.lng, event.lngLat.lat);
     return true;
@@ -31311,6 +31357,8 @@ function bindUi(): void {
         map.getCanvas().style.cursor = 'crosshair';
         return;
       }
+      if (roadInsertMode) updateRoadInsertPreview(event.lngLat.lng, event.lngLat.lat);
+      else hideRoadInsertPreview();
       updateActiveStop(map, null, null);
       syncStopsCursor();
       return;
@@ -31408,7 +31456,7 @@ function bindUi(): void {
     }
     showRouteTooltip(route, event.point.x, event.point.y);
   });
-  map.on('mouseout', hideTooltip);
+  map.on('mouseout', () => { hideRoadInsertPreview(); hideTooltip(); });
 
   window.addEventListener('keydown', (event) => {
     if (roadTagsDeleteResolve) {
@@ -31730,6 +31778,7 @@ function bindUi(): void {
         moveTargetRoadNode = null;
         roadNodeAction = 'move';
         roadInsertMode = false;
+        hideRoadInsertPreview();
         syncStopsCursor();
         updateRoadNodeUi();
         event.preventDefault();
