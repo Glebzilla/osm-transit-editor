@@ -1756,7 +1756,6 @@ let xmasAddMode = false;
 /** Pro-редактор точек дорог (только режим «Остановки»). */
 let roadNodeEdit = false;
 let roadInsertMode = false;
-let roadInsertFreeMode = false;
 let selectedRoadNodeId: number | null = null;
 let selectedRoadWayId: number | null = null;
 let moveTargetRoadNode: number | null = null;
@@ -5809,25 +5808,18 @@ function updateRoadNodeUi(): void {
   signals3d.setCalmingVisible(uiMode === 'stops');
   const toggle = document.getElementById('road-edit-toggle') as HTMLButtonElement | null;
   const insertBtn = document.getElementById('road-insert-toggle') as HTMLButtonElement | null;
-  const freeInsertBtn = document.getElementById('road-insert-free-toggle') as HTMLButtonElement | null;
   if (toggle) {
     toggle.classList.toggle('active', active);
     toggle.textContent = active ? 'Выйти из режима точек' : 'Редактировать точки';
   }
   if (insertBtn) {
     insertBtn.disabled = !active;
-    insertBtn.classList.toggle('active', active && roadInsertMode && !roadInsertFreeMode);
-    insertBtn.textContent = '＋ Точка на линии';
+    insertBtn.classList.toggle('active', active && roadInsertMode);
+    insertBtn.textContent = roadInsertMode ? '✖ Отменить добавление' : '＋ Точка';
     insertBtn.title = active
-      ? 'Вставить новую вершину в линию (way): кликните по дороге/рельсам — точка примагнитится к линии (N)'
-      : 'Недоступно вне режима «Остановки»';
-  }
-  if (freeInsertBtn) {
-    freeInsertBtn.disabled = !active;
-    freeInsertBtn.classList.toggle('active', active && roadInsertMode && roadInsertFreeMode);
-    freeInsertBtn.textContent = '＋ Точка без линии';
-    freeInsertBtn.title = active
-      ? 'Поставить новую точку в произвольном месте карты без привязки к линии'
+      ? (roadInsertMode
+        ? 'Отменить добавление точки (N или Esc)'
+        : 'Добавить точку: кликните по карте — рядом с линией точка примагнитится к ней, в стороне — встанет без линии (N)')
       : 'Недоступно вне режима «Остановки»';
   }
   // маркер выбранной точки
@@ -6010,7 +6002,6 @@ function clearSelectedRoadNodeSelection(): void {
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   roadInsertMode = false;
-  roadInsertFreeMode = false;
 }
 /** Доп. вершины для слоя road-vertices: новые свободные точки и извлечённые из линий узлы. */
 function extraRoadVertexIds(): number[] {
@@ -6101,7 +6092,6 @@ function insertRoadNodeAt(hit: RoadSegmentHit): void {
     refreshGraph(true);
   });
   roadInsertMode = false;
-  roadInsertFreeMode = false;
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   selectedRoadNodeId = id;
@@ -6136,7 +6126,6 @@ function insertFreeRoadNodeAt(lon: number, lat: number): void {
     refreshGraph(true);
   });
   roadInsertMode = false;
-  roadInsertFreeMode = false;
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   selectedRoadNodeId = id;
@@ -6154,11 +6143,17 @@ function insertFreeRoadNodeAt(lon: number, lat: number): void {
  * к ближайшей подходящей дороге (другой или той же) либо оставить вне линии.
  * Возвращает итоговую точку и way, к которому привязали (null — вне линии).
  */
+function nodeMustStayOnLine(node: OsmNode): boolean {
+  const kind = roadNodeKind(node.tags);
+  return kind === 'stop_position' || kind === 'crossing' || kind === 'traffic_signals'
+    || kind === 'give_way' || kind === 'stop' || kind === 'calming';
+}
 function relocateNodeToOtherWay(
   id: number,
   lon: number,
   lat: number,
   historyLabel: string,
+  options?: { requireAttached?: boolean },
 ): { attachedWayId: number | null; point: { lon: number; lat: number } } | null {
   const node = data.nodes.get(id);
   if (!node) return null;
@@ -6178,6 +6173,7 @@ function relocateNodeToOtherWay(
   const hit = nearestStopWaySegment(lon, lat, 40);
   const targetWayId = hit?.wayId ?? null;
   const targetWay = targetWayId !== null ? data.ways.get(targetWayId) : undefined;
+  if (options?.requireAttached && (!targetWay || targetWayId === null)) return null;
   const affectedWayIds = new Set<number>(oldWays.map((way) => way.id));
   if (targetWayId !== null) affectedWayIds.add(targetWayId);
   interface WaySnapshot { nodes: number[]; edited?: number[]; original?: number[] }
@@ -6312,8 +6308,11 @@ function moveRoadNodeTo(id: number, lon: number, lat: number): void {
 function extractRoadNodeTo(id: number, lon: number, lat: number): void {
   const node = data.nodes.get(id);
   if (!node) return;
-  const result = relocateNodeToOtherWay(id, lon, lat, 'извлечение точки #' + id);
-  if (!result) return;
+  const result = relocateNodeToOtherWay(id, lon, lat, 'извлечение точки #' + id, { requireAttached: nodeMustStayOnLine(node) });
+  if (!result) {
+    if (nodeMustStayOnLine(node)) setDriveStatus('Точка этого типа должна остаться на линии — кликните по дороге/рельсам (в пределах ~40 м) · E или Esc — выключить');
+    return;
+  }
   selectedRoadWayId = result.attachedWayId;
   const point: LonLat = [result.point.lon, result.point.lat];
   if (selectedStop && selectedStop.node.id === id) {
@@ -6326,7 +6325,7 @@ function extractRoadNodeTo(id: number, lon: number, lat: number): void {
   syncRelationUrl();
   setDriveStatus(result.attachedWayId !== null
     ? tFormat('Точка #{id} извлечена из старой линии и вставлена в way #{way} · кликайте дальше · E или Esc — выключить', { id, way: result.attachedWayId })
-    : tFormat('Точка #{id} извлечена из линии и стоит отдельно · кликните ближе к линии, чтобы привязать · E или Esc — выключить', { id }));
+    : tFormat('Точка #{id} перенесена без линии · кликните ближе к линии, чтобы привязать · E или Esc — выключить', { id }));
 }
 function toggleRoadNodeMoveMode(action: 'move' | 'extract' = 'move'): void {
   if (!roadNodeEdit || selectedRoadNodeId === null) return;
@@ -6349,22 +6348,18 @@ function toggleRoadNodeMoveMode(action: 'move' | 'extract' = 'move'): void {
     setDriveStatus('Режим переноса выключен');
   }
 }
-/** N / Insert или меню «＋ Добавить»: включить/сбросить вставку новой точки на линии или без линии. */
-function toggleRoadInsertMode(free = false): void {
+/** N / Insert или кнопка «＋ Точка»: добавить точку — у линии примагнитится, в стороне встанет без линии. */
+function toggleRoadInsertMode(): void {
   if (!roadNodeEdit || uiMode !== 'stops') return;
-  const same = roadInsertMode && roadInsertFreeMode === free;
-  roadInsertMode = !same;
-  roadInsertFreeMode = roadInsertMode ? free : false;
+  roadInsertMode = !roadInsertMode;
   moveTargetRoadNode = null;
   roadNodeAction = 'move';
   if (roadInsertMode && addStopMode) setAddStopMode(false);
   syncStopsCursor();
   updateRoadNodeUi();
   setDriveStatus(roadInsertMode
-    ? (free
-      ? 'Кликните по карте — поставим новую точку без привязки к линии · N или Esc — отмена'
-      : 'Кликните по линии/дороге — вставим новую вершину в way (примагнитится к линии) · N или Esc — отмена')
-    : 'Вставка точки отменена');
+    ? 'Кликните по карте: рядом с линией точка примагнитится к дороге, в стороне — встанет без линии · N или Esc — отмена'
+    : 'Добавление точки отменено');
 }
 function deleteRoadNode(id: number): void {
   if (roadNodeDeleteBlockReason(id)) return;
@@ -6428,13 +6423,9 @@ function handleRoadNodeActiveClick(event: any): boolean {
     return true;
   }
   if (roadInsertMode) {
-    if (roadInsertFreeMode) {
-      insertFreeRoadNodeAt(event.lngLat.lng, event.lngLat.lat);
-      return true;
-    }
     const hit = nearestRoadSegment(event.lngLat.lng, event.lngLat.lat, 30);
     if (hit) insertRoadNodeAt(hit);
-    else setDriveStatus('Рядом нет линии — кликните ближе к дороге/рельсам или выберите «Точка без линии»');
+    else insertFreeRoadNodeAt(event.lngLat.lng, event.lngLat.lat);
     return true;
   }
   return false;
@@ -13069,7 +13060,7 @@ const PRO_TIPS = [
   '🚌 Вождение: W — ехать вперёд и пропустить остановку, Space — включить остановку, A — налево, D — направо, S — назад / сбросить, Esc — остановить запись.',
   '🛑 Esc отменяет текущее действие: размещение платформы или остановки, выбор старта, визуальный режим, окно или запись маршрута.',
   '🚏 В «Остановках» клавиша M включает перемещение выбранной остановки/платформы, Esc — выключает.',
-  '⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге (Pro, «Остановки»), M — переместить точку/остановку как вершину линии, E — извлечь точку/stop_position на другую линию, Delete — удалить, / — поиск по активному списку, Esc — отмена.',
+  '⌨ Горячие клавиши: 1 — новая платформа, 2 — новая точка на дороге («Остановки»), M — переместить точку/остановку как вершину линии, E — извлечь точку/stop_position на другую линию, Delete — удалить, / — поиск по активному списку, Esc — отмена.',
   '📍 Pro-редактор точек дорог: M — двигать выбранную вершину, N или Insert — вставить точку, Delete — удалить нетэгированную вершину, Esc — выход.',
   '🏷️ Визуальный редактор тегов остановки/платформы доступен и в простом, и в Pro-режиме; сырые теги — в сворачиваемом блоке «Все теги».',
   '📟 Табло на платформе различается по departures_board: realtime — зелёный экран с LIVE, delay — белый экран с оранжево-красными строками, timetable — светлый с сеткой, no — без табло.',
@@ -29258,31 +29249,6 @@ function bindUi(): void {
     const clearLocal = document.getElementById('clear-local-edits') as HTMLButtonElement | null;
     if (clearLocal) wireClearLocalEditsButton(clearLocal, 'Сбросить все несохранённые правки');
   }
-  {
-    const toggle = document.getElementById('point-add-toggle');
-    const menu = document.getElementById('point-add-menu');
-    const wrap = document.getElementById('point-add-wrap');
-    const setOpen = (open: boolean): void => {
-      menu?.classList.toggle('hidden', !open);
-      toggle?.classList.toggle('active', open);
-      toggle?.setAttribute('aria-expanded', String(open));
-    };
-    toggle?.addEventListener('click', (event) => {
-      event.stopPropagation();
-      setOpen(!!menu?.classList.contains('hidden'));
-    });
-    menu?.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement | null)?.closest('button')) setOpen(false);
-    });
-    document.addEventListener('click', (event) => {
-      if (!menu || menu.classList.contains('hidden')) return;
-      if (wrap && event.target instanceof Node && wrap.contains(event.target)) return;
-      setOpen(false);
-    });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') setOpen(false);
-    });
-  }
   document.getElementById('route-new-stop-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) cancelRouteNewStopModal();
   });
@@ -29834,7 +29800,7 @@ function bindUi(): void {
     }
     if (event.key === '2' && !modalOpen && !driving && !routeModification && !routeRedraw && uiMode === 'stops') {
       event.preventDefault();
-      toggleRoadInsertMode(false);
+      toggleRoadInsertMode();
       return;
     }
   });
@@ -30115,8 +30081,7 @@ function bindUi(): void {
       updateRoadNodeUi();
     }
   });
-  (document.getElementById('road-insert-toggle') as HTMLButtonElement).addEventListener('click', () => toggleRoadInsertMode(false));
-  (document.getElementById('road-insert-free-toggle') as HTMLButtonElement).addEventListener('click', () => toggleRoadInsertMode(true));
+  (document.getElementById('road-insert-toggle') as HTMLButtonElement).addEventListener('click', () => toggleRoadInsertMode());
   (document.getElementById('road-node-move') as HTMLButtonElement).addEventListener('click', () => toggleRoadNodeMoveMode('move'));
   (document.getElementById('road-node-extract') as HTMLButtonElement).addEventListener('click', () => toggleRoadNodeMoveMode('extract'));
   (document.getElementById('road-node-delete') as HTMLButtonElement).addEventListener('click', () => void requestDeleteRoadNode());
@@ -30918,9 +30883,14 @@ function bindUi(): void {
       const name = moveTarget.label;
       const movedNode = data.nodes.get(movedId);
       if (stopMoveExtract) {
-        // E: извлечь stop_position из старой линии и перенести на другую (или привязать, если была вне линии).
-        const result = relocateNodeToOtherWay(movedId, event.lngLat.lng, event.lngLat.lat, 'извлечение «' + name + '»');
-        if (result) {
+        // E: stop_position обязательно должна остаться на линии — можно перенести только на дорогу/рельсы.
+        const requireAttached = !movedNode || nodeMustStayOnLine(movedNode) || roadNodeKind(movedNode.tags) === 'stop_position';
+        const result = relocateNodeToOtherWay(movedId, event.lngLat.lng, event.lngLat.lat, 'извлечение «' + name + '»', { requireAttached });
+        if (!result) {
+          if (requireAttached) setDriveStatus('Stop_position должна остаться на линии — кликните по другой дороге/рельсам (в пределах ~40 м) · E или Esc — выключить');
+          return;
+        }
+        {
           if (selectedStop && selectedStop.node.id === movedId) {
             updateActiveStop(map, [result.point.lon, result.point.lat], selectedStop.platform ? livePlatformPoint(selectedStop.platform) : null);
           }
@@ -30929,7 +30899,7 @@ function bindUi(): void {
           if (sideTab === 'stops') updateStopsPanel();
           setDriveStatus(result.attachedWayId !== null
             ? tFormat('Stop_position «{name}» извлечена и вставлена в way #{way} · кликайте дальше · E или Esc — выключить', { name, way: result.attachedWayId })
-            : tFormat('Stop_position «{name}» извлечена из линии и стоит отдельно · кликните ближе к линии, чтобы привязать · E или Esc — выключить', { name }));
+            : tFormat('Stop_position «{name}» перенесена · кликните по линии, чтобы привязать · E или Esc — выключить', { name }));
         }
         return;
       }
@@ -31648,7 +31618,7 @@ function bindUi(): void {
         && roadNodeEdit && uiMode === 'stops'
         && !document.querySelector('.split-modal:not(.hidden)')) {
       event.preventDefault();
-      toggleRoadInsertMode(false);
+      toggleRoadInsertMode();
       return;
     }
     const isDeleteKey = event.key === 'Delete' || event.code === 'Delete';
@@ -31754,7 +31724,6 @@ function bindUi(): void {
         moveTargetRoadNode = null;
         roadNodeAction = 'move';
         roadInsertMode = false;
-        roadInsertFreeMode = false;
         syncStopsCursor();
         updateRoadNodeUi();
         event.preventDefault();

@@ -267,15 +267,8 @@
 
       <section id="road-node-edit" class="road-node-edit" data-modes="stops">
         <label>Точки и остановки</label>
-        <div class="actions point-add-actions">
-          <span class="point-add-wrap" id="point-add-wrap">
-            <button id="point-add-toggle" type="button" class="primary" aria-haspopup="menu" aria-expanded="false" title="Добавить платформу или новую точку на линии">＋ Добавить</button>
-            <div id="point-add-menu" class="split-menu point-add-menu hidden" role="menu">
-              <button type="button" id="add-stop" role="menuitem" title="Поставить новую платформу в реальном месте на карте (клавиша 1)">＋ Платформа</button>
-              <button type="button" id="road-insert-toggle" role="menuitem" title="Вставить новую точку (вершину) в линию дороги — затем кликните по линии">＋ Точка на линии</button>
-              <button type="button" id="road-insert-free-toggle" role="menuitem" title="Поставить новую точку в произвольном месте карты без привязки к линии">＋ Точка без линии</button>
-            </div>
-          </span>
+        <div class="actions">
+          <button id="road-insert-toggle" type="button" title="Добавить точку: кликните по карте — рядом с линией точка примагнитится к ней, в стороне — встанет без линии">＋ Точка</button>
         </div>
         <div id="road-node-panel" class="road-node-panel hidden">
           <div id="road-node-title" class="stop-edit-title"></div>
