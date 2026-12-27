@@ -3124,6 +3124,20 @@ function writeBBoxFromMap(): void {
     north: bounds.getNorth(),
   });
 }
+/** Минимальный размер области загрузки: на большом зуме OSM API /map не возвращает way,
+ *  если в крошечный bbox не попала ни одна его вершина (линия «пропадает» на перегоне). */
+const MIN_LOAD_SPAN_DEG = 0.004;
+function expandBBoxForLoading(bbox: BBox): BBox {
+  const lonSpan = bbox.east - bbox.west;
+  const latSpan = bbox.north - bbox.south;
+  if (!Number.isFinite(lonSpan) || !Number.isFinite(latSpan) || lonSpan <= 0 || latSpan <= 0) return bbox;
+  if (lonSpan >= MIN_LOAD_SPAN_DEG && latSpan >= MIN_LOAD_SPAN_DEG) return bbox;
+  const cx = (bbox.west + bbox.east) / 2;
+  const cy = (bbox.south + bbox.north) / 2;
+  const halfLon = Math.max(lonSpan, MIN_LOAD_SPAN_DEG) / 2;
+  const halfLat = Math.max(latSpan, MIN_LOAD_SPAN_DEG) / 2;
+  return { west: cx - halfLon, south: cy - halfLat, east: cx + halfLon, north: cy + halfLat };
+}
 
 function refreshStopCandidates(): void {
   const freshStops = collectStops(data, (id) => liveNodePoint(id), rptEnabled)
@@ -12606,6 +12620,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
   // data и refreshGraph(true) оставили бы контроллер со старым графом, и новые
   // улицы (загруженные префетчем/ensureRoads) не появлялись бы на развилках.
   if (driving) return;
+  bbox = expandBBoxForLoading(bbox);
   const seq = ++loadSeq;
   loading = true;
   setStatus(auto ? 'Авто-загрузка области…' : 'Загрузка области из OSM…', 'loading');
@@ -12803,7 +12818,7 @@ function scheduleAutoLoad(): void {
     autoTimer = undefined;
     if (driving) return;
     if (!followEl.checked) return;
-    const bbox = bboxFromInputs();
+    const bbox = expandBBoxForLoading(bboxFromInputs());
     if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
     const area = (bbox.east - bbox.west) * (bbox.north - bbox.south);
     if (map.getZoom() < 12.5 || area > MAX_AUTO_AREA) {
@@ -12818,7 +12833,8 @@ function scheduleAutoLoad(): void {
 /** Догрузить OSM-данные вокруг текущего центра карты (после старта/телепорта одиночного просмотра). */
 function loadAreaAroundMapNow(): void {
   const b = map.getBounds();
-  const bbox: BBox = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+  const rawBBox: BBox = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+  const bbox = expandBBoxForLoading(rawBBox);
   const area = (bbox.east - bbox.west) * (bbox.north - bbox.south);
   if (map.getZoom() < 12.5 || area > MAX_AUTO_AREA) return;
   if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
