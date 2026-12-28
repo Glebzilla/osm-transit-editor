@@ -83,10 +83,81 @@ const GPX_TRACK_COLORS = ['#ff2bd6', '#00e5ff', '#ffb347', '#7cff3a', '#ff5d5d',
 const isFigureVehicle = (kind: VehicleKind | null | undefined): boolean =>
   kind === 'bike' || kind === 'walker' || kind === 'hiker' || kind === 'horse' || kind === 'skier';
 
+interface StartupView { center: [number, number]; zoom: number; bearing: number; pitch: number; }
+/** Приводим азимут к диапазону MapLibre (-180…180]; 2D-карта пишет 0…360. */
+function normalizeHashBearing(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  let b = ((value + 180) % 360 + 360) % 360 - 180;
+  if (b === -180 && value > 0) b = 180;
+  return b;
+}
+/** Разбор #zoom/lat/lon[/bearing[/pitch]] с нормализацией под лимиты 3D-карты. */
+function parseViewHash(rawHash: string): StartupView | null {
+  const raw = rawHash.replace(/^#/, '');
+  if (!/^\d/.test(raw)) return null;
+  const parts = raw.split('/').map((part) => Number(part));
+  if (parts.length < 3 || !parts.slice(0, 3).every(Number.isFinite)) return null;
+  const zoom = parts[0];
+  const lat = parts[1];
+  const lon = parts[2];
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -85.05 || lat > 85.05 || lon < -540 || lon > 540) return null;
+  return {
+    center: [lon, lat],
+    zoom: Math.max(0, Math.min(25, zoom)),
+    bearing: Number.isFinite(parts[3]) ? normalizeHashBearing(parts[3]) : 0,
+    pitch: Number.isFinite(parts[4]) ? Math.max(0, Math.min(85, parts[4])) : 0,
+  };
+}
+function formatViewHash(view: StartupView): string {
+  const zoom = Math.round(view.zoom * 100) / 100;
+  const lat = Number(view.center[1].toFixed(6));
+  const lng = Number(view.center[0].toFixed(6));
+  const bearing = Math.round(normalizeHashBearing(view.bearing) * 10) / 10;
+  const pitch = Math.round(Math.max(0, Math.min(85, view.pitch)));
+  let hash = '#' + zoom + '/' + lat + '/' + lng;
+  if (bearing || pitch) hash += '/' + bearing;
+  if (pitch) hash += '/' + pitch;
+  return hash;
+}
+// Вид, переданный из 2D/3D-переключателя: даже если браузер потеряет hash при
+// перезагрузке или 2D запишет азимут >180°, карта откроется в том же месте, а не в Казани.
+const PENDING_TOGGLE_VIEW_KEY = 'otc.pendingToggleView';
+function consumePendingToggleView(): StartupView | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_TOGGLE_VIEW_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(PENDING_TOGGLE_VIEW_KEY);
+    const parsed = JSON.parse(raw) as { center?: unknown; zoom?: unknown; bearing?: unknown; pitch?: unknown; at?: unknown };
+    if (!parsed || !Array.isArray(parsed.center) || parsed.center.length < 2) return null;
+    if (typeof parsed.at === 'number' && Date.now() - parsed.at > 30000) return null;
+    const zoom = Number(parsed.zoom);
+    const lng = Number(parsed.center[0]);
+    const lat = Number(parsed.center[1]);
+    if (![zoom, lat, lng].every(Number.isFinite) || lat < -85.05 || lat > 85.05) return null;
+    return {
+      center: [lng, lat],
+      zoom: Math.max(0, Math.min(25, zoom)),
+      bearing: normalizeHashBearing(Number(parsed.bearing)),
+      pitch: Math.max(0, Math.min(85, Number(parsed.pitch) || 0)),
+    };
+  } catch {
+    return null;
+  }
+}
+const pendingToggleView = consumePendingToggleView();
+if (pendingToggleView) {
+  try {
+    const url = new URL(window.location.href);
+    url.hash = formatViewHash(pendingToggleView);
+    window.history.replaceState(window.history.state, '', url.href);
+  } catch { /* ignore */ }
+}
+const initialUrlHashView = parseViewHash(window.location.hash);
+
 // MapLibre с hash:true сам дописывает #zoom/lat/lon при создании карты — запоминаем,
 // был ли хэш в исходной ссылке, иначе ?rel=ID без хэша считался «с видом из ссылки»
 // и маршрут не приближался.
-const hadInitialUrlHash = /^#\d/.test(window.location.hash);
+const hadInitialUrlHash = initialUrlHashView !== null;
 
 /**
  * Крупные города СНГ и их центральные площади/точки: на «пустом» входе
@@ -177,13 +248,16 @@ function pickStartupCity(): StartupCity | null {
   if (CIS_CITIES.length === 0) return null;
   return CIS_CITIES[Math.floor(Math.random() * CIS_CITIES.length)];
 }
-const startupCity = pickStartupCity();
-const startupCenter: [number, number] = startupCity ? [startupCity.lon, startupCity.lat] : [49.105, 55.774];
-const startupZoom = startupCity ? 15.5 : 15.2;
-
 /** Плоский 2D-режим (лёгкий Canvas 2D для слабых ПК и телефонов). */
 const use2D = is2DPreferred();
 if (use2D) document.body.classList.add('render-2d');
+
+const startupCity = pickStartupCity();
+const startupCenter: [number, number] = initialUrlHashView?.center
+  ?? (startupCity ? [startupCity.lon, startupCity.lat] : [49.105, 55.774]);
+const startupZoom = initialUrlHashView?.zoom ?? (startupCity ? 15.5 : 15.2);
+const startupBearing = initialUrlHashView ? initialUrlHashView.bearing : (use2D ? 0 : -24);
+const startupPitch = initialUrlHashView ? initialUrlHashView.pitch : (use2D ? 0 : 55);
 
 /**
  * Тяжёлые 3D-модули (MapLibre, Three.js, 3D-слои) загружаются лениво и только
@@ -226,7 +300,7 @@ const map = (use2D
     center: startupCenter,
     zoom: startupZoom,
     pitch: 0,
-    bearing: 0,
+    bearing: startupBearing,
     hash: true,
   })
   : new modules3d!.maplibre.Map({
@@ -234,8 +308,8 @@ const map = (use2D
     style: baseStyle(),
     center: startupCenter,
     zoom: startupZoom,
-    pitch: 55,
-    bearing: -24,
+    pitch: startupPitch,
+    bearing: startupBearing,
     // Эти лимиты должны быть заданы ДО разбора hash: иначе хэш с pitch 84°
     // (вид из кабины) не проходит _isValidHash и карта сбрасывается в Казань.
     maxPitch: 85,
@@ -255,14 +329,14 @@ map.on('move', scheduleGeoReadout);
  */
 function persistStartupViewInHash(): void {
   const center = map.getCenter();
-  const zoom = Math.round(map.getZoom() * 100) / 100;
-  const lat = Number(center.lat.toFixed(6));
-  const lng = Number(center.lng.toFixed(6));
   const bearing = map.getBearing();
   const pitch = use2D ? 0 : (map as unknown as { getPitch?: () => number }).getPitch?.() ?? 0;
-  let hash = '#' + zoom + '/' + lat + '/' + lng;
-  if (bearing || pitch) hash += '/' + Math.round(bearing * 10) / 10;
-  if (pitch) hash += '/' + Math.round(pitch);
+  const hash = formatViewHash({
+    center: [center.lng, center.lat],
+    zoom: map.getZoom(),
+    bearing,
+    pitch,
+  });
   try {
     window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + hash);
   } catch {
@@ -295,9 +369,23 @@ if (!use2D) {
       const next2D = !use2D;
       save2DPreference(next2D);
       try {
-        const url = new URL(window.location.href);
-        url.searchParams.set('2d', next2D ? '1' : '0');
-        window.history.replaceState(window.history.state, '', url);
+        const center = map.getCenter();
+        const pitch = use2D ? 0 : (map as unknown as { getPitch?: () => number }).getPitch?.() ?? 0;
+        const view: StartupView = {
+          center: [center.lng, center.lat],
+          zoom: map.getZoom(),
+          bearing: normalizeHashBearing(map.getBearing()),
+          pitch: next2D ? 0 : pitch,
+        };
+        try {
+          sessionStorage.setItem(PENDING_TOGGLE_VIEW_KEY, JSON.stringify({ ...view, at: Date.now() }));
+        } catch { /* ignore */ }
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('2d', next2D ? '1' : '0');
+          url.hash = formatViewHash(view);
+          window.history.replaceState(window.history.state, '', url.href);
+        } catch { /* ignore */ }
       } catch { /* ignore */ }
       window.location.reload();
     });

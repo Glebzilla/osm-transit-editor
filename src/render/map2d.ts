@@ -707,8 +707,11 @@ export class Map2D {
   }
   private writeHash(): void {
     if (!this.hashEnabled) return;
+    // MapLibre принимает азимут только в диапазоне -180…180; внутренний bearing 2D-карты — 0…360.
+    let hashBearing = ((this.bearing + 180) % 360 + 360) % 360 - 180;
+    if (hashBearing === -180 && this.bearing > 0) hashBearing = 180;
     const hash = '#' + this.zoom.toFixed(2) + '/' + this.centerLat.toFixed(5) + '/' + this.centerLng.toFixed(5)
-      + '/' + this.bearing.toFixed(1) + '/0';
+      + '/' + hashBearing.toFixed(1) + '/0';
     try {
       const url = window.location.pathname + window.location.search + hash;
       window.history.replaceState(window.history.state, '', url);
