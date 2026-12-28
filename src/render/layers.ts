@@ -1952,6 +1952,11 @@ export function setBasemapMode(map: MapLibreMap, mode: 'satellite' | 'vector' | 
   setVis('global-water', vector);
   setVis('global-boundary', vector);
   applyTopoPaint(map, topo);
+  // В 3D фон стиля «Топокарта» должен быть непрозрачным (цвет бумаги), иначе в пустых
+  // областях сквозь него просвечивает небо. В тёмном векторном стиле фон прозрачный.
+  if (map.getLayer('vector-bg')) {
+    try { map.setPaintProperty('vector-bg', 'background-opacity', topo ? 1 : 0); } catch { /* ignore */ }
+  }
   if (!topo) {
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', mode === 'vector' ? '#2a3548' : '#d7d2c4');
