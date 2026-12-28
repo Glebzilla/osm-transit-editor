@@ -3228,12 +3228,29 @@ function expandBBoxForLoading(bbox: BBox): BBox {
   return { west: cx - halfLon, south: cy - halfLat, east: cx + halfLon, north: cy + halfLat };
 }
 
+/** Данные с наложенными локальными правками тегов: классификация stop_position/платформа
+ *  должна меняться сразу после правки тега, не дожидаясь сохранения и перезагрузки. */
+function liveStopCandidatesData(): OsmData {
+  if (editedNodes.size === 0 && editedWays.size === 0) return data;
+  const nodes = new Map(data.nodes);
+  for (const [id, tags] of editedNodes) {
+    const node = data.nodes.get(id);
+    if (node) nodes.set(id, { ...node, tags: { ...tags } });
+  }
+  const ways = new Map(data.ways);
+  for (const [id, tags] of editedWays) {
+    const way = data.ways.get(id);
+    if (way) ways.set(id, { ...way, tags: { ...tags } });
+  }
+  return { nodes, ways, relations: data.relations };
+}
 function refreshStopCandidates(): void {
-  const freshStops = collectStops(data, (id) => liveNodePoint(id), rptEnabled)
+  const liveData = liveStopCandidatesData();
+  const freshStops = collectStops(liveData, (id) => liveNodePoint(id), rptEnabled)
     .filter((stop) => !deletedRoadNodes.has(stop.node.id));
   stopCandidates.length = 0;
   stopCandidates.push(...freshStops);
-  const freshPlatforms = collectPlatforms(data, (id) => liveNodePoint(id), rptEnabled)
+  const freshPlatforms = collectPlatforms(liveData, (id) => liveNodePoint(id), rptEnabled)
     .filter((platform) => platform.ref.type !== 'node' || !deletedRoadNodes.has(platform.ref.id));
   platformCandidates.length = 0;
   platformCandidates.push(...freshPlatforms);
@@ -5532,6 +5549,8 @@ function commitRoadNodeTags(label: string, tags: Record<string, string>): void {
     apply({ ...nextTags });
   });
   apply(nextTags);
+  refreshStopCandidates();
+  reclassifyStopSelectionFromTags();
   render();
   renderStopEdit();
   updateRoadNodeUi();
@@ -5606,8 +5625,11 @@ function commitRoadTagEdit(field: string): void {
   }, () => {
     applyState(afterTags, afterEdited);
   });
+  refreshStopCandidates();
+  reclassifyStopSelectionFromTags();
   render();
   updateRoadNodeUi();
+  renderStopEdit();
 }
 function renderRoadTagRows(): void {
   const list = document.getElementById('road-node-tag-table');
@@ -14380,20 +14402,20 @@ function commitStopTags(field: string): void {
     stopTagsTargetKey = null;
     updateExportButton();
     updateAutoRouteTags();
-    renderStopTags();
+    refreshAfterStopTagEdit();
   }, () => {
     target.setTags({ ...after });
     stopTagsTargetKey = null;
     updateExportButton();
     updateAutoRouteTags();
-    renderStopTags();
+    refreshAfterStopTagEdit();
   });
   const oldName = String(before.name ?? '');
   const newName = String(after.name ?? '');
   if (oldName.trim() !== newName.trim()) {
     queueTerminalRouteNamePrompts(target, oldName, newName);
   }
-  renderStopVisualEditor();
+  refreshAfterStopTagEdit();
 }
 
 const STOP_VISUAL_BOOL_FIELDS: Array<{ key: string; label: string }> = [
@@ -15894,6 +15916,67 @@ function selectExistingPlatform(platform: ExistingPlatformSel): void {
   moveTarget = null;
   const linked = platformLinkedStop(platform);
   updateActiveStop(map, null, livePlatformPoint({ type: platform.type, id: platform.id }, linked ? stopCoords(linked) : undefined));
+  render();
+  renderStopEdit();
+}
+
+/** После локальной правки тегов stop_position ↔ platform переключить выбранную карточку
+ *  без сохранения и повторного клика по объекту. */
+function reclassifyStopSelectionFromTags(): boolean {
+  if (selectedStop) {
+    const id = selectedStop.node.id;
+    const freshStop = stopCandidates.find((item) => item.node.id === id);
+    const freshPlatform = platformCandidates.find((item) => item.ref.type === 'node' && item.ref.id === id);
+    if (!freshStop && freshPlatform) {
+      if (isMoving()) endMoveMode();
+      selectedStop = null;
+      selectedArea = null;
+      selectedCreated = null;
+      selectedNewPlatform = null;
+      selectedDraftPlatform = null;
+      selectedExistingPlatform = {
+        id,
+        type: 'node',
+        name: freshPlatform.label,
+        lon: freshPlatform.lon,
+        lat: freshPlatform.lat,
+      };
+      stopTagsTargetKey = null;
+      const linked = platformLinkedStop(selectedExistingPlatform);
+      updateActiveStop(map, null, livePlatformPoint({ type: 'node', id }, linked ? stopCoords(linked) : undefined));
+      setDriveStatus('Точка #' + id + ' теперь платформа — карточка обновлена без сохранения');
+      render();
+      renderStopEdit();
+      return true;
+    }
+    if (freshStop && freshStop !== selectedStop) {
+      selectedStop = freshStop;
+    }
+  } else if (selectedExistingPlatform && selectedExistingPlatform.type === 'node') {
+    const id = selectedExistingPlatform.id;
+    const freshStop = stopCandidates.find((item) => item.node.id === id);
+    const freshPlatform = platformCandidates.find((item) => item.ref.type === 'node' && item.ref.id === id);
+    if (!freshPlatform && freshStop) {
+      if (isMoving()) endMoveMode();
+      selectedExistingPlatform = null;
+      selectedArea = null;
+      selectedCreated = null;
+      selectedNewPlatform = null;
+      selectedDraftPlatform = null;
+      selectedStop = freshStop;
+      stopTagsTargetKey = null;
+      updateActiveStop(map, stopCoords(freshStop), freshStop.platform ? livePlatformPoint(freshStop.platform, stopCoords(freshStop)) : null);
+      setDriveStatus('Точка #' + id + ' теперь stop_position — карточка обновлена без сохранения');
+      render();
+      renderStopEdit();
+      return true;
+    }
+  }
+  return false;
+}
+function refreshAfterStopTagEdit(): void {
+  refreshStopCandidates();
+  if (reclassifyStopSelectionFromTags()) return;
   render();
   renderStopEdit();
 }
