@@ -713,6 +713,64 @@ function preferredStopModeFromTags(tags: Record<string, string> | undefined): Cr
   if (tags.bus === 'yes' || tags.highway === 'bus_stop') return 'bus';
   return undefined;
 }
+/** Виды транспорта, которые переносятся с платформы на создаваемую stop_position. */
+const STOP_MODE_TAG_KEYS = ['bus', 'trolleybus', 'tram', 'train', 'subway'] as const;
+function platformTransportModes(tags: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!tags) return out;
+  for (const key of STOP_MODE_TAG_KEYS) {
+    if (String(tags[key] ?? '').trim().toLowerCase() === 'yes') out[key] = 'yes';
+  }
+  return out;
+}
+/**
+ * Убрать виды транспорта (bus/trolleybus/tram/train/subway=yes) с платформы после переноса
+ * на новую stop_position. Возвращает функцию применения/отката для истории.
+ */
+function cleanupPlatformModeTagsForStop(
+  ref: { type: 'node' | 'way'; id: number },
+  currentTags: Record<string, string>,
+): { removed: Record<string, string>; apply: (cleanedOn: boolean) => void } | null {
+  const removed = platformTransportModes(currentTags);
+  if (Object.keys(removed).length === 0) return null;
+  const cleaned: Record<string, string> = { ...currentTags };
+  for (const key of Object.keys(removed)) delete cleaned[key];
+  if (ref.id < 0) {
+    const draft = createdPlatforms.find((item) => item.tempId === ref.id);
+    if (!draft) return null;
+    const before = draft.tags ? { ...draft.tags } : undefined;
+    return {
+      removed,
+      apply: (cleanedOn: boolean) => {
+        if (cleanedOn) draft.tags = { ...cleaned };
+        else if (before) draft.tags = { ...before };
+        else delete draft.tags;
+        stopTagsTargetKey = null;
+      },
+    };
+  }
+  if (ref.type === 'node') {
+    const node = data.nodes.get(ref.id);
+    if (!node) return null;
+    return {
+      removed,
+      apply: (cleanedOn: boolean) => {
+        rememberTags(editedNodes, ref.id, cleanedOn ? cleaned : currentTags, node.tags);
+        stopTagsTargetKey = null;
+      },
+    };
+  }
+  const way = data.ways.get(ref.id);
+  if (!way) return null;
+  return {
+    removed,
+    apply: (cleanedOn: boolean) => {
+      rememberTags(editedWays, ref.id, cleanedOn ? cleaned : currentTags, way.tags);
+      stopTagsTargetKey = null;
+    },
+  };
+}
+
 /** Пешеходные/недорожные линии, которые нельзя выбирать для stop_position. */
 const STOP_SNAP_EXCLUDED_HIGHWAYS = new Set([
   'footway', 'path', 'steps', 'pedestrian', 'cycleway', 'corridor', 'bridleway',
@@ -16119,6 +16177,7 @@ function createStopPositionForPlatform(
     ? (liveTagsFor('node', target.id) ?? data.nodes.get(target.id)?.tags ?? {})
     : (liveTagsFor('way', target.id) ?? data.ways.get(target.id)?.tags ?? {});
   const fallbackMode = (stopModeForRpt(targetTags) as CreatedStop['mode']) || 'bus';
+  const platformModes = platformTransportModes(targetTags);
   const created: CreatedStop = {
     tempId: nextTempId--,
     lon: point[0],
@@ -16127,6 +16186,10 @@ function createStopPositionForPlatform(
     mode: options.mode ?? fallbackMode,
     ...(options.attachWay ? { attachWay: { ...options.attachWay } } : {}),
   };
+  // Виды транспорта перетекают с платформы на stop_position и убираются с платформы.
+  created.tags = { ...defaultStopTags(created), ...platformModes };
+  const platformModeCleanup = cleanupPlatformModeTagsForStop(target, targetTags);
+  platformModeCleanup?.apply(true);
   createdStops.push(created);
   const draftPlatform = target.type === 'node'
     ? createdPlatforms.find((item) => item.tempId === target.id)
@@ -16150,6 +16213,7 @@ function createStopPositionForPlatform(
     list.push(created.tempId);
     addedAreaStops.set(existingArea.id, list);
     pushHistory('остановка для платформы «' + target.name + '»', () => {
+      platformModeCleanup?.apply(false);
       restorePlatformStopId();
       const i = createdStops.indexOf(created);
       if (i >= 0) createdStops.splice(i, 1);
@@ -16164,6 +16228,7 @@ function createStopPositionForPlatform(
     if (!draftArea.extraStopIds) draftArea.extraStopIds = [];
     draftArea.extraStopIds.push(created.tempId);
     pushHistory('остановка для платформы «' + target.name + '»', () => {
+      platformModeCleanup?.apply(false);
       restorePlatformStopId();
       const i = createdStops.indexOf(created);
       if (i >= 0) createdStops.splice(i, 1);
@@ -16173,6 +16238,7 @@ function createStopPositionForPlatform(
   } else if (area) {
     newAreas.push(area);
     pushHistory('остановка для платформы «' + target.name + '»', () => {
+      platformModeCleanup?.apply(false);
       restorePlatformStopId();
       const i = createdStops.indexOf(created);
       if (i >= 0) createdStops.splice(i, 1);
@@ -16181,6 +16247,7 @@ function createStopPositionForPlatform(
     });
   }
   pendingStopForPlatform = null;
+  refreshStopCandidates();
   updateActiveStop(map, null, null);
   map.getCanvas().style.cursor = '';
   renderCreatedStops();
@@ -23197,11 +23264,15 @@ function platformHasStopNear(ref: PlatformRef, projectedPoint: LonLat, drive: Dr
 function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLat, attachWay?: CreatedStop['attachWay']): AutoStopRecord | null {
   if (autoStopsByPlatform.has(platformRefKey(ref))) return autoStopsByPlatform.get(platformRefKey(ref))!;
   const createdPlatform = ref.type === 'node' ? createdPlatforms.find((item) => item.tempId === ref.id) : undefined;
-  const srcTags = createdPlatform?.tags ?? (ref.type === 'node'
-    ? (editedNodes.get(ref.id) ?? data.nodes.get(ref.id)?.tags ?? {})
-    : (editedWays.get(ref.id) ?? data.ways.get(ref.id)?.tags ?? {}));
+  const srcTags: Record<string, string> = createdPlatform
+    ? { ...(createdPlatform.tags ?? defaultPlatformTags(createdPlatform.name, createdPlatform.mode)) }
+    : (ref.type === 'node'
+      ? { ...(editedNodes.get(ref.id) ?? data.nodes.get(ref.id)?.tags ?? {}) }
+      : { ...(editedWays.get(ref.id) ?? data.ways.get(ref.id)?.tags ?? {}) });
   const kind = recordingKind();
-  const mode: CreatedStop['mode'] = kind === 'tram' ? 'tram' : kind === 'trolleybus' ? 'trolleybus' : 'bus';
+  const kindMode: CreatedStop['mode'] = kind === 'tram' ? 'tram' : kind === 'trolleybus' ? 'trolleybus' : 'bus';
+  const mode: CreatedStop['mode'] = preferredStopModeFromTags(srcTags) ?? kindMode;
+  const platformModes = platformTransportModes(srcTags);
   const created: CreatedStop = {
     tempId: nextTempId--,
     lon: point[0],
@@ -23210,12 +23281,13 @@ function createAutoStopForPlatform(ref: PlatformRef, label: string, point: LonLa
     mode,
     ...(attachWay ? { attachWay: { ...attachWay } } : {}),
   };
-  const tags: Record<string, string> = { ...defaultStopTags(created) };
+  const tags: Record<string, string> = { ...defaultStopTags(created), ...platformModes };
   for (const key of ['name', 'ref', 'operator', 'network']) {
     if (srcTags[key]) tags[key] = srcTags[key];
   }
   Object.assign(tags, altNameTags(srcTags));
   created.tags = tags;
+  cleanupPlatformModeTagsForStop(ref, srcTags)?.apply(true);
   createdStops.push(created);
   const record: AutoStopRecord = { created };
   const existingArea = stopAreaRelationWithPlatform(ref);
