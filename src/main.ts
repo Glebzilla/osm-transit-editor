@@ -50,6 +50,7 @@ import { initMapLang, initMapLangSelect, setMapLang, hasExplicitMapLang, nominat
 import { FlatSymbolsManager } from './render/flatSymbols';
 import { setSeasonForLatitude } from './season';
 import { Map2D, Map2DMarker, is2DPreferred, save2DPreference } from './render/map2d';
+import { suggestTagKeys, suggestTagValues, TAG_KEY_SUGGESTIONS } from './tagSuggest';
 import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 import { geofabrikTaginfoBase } from './taginfo-regions';
 
@@ -3228,6 +3229,25 @@ function expandBBoxForLoading(bbox: BBox): BBox {
   return { west: cx - halfLon, south: cy - halfLat, east: cx + halfLon, north: cy + halfLat };
 }
 
+/** Классификация узла по тегам (как collectStops/collectPlatforms) для сохранения
+ *  ранее распознанной категории, если из-за опечатки тег временно перестал совпадать. */
+function stopCandidateKindFromTags(tags: Record<string, string>, refined: boolean): 'stop' | 'platform' | null {
+  const pt = tags['public_transport'];
+  const oldSchemeBusStop = tags.highway === 'bus_stop' && pt !== 'stop_position' && pt !== 'platform';
+  if (pt === 'platform' || tags.railway === 'platform' || (!refined && oldSchemeBusStop)) return 'platform';
+  if (pt === 'stop_position' || (tags.highway === 'bus_stop' && (refined || !oldSchemeBusStop)) || tags.railway === 'tram_stop') return 'stop';
+  return null;
+}
+/** Похоже ли содержимое тегов на опечатку в теге остановки/платформы. */
+function looksLikeStopTagTypo(tags: Record<string, string>): boolean {
+  if (typeof tags.public_transport === 'string' && tags.public_transport.trim()) return true;
+  if (tags.highway === 'bus_stop' || ['platform', 'tram_stop', 'halt'].includes(tags.railway ?? '')) return true;
+  for (const [key, value] of Object.entries(tags)) {
+    if (/public.?transport/i.test(key) && /platform|stop_position/i.test(value)) return true;
+  }
+  return false;
+}
+const knownStopNodeKind = new Map<number, 'stop' | 'platform'>();
 /** Данные с наложенными локальными правками тегов: классификация stop_position/платформа
  *  должна меняться сразу после правки тега, не дожидаясь сохранения и перезагрузки. */
 function liveStopCandidatesData(): OsmData {
@@ -3248,10 +3268,37 @@ function refreshStopCandidates(): void {
   const liveData = liveStopCandidatesData();
   const freshStops = collectStops(liveData, (id) => liveNodePoint(id), rptEnabled)
     .filter((stop) => !deletedRoadNodes.has(stop.node.id));
-  stopCandidates.length = 0;
-  stopCandidates.push(...freshStops);
   const freshPlatforms = collectPlatforms(liveData, (id) => liveNodePoint(id), rptEnabled)
     .filter((platform) => platform.ref.type !== 'node' || !deletedRoadNodes.has(platform.ref.id));
+  const stopIds = new Set(freshStops.map((stop) => stop.node.id));
+  const platformNodeIds = new Set<number>();
+  for (const platform of freshPlatforms) if (platform.ref.type === 'node') platformNodeIds.add(platform.ref.id);
+  for (const id of stopIds) knownStopNodeKind.set(id, 'stop');
+  for (const id of platformNodeIds) knownStopNodeKind.set(id, 'platform');
+  // Если локально изменённые теги перестали распознаваться (опечатка в public_transport и т.п.),
+  // не даём точке исчезнуть с карты: оставляем её в прежней категории, чтобы её можно было
+  // снова выбрать и исправить тег (особенно если точка вне линии).
+  for (const [id, editedTags] of editedNodes) {
+    if (id <= 0 || deletedRoadNodes.has(id) || stopIds.has(id) || platformNodeIds.has(id)) continue;
+    const node = data.nodes.get(id);
+    if (!node) continue;
+    if (!looksLikeStopTagTypo(editedTags)) continue;
+    const origTags = node.tags ?? {};
+    const kind = knownStopNodeKind.get(id) ?? stopCandidateKindFromTags(origTags, rptEnabled);
+    if (!kind) continue;
+    const point = liveNodePoint(id) ?? [node.lon, node.lat];
+    const label = String(editedTags.name ?? editedTags.ref ?? origTags.name ?? origTags.ref ?? '').trim()
+      || (kind === 'platform' ? 'Платформа ' : 'Остановка ') + id;
+    if (kind === 'platform') {
+      freshPlatforms.push({ ref: { type: 'node', id }, label, lon: point[0], lat: point[1] });
+      platformNodeIds.add(id);
+    } else {
+      freshStops.push({ node: { ...node, tags: { ...editedTags } }, label, lon: point[0], lat: point[1] });
+      stopIds.add(id);
+    }
+  }
+  stopCandidates.length = 0;
+  stopCandidates.push(...freshStops);
   platformCandidates.length = 0;
   platformCandidates.push(...freshPlatforms);
   // созданные объекты живут в тех же списках: контроллер держит их по ссылке
@@ -4517,7 +4564,7 @@ function renderMasterTagEditor(master: OsmRelation): HTMLElement {
     key.value = row.key;
     key.placeholder = 'ключ';
     key.spellcheck = false;
-    key.setAttribute('list', 'route-tag-keys');
+    key.autocomplete = 'off';
     const value = document.createElement('input');
     value.className = 'tag-value';
     value.value = row.value;
@@ -5643,7 +5690,7 @@ function renderRoadTagRows(): void {
     key.value = row.key;
     key.placeholder = 'ключ';
     key.spellcheck = false;
-    key.setAttribute('list', 'stop-tag-keys');
+    key.autocomplete = 'off';
     key.title = row.key;
     const value = document.createElement('input');
     value.className = 'tag-value';
@@ -14901,7 +14948,7 @@ function renderStopTagRows(): void {
     key.value = row.key;
     key.placeholder = 'ключ';
     key.spellcheck = false;
-    key.setAttribute('list', 'stop-tag-keys');
+    key.autocomplete = 'off';
     key.title = row.key;
 
     const value = document.createElement('input');
@@ -15303,6 +15350,17 @@ function deleteButtonTooltip(deleted: boolean, disabledReason = '', draftObject 
     : 'Удалить (Delete) — пометка в черновике; в OSM уйдёт только после загрузки, повторное нажатие вернёт';
 }
 
+/** Предупреждение о нераспознанном public_transport (опечатка) — объект всё ещё можно выбрать и исправить. */
+function appendPublicTransportTypoWarning(container: HTMLElement, nodeId: number): void {
+  const tags = editedNodes.get(nodeId) ?? data.nodes.get(nodeId)?.tags;
+  const raw = String(tags?.public_transport ?? '').trim();
+  if (!raw || raw === 'platform' || raw === 'stop_position' || raw === 'station' || raw === 'stop_area' || raw === 'entrance') return;
+  const warn = document.createElement('span');
+  warn.className = 'stop-railway-fix stop-tag-typo-warn';
+  warn.textContent = '⚠ public_transport=' + raw + ' не распознан — исправьте на platform или stop_position';
+  container.append(warn);
+}
+
 function renderStopEditFields(): void {
   const section = document.getElementById('stop-edit') as HTMLElement;
   const moveButton = document.getElementById('stop-move') as HTMLButtonElement;
@@ -15444,6 +15502,7 @@ function renderStopEditFields(): void {
     if (linkedStop) appendStopAreaWithOsmLinks(metaElPlatform, linkedStop.node.id);
     else metaElPlatform.append('нет');
     if (!linkedStop && nearby) metaElPlatform.append(' · рядом «' + nearby.label + '» без отношения остановки');
+    if (platform.type === 'node') appendPublicTransportTypoWarning(metaElPlatform, platform.id);
     if (moveTargetExistingPlatform && moveTargetExistingPlatform.id === platform.id) {
       metaElPlatform.append(platformExtractMode
         ? ' · режим извлечения из линии: кликайте новое место, E или Esc — выключить'
@@ -15710,6 +15769,7 @@ function renderStopEditFields(): void {
     warn.append(fixBtn);
     metaEl.append(warn);
   }
+  appendPublicTransportTypoWarning(metaEl, id);
   if (stopOffLine && !isDeleted) {
     const lineBtn = document.createElement('button');
     lineBtn.type = 'button';
@@ -19302,7 +19362,7 @@ function renderFinishEditTags(focusRow?: RouteTagRow): void {
     key.value = row.key;
     key.placeholder = 'ключ';
     key.spellcheck = false;
-    key.setAttribute('list', 'route-tag-keys');
+    key.autocomplete = 'off';
     key.title = row.key;
     const value = document.createElement('input');
     value.className = 'tag-value';
@@ -19718,7 +19778,7 @@ function renderFinishRawTags(focusRow?: RouteTagRow): void {
     key.value = row.key;
     key.placeholder = 'ключ';
     key.spellcheck = false;
-    key.setAttribute('list', 'route-tag-keys');
+    key.autocomplete = 'off';
     key.title = row.key;
     const value = document.createElement('input');
     value.className = 'tag-value';
@@ -24568,7 +24628,7 @@ function renderRouteTags(): void {
     key.value = row.key;
     key.placeholder = 'ключ';
     key.spellcheck = false;
-    key.setAttribute('list', 'route-tag-keys');
+    key.autocomplete = 'off';
 
     const value = document.createElement('input');
     value.className = 'tag-value';
@@ -24779,7 +24839,7 @@ function renderSelectedRouteTagRows(): void {
     key.value = row.key;
     key.placeholder = 'ключ';
     key.spellcheck = false;
-    key.setAttribute('list', 'route-tag-keys');
+    key.autocomplete = 'off';
     key.title = row.key;
     const value = document.createElement('input');
     value.className = 'tag-value';
@@ -33727,6 +33787,197 @@ map.on('load', async () => {
   });
   document.addEventListener('focusout', () => hideTip());
 }
+
+// ── Подсказки ключей и значений OSM-тегов при вводе (единый список для всех таблиц тегов) ──
+function initTagSuggestions(): void {
+  const menu = document.createElement('div');
+  menu.id = 'tag-suggest-menu';
+  menu.className = 'tag-suggest hidden';
+  menu.setAttribute('role', 'listbox');
+  document.body.appendChild(menu);
+  let activeInput: HTMLInputElement | null = null;
+  let items: string[] = [];
+  let activeIndex = -1;
+  let suppressSuggest = false;
+  const keyExtras: string[] = (() => {
+    const set = new Set<string>(TAG_KEY_SUGGESTIONS);
+    document.querySelectorAll<HTMLOptionElement>('#stop-tag-keys option, #route-tag-keys option').forEach((option) => {
+      const value = (option.value || '').trim();
+      if (value) set.add(value);
+    });
+    return [...set];
+  })();
+  const isTagInput = (target: EventTarget | null): HTMLInputElement | null => {
+    if (!(target instanceof HTMLInputElement)) return null;
+    if (!target.classList.contains('tag-key') && !target.classList.contains('tag-value')) return null;
+    return target;
+  };
+  const siblingKey = (input: HTMLInputElement): string => {
+    const row = input.closest('.tag-row');
+    return row?.querySelector<HTMLInputElement>('.tag-key')?.value.trim() ?? '';
+  };
+  const dynamicValues = (key: string): string[] => {
+    if (!key) return [];
+    const set = new Set<string>();
+    const add = (tags: Record<string, string> | undefined): void => {
+      const value = tags?.[key];
+      if (value && value.length <= 80) set.add(value);
+    };
+    for (const rel of data.relations.values()) add(rel.tags);
+    for (const stop of stopCandidates) add(stop.node.tags);
+    for (const platform of platformCandidates) {
+      if (platform.ref.type === 'node') add(editedNodes.get(platform.ref.id) ?? data.nodes.get(platform.ref.id)?.tags);
+      else add(editedWays.get(platform.ref.id) ?? data.ways.get(platform.ref.id)?.tags);
+    }
+    return [...set];
+  };
+  const compute = (input: HTMLInputElement): string[] => {
+    if (input.classList.contains('tag-key')) return suggestTagKeys(input.value, keyExtras, 16);
+    const key = siblingKey(input);
+    return suggestTagValues(key, input.value, dynamicValues(key), 16);
+  };
+  const reposition = (input: HTMLInputElement): void => {
+    const rect = input.getBoundingClientRect();
+    const width = Math.min(Math.max(rect.width, 190), 340);
+    let left = rect.left;
+    if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.width = Math.round(width) + 'px';
+    menu.style.top = Math.round(rect.bottom + 2) + 'px';
+    const menuHeight = menu.offsetHeight;
+    if (rect.bottom + 2 + menuHeight > window.innerHeight - 8 && rect.top - 4 - menuHeight > 8) {
+      menu.style.top = Math.round(rect.top - 4 - menuHeight) + 'px';
+    }
+  };
+  const hide = (): void => {
+    menu.classList.add('hidden');
+    activeInput = null;
+    items = [];
+    activeIndex = -1;
+  };
+  const renderMenu = (): void => {
+    menu.textContent = '';
+    items.forEach((item, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tag-suggest-item' + (index === activeIndex ? ' active' : '');
+      btn.textContent = item;
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', String(index === activeIndex));
+      btn.addEventListener('mousedown', (event) => event.preventDefault());
+      btn.addEventListener('click', () => choose(index));
+      menu.appendChild(btn);
+    });
+  };
+  const choose = (index: number): void => {
+    const input = activeInput;
+    const value = items[index];
+    if (!input || value === undefined) return;
+    input.value = value;
+    hide();
+    input.focus();
+    suppressSuggest = true;
+    try {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    } finally {
+      suppressSuggest = false;
+    }
+  };
+  const show = (input: HTMLInputElement, force = false): void => {
+    if (!input.isConnected) { hide(); return; }
+    const candidates = compute(input);
+    if (candidates.length === 0 || (!force && input.value.trim() === '')) { hide(); return; }
+    if (activeInput !== input) activeIndex = -1;
+    activeInput = input;
+    items = candidates;
+    if (activeIndex >= items.length) activeIndex = -1;
+    renderMenu();
+    menu.classList.remove('hidden');
+    reposition(input);
+  };
+  document.addEventListener('focusin', (event) => {
+    const input = isTagInput(event.target);
+    if (!input) return;
+    input.removeAttribute('list');
+    if (input.value.trim() !== '') show(input);
+  });
+  document.addEventListener('input', (event) => {
+    if (suppressSuggest) return;
+    const input = isTagInput(event.target);
+    if (!input) return;
+    activeIndex = -1;
+    show(input, true);
+  });
+  document.addEventListener('keydown', (event) => {
+    const input = isTagInput(event.target);
+    if (!input) return;
+    if (menu.classList.contains('hidden')) {
+      if (event.key === 'ArrowDown') {
+        show(input, true);
+        if (!menu.classList.contains('hidden')) {
+          activeIndex = 0;
+          renderMenu();
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }
+      return;
+    }
+    if (activeInput !== input) activeInput = input;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      event.stopPropagation();
+      activeIndex = items.length > 0 ? (activeIndex + 1) % items.length : -1;
+      renderMenu();
+      menu.querySelector('.tag-suggest-item.active')?.scrollIntoView({ block: 'nearest' });
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      event.stopPropagation();
+      activeIndex = items.length > 0 ? (activeIndex <= 0 ? items.length - 1 : activeIndex - 1) : -1;
+      renderMenu();
+      menu.querySelector('.tag-suggest-item.active')?.scrollIntoView({ block: 'nearest' });
+    } else if (event.key === 'Enter') {
+      if (activeIndex >= 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        choose(activeIndex);
+      } else {
+        hide();
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      hide();
+    } else if (event.key === 'Tab') {
+      if (activeIndex >= 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        choose(activeIndex);
+      } else {
+        hide();
+      }
+    }
+  }, true);
+  document.addEventListener('pointerdown', (event) => {
+    if (menu.classList.contains('hidden')) return;
+    const target = event.target as Node | null;
+    if (activeInput && target !== activeInput && !(target && menu.contains(target))) hide();
+  }, true);
+  document.addEventListener('focusout', (event) => {
+    const input = isTagInput(event.target);
+    if (!input || input !== activeInput) return;
+    window.setTimeout(() => { if (document.activeElement !== input) hide(); }, 150);
+  });
+  window.addEventListener('resize', () => {
+    if (activeInput && activeInput.isConnected) reposition(activeInput);
+    else hide();
+  });
+  window.addEventListener('scroll', () => {
+    if (activeInput && activeInput.isConnected) reposition(activeInput);
+    else hide();
+  }, true);
+}
+initTagSuggestions();
 
 // Отладочный доступ только в dev-сборке.
 if (import.meta.env.DEV) {

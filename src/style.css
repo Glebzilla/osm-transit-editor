@@ -4587,3 +4587,43 @@ body:not(.pro-ui) #road-node-edit #point-add-toggle { min-height: 48px; font-siz
 .road-node-raw-details .road-node-tag-table { margin-top: 4px; }
 body:not(.pro-ui) .road-node-raw-details { display: none !important; }
 .road-node-panel.empty > .road-node-raw-details { display: none !important; }
+
+/* Выпадающие подсказки ключей/значений OSM-тегов при вводе */
+.tag-suggest {
+  position: fixed;
+  z-index: 10080;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid #2d4263;
+  border-radius: 8px;
+  background: #0f1724;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  font-family: inherit;
+}
+.tag-suggest.hidden { display: none !important; }
+.tag-suggest-item {
+  display: block;
+  width: 100%;
+  flex: none;
+  margin: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #dce6f7;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.tag-suggest-item:hover,
+.tag-suggest-item.active { background: #1d3557; color: #ffffff; }
+.stop-tag-typo-warn { color: #ffc078; }
