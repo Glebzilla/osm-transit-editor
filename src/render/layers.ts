@@ -165,41 +165,82 @@ function reportEsriSpeed(ok: boolean, ms: number): void {
   }
 }
 
-function esriTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<EsriTile | null> {
+const ESRI_FETCH_ATTEMPTS = 3;
+const ESRI_FETCH_TIMEOUT_MS = 15000;
+const ESRI_RETRY_DELAY_MS = [350, 1000];
+
+/** Слушатель окончательных сбоев загрузки спутникового тайла (после всех попыток и фолбэков). */
+let esriTileIssueListener: ((z: number, x: number, y: number) => void) | null = null;
+export function setEsriTileIssueListener(listener: ((z: number, x: number, y: number) => void) | null): void {
+  esriTileIssueListener = listener;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function fetchEsriTileOnce(url: string): Promise<{ buf: ArrayBuffer; type: string } | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), ESRI_FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength === 0) return null;
+    return { buf, type: res.headers.get('content-type') || 'image/jpeg' };
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function esriTile(z: number, x: number, y: number): Promise<EsriTile | null> {
   const key = z + '/' + x + '/' + y;
   let pending = esriTileCache.get(key);
   if (!pending) {
     pending = (async (): Promise<EsriTile | null> => {
       const started = performance.now();
-      try {
-        const res = await fetch(ESRI_TILE_URL + '/' + z + '/' + y + '/' + x, { signal });
-        if (!res.ok) { reportEsriSpeed(false, 0); return null; }
-        const buf = await res.arrayBuffer();
-        if (buf.byteLength === 0) { reportEsriSpeed(false, 0); return null; }
-        // маленькие ответы могут быть заглушкой — проверяем по цвету
-        if (buf.byteLength <= 6000) {
-          const type = res.headers.get('content-type') || 'image/jpeg';
-          const bitmap = await createImageBitmap(new Blob([buf], { type }));
-          const placeholder = await looksLikePlaceholder(bitmap);
-          if (!placeholder) {
-            reportEsriSpeed(true, performance.now() - started);
-            return { buf, placeholder: false, bitmap };
-          }
-          // Заглушка — не медленная связь: не штрафуем спутник за отсутствие снимка на этом зуме.
-          reportEsriSpeed(true, 0);
-          bitmap.close();
-          return { buf, placeholder: true };
-        }
-        reportEsriSpeed(true, performance.now() - started);
-        return { buf, placeholder: false };
-      } catch (error) {
-        // Отмена запроса MapLibre при сдвиге/зуме карты — не плохая связь.
-        if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) return null;
+      let fetched: { buf: ArrayBuffer; type: string } | null = null;
+      // Несколько попыток с короткой паузой: одиночный обрыв/429 не должен оставлять дыру.
+      for (let attempt = 0; attempt < ESRI_FETCH_ATTEMPTS; attempt++) {
+        if (attempt > 0) await delay(ESRI_RETRY_DELAY_MS[attempt - 1] ?? 1200);
+        fetched = await fetchEsriTileOnce(ESRI_TILE_URL + '/' + z + '/' + y + '/' + x);
+        if (fetched) break;
+      }
+      if (!fetched) {
         reportEsriSpeed(false, 0);
         return null;
       }
+      const { buf, type } = fetched;
+      // маленькие ответы могут быть заглушкой — проверяем по цвету
+      if (buf.byteLength <= 6000) {
+        let bitmap: ImageBitmap;
+        try {
+          bitmap = await createImageBitmap(new Blob([buf], { type }));
+        } catch {
+          reportEsriSpeed(false, 0);
+          return null;
+        }
+        const placeholder = await looksLikePlaceholder(bitmap);
+        if (!placeholder) {
+          reportEsriSpeed(true, performance.now() - started);
+          return { buf, placeholder: false, bitmap };
+        }
+        // Заглушка — не медленная связь: не штрафуем спутник за отсутствие снимка на этом зуме.
+        reportEsriSpeed(true, 0);
+        bitmap.close();
+        return { buf, placeholder: true };
+      }
+      reportEsriSpeed(true, performance.now() - started);
+      return { buf, placeholder: false };
     })();
     esriTileCache.set(key, pending);
+    // Неудачные загрузки не кэшируем: иначе один обрыв навсегда оставляет синий квадрат.
+    pending.then(
+      (tile) => { if (!tile && esriTileCache.get(key) === pending) esriTileCache.delete(key); },
+      () => { if (esriTileCache.get(key) === pending) esriTileCache.delete(key); },
+    );
     if (esriTileCache.size > 600) {
       const first = esriTileCache.keys().next().value;
       if (first !== undefined) esriTileCache.delete(first);
@@ -208,15 +249,17 @@ function esriTile(z: number, x: number, y: number, signal?: AbortSignal): Promis
   return pending;
 }
 
-async function loadEsriTile(z: number, y: number, x: number, signal?: AbortSignal): Promise<ArrayBuffer> {
-  const own = await esriTile(z, x, y, signal);
+async function loadEsriTile(z: number, y: number, x: number): Promise<ArrayBuffer> {
+  // Запросы не привязываем к abort-сигналу конкретного тайла MapLibre: иначе
+  // сдвиг/зум во время загрузки отменяет fetch и тайл остаётся пустым навсегда.
+  const own = await esriTile(z, x, y);
   if (own && !own.placeholder) return own.buf;
   // заглушка или ошибка — ищем ближайшего предка со снимком (до 6 уровней вверх)
   for (let dz = 1; dz <= 6 && z - dz >= 0; dz++) {
     const pz = z - dz;
     const px = Math.floor(x / (1 << dz));
     const py = Math.floor(y / (1 << dz));
-    const parent = await esriTile(pz, px, py, signal);
+    const parent = await esriTile(pz, px, py);
     if (!parent || parent.placeholder) {
       parent?.bitmap?.close();
       continue;
@@ -236,7 +279,24 @@ async function loadEsriTile(z: number, y: number, x: number, signal?: AbortSigna
       // пробуем уровень выше
     }
   }
-  return own ? own.buf : new ArrayBuffer(0);
+  if (own) return own.buf;
+  // Все попытки и родители не удались — сообщаем наверх, чтобы перезагрузить плитку позже.
+  esriTileIssueListener?.(z, x, y);
+  return new ArrayBuffer(0);
+}
+
+/** Перезагрузить растровые тайлы активной подложки (спутник/OSM), например после сбоев. */
+export function reloadBasemapTiles(map: MapLibreMap, mode: 'satellite' | 'osm'): void {
+  if ((map as unknown as { is2D?: boolean }).is2D) return;
+  const source = map.getSource(mode) as unknown as { setTiles?: (tiles: string[]) => void } | undefined;
+  if (!source || typeof source.setTiles !== 'function') return;
+  const token = Date.now();
+  if (mode === 'satellite') {
+    source.setTiles(['esri-fallback://tile/{z}/{y}/{x}?reload=' + token]);
+  } else {
+    source.setTiles(['https://tile.openstreetmap.org/{z}/{x}/{y}.png?reload=' + token]);
+  }
+  map.triggerRepaint();
 }
 
 let esriProtocolReady = false;
@@ -253,7 +313,8 @@ export async function initEsriImageryProtocol(): Promise<void> {
     const z = Number(m[1]);
     const y = Number(m[2]);
     const x = Number(m[3]);
-    const data = await loadEsriTile(z, y, x, abortController?.signal);
+    void abortController;
+    const data = await loadEsriTile(z, y, x);
     return { data };
   });
 }

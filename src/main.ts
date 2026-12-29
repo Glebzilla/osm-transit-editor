@@ -12,7 +12,7 @@ import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { fetchBBoxThroughCache, OsmAreaCache } from './osm/areaCache';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, reloadBasemapTiles, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setEsriTileHealthListener, setEsriTileIssueListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
 import type { Bridges3DLayer } from './render/bridges3d';
 import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
@@ -602,6 +602,40 @@ let basemapEffective: BasemapMode = basemapPref;
 let basemapAutoSwitched = false;
 let basemapEsriFallback = false;
 let basemapVectorAutoOff = false;
+let basemapRetryTimer: number | undefined;
+let basemapRetryCount = 0;
+let basemapLastTileFailureAt = 0;
+function resetBasemapTileRetry(): void {
+  if (basemapRetryTimer !== undefined) {
+    window.clearTimeout(basemapRetryTimer);
+    basemapRetryTimer = undefined;
+  }
+  basemapRetryCount = 0;
+  basemapLastTileFailureAt = 0;
+}
+/** Не догрузились спутниковые тайлы — через паузу перезапрашиваем их (с нарастающей задержкой). */
+function scheduleBasemapTileRetry(): void {
+  if (basemapEffective !== 'satellite') return;
+  const now = Date.now();
+  if (now - basemapLastTileFailureAt > 20000) basemapRetryCount = 0;
+  basemapLastTileFailureAt = now;
+  if (basemapRetryTimer !== undefined || basemapRetryCount >= 8) return;
+  const delayMs = Math.min(15000, Math.round(1200 * Math.pow(1.7, basemapRetryCount)));
+  basemapRetryCount += 1;
+  if (basemapRetryCount === 2) {
+    setStatus('Часть спутниковых тайлов не загрузилась — повторяем загрузку автоматически…', 'loading');
+  }
+  const run = (): void => {
+    if (basemapEffective !== 'satellite') { basemapRetryTimer = undefined; return; }
+    if (map.isMoving()) {
+      basemapRetryTimer = window.setTimeout(run, 800);
+      return;
+    }
+    basemapRetryTimer = undefined;
+    reloadBasemapTiles(map, 'satellite');
+  };
+  basemapRetryTimer = window.setTimeout(run, delayMs);
+}
 function computeBasemapEffective(): BasemapMode {
   let mode: BasemapMode = basemapEsriFallback ? 'vector' : basemapPref;
   if (mode === 'vector' && map.getZoom() < VECTOR_AUTO_OFF_ZOOM) mode = 'osm';
@@ -663,15 +697,22 @@ function applyBasemapUi(silent = false): void {
   if (hint) hint.textContent = basemapHintText(basemapEffective);
 }
 function setBasemapPreference(mode: BasemapMode): void {
+  const repeated = mode === basemapEffective;
+  resetBasemapTileRetry();
   basemapAutoSwitched = true;
   basemapEsriFallback = false;
   basemapPref = mode;
   try { localStorage.setItem(BASEMAP_KEY, mode); } catch { /* не критично */ }
   basemapVectorAutoOff = false;
   applyBasemapUi(true);
+  // Повторный клик по активной растровой подложке — принудительно перезагрузить тайлы
+  // (например, если часть квадратов не догрузилась). При включении спутника — тоже
+  // перезапрашиваем плитки, чтобы не остались старые дыры после авто-переключения.
+  if (mode === 'satellite') reloadBasemapTiles(map, 'satellite');
+  else if (mode === 'osm') reloadBasemapTiles(map, 'osm');
   const messages: Record<BasemapMode, string> = {
-    satellite: 'Спутниковая подложка Esri',
-    osm: 'Растровая карта OpenStreetMap (tile.openstreetmap.org)',
+    satellite: repeated ? 'Спутниковая подложка Esri — тайлы перезагружаются' : 'Спутниковая подложка Esri',
+    osm: repeated ? 'Растровая карта OpenStreetMap — тайлы перезагружаются' : 'Растровая карта OpenStreetMap (tile.openstreetmap.org)',
     vector: 'Векторная подложка из данных OSM',
     topo: 'Топографическая карта из данных OSM — стиль «Топокарта»',
   };
@@ -30020,9 +30061,13 @@ function bindUi(): void {
     if (!slow || basemapEffective === 'vector' || basemapAutoSwitched || basemapPref === 'osm') return;
     basemapAutoSwitched = true;
     basemapEsriFallback = true;
+    resetBasemapTileRetry();
     applyBasemapUi();
     showTip('vector-fallback', 'Медленный спутник', 'Спутниковые тайлы долго не загружаются — временно включена векторная карта из уже загруженных данных OSM. Вернуть спутник можно кнопкой «Спутник».');
   });
+  // Если спутниковый тайл так и не загрузился (после повторов и родительских плиток) —
+  // планируем автоматическую перезагрузку подложки, чтобы синие квадраты не оставались.
+  setEsriTileIssueListener(() => scheduleBasemapTileRetry());
   document.getElementById('tip-close')?.addEventListener('click', () => hideTip());
   document.getElementById('master-dock-close')?.addEventListener('click', () => {
     masterDockOpenFor = null;
