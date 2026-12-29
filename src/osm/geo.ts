@@ -175,8 +175,8 @@ export function routeLines(relation: OsmRelation, data: OsmData): LonLat[][] {
   return routeLinesDetailed(relation, data).map((line) => line.coords);
 }
 
-/** Максимум параллельных полос маршрутов на общей дороге (как в 2D). */
-export const MAX_ROUTE_LANES = 3;
+/** Максимум параллельных линий маршрутов на общей дороге (как в 2D). */
+export const MAX_ROUTE_LANES = 4;
 
 /** Направления прохождения way в маршруте: 1 — вдоль way.nodes, -1 — против, 2 — встречается в обе стороны. */
 export function relationWayDirections(relation: OsmRelation, data: OsmData): Map<number, number> {
@@ -322,18 +322,17 @@ export function routeLaneOffsetMeters(
   if (!(roadWidthM > 0) || !(laneWidthM > 0)) {
     return side * (fallbackBaseM + lane * fallbackStepM);
   }
-  // Ось way — середина проезжей части; край полотна на расстоянии width/2 при любом
-  // направлении. Крайняя полоса маршрута ставится по центру крайней полосы у края
-  // (правого, либо левого при левостороннем движении), следующие — внутрь полотна.
-  const edgeInset = Math.min(laneWidthM / 2, roadWidthM / 4);
-  const outerOffset = Math.max(0, roadWidthM / 2 - edgeInset);
-  // На двусторонней дороге линия остаётся на своей стороне (не заходит за ось),
-  // на односторонней можно занимать всю ширину проезжей части до противоположного края.
-  const innerLimit = oneway ? -outerOffset : Math.min(outerOffset * 0.35, Math.max(0.3, laneWidthM * 0.15));
-  const span = Math.max(0, outerOffset - innerLimit);
-  const step = Math.min(laneWidthM, span / Math.max(1, MAX_ROUTE_LANES - 1));
-  const alongSide = Math.max(innerLimit, outerOffset - lane * step);
-  return side * alongSide;
+  // Линии лежат плотной группой от самого края проезжей части (правого, либо левого
+  // при левостороннем движении), а не по центрам полос. Шаг — четверть полосы,
+  // чтобы в одну полосу помещались 3–4 линии рядом друг с другом.
+  const halfWidth = roadWidthM / 2;
+  const minFromCenter = oneway ? -halfWidth + 0.05 : Math.min(halfWidth * 0.08, 0.25);
+  const edgeToEdgeSpan = oneway ? halfWidth - minFromCenter : halfWidth - minFromCenter;
+  // Крайняя линия стоит в половине шага от края; k-я линия — (k + 0.5) шага от края.
+  const maxStepToFit = Math.max(0.05, edgeToEdgeSpan / Math.max(0.5, MAX_ROUTE_LANES - 0.5));
+  const step = Math.min(laneWidthM / 4, maxStepToFit);
+  const offsetFromCenter = Math.max(minFromCenter, halfWidth - (lane + 0.5) * step);
+  return side * offsetFromCenter;
 }
 
 /**
