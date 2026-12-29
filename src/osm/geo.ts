@@ -83,6 +83,9 @@ export interface RouteLineDetailed {
   /** Ширина проезжей части (м) и ширина полосы (м) для каждого отрезка — для правой крайней полосы. */
   segmentRoadWidthM: number[];
   segmentLaneWidthM: number[];
+  /** id way и направление движения по нему (+1 вдоль way.nodes, -1 против) для каждого отрезка. */
+  segmentWayIds: number[];
+  segmentDirections: number[];
 }
 
 /** Является ли way односторонним по тегам OSM (включая неявные oneway). */
@@ -103,12 +106,15 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
   let currentOneway: boolean[] = [];
   let currentRoadWidthM: number[] = [];
   let currentLaneWidthM: number[] = [];
+  let currentWayIds: number[] = [];
+  let currentDirections: number[] = [];
 
   const flush = () => {
     if (currentCoords.length > 1) {
       lines.push({
         coords: currentCoords, segmentLevels: currentLevels, segmentOneway: currentOneway,
         segmentRoadWidthM: currentRoadWidthM, segmentLaneWidthM: currentLaneWidthM,
+        segmentWayIds: currentWayIds, segmentDirections: currentDirections,
       });
     }
     currentCoords = [];
@@ -116,6 +122,8 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
     currentOneway = [];
     currentRoadWidthM = [];
     currentLaneWidthM = [];
+    currentWayIds = [];
+    currentDirections = [];
   };
 
   const firstStop = relation.members.find((member) =>
@@ -132,10 +140,11 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
     let coords = wayCoords(way, data);
     if (coords.length < 2) continue;
 
+    let reversed = false;
     if (firstWay && firstAnchor) {
       const dStart = distanceMeters(firstAnchor, coords[0]);
       const dEnd = distanceMeters(firstAnchor, coords[coords.length - 1]);
-      if (dEnd < dStart) coords = [...coords].reverse();
+      if (dEnd < dStart) { coords = [...coords].reverse(); reversed = !reversed; }
     }
     firstWay = false;
     if (currentCoords.length > 0) {
@@ -144,9 +153,11 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
       const end = coords[coords.length - 1];
       if (distanceMeters(last, end) < distanceMeters(last, first)) {
         coords = [...coords].reverse();
+        reversed = !reversed;
       }
       if (distanceMeters(last, coords[0]) > 2) flush();
     }
+    const directionSign = reversed ? -1 : 1;
 
     const level = wayElevationLevel(way.tags);
     const oneway = isOneWayRoadTags(way.tags);
@@ -164,6 +175,8 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
         currentOneway.push(oneway);
         currentRoadWidthM.push(roadWidthM);
         currentLaneWidthM.push(laneWidthM);
+        currentWayIds.push(way.id);
+        currentDirections.push(directionSign);
       }
     }
   }
@@ -235,8 +248,10 @@ export function assignRouteLanes(groups: RouteGroup[], data: OsmData): Map<numbe
       }
       if (conflict) forbidden.add(prev.color);
     }
+    // Не ограничиваем число параллельных линий: все маршруты на общей дороге
+    // получают свои номера, иначе 5-й и следующие накладывались бы на 4-й.
     let color = 0;
-    while (color < MAX_ROUTE_LANES - 1 && forbidden.has(color)) color++;
+    while (forbidden.has(color)) color++;
     entries.push({ dirs, color });
     lanes.set(group.relation.id, color);
   }
@@ -314,8 +329,10 @@ export function routeLaneOffsetMeters(
   oneway: boolean,
   laneIndex: number,
   leftHandTraffic: boolean,
+  laneCount?: number,
 ): number {
-  const lane = Math.max(0, Math.min(MAX_ROUTE_LANES - 1, Number.isFinite(laneIndex) ? Math.floor(laneIndex) : 0));
+  const lane = Math.max(0, Number.isFinite(laneIndex) ? Math.floor(laneIndex) : 0);
+  const total = Math.max(lane + 1, Number.isFinite(laneCount) ? Math.floor(laneCount!) : lane + 1);
   const side = leftHandTraffic ? -1 : 1;
   const fallbackBaseM = 1.8;
   const fallbackStepM = 2.2;
@@ -329,7 +346,9 @@ export function routeLaneOffsetMeters(
   const minFromCenter = oneway ? -halfWidth + 0.05 : Math.min(halfWidth * 0.08, 0.25);
   const edgeToEdgeSpan = oneway ? halfWidth - minFromCenter : halfWidth - minFromCenter;
   // Крайняя линия стоит в половине шага от края; k-я линия — (k + 0.5) шага от края.
-  const maxStepToFit = Math.max(0.05, edgeToEdgeSpan / Math.max(0.5, MAX_ROUTE_LANES - 0.5));
+  // Шаг — не больше четверти полосы (3–4 линии на полосу), но если машин/маршрутов
+  // на дороге больше, чем помещается, шаг поджимается, чтобы все уместились на полотне.
+  const maxStepToFit = Math.max(0.001, edgeToEdgeSpan / Math.max(0.5, total - 0.5));
   const step = Math.min(laneWidthM / 4, maxStepToFit);
   const offsetFromCenter = Math.max(minFromCenter, halfWidth - (lane + 0.5) * step);
   return side * offsetFromCenter;

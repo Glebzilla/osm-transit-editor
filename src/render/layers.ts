@@ -5,6 +5,7 @@ import { distanceMeters, wayCoords } from '../osm/types';
 import type { TurnOption } from '../route/graph';
 import { isClosed, offsetLineLonLat, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
 import { pixelsPerMeterAtZoom18, roadProfileForWay } from '../roadStyle';
+import { buildRoadEdgeLines, buildTurnLaneArrows } from '../laneMarkings';
 import { getMapLang, localizedName, mapText } from '../maplang';
 import { elevateRouteLine, BRIDGE_RAMP_METERS } from './routeElevation';
 import { CURRENT_SEASON, type Season } from '../season';
@@ -716,6 +717,10 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
   setPaint('road-marking-solid', 'line-opacity', topo ? 0.8 : 0.92);
   setPaint('road-marking-dashed', 'line-color', topo ? '#6b5138' : '#ededed');
   setPaint('road-marking-dashed', 'line-opacity', topo ? 0.75 : 0.88);
+  setPaint('road-marking-edge', 'line-color', topo ? '#6b5138' : '#ededed');
+  setPaint('road-marking-edge', 'line-opacity', topo ? 0.68 : 0.8);
+  setPaint('road-lane-arrows', 'line-color', topo ? '#6b5138' : '#ededed');
+  setPaint('road-lane-arrows', 'line-opacity', topo ? 0.8 : 0.94);
   setPaint('buildings-fill', 'fill-color', topo ? '#ead5ae' : '#2a3548');
   setPaint('buildings-fill', 'fill-opacity', topo ? 0.92 : 0.92);
   setPaint('buildings-line', 'line-color', topo ? '#5a4630' : '#5b73a0');
@@ -1191,6 +1196,32 @@ export function initLayers(map: MapLibreMap): void {
       'line-width': ROAD_MARKING_WIDTH,
       'line-opacity': 0.88,
       'line-dasharray': [3, 3],
+    },
+  });
+  map.addLayer({
+    id: 'road-marking-edge',
+    type: 'line',
+    source: 'road-markings',
+    minzoom: 15,
+    filter: ['==', ['get', 'kind'], 'edge'] as unknown as any,
+    layout: { 'line-join': 'round', 'line-cap': 'butt' },
+    paint: {
+      'line-color': '#ededed',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.45, 17, 0.75, 18, 1.0, 20, 1.4, 22, 1.9] as unknown as any,
+      'line-opacity': 0.8,
+    },
+  });
+  map.addLayer({
+    id: 'road-lane-arrows',
+    type: 'line',
+    source: 'road-markings',
+    minzoom: 15,
+    filter: ['==', ['get', 'kind'], 'arrow'] as unknown as any,
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: {
+      'line-color': '#ededed',
+      'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.8, 17, 1.4, 18, 1.9, 20, 2.6, 22, 3.4] as unknown as any,
+      'line-opacity': 0.94,
     },
   });
   map.addLayer({
@@ -1997,7 +2028,7 @@ export function applyMapDetailStyle(
         setVis(prefix + level, true);
       }
     }
-    for (const id of ['road-marking-solid', 'road-marking-dashed', 'road-oneway-arrows', 'road-labels', 'road-service-labels', 'buildings-fill', 'buildings-line', 'addresses', 'address-labels']) {
+    for (const id of ['road-marking-solid', 'road-marking-dashed', 'road-marking-edge', 'road-lane-arrows', 'road-oneway-arrows', 'road-labels', 'road-service-labels', 'buildings-fill', 'buildings-line', 'addresses', 'address-labels']) {
       setVis(id, true);
     }
     if (map.getLayer('buildings-fill')) {
@@ -2415,7 +2446,7 @@ export function updateData(
   map: MapLibreMap,
   data: OsmData,
   edits?: DataEdits,
-  options?: { skipBuildings?: boolean; skipRoadVertices?: boolean; extraRoadVertexIds?: Iterable<number> },
+  options?: { skipBuildings?: boolean; skipRoadVertices?: boolean; extraRoadVertexIds?: Iterable<number>; leftHandTraffic?: boolean },
 ): void {
   const skipBuildings = !!options?.skipBuildings;
   const skipRoadVertices = !!options?.skipRoadVertices;
@@ -2732,6 +2763,14 @@ export function updateData(
     }
   }
 
+  // Стрелки по полосам (turn:lanes) перед светофорами и перекрёстками с не-service улицами.
+  for (const arrow of buildTurnLaneArrows(data, { skipWayIds: elevatedWayIds, leftHandTraffic: !!options?.leftHandTraffic })) {
+    roadMarkings.features.push(arrow);
+  }
+  // Тонкие сплошные краевые линии по краям проезжей части (с разрывом на перекрёстках).
+  for (const edge of buildRoadEdgeLines(data, { skipWayIds: elevatedWayIds })) {
+    roadMarkings.features.push(edge);
+  }
   setData(map, 'road-markings', roadMarkings);
   setData(map, 'roads', roads);
   setData(map, 'road-oneway-arrows', arrows);
@@ -2999,7 +3038,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
         'road-service-casing-' + level, 'road-service-' + level,
         'rail-casing-' + level, 'rail-' + level,
       ]),
-      'road-marking-solid', 'road-marking-dashed',
+      'road-marking-solid', 'road-marking-dashed', 'road-marking-edge', 'road-lane-arrows',
       'road-oneway-arrows', 'road-labels', 'road-service-labels',
     ],
     foot: LINEAR_LEVELS.flatMap((level) => ['pedestrian-casing-' + level, 'pedestrian-paths-' + level, 'pedestrian-dashed-' + level]),

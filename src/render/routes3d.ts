@@ -5,7 +5,7 @@ import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
-import { assignRouteLanes, MAX_ROUTE_LANES, offsetLineLonLatPerSegment, routeLaneOffsetMeters, routeLinesDetailed, type RouteGroup } from '../osm/geo';
+import { assignRouteLanes, offsetLineLonLatPerSegment, routeLaneOffsetMeters, routeLinesDetailed, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
 import { elevateRouteLine } from './routeElevation';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
@@ -403,12 +403,31 @@ export class Routes3DLayer implements CustomLayerInterface {
     // Логика полос как в 2D: маршруты одного направления на общих дорогах
     // разводятся по горизонтальным полосам; высота у всех базовая + мосты.
     this.laneByRelation = assignRouteLanes(groups, data);
+    const detailedByGroup = new Map<number, RouteLineDetailed[]>();
+    // Для каждой пары way+направление собираем все маршруты, которые по нему идут:
+    // так каждый отрезок получает локальный номер линии (0 — у края) и общее количество
+    // линий, чтобы уместить на полотне ВСЕ маршруты, а не только первые 4.
+    const usersByWayDirection = new Map<string, Set<number>>();
+    for (const group of groups) {
+      const lines = routeLinesDetailed(group.relation, data);
+      detailedByGroup.set(group.relation.id, lines);
+      for (const detailed of lines) {
+        for (let i = 0; i < detailed.segmentWayIds.length; i++) {
+          const wayId = detailed.segmentWayIds[i];
+          const direction = detailed.segmentDirections[i] ?? 1;
+          const key = wayId + ':' + direction;
+          let users = usersByWayDirection.get(key);
+          if (!users) { users = new Set(); usersByWayDirection.set(key, users); }
+          users.add(group.relation.id);
+        }
+      }
+    }
+    const colorOf = (relationId: number): number => this.laneByRelation.get(relationId) ?? 0;
     groups.forEach((group) => {
       const altitude = BASE_ALTITUDE;
       this.groupAltitudes.set(group.key, altitude);
       const palette = group.colors && group.colors.length > 0 ? group.colors : [group.color];
-      const laneIndex = Math.min(this.laneByRelation.get(group.relation.id) ?? 0, MAX_ROUTE_LANES - 1);
-      for (const detailed of routeLinesDetailed(group.relation, data)) {
+      for (const detailed of detailedByGroup.get(group.relation.id) ?? []) {
         if (detailed.coords.length < 2) continue;
         // Мосты (layer>0) поднимаем, до/после моста — плавный подъём/спуск.
         // Подземные участки (layer<0) на 2D-подложке не опускаем под землю: линия
@@ -417,13 +436,29 @@ export class Routes3DLayer implements CustomLayerInterface {
         // Горизонтальная полоса маршрута: на широком полотне дороги линии укладываются
         // от правого края (левого при левостороннем движении) внутрь, по ширине полос
         // конкретного отрезка (ширина меняется на разных way маршрута).
-        const segmentOffsets = elevated.segmentSources.map((src) => routeLaneOffsetMeters(
-          detailed.segmentRoadWidthM[src] ?? 0,
-          detailed.segmentLaneWidthM[src] ?? 0,
-          detailed.segmentOneway[src] ?? false,
-          laneIndex,
-          this.leftHandTraffic,
-        ));
+        const segmentOffsets = elevated.segmentSources.map((src) => {
+          const wayId = detailed.segmentWayIds[src];
+          const direction = detailed.segmentDirections[src] ?? 1;
+          const users = wayId !== undefined ? usersByWayDirection.get(wayId + ':' + direction) : undefined;
+          let laneIndex = 0;
+          let laneCount = 1;
+          if (users && users.size > 0) {
+            laneCount = users.size;
+            const myColor = colorOf(group.relation.id);
+            for (const otherId of users) {
+              const otherColor = colorOf(otherId);
+              if (otherColor < myColor || (otherColor === myColor && otherId < group.relation.id)) laneIndex++;
+            }
+          }
+          return routeLaneOffsetMeters(
+            detailed.segmentRoadWidthM[src] ?? 0,
+            detailed.segmentLaneWidthM[src] ?? 0,
+            detailed.segmentOneway[src] ?? false,
+            laneIndex,
+            this.leftHandTraffic,
+            laneCount,
+          );
+        });
         const shiftedCoords = offsetLineLonLatPerSegment(elevated.coords, segmentOffsets);
         let relationLines = this.shiftedLinesByRelation.get(group.relation.id);
         if (!relationLines) {

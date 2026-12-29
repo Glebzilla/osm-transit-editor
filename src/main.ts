@@ -20,6 +20,7 @@ import type { Xmas3DLayer } from './render/xmas3d';
 import type { BusExtrasLayer, VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
 import { TrafficFurniture3DLayer } from './render/trafficFurniture3d';
+import { StreetLamps3DLayer } from './render/streetLamps3d';
 import { Buildings3DLayer } from './render/buildings3d';
 import type { StreetSigns3DLayer } from './render/streetsigns3d';
 import type { StopAmenities3DLayer, AmenityPlatform } from './render/amenities3d';
@@ -439,6 +440,7 @@ const bus3d = (pixelLayers ? pixelLayers.bus : new modules3d!.bus.BusExtrasLayer
 const signals3d = new Signals3DLayer();
 // Объёмные светофоры и дорожные знаки в 3D (в 2D остаются плоские иконки).
 const furniture3d = use2D ? null : new TrafficFurniture3DLayer();
+const streetLamps3d = use2D ? null : new StreetLamps3DLayer();
 // Общий выключатель дополнительных 3D-объектов (по умолчанию включены).
 let extras3DEnabled = true;
 let signalsRoadsVisible = true;
@@ -449,6 +451,7 @@ const stopAmenities3d = (pixelLayers ? pixelLayers.amenities : new modules3d!.am
 const stopDomes3d = (pixelLayers ? pixelLayers.domes : new modules3d!.domes.StopDomes3DLayer()) as unknown as StopDomes3DLayer;
 // Плоские фигурки (фонари/вышки/ЛЭП, растительность, водонапорные башни) — общие для 3D и 2D.
 const flatSymbols = new FlatSymbolsManager(map as never);
+flatSymbols.setLampsHidden(!use2D);
 // Страны с левосторонним движением: полосы 2D-линий и смещение моделек
 // на двухсторонних улицах зеркальны (влево вместо вправо).
 let leftHandTraffic = false;
@@ -552,6 +555,12 @@ function setStreetSignsEnabled(on: boolean): void {
 
 /** Общий выключатель «всех торчащих штук»: светофоры/знаки, указатели улиц, фонари/вышки/растительность,
  *  ёлки, обустройство остановок, полусферы и 3D-здания. Дороги, переходы и лежачие полицейские остаются. */
+/** Объёмные фонари в обычном 3D-виде (в кабине их рисует Buildings3DLayer). */
+function syncStreetLampsVisibility(): void {
+  if (!streetLamps3d) return;
+  const highOn = driverViewActive ? false : (flatExplicit.high ?? flatDefaultOn());
+  streetLamps3d.setVisible(!use2D && !driverViewActive && extras3DEnabled && highOn);
+}
 function syncExtras3DVisibility(): void {
   syncTrafficFurnitureVisibility();
   applyStreetSignsVisibility();
@@ -560,6 +569,7 @@ function syncExtras3DVisibility(): void {
   syncXmasLayerVisibility();
   stopDomes3d.setVisible(use2D || extras3DEnabled);
   buildings3d?.setVisible(driverViewActive && extras3DEnabled);
+  syncStreetLampsVisibility();
 }
 function setExtras3DEnabled(on: boolean): void {
   extras3DEnabled = on;
@@ -751,6 +761,7 @@ function syncFlatChips(): void {
     btn?.setAttribute('aria-pressed', String(on));
     flatSymbols.setGroupVisible(g, on);
   }
+  syncStreetLampsVisibility();
 }
 function setupFlatChips(): void {
   for (const g of ['high', 'veg'] as const) {
@@ -12922,7 +12933,7 @@ function render(): void {
     routeStops,
     routePlatformWays,
     routeFocus,
-  }, { skipRoadVertices: uiMode !== 'stops', extraRoadVertexIds: extraRoadVertexIds() });
+  }, { skipRoadVertices: uiMode !== 'stops', extraRoadVertexIds: extraRoadVertexIds(), leftHandTraffic });
   updateNewStops(map, createdStops);
   renderOutlines();
   const referenceGroups = referenceGroupsList();
@@ -12939,6 +12950,7 @@ function render(): void {
   xmas3d.setData(xmasPreviewData());
   signals3d.setData(data);
   furniture3d?.setData(data);
+  streetLamps3d?.setData(data);
   buildings3d?.setData(data);
   streetSigns3d.setData(data);
   flatSymbols.setData(data);
@@ -24079,7 +24091,7 @@ function renderBaseLayers(skipBuildings = false, skipDraftStops = false, skipOut
     selected: selectedStop?.node.id ?? null,
     selectedPlatform: activePlatform,
     routeStops,
-  }, { skipBuildings, skipRoadVertices: uiMode !== 'stops', extraRoadVertexIds: extraRoadVertexIds() });
+  }, { skipBuildings, skipRoadVertices: uiMode !== 'stops', extraRoadVertexIds: extraRoadVertexIds(), leftHandTraffic });
   updateNewStops(map, createdStops);
   if (!skipOutlines) renderOutlines();
 }
@@ -28112,6 +28124,7 @@ function syncDriverViewLayers(): void {
   (stopDomes3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   signals3d.setDriverRealScale(active);
   buildings3d?.setVisible(active && extras3DEnabled);
+  syncStreetLampsVisibility();
   if (active) {
     const chips: Record<string, boolean> = {};
     for (const group of DRIVER_FORCED_CHIPS) {
@@ -33846,6 +33859,10 @@ map.on('load', async () => {
   map.addLayer(fleet3d);
   map.addLayer(streetSigns3d);
   if (furniture3d) map.addLayer(furniture3d);
+  if (streetLamps3d) {
+    map.addLayer(streetLamps3d);
+    syncStreetLampsVisibility();
+  }
   map.addLayer(stopAmenities3d);
   map.addLayer(stopDomes3d);
   if (map.getLayer('platform-points')) map.moveLayer('platform-points');

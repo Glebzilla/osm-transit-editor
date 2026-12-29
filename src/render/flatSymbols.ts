@@ -807,6 +807,8 @@ export class FlatSymbolsManager {
   private nativeHidden = false;
   /** Общий выключатель дополнительных 3D-объектов. */
   private extrasHidden = false;
+  /** В обычном 3D-виде фонари рисуются объёмными моделями — плоские иконки фонарей скрываем. */
+  private lampsHidden = false;
   private sizeLat: number | null = null;
   private failed = false;
   private pendingData: OsmData | null = null;
@@ -921,6 +923,12 @@ export class FlatSymbolsManager {
     this.applyVisibility();
   }
 
+  setLampsHidden(on: boolean): void {
+    if (this.lampsHidden === on) return;
+    this.lampsHidden = on;
+    this.applyVisibility();
+  }
+
   private applySizeExpression(): void {
     if (!this.attached) return;
     const lat = this.sizeLat ?? this.map.getCenter().lat;
@@ -940,7 +948,8 @@ export class FlatSymbolsManager {
     if (!this.attached) return;
     for (const def of FLAT_LAYER_DEFS) {
       if (!this.map.getLayer(def.id)) continue;
-      const on = this.groups[def.group] && !this.nativeHidden && !this.extrasHidden;
+      const on = this.groups[def.group] && !this.nativeHidden && !this.extrasHidden
+        && !(this.lampsHidden && def.id === 'flat-high-lamps');
       this.map.setLayoutProperty(def.id, 'visibility', on ? 'visible' : 'none');
     }
     this.map.triggerRepaint();
