@@ -138,6 +138,62 @@ function uturnPaths(): LocalPoint[][] {
   return [[start, stemEnd], curve, ...withArrowHead(tip, { x: tip.x - beforeTip.x, y: tip.y - beforeTip.y })];
 }
 
+/**
+ * Строгий поворот на 90° (для restriction=only_right_turn / only_left_turn):
+ * стержень вперёд и перпендикулярная ветвь с наконечником строго вправо/влево.
+ */
+function strictTurn90Paths(side: -1 | 1): LocalPoint[][] {
+  const start: LocalPoint = { x: -2.2, y: 0 };
+  const corner: LocalPoint = { x: 1.0, y: 0 };
+  const tip: LocalPoint = { x: 1.0, y: side * 0.66 };
+  return [[start, corner, tip], ...withArrowHead(tip, { x: 0, y: side }, 0.56, 0.38)];
+}
+
+export type RestrictionArrowKind = 'right90' | 'left90' | 'straight' | 'uturn';
+
+export function restrictionArrowPaths(kind: RestrictionArrowKind): LocalPoint[][] {
+  if (kind === 'right90') return strictTurn90Paths(1);
+  if (kind === 'left90') return strictTurn90Paths(-1);
+  if (kind === 'straight') return straightArrowPaths();
+  return uturnPaths();
+}
+
+function restrictionArrowFromValue(raw: string | undefined): RestrictionArrowKind | null {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === 'only_right_turn') return 'right90';
+  if (v === 'only_left_turn') return 'left90';
+  if (v === 'only_straight_on') return 'straight';
+  if (v === 'only_u_turn') return 'uturn';
+  return null;
+}
+
+/** only_*-рестрикшен отношения: from-way → via-node → to-way. */
+function collectOnlyRestrictions(data: OsmData): Map<number, Array<{ nodeId: number; arrow: RestrictionArrowKind }>> {
+  const out = new Map<number, Array<{ nodeId: number; arrow: RestrictionArrowKind }>>();
+  for (const rel of data.relations.values()) {
+    const type = (rel.tags.type ?? '').trim().toLowerCase();
+    if (type !== 'restriction' && !type.startsWith('restriction:')) continue;
+    let value: RestrictionArrowKind | null = restrictionArrowFromValue(rel.tags.restriction);
+    if (!value) {
+      for (const [key, raw] of Object.entries(rel.tags)) {
+        if (!key.startsWith('restriction:')) continue;
+        const found = restrictionArrowFromValue(raw);
+        if (found) { value = found; break; }
+      }
+    }
+    if (!value) continue;
+    const from = rel.members.find((m) => m.type === 'way' && m.role === 'from');
+    const viaNodes = rel.members.filter((m) => m.type === 'node' && m.role === 'via');
+    const hasTo = rel.members.some((m) => m.type === 'way' && m.role === 'to');
+    if (!from || viaNodes.length !== 1 || !hasTo) continue;
+    const nodeId = viaNodes[0].ref;
+    let list = out.get(from.ref);
+    if (!list) { list = []; out.set(from.ref, list); }
+    if (!list.some((item) => item.nodeId === nodeId && item.arrow === value)) list.push({ nodeId, arrow: value });
+  }
+  return out;
+}
+
 /** Линии стрелки в локальных координатах для данного набора указаний поворотов. */
 export function arrowPathsForTokens(tokens: string[]): LocalPoint[][] {
   const flags = turnFlags(tokens);
@@ -346,6 +402,45 @@ function fitArrowRails(
   return out.length > 0 ? out : null;
 }
 
+function fitRestrictionRails(
+  geom: WayGeometry,
+  centerS: number,
+  laneDir: 1 | -1,
+  arrowKind: RestrictionArrowKind,
+  laneCount: number,
+  profile: RoadProfile,
+  leftHandTraffic: boolean,
+  wayId: number,
+): Feature<MultiLineString>[] {
+  if (centerS < ARROW_HALF_LENGTH_M + 0.05 || centerS > geom.total - ARROW_HALF_LENGTH_M - 0.05) return [];
+  const p = pointAlong(geom, centerS);
+  const travelX = laneDir * p.dirX;
+  const travelY = laneDir * p.dirY;
+  const rightX = travelY;
+  const rightY = -travelX;
+  const m = Math.max(1, Math.floor(laneCount));
+  const halfWidth = profile.widthM / 2;
+  const ownHalf = profile.oneway === 0 ? profile.widthM / 2 : profile.widthM;
+  const spacing = Math.min(profile.laneWidthM, ownHalf / m);
+  const paths = restrictionArrowPaths(arrowKind);
+  const out: Feature<MultiLineString>[] = [];
+  for (let j = 0; j < m; j++) {
+    const lateral = halfWidth - spacing / 2 - (m - 1 - j) * spacing;
+    const lateralSide = leftHandTraffic ? -lateral : lateral;
+    const toLonLat = (pt: LocalPoint): LonLat => [
+      p.lon + (pt.x * travelX + (lateralSide + pt.y) * rightX) / geom.kx,
+      p.lat + (pt.x * travelY + (lateralSide + pt.y) * rightY) / geom.ky,
+    ];
+    const lines = paths.map((path) => path.map(toLonLat));
+    out.push({
+      type: 'Feature',
+      geometry: { type: 'MultiLineString', coordinates: lines },
+      properties: { kind: 'arrow', wayId, lane: j, turn: arrowKind, arrow: arrowKind, restriction: 1 },
+    });
+  }
+  return out;
+}
+
 /** Собрать разметку стрелок поворотов перед светофорами и перекрёстками с не-service улицами. */
 export function buildTurnLaneArrows(
   data: OsmData,
@@ -409,6 +504,44 @@ export function buildTurnLaneArrows(
         if (!arrows) continue;
         placedS.push(centerS);
         for (const item of arrows) features.push(item.feature);
+      }
+    }
+  }
+  // Рестрикшены only_* (например, на service-проезде): строгая стрелка 90° перед via-узлом.
+  const restrictions = collectOnlyRestrictions(data);
+  if (restrictions.size > 0) {
+    for (const way of data.ways.values()) {
+      const triggers = restrictions.get(way.id);
+      if (!triggers || skip?.has(way.id)) continue;
+      const hw = (way.tags.highway ?? '').trim().toLowerCase();
+      if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw)) continue;
+      // На обычных дорогах с turn:lanes не дублируем; на service рестрикшен рисуем независимо.
+      if (hw !== 'service' && hasTurnTags(way.tags)) continue;
+      const profile = roadProfileForWay(way.tags);
+      if (!(profile.widthM > 0) || !(profile.laneWidthM > 0)) continue;
+      const geom = buildWayGeometry(way, data);
+      if (!geom) continue;
+      const oneway = roadOnewayDirection(way.tags);
+      for (const trig of triggers) {
+        const idx = way.nodes.indexOf(trig.nodeId);
+        if (idx < 0) continue;
+        let laneDir: 1 | -1;
+        if (idx === way.nodes.length - 1) laneDir = 1;
+        else if (idx === 0) laneDir = -1;
+        else continue; // via-узел должен быть на конце from-way
+        if (oneway === 1 && laneDir !== 1) continue;
+        if (oneway === -1 && laneDir !== -1) continue;
+        const trigS = geom.cum[idx];
+        const approachLen = laneDir === 1 ? trigS : geom.total - trigS;
+        if (approachLen < ARROW_LENGTH_M + 0.5) continue;
+        const back = Math.min(ARROW_BEFORE_NODE_M, approachLen - ARROW_HALF_LENGTH_M - ARROW_NODE_CLEARANCE_M);
+        const centerS = laneDir === 1 ? trigS - back : trigS + back;
+        let laneCount = 1;
+        if (oneway !== 0) laneCount = Math.max(1, profile.lanes);
+        else laneCount = Math.max(1, laneDir === 1 ? profile.lanesForward : profile.lanesBackward);
+        for (const feature of fitRestrictionRails(geom, centerS, laneDir, trig.arrow, laneCount, profile, leftHand, way.id)) {
+          features.push(feature);
+        }
       }
     }
   }
