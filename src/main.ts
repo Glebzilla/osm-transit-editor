@@ -11,6 +11,7 @@ import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } f
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
+import { fetchBBoxThroughCache, OsmAreaCache } from './osm/areaCache';
 import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setEsriTileHealthListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
 import type { Bridges3DLayer } from './render/bridges3d';
@@ -1024,6 +1025,8 @@ function syncPartialRelationsToggle(): void {
     : 'Неполная загрузка маршрутов: при выборе маршрута подгружаются только видимые дороги плюс начало и конец, без полной выгрузки всего отношения';
 }
 const loadedAreas: BBox[] = [];
+/** Сессионный кэш ответов OSM /map (в памяти вкладки, с LRU и TTL). */
+const areaCache = new OsmAreaCache();
 let graph: RoadGraph | null = null;
 let stopCandidates: StopCandidate[] = [];
 let platformCandidates: PlatformCandidate[] = [];
@@ -12932,7 +12935,7 @@ function render(): void {
   scheduleLocalDraftSave();
 }
 
-async function loadArea(bbox: BBox, auto = false): Promise<void> {
+async function loadArea(bbox: BBox, auto = false, force = false, visibleBBox?: BBox): Promise<void> {
   // Во время записи/редактирования граф уже используется DriveController: подмена
   // data и refreshGraph(true) оставили бы контроллер со старым графом, и новые
   // улицы (загруженные префетчем/ensureRoads) не появлялись бы на развилках.
@@ -12942,7 +12945,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
   loading = true;
   setStatus(auto ? 'Авто-загрузка области…' : 'Загрузка области из OSM…', 'loading');
   try {
-    const loaded = await fetchBBox(bbox);
+    const loaded = await fetchBBoxThroughCache(bbox, fetchBBox, areaCache, { force, visibleBBox });
     if (seq !== loadSeq) return;
     // Загрузка могла начаться до старта записи — пока едем, граф не подменяем.
     if (driving) return;
@@ -13023,7 +13026,7 @@ async function loadArea(bbox: BBox, auto = false): Promise<void> {
       setStatus('OSM API временно ограничил загрузку — пауза ' + Math.ceil(wait / 1000) + ' с, затем повторим автоматически…', 'loading');
       window.setTimeout(() => {
         if (seq !== loadSeq) return;
-        if (!driving && followEl.checked) void loadArea(bbox, auto);
+        if (!driving && followEl.checked) void loadArea(bbox, auto, force, visibleBBox);
       }, wait);
       return;
     }
@@ -13135,14 +13138,15 @@ function scheduleAutoLoad(): void {
     autoTimer = undefined;
     if (driving) return;
     if (!followEl.checked) return;
-    const bbox = expandBBoxForLoading(bboxFromInputs());
+    const visibleBBox = bboxFromInputs();
+    const bbox = expandBBoxForLoading(visibleBBox);
     if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
     const area = (bbox.east - bbox.west) * (bbox.north - bbox.south);
     if (map.getZoom() < 12.5 || area > MAX_AUTO_AREA) {
       setStatus('Приблизьте карту: область слишком большая для OSM API');
       return;
     }
-    void loadArea(bbox, true);
+    void loadArea(bbox, true, false, visibleBBox);
   }, 700);
 }
 
@@ -13156,7 +13160,7 @@ function loadAreaAroundMapNow(): void {
   if (map.getZoom() < 12.5 || area > MAX_AUTO_AREA) return;
   if (lastLoadedBBox && sameBBox(bbox, lastLoadedBBox)) return;
   writeBBoxFromMap();
-  void loadArea(bbox, true);
+  void loadArea(bbox, true, false, rawBBox);
 }
 
 function setDriveStatus(text: string): void {
@@ -26137,6 +26141,8 @@ function resetPendingStateAfterUpload(effects?: UploadEffects): void {
   }
   rememberKnownRoutes(data);
   relationLoads.clear();
+  // После выгрузки в OSM серверные данные изменились — старый кэш областей больше не актуален.
+  areaCache.clear();
   // Выделение и история: старые ссылки на временные id больше не актуальны.
   selectedStop = null;
   selectedCreated = null;
@@ -29846,7 +29852,7 @@ function bindUi(): void {
     suppressFollowUntil = Date.now() + 1200;
     map.fitBounds([[bbox.west, bbox.south], [bbox.east, bbox.north]], { padding: 40 });
     void resolveCountryForPoint((bbox.south + bbox.north) / 2, (bbox.west + bbox.east) / 2);
-    void loadArea(bbox);
+    void loadArea(bbox, false, true);
   });
 
   kazanButton.addEventListener('click', () => {
@@ -29854,7 +29860,7 @@ function bindUi(): void {
     writeBBox(KAZAN);
     suppressFollowUntil = Date.now() + 1200;
     map.fitBounds([[KAZAN.west, KAZAN.south], [KAZAN.east, KAZAN.north]], { padding: 40 });
-    void loadArea(KAZAN);
+    void loadArea(KAZAN, false, true);
   });
 
   followEl.addEventListener('change', () => {
@@ -34164,6 +34170,7 @@ initTagSuggestions();
 if (import.meta.env.DEV) {
   (window as unknown as Record<string, unknown>).__editor = {
     map,
+    areaCache,
     fleet3d,
     routes3d,
     bridges3d,
