@@ -2046,6 +2046,22 @@ body:not(.pro-ui) #info-panel .info-title { color: #ffd45c; font-family: "Courie
 }
 .route-gap-row:hover { background: #3a202a; border-color: #a55262; }
 .route-gaps-note { margin-top: 3px; color: #c9a6ad; font-size: 10px; }
+.route-gap-fix {
+  display: block;
+  width: 100%;
+  margin: 4px 0 5px;
+  padding: 5px 8px;
+  border: 1px solid #4f7fe0;
+  border-radius: 6px;
+  background: #1d3356;
+  color: #dce9ff;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.route-gap-fix:hover { background: #274575; border-color: #7aa2f7; }
+.route-gap-fix:disabled { opacity: 0.45; cursor: default; }
 .map-gap-marker {
   width: 28px;
   height: 28px;

@@ -27,6 +27,7 @@ import type { StopAmenities3DLayer, AmenityPlatform } from './render/amenities3d
 import type { StopDomes3DLayer, StopDomePoint } from './render/stopDomes3d';
 import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
+import { findGapConnectorWays } from './route/repair';
 import { gpxTrackBounds, parseGpxTrack, type GpxTrack } from './route/gpx';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
@@ -5334,6 +5335,83 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
     }
   }
   return gaps;
+}
+
+/**
+ * Автокоррекция разорванной линии маршрута: для каждого разрыва между соседними way
+ * ищет по загруженным дорогам соединительный путь и вставляет недостающие way в отношение
+ * на нужное место. Изменение локальное (черновик), с отменой/повтором и попадает в экспорт.
+ */
+function autoFixRouteGaps(relationId: number): void {
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  if (driving || routeModification || routeRedraw) {
+    setStatus('Сейчас идёт запись/изменение маршрута — автокоррекция разрывов недоступна до завершения', 'error');
+    return;
+  }
+  const gaps = routeGapsFor(relation);
+  if (gaps.length === 0) {
+    setStatus('Разрывов линии маршрута нет — автокоррекция не нужна');
+    return;
+  }
+  const inserts = new Map<number, number[]>();
+  const failed: string[] = [];
+  let fixedGaps = 0;
+  let addedWays = 0;
+  let addedMeters = 0;
+  for (const gap of gaps) {
+    const path = findGapConnectorWays(data, relation, gap);
+    if (!path || path.wayIds.length === 0) {
+      failed.push(Math.round(gap.meters) + ' м');
+      continue;
+    }
+    let insertIndex: number;
+    if (gap.kind === 'closure') {
+      let lastWayIndex = -1;
+      relation.members.forEach((member, index) => {
+        if (member.type === 'way' && !isPlatformMemberRole(member.role)) lastWayIndex = index;
+      });
+      insertIndex = lastWayIndex >= 0 ? lastWayIndex + 1 : relation.members.length;
+    } else {
+      const idx = relation.members.findIndex((member) =>
+        member.type === 'way' && member.ref === gap.beforeWay && !isPlatformMemberRole(member.role));
+      if (idx < 0) { failed.push(Math.round(gap.meters) + ' м'); continue; }
+      insertIndex = idx;
+    }
+    const list = inserts.get(insertIndex) ?? [];
+    for (const wayId of path.wayIds) if (!list.includes(wayId)) list.push(wayId);
+    inserts.set(insertIndex, list);
+    fixedGaps += 1;
+    addedWays += path.wayIds.length;
+    addedMeters += path.meters;
+  }
+  if (inserts.size === 0) {
+    const msg = 'Автокоррекция: не удалось проложить соединительные way по загруженным дорогам'
+      + (failed.length > 0 ? ' (разрывы ' + failed.join(', ') + ')' : '');
+    setStatus(msg, 'error');
+    setDriveStatus(msg);
+    return;
+  }
+  const nextMembers: OsmMember[] = [];
+  relation.members.forEach((member, index) => {
+    const ways = inserts.get(index);
+    if (ways) for (const wayId of ways) nextMembers.push({ type: 'way', ref: wayId, role: '' });
+    nextMembers.push({ ...member });
+  });
+  const trailing = inserts.get(relation.members.length);
+  if (trailing) {
+    for (const wayId of trailing) nextMembers.push({ type: 'way', ref: wayId, role: '' });
+  }
+  const label = routeModification ? 'автокоррекция разрывов маршрута' : 'автокоррекция разрывов маршрута #' + relationId;
+  editRouteRelationMembers(relationId, nextMembers, label);
+  const updated = data.relations.get(relationId);
+  const remaining = updated ? routeGapsFor(updated).length : 0;
+  const parts = ['Автокоррекция маршрута: проложено way — ' + addedWays + ' (≈' + Math.round(addedMeters) + ' м), исправлено разрывов: ' + fixedGaps + ' из ' + gaps.length];
+  if (remaining > 0) parts.push('осталось разрывов: ' + remaining + (failed.length > 0 ? ' (не проложены: ' + failed.join(', ') + ')' : ''));
+  else parts.push('разрывы устранены');
+  const msg = parts.join(' · ');
+  setStatus(msg);
+  setDriveStatus(msg);
 }
 interface WrongWaySegment {
   wayId: number;
@@ -12172,6 +12250,16 @@ function updateRoutePanel(): void {
       head.className = 'route-gaps-head';
       head.textContent = '⚠ Линия маршрута разорвана (' + selectedGaps.length + ')';
       gapsEl.appendChild(head);
+      const fixBtn = document.createElement('button');
+      fixBtn.type = 'button';
+      fixBtn.className = 'route-gap-fix';
+      fixBtn.textContent = '🔧 Автокоррекция: проложить пропущенные way';
+      fixBtn.title = 'Найти по загруженным дорогам соединительные way между разрывами и вставить их в отношение маршрута (локальная правка, можно отменить)';
+      fixBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        autoFixRouteGaps(selectedGroupForGaps.relation.id);
+      });
+      gapsEl.appendChild(fixBtn);
       for (const gap of selectedGaps) {
         const row = document.createElement('button');
         row.type = 'button';
@@ -12187,7 +12275,7 @@ function updateRoutePanel(): void {
       }
       const note = document.createElement('div');
       note.className = 'route-gaps-note';
-      note.textContent = 'Возможно, в отношении пропущен соединительный way.';
+      note.textContent = 'Возможно, в отношении пропущен соединительный way. Автокоррекция проложит его по загруженным дорогам и добавит в маршрут.';
       gapsEl.appendChild(note);
     }
   }
