@@ -370,10 +370,9 @@ function fitArrowRails(
   const rightY = -travelX;
   const m = turns.length;
   const halfWidth = profile.widthM / 2;
-  // Сколько места есть от правого края вглубь для полос этого направления:
-  // на двусторонней — своя половина, на односторонней — вся проезжая часть.
-  const ownHalf = profile.oneway === 0 ? profile.widthM / 2 : profile.widthM;
-  const spacing = Math.min(profile.laneWidthM, ownHalf / Math.max(1, m));
+  // Полосы одинаковой ширины; полоса маршрута/стрелки отсчитывается от правого края
+  // проезжей части, поэтому при несимметричных полосах лишние уходят за ось.
+  const spacing = Math.min(profile.laneWidthM, profile.widthM / Math.max(1, m));
   const laneOffsetAlongRight = (j: number): number => halfWidth - spacing / 2 - (m - 1 - j) * spacing;
   const out: Array<{ lane: number; turn: string; feature: Feature<MultiLineString> }> = [];
   for (let j = 0; j < m; j++) {
@@ -810,18 +809,22 @@ export function buildRoadMarkings(
         }
       }
       for (const coords of centerPieces) {
+        const centerCoords = Math.abs(profile.centerOffsetM) > 0.01
+          ? offsetLineLonLat(coords, profile.centerOffsetM)
+          : coords;
+        if (centerCoords.length < 2) continue;
         if (profile.centerMarking === 'double') {
           for (const side of [-1, 1]) {
             features.push({
               type: 'Feature',
-              geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
+              geometry: { type: 'LineString', coordinates: centerCoords.map((c) => [c[0], c[1]] as LonLat) },
               properties: { kind: 'solid', lineOffset: side, wayId: way.id },
             });
           }
         } else if (profile.centerMarking === 'single') {
           features.push({
             type: 'Feature',
-            geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
+            geometry: { type: 'LineString', coordinates: centerCoords.map((c) => [c[0], c[1]] as LonLat) },
             properties: { kind: 'solid', lineOffset: 0, wayId: way.id },
           });
         }

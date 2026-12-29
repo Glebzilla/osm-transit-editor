@@ -19,6 +19,9 @@ export interface RoadProfile {
   /** +1 вдоль way, -1 против way, 0 двусторонняя. */
   oneway: -1 | 0 | 1;
   centerMarking: CenterMarking;
+  /** Смещение осевой линии от геометрии way (м, + вправо): при несимметричных полосах
+   *  (например, 3 вперёд / 2 назад) ось сдвигается в сторону, где полос меньше. */
+  centerOffsetM: number;
   /** Смещения (м, + вправо от way) сплошных линий оси. */
   centerOffsetsM: number[];
   /** Смещения (м, + вправо от way) прерывистых разделителей полос одного направления. */
@@ -136,6 +139,9 @@ export function roadProfileForWay(tags: Record<string, string>): RoadProfile {
 
   const laneWidthM = laneWidthFor(base, isLink);
   const widthM = Math.max(laneWidthM, lanes * laneWidthM);
+  // Полосы одинаковой ширины; если в одну сторону их больше, ось сдвигается к стороне
+  // с меньшим числом полос, а не растягивает/сжимает полосы.
+  const centerOffsetM = oneway === 0 ? ((lanesBackward - lanesForward) / 2) * laneWidthM : 0;
 
   let centerMarking: CenterMarking = 'none';
   if (oneway === 0) {
@@ -147,7 +153,7 @@ export function roadProfileForWay(tags: Record<string, string>): RoadProfile {
 
   // Двойная сплошная рисуется двумя линиями с пиксельным смещением (line-offset),
   // чтобы зазор не разъезжался на больших зумах.
-  const centerOffsetsM: number[] = centerMarking === 'single' ? [0] : [];
+  const centerOffsetsM: number[] = centerMarking === 'single' ? [centerOffsetM] : [];
 
   const dashedOffsetsM: number[] = [];
   if (!isService) {
@@ -155,9 +161,10 @@ export function roadProfileForWay(tags: Record<string, string>): RoadProfile {
       // Односторонняя: все полосы одного направления, пунктир между соседними.
       for (let k = 1; k < lanes; k++) dashedOffsetsM.push((k - lanes / 2) * laneWidthM);
     } else {
-      // Двусторонняя: пунктир только между полосами одного направления (вне оси).
-      for (let k = 1; k < lanesForward; k++) dashedOffsetsM.push(k * laneWidthM);
-      for (let k = 1; k < lanesBackward; k++) dashedOffsetsM.push(-k * laneWidthM);
+      // Двусторонняя: пунктир только между полосами одного направления, относительно
+      // сдвинутой оси — все полосы получаются одинаковой ширины.
+      for (let k = 1; k < lanesForward; k++) dashedOffsetsM.push(centerOffsetM + k * laneWidthM);
+      for (let k = 1; k < lanesBackward; k++) dashedOffsetsM.push(centerOffsetM - k * laneWidthM);
     }
   }
 
@@ -174,6 +181,7 @@ export function roadProfileForWay(tags: Record<string, string>): RoadProfile {
     lanesBackward,
     oneway,
     centerMarking,
+    centerOffsetM,
     centerOffsetsM,
     dashedOffsetsM,
     hasMarkings: centerMarking !== 'none' || dashedOffsetsM.length > 0,
