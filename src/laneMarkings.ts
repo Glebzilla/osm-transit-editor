@@ -634,13 +634,20 @@ function junctionBreakHalfWidth(
   return Math.max(EDGE_LINE_MIN_GAP_M, Math.min(EDGE_LINE_MAX_GAP_M, maxHalf + 1.2));
 }
 
-/** Тонкие сплошные краевые линии по обоим краям проезжей части, с разрывом на перекрёстках. */
-export function buildRoadEdgeLines(
+interface RoadPiece {
+  way: OsmWay;
+  profile: RoadProfile;
+  coords: LonLat[];
+}
+
+/** Разбить way на куски вне перекрёстков (разрывы — на ширину примыкающих улиц). */
+function forEachRoadPiece(
   data: OsmData,
-  options?: { skipWayIds?: ReadonlySet<number> },
-): Feature<LineString>[] {
+  options: { skipWayIds?: ReadonlySet<number>; skipService?: boolean } | undefined,
+  callback: (piece: RoadPiece) => void,
+): void {
   const skip = options?.skipWayIds;
-  const features: Feature<LineString>[] = [];
+  const skipService = options?.skipService !== false;
   const waysAtNode = new Map<number, WayNodeRef[]>();
   const widthByWayId = new Map<number, number>();
   for (const way of data.ways.values()) {
@@ -659,8 +666,7 @@ export function buildRoadEdgeLines(
   }
   for (const way of data.ways.values()) {
     const hw = (way.tags.highway ?? '').trim().toLowerCase();
-    // Служебные проезды/парковки без разметки; краевые линии — на обычных улицах.
-    if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw) || hw === 'service') continue;
+    if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw) || (skipService && hw === 'service')) continue;
     if (skip?.has(way.id)) continue;
     const profile = roadProfileForWay(way.tags);
     if (!(profile.widthM > 0)) continue;
@@ -689,20 +695,79 @@ export function buildRoadEdgeLines(
     }
     if (geom.total - cursor > 1.2) pieces.push([cursor, geom.total]);
     if (merged.length === 0) pieces.push([0, geom.total]);
-    const edgeOffset = Math.max(0.15, profile.widthM / 2 - EDGE_LINE_INSET_M);
     for (const [s0, s1] of pieces) {
       const coords = subCoordsByDistance(geom, s0, s1);
       if (coords.length < 2) continue;
-      for (const side of [1, -1] as const) {
-        const line = offsetLineLonLat(coords, side * edgeOffset);
-        if (line.length < 2) continue;
-        features.push({
-          type: 'Feature',
-          geometry: { type: 'LineString', coordinates: line },
-          properties: { kind: 'edge', wayId: way.id, side },
-        });
-      }
+      callback({ way, profile, coords });
     }
   }
+}
+
+function edgeFeaturesForPiece(piece: RoadPiece): Feature<LineString>[] {
+  const out: Feature<LineString>[] = [];
+  const edgeOffset = Math.max(0.15, piece.profile.widthM / 2 - EDGE_LINE_INSET_M);
+  for (const side of [1, -1] as const) {
+    const line = offsetLineLonLat(piece.coords, side * edgeOffset);
+    if (line.length < 2) continue;
+    out.push({
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: line },
+      properties: { kind: 'edge', wayId: piece.way.id, side },
+    });
+  }
+  return out;
+}
+
+/** Тонкие сплошные краевые линии по обоим краям проезжей части, с разрывом на перекрёстках. */
+export function buildRoadEdgeLines(
+  data: OsmData,
+  options?: { skipWayIds?: ReadonlySet<number> },
+): Feature<LineString>[] {
+  const features: Feature<LineString>[] = [];
+  forEachRoadPiece(data, options, (piece) => {
+    features.push(...edgeFeaturesForPiece(piece));
+  });
+  return features;
+}
+
+/**
+ * Вся дорожная разметка проезжей части: краевые линии, осевая (одинарная/двойная сплошная)
+ * и пунктир между полосами. Все продольные линии рвутся на перекрёстках — не заходят
+ * на перекрёсток и не соединяют разметку разных улиц.
+ */
+export function buildRoadMarkings(
+  data: OsmData,
+  options?: { skipWayIds?: ReadonlySet<number> },
+): Feature<LineString>[] {
+  const features: Feature<LineString>[] = [];
+  forEachRoadPiece(data, options, (piece) => {
+    features.push(...edgeFeaturesForPiece(piece));
+    const { way, profile, coords } = piece;
+    if (!profile.hasMarkings) return;
+    if (profile.centerMarking === 'double') {
+      for (const side of [-1, 1]) {
+        features.push({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
+          properties: { kind: 'solid', lineOffset: side, wayId: way.id },
+        });
+      }
+    } else if (profile.centerMarking === 'single') {
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
+        properties: { kind: 'solid', lineOffset: 0, wayId: way.id },
+      });
+    }
+    for (const offsetM of profile.dashedOffsetsM) {
+      const line = offsetLineLonLat(coords, offsetM);
+      if (line.length < 2) continue;
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: line },
+        properties: { kind: 'dashed', wayId: way.id },
+      });
+    }
+  });
   return features;
 }

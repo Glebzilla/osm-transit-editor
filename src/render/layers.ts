@@ -5,7 +5,7 @@ import { distanceMeters, wayCoords } from '../osm/types';
 import type { TurnOption } from '../route/graph';
 import { isClosed, offsetLineLonLat, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
 import { pixelsPerMeterAtZoom18, roadProfileForWay } from '../roadStyle';
-import { buildRoadEdgeLines, buildTurnLaneArrows } from '../laneMarkings';
+import { buildRoadMarkings, buildTurnLaneArrows } from '../laneMarkings';
 import { getMapLang, localizedName, mapText } from '../maplang';
 import { elevateRouteLine, BRIDGE_RAMP_METERS } from './routeElevation';
 import { CURRENT_SEASON, type Season } from '../season';
@@ -2509,31 +2509,6 @@ export function updateData(
           level: osmLayerLevel(way.tags),
         };
         roads.features.push(feature);
-        if (profile.hasMarkings && feature.geometry.type === 'LineString') {
-          const coords = feature.geometry.coordinates as LonLat[];
-          if (profile.centerMarking === 'double') {
-            for (const side of [-1, 1]) {
-              roadMarkings.features.push({
-                type: 'Feature',
-                geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
-                properties: { kind: 'solid', lineOffset: side, wayId: way.id },
-              });
-            }
-          } else if (profile.centerMarking === 'single') {
-            roadMarkings.features.push({
-              type: 'Feature',
-              geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
-              properties: { kind: 'solid', lineOffset: 0, wayId: way.id },
-            });
-          }
-          for (const offsetM of profile.dashedOffsetsM) {
-            roadMarkings.features.push({
-              type: 'Feature',
-              geometry: { type: 'LineString', coordinates: offsetLineLonLat(coords, offsetM) },
-              properties: { kind: 'dashed', wayId: way.id },
-            });
-          }
-        }
         const dir = onewayDirection(way.tags);
         if (dir !== 0 && feature.geometry.type === 'LineString') {
           arrows.features.push(...onewayArrowFeatures(feature.geometry.coordinates as LonLat[], dir));
@@ -2767,9 +2742,9 @@ export function updateData(
   for (const arrow of buildTurnLaneArrows(data, { skipWayIds: elevatedWayIds, leftHandTraffic: !!options?.leftHandTraffic })) {
     roadMarkings.features.push(arrow);
   }
-  // Тонкие сплошные краевые линии по краям проезжей части (с разрывом на перекрёстках).
-  for (const edge of buildRoadEdgeLines(data, { skipWayIds: elevatedWayIds })) {
-    roadMarkings.features.push(edge);
+  // Продольная разметка (осевая, пунктир полос, краевые линии) — с разрывами на перекрёстках.
+  for (const marking of buildRoadMarkings(data, { skipWayIds: elevatedWayIds })) {
+    roadMarkings.features.push(marking);
   }
   setData(map, 'road-markings', roadMarkings);
   setData(map, 'roads', roads);
