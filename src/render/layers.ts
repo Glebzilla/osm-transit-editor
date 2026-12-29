@@ -2743,7 +2743,7 @@ export function updateData(
     roadMarkings.features.push(arrow);
   }
   // Продольная разметка (осевая, пунктир полос, краевые линии) — с разрывами на перекрёстках.
-  for (const marking of buildRoadMarkings(data, { skipWayIds: elevatedWayIds })) {
+  for (const marking of buildRoadMarkings(data, { skipWayIds: elevatedWayIds, leftHandTraffic: !!options?.leftHandTraffic })) {
     roadMarkings.features.push(marking);
   }
   setData(map, 'road-markings', roadMarkings);

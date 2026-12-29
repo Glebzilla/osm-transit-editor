@@ -731,20 +731,49 @@ export function buildRoadEdgeLines(
 }
 
 /**
+ * Двойная сплошная осевая полагается только там, где поворот через ось запрещён:
+ * для правостороннего движения — only_right_turn / no_left_turn / no_u_turn / only_straight_on,
+ * для левостороннего — зеркальные only_left_turn / no_right_turn / no_u_turn / only_straight_on.
+ * Возвращает id way, на которых нужно оставить двойную сплошную.
+ */
+function collectDoubleSolidWayIds(data: OsmData, leftHandTraffic: boolean): Set<number> {
+  const crossingBanned = leftHandTraffic
+    ? new Set(['only_left_turn', 'no_right_turn', 'no_u_turn', 'only_straight_on'])
+    : new Set(['only_right_turn', 'no_left_turn', 'no_u_turn', 'only_straight_on']);
+  const out = new Set<number>();
+  for (const rel of data.relations.values()) {
+    const type = (rel.tags.type ?? '').trim().toLowerCase();
+    if (type !== 'restriction' && !type.startsWith('restriction:')) continue;
+    const values: string[] = [];
+    if (rel.tags.restriction) values.push(rel.tags.restriction.trim().toLowerCase());
+    for (const [key, value] of Object.entries(rel.tags)) {
+      if (key.startsWith('restriction:') && value) values.push(value.trim().toLowerCase());
+    }
+    if (!values.some((value) => crossingBanned.has(value))) continue;
+    const from = rel.members.find((member) => member.type === 'way' && member.role === 'from');
+    if (from) out.add(from.ref);
+  }
+  return out;
+}
+
+/**
  * Вся дорожная разметка проезжей части: краевые линии, осевая (одинарная/двойная сплошная)
  * и пунктир между полосами. Все продольные линии рвутся на перекрёстках — не заходят
- * на перекрёсток и не соединяют разметку разных улиц.
+ * на перекрёсток и не соединяют разметку разных улиц. Двойная сплошная остаётся только
+ * там, где поворот через ось запрещён рестрикшеном; в остальных местах — одинарная.
  */
 export function buildRoadMarkings(
   data: OsmData,
-  options?: { skipWayIds?: ReadonlySet<number> },
+  options?: { skipWayIds?: ReadonlySet<number>; leftHandTraffic?: boolean },
 ): Feature<LineString>[] {
   const features: Feature<LineString>[] = [];
+  const doubleSolidWayIds = collectDoubleSolidWayIds(data, !!options?.leftHandTraffic);
   forEachRoadPiece(data, options, (piece) => {
     features.push(...edgeFeaturesForPiece(piece));
     const { way, profile, coords } = piece;
     if (!profile.hasMarkings) return;
-    if (profile.centerMarking === 'double') {
+    const wantDouble = profile.centerMarking === 'double' && doubleSolidWayIds.has(way.id);
+    if (wantDouble) {
       for (const side of [-1, 1]) {
         features.push({
           type: 'Feature',
@@ -752,7 +781,8 @@ export function buildRoadMarkings(
           properties: { kind: 'solid', lineOffset: side, wayId: way.id },
         });
       }
-    } else if (profile.centerMarking === 'single') {
+    } else if (profile.centerMarking === 'double' || profile.centerMarking === 'single') {
+      // Без запрета поворота через ось — обычная одинарная сплошная, а не двойная.
       features.push({
         type: 'Feature',
         geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
