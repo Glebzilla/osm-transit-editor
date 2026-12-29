@@ -634,17 +634,77 @@ function junctionBreakHalfWidth(
   return Math.max(EDGE_LINE_MIN_GAP_M, Math.min(EDGE_LINE_MAX_GAP_M, maxHalf + 1.2));
 }
 
-interface RoadPiece {
+interface RoadWayPieces {
   way: OsmWay;
   profile: RoadProfile;
-  coords: LonLat[];
+  /** Куски вне всех перекрёстков: для краевых линий и пунктира между полосами. */
+  pieces: LonLat[][];
+  /** Куски для осевой: на перекрёстках с запретом поворота с этого way осевая не рвётся. */
+  centerPieces: LonLat[][];
 }
 
-/** Разбить way на куски вне перекрёстков (разрывы — на ширину примыкающих улиц). */
-function forEachRoadPiece(
+function mergeIntervals(breaks: Array<[number, number]>): Array<[number, number]> {
+  breaks.sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const b of breaks) {
+    const last = merged[merged.length - 1];
+    if (last && b[0] <= last[1] + 0.01) last[1] = Math.max(last[1], b[1]);
+    else merged.push([b[0], b[1]]);
+  }
+  return merged;
+}
+
+function piecesFromBreaks(geom: WayGeometry, breaks: Array<[number, number]>): LonLat[][] {
+  const pieces: LonLat[][] = [];
+  if (breaks.length === 0) {
+    const full = subCoordsByDistance(geom, 0, geom.total);
+    return full.length >= 2 ? [full] : [];
+  }
+  const merged = mergeIntervals(breaks);
+  let cursor = 0;
+  for (const [b0, b1] of merged) {
+    if (b0 - cursor > 1.2) {
+      const coords = subCoordsByDistance(geom, cursor, b0);
+      if (coords.length >= 2) pieces.push(coords);
+    }
+    cursor = Math.max(cursor, b1);
+  }
+  if (geom.total - cursor > 1.2) {
+    const coords = subCoordsByDistance(geom, cursor, geom.total);
+    if (coords.length >= 2) pieces.push(coords);
+  }
+  return pieces;
+}
+
+/** Узлы via, через которые с данного way действует turn restriction (запрет поворота). */
+function collectRestrictionViaNodes(data: OsmData): Map<number, Set<number>> {
+  const out = new Map<number, Set<number>>();
+  for (const rel of data.relations.values()) {
+    const type = (rel.tags.type ?? '').trim().toLowerCase();
+    if (type !== 'restriction' && !type.startsWith('restriction:')) continue;
+    let hasRestriction = !!(rel.tags.restriction ?? '').trim();
+    if (!hasRestriction) {
+      for (const key of Object.keys(rel.tags)) {
+        if (key.startsWith('restriction:') && (rel.tags[key] ?? '').trim()) { hasRestriction = true; break; }
+      }
+    }
+    if (!hasRestriction) continue;
+    const from = rel.members.find((member) => member.type === 'way' && member.role === 'from');
+    if (!from) continue;
+    const viaNodes = rel.members.filter((member) => member.type === 'node' && member.role === 'via');
+    if (viaNodes.length === 0) continue;
+    let nodes = out.get(from.ref);
+    if (!nodes) { nodes = new Set(); out.set(from.ref, nodes); }
+    for (const via of viaNodes) nodes.add(via.ref);
+  }
+  return out;
+}
+
+/** Разбить way на куски вне перекрёстков; осевая учитывает запреты поворота на узлах. */
+function forEachRoadWay(
   data: OsmData,
   options: { skipWayIds?: ReadonlySet<number>; skipService?: boolean } | undefined,
-  callback: (piece: RoadPiece) => void,
+  callback: (wayPieces: RoadWayPieces) => void,
 ): void {
   const skip = options?.skipWayIds;
   const skipService = options?.skipService !== false;
@@ -664,6 +724,7 @@ function forEachRoadPiece(
       refs.push({ way, index: i });
     }
   }
+  const restrictionViaNodes = collectRestrictionViaNodes(data);
   for (const way of data.ways.values()) {
     const hw = (way.tags.highway ?? '').trim().toLowerCase();
     if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw) || (skipService && hw === 'service')) continue;
@@ -672,48 +733,40 @@ function forEachRoadPiece(
     if (!(profile.widthM > 0)) continue;
     const geom = buildWayGeometry(way, data);
     if (!geom) continue;
-    const breaks: Array<[number, number]> = [];
+    const allBreaks: Array<[number, number]> = [];
+    const centerBreaks: Array<[number, number]> = [];
+    const keepCenterAt = restrictionViaNodes.get(way.id);
     for (let i = 0; i < way.nodes.length; i++) {
       const node = geom.nodes[i];
       if (!node) continue;
       const half = junctionBreakHalfWidth(way, i, node, waysAtNode, data, geom.kx, geom.ky, widthByWayId);
       if (half <= 0) continue;
-      breaks.push([Math.max(0, geom.cum[i] - half), Math.min(geom.total, geom.cum[i] + half)]);
+      const interval: [number, number] = [Math.max(0, geom.cum[i] - half), Math.min(geom.total, geom.cum[i] + half)];
+      allBreaks.push(interval);
+      if (!keepCenterAt?.has(node.id)) centerBreaks.push(interval);
     }
-    breaks.sort((a, b) => a[0] - b[0]);
-    const merged: Array<[number, number]> = [];
-    for (const b of breaks) {
-      const last = merged[merged.length - 1];
-      if (last && b[0] <= last[1] + 0.01) last[1] = Math.max(last[1], b[1]);
-      else merged.push([b[0], b[1]]);
-    }
-    const pieces: Array<[number, number]> = [];
-    let cursor = 0;
-    for (const [b0, b1] of merged) {
-      if (b0 - cursor > 1.2) pieces.push([cursor, b0]);
-      cursor = Math.max(cursor, b1);
-    }
-    if (geom.total - cursor > 1.2) pieces.push([cursor, geom.total]);
-    if (merged.length === 0) pieces.push([0, geom.total]);
-    for (const [s0, s1] of pieces) {
-      const coords = subCoordsByDistance(geom, s0, s1);
-      if (coords.length < 2) continue;
-      callback({ way, profile, coords });
-    }
+    callback({
+      way,
+      profile,
+      pieces: piecesFromBreaks(geom, allBreaks),
+      centerPieces: piecesFromBreaks(geom, centerBreaks),
+    });
   }
 }
 
-function edgeFeaturesForPiece(piece: RoadPiece): Feature<LineString>[] {
+function edgeFeaturesForPieces(wayId: number, profile: RoadProfile, pieces: LonLat[][]): Feature<LineString>[] {
   const out: Feature<LineString>[] = [];
-  const edgeOffset = Math.max(0.15, piece.profile.widthM / 2 - EDGE_LINE_INSET_M);
-  for (const side of [1, -1] as const) {
-    const line = offsetLineLonLat(piece.coords, side * edgeOffset);
-    if (line.length < 2) continue;
-    out.push({
-      type: 'Feature',
-      geometry: { type: 'LineString', coordinates: line },
-      properties: { kind: 'edge', wayId: piece.way.id, side },
-    });
+  const edgeOffset = Math.max(0.15, profile.widthM / 2 - EDGE_LINE_INSET_M);
+  for (const coords of pieces) {
+    for (const side of [1, -1] as const) {
+      const line = offsetLineLonLat(coords, side * edgeOffset);
+      if (line.length < 2) continue;
+      out.push({
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: line },
+        properties: { kind: 'edge', wayId, side },
+      });
+    }
   }
   return out;
 }
@@ -724,79 +777,55 @@ export function buildRoadEdgeLines(
   options?: { skipWayIds?: ReadonlySet<number> },
 ): Feature<LineString>[] {
   const features: Feature<LineString>[] = [];
-  forEachRoadPiece(data, options, (piece) => {
-    features.push(...edgeFeaturesForPiece(piece));
+  forEachRoadWay(data, options, ({ way, profile, pieces }) => {
+    features.push(...edgeFeaturesForPieces(way.id, profile, pieces));
   });
   return features;
 }
 
 /**
- * Двойная сплошная осевая полагается только там, где поворот через ось запрещён:
- * для правостороннего движения — only_right_turn / no_left_turn / no_u_turn / only_straight_on,
- * для левостороннего — зеркальные only_left_turn / no_right_turn / no_u_turn / only_straight_on.
- * Возвращает id way, на которых нужно оставить двойную сплошную.
- */
-function collectDoubleSolidWayIds(data: OsmData, leftHandTraffic: boolean): Set<number> {
-  const crossingBanned = leftHandTraffic
-    ? new Set(['only_left_turn', 'no_right_turn', 'no_u_turn', 'only_straight_on'])
-    : new Set(['only_right_turn', 'no_left_turn', 'no_u_turn', 'only_straight_on']);
-  const out = new Set<number>();
-  for (const rel of data.relations.values()) {
-    const type = (rel.tags.type ?? '').trim().toLowerCase();
-    if (type !== 'restriction' && !type.startsWith('restriction:')) continue;
-    const values: string[] = [];
-    if (rel.tags.restriction) values.push(rel.tags.restriction.trim().toLowerCase());
-    for (const [key, value] of Object.entries(rel.tags)) {
-      if (key.startsWith('restriction:') && value) values.push(value.trim().toLowerCase());
-    }
-    if (!values.some((value) => crossingBanned.has(value))) continue;
-    const from = rel.members.find((member) => member.type === 'way' && member.role === 'from');
-    if (from) out.add(from.ref);
-  }
-  return out;
-}
-
-/**
  * Вся дорожная разметка проезжей части: краевые линии, осевая (одинарная/двойная сплошная)
- * и пунктир между полосами. Все продольные линии рвутся на перекрёстках — не заходят
- * на перекрёсток и не соединяют разметку разных улиц. Двойная сплошная остаётся только
- * там, где поворот через ось запрещён рестрикшеном; в остальных местах — одинарная.
+ * и пунктир между полосами. Двойная сплошная остаётся на дорогах, где она и была
+ * (tertiary и выше, двусторонние). Пунктир полос и краевые линии рвутся на всех
+ * перекрёстках; осевая сплошная/двойная не рвётся на перекрёстке, если с этого way
+ * через узел действует turn restriction (запрет поворота), и рвётся, если запрета нет.
  */
 export function buildRoadMarkings(
   data: OsmData,
-  options?: { skipWayIds?: ReadonlySet<number>; leftHandTraffic?: boolean },
+  options?: { skipWayIds?: ReadonlySet<number> },
 ): Feature<LineString>[] {
   const features: Feature<LineString>[] = [];
-  const doubleSolidWayIds = collectDoubleSolidWayIds(data, !!options?.leftHandTraffic);
-  forEachRoadPiece(data, options, (piece) => {
-    features.push(...edgeFeaturesForPiece(piece));
-    const { way, profile, coords } = piece;
-    if (!profile.hasMarkings) return;
-    const wantDouble = profile.centerMarking === 'double' && doubleSolidWayIds.has(way.id);
-    if (wantDouble) {
-      for (const side of [-1, 1]) {
-        features.push({
-          type: 'Feature',
-          geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
-          properties: { kind: 'solid', lineOffset: side, wayId: way.id },
-        });
+  forEachRoadWay(data, options, ({ way, profile, pieces, centerPieces }) => {
+    features.push(...edgeFeaturesForPieces(way.id, profile, pieces));
+    if (profile.hasMarkings) {
+      for (const offsetM of profile.dashedOffsetsM) {
+        for (const coords of pieces) {
+          const line = offsetLineLonLat(coords, offsetM);
+          if (line.length < 2) continue;
+          features.push({
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: line },
+            properties: { kind: 'dashed', wayId: way.id },
+          });
+        }
       }
-    } else if (profile.centerMarking === 'double' || profile.centerMarking === 'single') {
-      // Без запрета поворота через ось — обычная одинарная сплошная, а не двойная.
-      features.push({
-        type: 'Feature',
-        geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
-        properties: { kind: 'solid', lineOffset: 0, wayId: way.id },
-      });
-    }
-    for (const offsetM of profile.dashedOffsetsM) {
-      const line = offsetLineLonLat(coords, offsetM);
-      if (line.length < 2) continue;
-      features.push({
-        type: 'Feature',
-        geometry: { type: 'LineString', coordinates: line },
-        properties: { kind: 'dashed', wayId: way.id },
-      });
+      for (const coords of centerPieces) {
+        if (profile.centerMarking === 'double') {
+          for (const side of [-1, 1]) {
+            features.push({
+              type: 'Feature',
+              geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
+              properties: { kind: 'solid', lineOffset: side, wayId: way.id },
+            });
+          }
+        } else if (profile.centerMarking === 'single') {
+          features.push({
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
+            properties: { kind: 'solid', lineOffset: 0, wayId: way.id },
+          });
+        }
+      }
     }
   });
   return features;
