@@ -28103,11 +28103,10 @@ function syncWorldSky(): void {
   // То же процедурное небо с облаками, что и в виде «За рулём», теперь работает во всём 3D-режиме.
   const skyOn = !use2D;
   setDriverSkyActive(skyOn);
-  // В «Топокарте» пустые участки должны быть цветом бумаги, а не небом; небо оставляем
-  // только за тёмной векторной подложкой.
-  const skyBackground = skyOn && basemapEffective !== 'topo';
+  // Пустые участки не должны просвечивать небом: фон векторной/топографической подложки
+  // всегда непрозрачный (небо остаётся только за растровыми спутником/OSM, где фон скрыт).
   if (map.getLayer('vector-bg')) {
-    try { map.setPaintProperty('vector-bg', 'background-opacity', skyBackground ? 0 : 1); } catch { /* не критично */ }
+    try { map.setPaintProperty('vector-bg', 'background-opacity', 1); } catch { /* не критично */ }
   }
 }
 function syncDriverViewLayers(): void {

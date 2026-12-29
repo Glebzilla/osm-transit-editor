@@ -2100,10 +2100,10 @@ export function setBasemapMode(map: MapLibreMap, mode: 'satellite' | 'vector' | 
   setVis('global-water', vector);
   setVis('global-boundary', vector);
   applyTopoPaint(map, topo);
-  // В 3D фон стиля «Топокарта» должен быть непрозрачным (цвет бумаги), иначе в пустых
-  // областях сквозь него просвечивает небо. В тёмном векторном стиле фон прозрачный.
+  // Фон векторной и топографической подложки всегда непрозрачный: в пустых местах
+  // (вне загруженных полигонов/тайлов) не должно просвечивать небо.
   if (map.getLayer('vector-bg')) {
-    try { map.setPaintProperty('vector-bg', 'background-opacity', topo ? 1 : 0); } catch { /* ignore */ }
+    try { map.setPaintProperty('vector-bg', 'background-opacity', 1); } catch { /* ignore */ }
   }
   if (!topo) {
     if (map.getLayer('buildings-fill')) {
