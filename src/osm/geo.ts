@@ -334,10 +334,14 @@ export function routeLaneOffsetMeters(
   const lane = Math.max(0, Number.isFinite(laneIndex) ? Math.floor(laneIndex) : 0);
   const total = Math.max(lane + 1, Number.isFinite(laneCount) ? Math.floor(laneCount!) : lane + 1);
   const side = leftHandTraffic ? -1 : 1;
-  const fallbackBaseM = 1.8;
-  const fallbackStepM = 2.2;
   if (!(roadWidthM > 0) || !(laneWidthM > 0)) {
-    return side * (fallbackBaseM + lane * fallbackStepM);
+    // Не-дороги (рельсы, тропы) без ширины полотна: компактный симметричный пучок
+    // вокруг оси, а не разнесение на десятки метров при большом числе маршрутов.
+    const count = Math.max(1, Number.isFinite(laneCount) ? Math.floor(laneCount!) : lane + 1);
+    if (count <= 1) return 0;
+    const step = Math.min(0.8, 4.2 / Math.max(1, count - 1));
+    const centered = lane - (count - 1) / 2;
+    return side * centered * step;
   }
   // Линии лежат плотной группой от самого края проезжей части (правого, либо левого
   // при левостороннем движении), а не по центрам полос. Шаг — четверть полосы,
@@ -541,7 +545,12 @@ export function isStopRole(role: string): boolean {
   return role === 'stop' || role === 'stop_entry_only' || role === 'stop_exit_only';
 }
 
-export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail' | 'subway' | 'bicycle' | 'foot' | 'horse' | 'ski';
+export type RouteMode = 'bus' | 'tram' | 'trolleybus' | 'rail' | 'suburban' | 'long_distance' | 'subway' | 'bicycle' | 'foot' | 'horse' | 'ski';
+
+/** Рельсовый (ЖД/электричка) режим маршрута в любом из вариантов. */
+export function isRailMode(mode: RouteMode | null | undefined): boolean {
+  return mode === 'rail' || mode === 'suburban' || mode === 'long_distance';
+}
 
 export interface RouteGroup {
   key: string;
@@ -584,15 +593,47 @@ function routeTokenMode(token: string): RouteMode | null {
 }
 
 /**
- * Режим маршрута: ОТ (bus, tram, trolleybus, rail) и остальные показываемые
- * маршруты (bicycle, foot, horse); null — неизвестный/непоказываемый тип.
+ * Разделить ЖД-маршруты на пригородные и дальнего следования по тегам.
+ * Основные признаки: service=regional/commuter/suburban/local vs service=long_distance/
+ * international/night/sleeper, passenger=..., а также название/оператор/ref (запасной вариант).
+ */
+function classifyRailRoute(token: string, tags: Record<string, string>): RouteMode {
+  if (token === 'light_rail' || token === 'monorail' || token === 'narrow_gauge') return 'suburban';
+  const service = (tags.service ?? '').trim().toLowerCase();
+  const passenger = (tags.passenger ?? '').trim().toLowerCase();
+  const longSet = new Set(['long_distance', 'long-distance', 'international', 'night', 'sleeper', 'car_shuttle', 'charter', 'tourism']);
+  const suburbanSet = new Set(['regional', 'commuter', 'suburban', 'local', 'short_distance', 'short-distance']);
+  if (longSet.has(service) || longSet.has(passenger)) return 'long_distance';
+  if (suburbanSet.has(service) || suburbanSet.has(passenger)) return 'suburban';
+  const text = [tags.name, tags.ref, tags.operator, tags.network, tags.description, tags.route]
+    .filter(Boolean).join(' ').toLowerCase();
+  if (/пригород|электричк|электропоезд|\bмцд\b|цппк|мтппк|рэк|suburban|commuter|regional|s-bahn|sbahn|\brer\b|cercan|pendel|regio/.test(text)) {
+    return 'suburban';
+  }
+  if (/скорый|пассажирск|дальн|международ|поезд\s*№|long[ _-]?distance|intercity|eurostar|\btgv\b|\bice\b|frecciarossa|nightjet|amtrak|railjet|итальянск|сапсан|стрела/.test(text)) {
+    return 'long_distance';
+  }
+  // Российские номера дальних поездов: 001Э, 104В, 380Э (до 3 цифр + буква);
+  // пригородные электрички обычно 4 цифры (6336).
+  const ref = (tags.ref ?? '').trim();
+  if (/^\d{1,3}[a-zа-я]$/i.test(ref)) return 'long_distance';
+  if (/^\d{4}$/.test(ref)) return 'suburban';
+  return 'suburban';
+}
+
+/**
+ * Режим маршрута: ОТ (bus, tram, trolleybus, suburban, long_distance, subway) и остальные
+ * показываемые маршруты (bicycle, foot, horse, ski); null — неизвестный/непоказываемый тип.
  * Значение route может быть составным через «;» (например, foot;hiking).
  */
 export function routeMode(relation: OsmRelation): RouteMode | null {
   const raw = relation.tags.route ?? '';
   for (const part of raw.split(';')) {
-    const mode = routeTokenMode(part.trim().toLowerCase());
-    if (mode) return mode;
+    const token = part.trim().toLowerCase();
+    const mode = routeTokenMode(token);
+    if (!mode) continue;
+    if (mode === 'rail') return classifyRailRoute(token, relation.tags ?? {});
+    return mode;
   }
   return null;
 }
@@ -607,7 +648,9 @@ export function routeModeLabel(mode: RouteMode): string {
   switch (mode) {
     case 'tram': return 'Т';
     case 'trolleybus': return 'Тб';
-    case 'rail': return 'ЖД';
+    case 'suburban': return 'Э';
+    case 'rail':
+    case 'long_distance': return 'ЖД';
     case 'subway': return 'М';
     case 'bicycle': return 'В';
     case 'foot': return 'П';
@@ -695,7 +738,7 @@ function relationRailElectrified(relation: OsmRelation, data: OsmData): boolean 
  * - паровоз (10 вагонов) — только явные паровозные/ретро-маршруты (паровоз, steam, ретро-поезд, traction=steam/railway=steam).
  */
 export function railTrainKind(group: RouteGroup, data: OsmData): RailTrainKind | null {
-  if (group.mode !== 'rail') return null;
+  if (!isRailMode(group.mode)) return null;
   const tags = group.relation.tags;
   const routeTokens = (tags.route ?? '').toLowerCase().split(';').map((part) => part.trim());
   const text = [tags.name, tags.ref, tags.from, tags.to, tags.operator, tags.network, tags.route, tags.description]
@@ -714,8 +757,8 @@ export function railTrainKind(group: RouteGroup, data: OsmData): RailTrainKind |
   const explicitDiesel = /дизел|тепловоз|diesel|рельсовый автобус|railbus|демихов|др1|ра1|ра2|ра3/.test(text)
     || traction === 'diesel' || tags.diesel === 'yes';
   if (explicitDiesel) return 'train-diesel';
-  const electricText = /электропоезд|электричк|electric[ -]?train|elektrichka|мцд|s-bahn|s bahn/.test(text);
-  const suburban = /suburban|commuter|пригород|пасс.? ?поезд|электричк|электропоезд|elektrichka|electric[ -]?train|мцд|s-bahn|s bahn/.test(text)
+  const electricText = group.mode === 'suburban' || /электропоезд|электричк|electric[ -]?train|elektrichka|мцд|s-bahn|s bahn/.test(text);
+  const suburban = group.mode === 'suburban' || /suburban|commuter|пригород|пасс.? ?поезд|электричк|электропоезд|elektrichka|electric[ -]?train|мцд|s-bahn|s bahn/.test(text)
     || /suburban|commuter/.test((tags.passenger ?? '').toLowerCase())
     || /suburban|commuter/.test((tags.service ?? '').toLowerCase());
   if (electricText) return 'electric-train';

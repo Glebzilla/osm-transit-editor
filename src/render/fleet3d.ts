@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
 import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
-import { railTrainKind, routeLinesDetailed, type RailTrainKind, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
+import { isRailMode, railTrainKind, routeLinesDetailed, type RailTrainKind, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
 import { elevateRouteLine } from './routeElevation';
 import { getVehicleProjection, normalizeProjectionKind, PROJECTION_SURFACE_LIFT, projectionOpacityForDepth } from './vehicleProjection';
 import { liveryForGroup, type VehicleLivery } from './livery';
@@ -113,7 +113,7 @@ function figureKindFor(group: RouteGroup, index: number): FigureKind {
 function vehicleKindForGroup(group: RouteGroup, index: number, railKind?: RailTrainKind | null): VehicleKind {
   if (group.mode === 'tram') return 'tram';
   if (group.mode === 'trolleybus') return 'trolleybus';
-  if (group.mode === 'rail') return railKind ?? 'rail';
+  if (isRailMode(group.mode)) return railKind ?? 'rail';
   if (group.mode === 'subway') return 'subway';
   if (group.mode === 'bicycle' || group.mode === 'foot' || group.mode === 'horse' || group.mode === 'ski') {
     return figureKindFor(group, index);
@@ -1319,13 +1319,13 @@ export class Fleet3DLayer implements CustomLayerInterface {
         group.relation.tags.network ?? '', group.relation.tags.operator ?? '',
         osmColors.join(','), (group.bulbColors ?? []).join('|'),
         livery.body, livery.roof ?? '', lineCount, points, Math.round(length),
-        group.mode === 'rail' ? railTrainKind(group, data) ?? '' : '', elevationKey,
+        isRailMode(group.mode) ? railTrainKind(group, data) ?? '' : '', elevationKey,
         stopPointsAll.length + ':' + stopHash,
         (best?.segmentOneway ?? []).map((flag) => flag ? '1' : '0').join(''),
         (best?.segmentRoadWidthM ?? []).map((w) => Math.round(w * 10)).join(','),
       ].join(':'));
       if (best && best.length >= MIN_PATH_METERS && elevatedCoords && elevations) {
-        const railKind = group.mode === 'rail' ? railTrainKind(group, data) : null;
+        const railKind = isRailMode(group.mode) ? railTrainKind(group, data) : null;
         candidates.push({ group, coords: elevatedCoords, elevations, segmentOneway: elevatedOneway, segmentRoadWidthM: elevatedRoadWidthM, segmentLaneWidthM: elevatedLaneWidthM, length: best.length, livery, railKind, stops: stopPointsAll });
       }
     }

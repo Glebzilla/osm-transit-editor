@@ -1,6 +1,6 @@
 import type { LonLat, OsmData, OsmRelation } from '../osm/types';
 import { distanceMeters } from '../osm/types';
-import { routeMode } from '../osm/geo';
+import { isRailMode, routeMode } from '../osm/geo';
 
 const ROAD_HIGHWAYS = new Set([
   'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
@@ -93,7 +93,7 @@ export interface GapRepairPath {
  */
 export function findGapConnectorWays(data: OsmData, relation: OsmRelation, gap: GapRepairTarget): GapRepairPath | null {
   const mode = routeMode(relation);
-  const railMode = mode === 'tram' || mode === 'rail' || mode === 'subway';
+  const railMode = mode === 'tram' || isRailMode(mode) || mode === 'subway';
   const existingWays = new Set<number>();
   for (const member of relation.members) {
     if (member.type === 'way') existingWays.add(member.ref);

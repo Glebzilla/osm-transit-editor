@@ -1,4 +1,4 @@
-import type { RouteGroup } from '../osm/geo';
+import { isRailMode, type RouteGroup } from '../osm/geo';
 import type { LonLat } from '../osm/types';
 
 /**
@@ -261,7 +261,7 @@ function liveryModeFor(group: RouteGroup): LiveryMode | null {
   if (group.mode === 'trolleybus') return 'trolleybus';
   if (group.mode === 'tram') return 'tram';
   if (group.mode === 'subway') return 'subway';
-  if (group.mode === 'rail') {
+  if (isRailMode(group.mode)) {
     const raw = (group.relation.tags.route ?? '').toLowerCase();
     const parts = raw.split(';').map((part) => part.trim());
     return parts.includes('subway') ? 'subway' : 'rail';

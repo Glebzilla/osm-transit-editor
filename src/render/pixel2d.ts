@@ -1,7 +1,7 @@
 import type { LonLat, OsmData, OsmRelation } from '../osm/types';
 import { localizedName } from '../maplang';
 import { distanceMeters, wayCoords } from '../osm/types';
-import { assignRouteLanes, MAX_ROUTE_LANES, railTrainKind, routeLines, routeLinesDetailed, type RailTrainKind, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
+import { assignRouteLanes, isRailMode, MAX_ROUTE_LANES, railTrainKind, routeLines, routeLinesDetailed, type RailTrainKind, type RouteGroup, type RouteLineDetailed } from '../osm/geo';
 import { liveryForGroup } from './livery';
 import type { Map2D } from './map2d';
 
@@ -836,15 +836,16 @@ export class PixelFleetLayer {
       if (total < 30) continue;
       const count = total > 3500 ? 2 : 1;
       const mode = group.mode;
-      const baseSpeed = mode === 'rail' || mode === 'subway' ? 20 : mode === 'tram' ? 15 : 16;
+      const railGroup = isRailMode(mode);
+      const baseSpeed = railGroup || mode === 'subway' ? 20 : mode === 'tram' ? 15 : 16;
       const livery = liveryForGroup(group, line[Math.floor(line.length / 2)]);
       const roof = livery.roof ?? livery.body;
       const transitKind: TransitSpriteKind = mode === 'trolleybus' ? 'trolleybus'
         : mode === 'tram' ? 'tram'
-          : mode === 'rail' ? 'rail'
+          : railGroup ? 'rail'
             : isElectricBusGroup2D(group) ? 'ebus' : 'bus';
       // Метро в 2D — бледная (полупрозрачная) версия электрички; в 3D оно выпрыгивает из-под земли.
-      const railKind = group.mode === 'rail' ? railTrainKind(group, data)
+      const railKind = railGroup ? railTrainKind(group, data)
         : group.mode === 'subway' ? 'electric-train' : null;
       // Для ЖД-составов на втором вагоне — только настоящий номер (ref), без длинного названия.
       const ref = String(group.ref || (railKind ? '' : group.label) || '').trim();
