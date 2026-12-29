@@ -1,6 +1,7 @@
 import type { Feature, FeatureCollection, LineString, MultiLineString, Point, Polygon } from 'geojson';
 import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './types';
 import { distanceMeters, wayCoords } from './types';
+import { roadProfileForWay } from '../roadStyle';
 
 export interface RouteInfo {
   id: number;
@@ -79,6 +80,9 @@ export interface RouteLineDetailed {
   segmentLevels: number[];
   /** Односторонний ли way у каждого отрезка (true — oneway, смещать модельки не нужно). */
   segmentOneway: boolean[];
+  /** Ширина проезжей части (м) и ширина полосы (м) для каждого отрезка — для правой крайней полосы. */
+  segmentRoadWidthM: number[];
+  segmentLaneWidthM: number[];
 }
 
 /** Является ли way односторонним по тегам OSM (включая неявные oneway). */
@@ -97,12 +101,21 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
   let currentCoords: LonLat[] = [];
   let currentLevels: number[] = [];
   let currentOneway: boolean[] = [];
+  let currentRoadWidthM: number[] = [];
+  let currentLaneWidthM: number[] = [];
 
   const flush = () => {
-    if (currentCoords.length > 1) lines.push({ coords: currentCoords, segmentLevels: currentLevels, segmentOneway: currentOneway });
+    if (currentCoords.length > 1) {
+      lines.push({
+        coords: currentCoords, segmentLevels: currentLevels, segmentOneway: currentOneway,
+        segmentRoadWidthM: currentRoadWidthM, segmentLaneWidthM: currentLaneWidthM,
+      });
+    }
     currentCoords = [];
     currentLevels = [];
     currentOneway = [];
+    currentRoadWidthM = [];
+    currentLaneWidthM = [];
   };
 
   const firstStop = relation.members.find((member) =>
@@ -137,6 +150,9 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
 
     const level = wayElevationLevel(way.tags);
     const oneway = isOneWayRoadTags(way.tags);
+    const roadProfile = way.tags.highway ? roadProfileForWay(way.tags) : null;
+    const roadWidthM = roadProfile ? roadProfile.widthM : 0;
+    const laneWidthM = roadProfile ? roadProfile.laneWidthM : 0;
     for (const coord of coords) {
       if (currentCoords.length === 0) {
         currentCoords.push(coord);
@@ -144,6 +160,8 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
         currentCoords.push(coord);
         currentLevels.push(level);
         currentOneway.push(oneway);
+        currentRoadWidthM.push(roadWidthM);
+        currentLaneWidthM.push(laneWidthM);
       }
     }
   }

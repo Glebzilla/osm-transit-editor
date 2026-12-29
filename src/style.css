@@ -164,6 +164,7 @@ button:disabled { opacity: 0.5; cursor: wait; }
 .layer-chip .swatch.stops { background: #ff4d5e; }
 .layer-chip .swatch.routes { background: linear-gradient(135deg, #ff5e8a, #4ad6ff); }
 .layer-chip .swatch.foot { background: #9fe8ff; }
+.layer-chip .swatch.extras { background: linear-gradient(135deg, #ff3b30 0 33%, #ffcc00 33% 66%, #30d158 66% 100%); }
 
 footer {
   margin-top: 14px;

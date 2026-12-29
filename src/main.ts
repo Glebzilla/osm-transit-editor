@@ -18,6 +18,7 @@ import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
 import type { Xmas3DLayer } from './render/xmas3d';
 import type { BusExtrasLayer, VehicleKind } from './render/bus3d';
 import { Signals3DLayer } from './render/signals3d';
+import { TrafficFurniture3DLayer } from './render/trafficFurniture3d';
 import { Buildings3DLayer } from './render/buildings3d';
 import type { StreetSigns3DLayer } from './render/streetsigns3d';
 import type { StopAmenities3DLayer, AmenityPlatform } from './render/amenities3d';
@@ -435,6 +436,11 @@ const fleet3d = (pixelLayers ? pixelLayers.fleet : new modules3d!.fleet.Fleet3DL
 const xmas3d = (pixelLayers ? pixelLayers.xmas : new modules3d!.xmas.Xmas3DLayer()) as unknown as Xmas3DLayer;
 const bus3d = (pixelLayers ? pixelLayers.bus : new modules3d!.bus.BusExtrasLayer()) as unknown as BusExtrasLayer;
 const signals3d = new Signals3DLayer();
+// Объёмные светофоры и дорожные знаки в 3D (в 2D остаются плоские иконки).
+const furniture3d = use2D ? null : new TrafficFurniture3DLayer();
+// Общий выключатель дополнительных 3D-объектов (по умолчанию включены).
+let extras3DEnabled = true;
+let signalsRoadsVisible = true;
 // 3D-здания из OSM (генератор геометрии simple3d, ISC): показываем только в виде «За рулём» и только в 3D.
 const buildings3d: Buildings3DLayer | null = use2D ? null : new Buildings3DLayer();
 const streetSigns3d = (pixelLayers ? pixelLayers.streetSigns : new modules3d!.streetSigns.StreetSigns3DLayer()) as unknown as StreetSigns3DLayer;
@@ -516,18 +522,24 @@ let driverViewActive = false;
 function syncStopAmenitiesVisibility(): void {
   const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
   const layerOn = !chip || chip.classList.contains('active');
-  stopAmenities3d.setVisible((uiMode === 'stops' || driverViewActive) && layerOn);
+  stopAmenities3d.setVisible((uiMode === 'stops' || driverViewActive) && layerOn && (use2D || extras3DEnabled));
+}
+
+function syncTrafficFurnitureVisibility(): void {
+  furniture3d?.setVisible(signalsRoadsVisible && extras3DEnabled && !use2D);
 }
 
 /** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость слоёв signals-3d). */
 function setSignalsVisible(on: boolean): void {
+  signalsRoadsVisible = on;
   signals3d.setVisible(on);
+  syncTrafficFurnitureVisibility();
 }
 
 /** Указатели улиц: отдельный чип в «Данные», показываются только при записи/изменении маршрута. */
 let streetSignsEnabled = true;
 function applyStreetSignsVisibility(): void {
-  streetSigns3d.setVisible((driving || driverViewActive) && streetSignsEnabled);
+  streetSigns3d.setVisible((driving || driverViewActive) && streetSignsEnabled && (use2D || extras3DEnabled));
 }
 function setStreetSignsEnabled(on: boolean): void {
   streetSignsEnabled = on;
@@ -535,6 +547,22 @@ function setStreetSignsEnabled(on: boolean): void {
   button?.classList.toggle('active', on);
   button?.setAttribute('aria-pressed', String(on));
   applyStreetSignsVisibility();
+}
+
+/** Общий выключатель «всех торчащих штук»: светофоры/знаки, указатели улиц, фонари/вышки/растительность,
+ *  ёлки, обустройство остановок, полусферы и 3D-здания. Дороги, переходы и лежачие полицейские остаются. */
+function syncExtras3DVisibility(): void {
+  syncTrafficFurnitureVisibility();
+  applyStreetSignsVisibility();
+  syncStopAmenitiesVisibility();
+  flatSymbols.setExtrasHidden(!use2D && !extras3DEnabled);
+  syncXmasLayerVisibility();
+  stopDomes3d.setVisible(use2D || extras3DEnabled);
+  buildings3d?.setVisible(driverViewActive && extras3DEnabled);
+}
+function setExtras3DEnabled(on: boolean): void {
+  extras3DEnabled = on;
+  syncExtras3DVisibility();
 }
 
 // Экспериментальный режим Refined Public Transport (в обиходе PTv3): кнопка PTv3 в шапке.
@@ -932,9 +960,13 @@ function applyXmasVisible(on: boolean, persist: boolean): void {
       ? 'Зимний слой: ёлки, катки, лыжни — выключить/включить'
       : 'Зимний слой: показывается только зимой (декабрь–февраль)';
   }
-  xmas3d.setVisible(on);
+  syncXmasLayerVisibility();
+}
+function syncXmasLayerVisibility(): void {
+  const show = xmasEnabled && (use2D || extras3DEnabled);
+  xmas3d.setVisible(show);
   if (map.getLayer('xmas-3d')) {
-    map.setLayoutProperty('xmas-3d', 'visibility', on ? 'visible' : 'none');
+    map.setLayoutProperty('xmas-3d', 'visibility', show ? 'visible' : 'none');
   }
 }
 function setXmasEnabled(on: boolean): void {
@@ -12861,6 +12893,7 @@ function render(): void {
   updateRouteHit(map, data, drawGroups);
   xmas3d.setData(xmasPreviewData());
   signals3d.setData(data);
+  furniture3d?.setData(data);
   buildings3d?.setData(data);
   streetSigns3d.setData(data);
   flatSymbols.setData(data);
@@ -24020,6 +24053,7 @@ function flushPrefetchMedium(): void {
     // без полного render() (он пересобирает ещё маршруты/ёлку/парк и подвешивал кадр).
     streetSigns3d.setData(data);
     signals3d.setData(data);
+  furniture3d?.setData(data);
     prefetchHeavyPending = true;
     return;
   }
@@ -27485,6 +27519,9 @@ interface RouteRun {
   elevations: number[];
   /** 1 — двусторонний участок дороги (не oneway): модель едет по своей стороне, а не по центру. */
   segmentTwoWay?: Uint8Array;
+  /** Ширина проезжей части и полосы (м) для каждого отрезка. */
+  segmentRoadWidthM?: number[];
+  segmentLaneWidthM?: number[];
   total: number;
   stops: RunStop[];
   distance: number;
@@ -27832,6 +27869,8 @@ function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
     if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
   } else if (group === 'signs') {
     setStreetSignsEnabled(on);
+  } else if (group === 'extras') {
+    setExtras3DEnabled(on);
   } else {
     setGroupVisibility(map, group, on);
     bridges3d?.setGroupVisible(group, on);
@@ -28024,7 +28063,7 @@ function syncDriverViewLayers(): void {
   (stopAmenities3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   (stopDomes3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   signals3d.setDriverRealScale(active);
-  buildings3d?.setVisible(active);
+  buildings3d?.setVisible(active && extras3DEnabled);
   if (active) {
     const chips: Record<string, boolean> = {};
     for (const group of DRIVER_FORCED_CHIPS) {
@@ -28381,6 +28420,8 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
   const teleports: number[] = [];
   const elevations: number[] = [];
   const segmentTwoWay: number[] = [];
+  const segmentRoadWidthM: number[] = [];
+  const segmentLaneWidthM: number[] = [];
   let total = 0;
   for (let li = 0; li < ordered.length; li++) {
     const elevated = elevateRouteLine(ordered[li].coords, ordered[li].segmentLevels);
@@ -28392,6 +28433,8 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
         total += distanceMeters(line[p - 1], line[p]);
         const src = elevated.segmentSources?.[p - 1] ?? (p - 1);
         segmentTwoWay.push(oneway[src] === true ? 0 : 1);
+        segmentRoadWidthM.push(ordered[li].segmentRoadWidthM?.[src] ?? 0);
+        segmentLaneWidthM.push(ordered[li].segmentLaneWidthM?.[src] ?? 0);
       }
       coords.push([line[p][0], line[p][1]]);
       cum.push(total);
@@ -28422,6 +28465,8 @@ function buildRun(group: RouteGroup, preferPoint?: LonLat | null): RouteRun | nu
     cum,
     elevations,
     segmentTwoWay: Uint8Array.from(segmentTwoWay),
+    segmentRoadWidthM,
+    segmentLaneWidthM,
     total,
     teleports,
     teleportIndex: 0,
@@ -28482,7 +28527,7 @@ function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number
   // трамваи/поезда/метро остаются на рельсах по центру.
   const kind = run.vehicle ?? 'bus';
   const isRoadVehicle = kind === 'bus' || kind === 'ebus' || kind === 'trolleybus';
-  if (isRoadVehicle && run.segmentTwoWay && run.segmentTwoWay[i - 1] === 1 && segLength > 1e-9) {
+  if (isRoadVehicle && segLength > 1e-9) {
     const latRad = (lat * Math.PI) / 180;
     const kx = 111320 * Math.cos(latRad);
     const ky = 110540;
@@ -28494,7 +28539,9 @@ function pointOnRun(run: RouteRun, distance: number): { lon: number; lat: number
       // В геокоординатах (X восток, Y север) правая нормаль к курсу — (dy, -dx).
       const rx = (dy / len) * side;
       const ry = (-dx / len) * side;
-      const shift = 1.75;
+      const segW = run.segmentRoadWidthM?.[i - 1] ?? 0;
+      const segLane = run.segmentLaneWidthM?.[i - 1] ?? 0;
+      const shift = segW > 0 && segLane > 0 ? Math.max(0, segW / 2 - segLane / 2) : 1.75;
       lon += (rx * shift) / Math.max(1, kx);
       lat += (ry * shift) / ky;
     }
@@ -29618,6 +29665,8 @@ function restoreLayerChips(): void {
       setGroupVisibility(map, 'routes', on);
     } else if (group === 'signs') {
       setStreetSignsEnabled(on);
+    } else if (group === 'extras') {
+      extras3DEnabled = on;
     } else {
       setGroupVisibility(map, group, on);
       bridges3d?.setGroupVisible(group, on);
@@ -29625,6 +29674,7 @@ function restoreLayerChips(): void {
       if (group === 'stops') syncStopAmenitiesVisibility();
     }
   }
+  syncExtras3DVisibility();
   syncFlatChips();
 }
 
@@ -33722,6 +33772,7 @@ map.on('load', async () => {
   // Светофоры, знаки, зебры и стоп-линии — обычные слои MapLibre. Добавляем их
   // ДО 3D-слоёв (транспорт, маршруты, ёлки), чтобы разметка не рисовалась поверх машин.
   signals3d.attach(map);
+  signals3d.setFlatIconsVisible(use2D);
   map.addLayer(xmas3d);
   setXmasEnabled(xmasEnabled);
   // Мосты/эстакады — до 3D-маршрутов и транспорта: их полотно пишет глубину,
@@ -33742,6 +33793,7 @@ map.on('load', async () => {
   map.addLayer(routes3d);
   map.addLayer(fleet3d);
   map.addLayer(streetSigns3d);
+  if (furniture3d) map.addLayer(furniture3d);
   map.addLayer(stopAmenities3d);
   map.addLayer(stopDomes3d);
   if (map.getLayer('platform-points')) map.moveLayer('platform-points');
@@ -33762,6 +33814,7 @@ map.on('load', async () => {
   const roadsChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="roads"]');
   setSignalsVisible(roadsChip ? roadsChip.classList.contains('active') : true);
   syncStopAmenitiesVisibility();
+  syncExtras3DVisibility();
   bindUi();
   bindGpxDropZone();
   initListMarquees();

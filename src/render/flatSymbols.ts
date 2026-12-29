@@ -180,12 +180,12 @@ function drawMast(ctx: CanvasRenderingContext2D, w: number, h: number): void {
 }
 
 function drawCommTower(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  // Башня связи: аккуратная решётчатая конструкция с площадкой и антеннами (тоньше и спокойнее прежней).
+  // Башня связи (lattice): решётчатая конструкция, но уже, чем раньше.
   const cx = w / 2;
   const legColor = '#414b57';
   const thin = '#5b6776';
-  const leftBottom = cx - 9; const rightBottom = cx + 9;
-  const leftTop = cx - 3.2; const rightTop = cx + 3.2;
+  const leftBottom = cx - 6.2; const rightBottom = cx + 6.2;
+  const leftTop = cx - 2.2; const rightTop = cx + 2.2;
   const topY = 17;
   strokeLine(ctx, leftBottom, h - 1, leftTop, topY, 1.7, legColor);
   strokeLine(ctx, rightBottom, h - 1, rightTop, topY, 1.7, legColor);
@@ -203,12 +203,38 @@ function drawCommTower(ctx: CanvasRenderingContext2D, w: number, h: number): voi
     }
     prevL = l; prevR = r; prevY = y;
   }
-  // Площадка и три тонкие антенны
-  fillRoundRect(ctx, cx - 7.5, 11.5, 15, 2.4, 0.8, '#3d4550');
-  fillRoundRect(ctx, cx - 9.5, 8.5, 2.8, 10, 0.8, '#4f5a67');
-  fillRoundRect(ctx, cx - 1.4, 6.5, 2.8, 10, 0.8, '#4f5a67');
-  fillRoundRect(ctx, cx + 6.7, 8.5, 2.8, 10, 0.8, '#4f5a67');
-  fillCircle(ctx, cx, 4.5, 1.25, '#c94b3c');
+  // Узкая площадка и три тонкие антенны
+  fillRoundRect(ctx, cx - 5.4, 11.5, 10.8, 2.2, 0.8, '#3d4550');
+  fillRoundRect(ctx, cx - 6.8, 8.5, 2.2, 10, 0.7, '#4f5a67');
+  fillRoundRect(ctx, cx - 1.1, 6.5, 2.2, 10, 0.7, '#4f5a67');
+  fillRoundRect(ctx, cx + 4.6, 8.5, 2.2, 10, 0.7, '#4f5a67');
+  fillCircle(ctx, cx, 4.5, 1.15, '#c94b3c');
+}
+
+/** Мачта связи freestanding: высокий тонкий столб с антеннами и маячком. */
+function drawCommMastFreestanding(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const cx = w / 2;
+  const topY = 12;
+  const bottomY = h - 1;
+  // Слегка сужающийся столб
+  ctx.fillStyle = '#59636f';
+  ctx.beginPath();
+  ctx.moveTo(cx - 2.2, bottomY);
+  ctx.lineTo(cx - 1.25, topY);
+  ctx.lineTo(cx + 1.25, topY);
+  ctx.lineTo(cx + 2.2, bottomY);
+  ctx.closePath();
+  ctx.fill();
+  // Небольшая площадка с панельными антеннами у верха
+  fillRoundRect(ctx, cx - 5.6, 17, 11.2, 1.8, 0.6, '#3d4550');
+  fillRoundRect(ctx, cx - 6.9, 13.5, 2.2, 10, 0.6, '#4f5a67');
+  fillRoundRect(ctx, cx + 4.7, 13.5, 2.2, 10, 0.6, '#4f5a67');
+  fillRoundRect(ctx, cx + 1.2, 15, 1.8, 8, 0.5, '#4f5a67');
+  fillRoundRect(ctx, cx - 3.0, 15, 1.8, 8, 0.5, '#4f5a67');
+  // Игла и маячок
+  strokeLine(ctx, cx, topY, cx, 2.4, 1, '#4a5562');
+  fillCircle(ctx, cx, 2.2, 1.1, '#c94b3c');
+  void w;
 }
 
 function drawPowerTower(ctx: CanvasRenderingContext2D, w: number, h: number): void {
@@ -405,8 +431,9 @@ export function createFlatSymbolImages(season: Season): FlatIcon[] {
   icons.push(makeIcon('flat-lamp-sodium', 28, (c, w, h) => drawLamp(c, w, h, LAMP_BULB.sodium)));
   icons.push(makeIcon('flat-lamp-default', 28, (c, w, h) => drawLamp(c, w, h, LAMP_BULB.default)));
   icons.push(makeIcon('flat-antenna', 26, drawAntenna));
-  icons.push(makeIcon('flat-mast', 20, drawMast));
-  icons.push(makeIcon('flat-comm-tower', 30, drawCommTower));
+  icons.push(makeIcon('flat-mast', 16, drawMast));
+  icons.push(makeIcon('flat-comm-tower', 21, drawCommTower));
+  icons.push(makeIcon('flat-comm-mast-freestanding', 15, drawCommMastFreestanding));
   icons.push(makeIcon('flat-power-tower', 50, drawPowerTower));
   icons.push(makeIcon('flat-power-pole', 30, (c, w, h) => drawPowerPole(c, w, h, '#7a8998')));
   icons.push(makeIcon('flat-power-pole-wood', 30, (c, w, h) => drawPowerPole(c, w, h, '#7a5a3d')));
@@ -611,10 +638,21 @@ export function buildFlatSymbolData(data: OsmData, season: Season, options?: { d
     } else if (t.man_made === 'antenna') {
       pushPoint(high, node.lon, node.lat, { icon: 'flat-antenna', h: parseHeightTag(t, 8, 1.5, 80), cat: 'tall' });
     } else if (t.man_made === 'mast' || t.man_made === 'communication_mast') {
-      pushPoint(high, node.lon, node.lat, { icon: 'flat-mast', h: parseHeightTag(t, 30, 4, 200), cat: 'tall' });
+      const kindText = ((t['tower:type'] ?? '') + ' ' + (t['tower:construction'] ?? '') + ' ' + (t.construction ?? '') + ' ' + (t.support ?? '')).toLowerCase();
+      const isLattice = /lattice|truss/.test(kindText);
+      const isFreestanding = /freestanding|monopole|pole/.test(kindText) || !isLattice;
+      pushPoint(high, node.lon, node.lat, {
+        icon: isFreestanding ? 'flat-comm-mast-freestanding' : 'flat-mast',
+        h: parseHeightTag(t, 35, 4, 200), cat: 'tall',
+      });
     } else if (t.man_made === 'communications_tower'
       || (t.man_made === 'tower' && /communication|telecom|transmit|radio|antenna/.test((t['tower:type'] ?? '').toLowerCase()))) {
-      pushPoint(high, node.lon, node.lat, { icon: 'flat-comm-tower', h: parseHeightTag(t, 45, 8, 250), cat: 'tall' });
+      const kindText = ((t['tower:type'] ?? '') + ' ' + (t['tower:construction'] ?? '') + ' ' + (t.construction ?? '') + ' ' + (t.support ?? '')).toLowerCase();
+      const isFreestanding = /freestanding|monopole|pole/.test(kindText);
+      pushPoint(high, node.lon, node.lat, {
+        icon: isFreestanding ? 'flat-comm-mast-freestanding' : 'flat-comm-tower',
+        h: parseHeightTag(t, isFreestanding ? 35 : 45, 8, 250), cat: 'tall',
+      });
     } else if (t.power === 'tower') {
       pushPoint(high, node.lon, node.lat, { icon: 'flat-power-tower', h: parseHeightTag(t, 30, 8, 120), cat: 'tall' });
     } else if (t.power === 'pole') {
@@ -767,6 +805,8 @@ export class FlatSymbolsManager {
   private driverRealScale = false;
   /** В 3D-виде из кабины нативные плоские слои скрыты: их рисует Buildings3DLayer с общим z-буфером. */
   private nativeHidden = false;
+  /** Общий выключатель дополнительных 3D-объектов. */
+  private extrasHidden = false;
   private sizeLat: number | null = null;
   private failed = false;
   private pendingData: OsmData | null = null;
@@ -875,6 +915,12 @@ export class FlatSymbolsManager {
     this.applyVisibility();
   }
 
+  setExtrasHidden(on: boolean): void {
+    if (this.extrasHidden === on) return;
+    this.extrasHidden = on;
+    this.applyVisibility();
+  }
+
   private applySizeExpression(): void {
     if (!this.attached) return;
     const lat = this.sizeLat ?? this.map.getCenter().lat;
@@ -894,7 +940,7 @@ export class FlatSymbolsManager {
     if (!this.attached) return;
     for (const def of FLAT_LAYER_DEFS) {
       if (!this.map.getLayer(def.id)) continue;
-      const on = this.groups[def.group] && !this.nativeHidden;
+      const on = this.groups[def.group] && !this.nativeHidden && !this.extrasHidden;
       this.map.setLayoutProperty(def.id, 'visibility', on ? 'visible' : 'none');
     }
     this.map.triggerRepaint();

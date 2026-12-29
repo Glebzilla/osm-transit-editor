@@ -2,6 +2,7 @@ import type { Feature, FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import type { OsmData, OsmNode } from '../osm/types';
 import { ROAD_CLASSES } from './layers';
+import { roadProfileForWay } from '../roadStyle';
 
 /**
  * Дорожная инфраструктура из OSM: светофоры (highway=traffic_signals,
@@ -22,8 +23,10 @@ const PEDESTRIAN_DEDUP_RADIUS = 18;
 const DUPLICATE_RADIUS = 2.5;
 /** Две дороги ближе этого расстояния с разными направлениями — перекрёсток. */
 const JUNCTION_DIST = 2.5;
-/** Смещение столба от края проезжей части, м. */
+/** Смещение столба светофора от края проезжей части, м. */
 const EDGE_OFFSET = 0.85;
+/** Знаки STOP / «Уступите дорогу» стоят правее края дороги на полметра. */
+const SIGN_EDGE_OFFSET = 0.5;
 /** Насколько стоп-линия ближе к водителю, чем светофор, м. */
 const STOP_LINE_BEFORE = 1.8;
 const STOP_LINE_THICK = 0.45;
@@ -125,8 +128,20 @@ interface Fixture {
   x: number;
   z: number;
   doubleSided: boolean;
+  /** Направление движения, к которому развёрнут знак/светофор (X — восток, Z — север). */
+  tx?: number;
+  tz?: number;
   stopLine?: StopLine;
   yieldTeeth?: YieldTeeth;
+}
+
+export interface TrafficFurnitureObject {
+  kind: FixtureKind;
+  lon: number;
+  lat: number;
+  tx?: number;
+  tz?: number;
+  doubleSided: boolean;
 }
 
 /** Зебра через дорогу: центр на проекции ноды перехода на ось way. */
@@ -336,6 +351,7 @@ function buildGrid(data: OsmData, kind: 'road' | 'rail'): WayGrid {
   for (const way of data.ways.values()) {
     const cls = kind === 'road' ? way.tags.highway : way.tags.railway;
     if (!cls || !Object.prototype.hasOwnProperty.call(widths, cls)) continue;
+    const profile = kind === 'road' ? roadProfileForWay(way.tags) : null;
     const pts: Array<[number, number]> = [];
     const nodeIds: number[] = [];
     for (const nodeId of way.nodes) {
@@ -358,9 +374,9 @@ function buildGrid(data: OsmData, kind: 'road' | 'rail'): WayGrid {
     grid.add(
       {
         id: way.id,
-        width: widths[cls],
+        width: profile ? profile.widthM : widths[cls],
         rank: ranks[cls] ?? 50,
-        oneway: parseOneway(way.tags),
+        oneway: profile && kind === 'road' ? profile.oneway : parseOneway(way.tags),
         pts,
         minX,
         maxX,
@@ -423,7 +439,8 @@ function makeDirectional(
   const rx = tz;
   const rz = -tx;
   const width = hit.way.width;
-  const defaultLateral = width / 2 + (kind === 'rail' ? 0.7 : EDGE_OFFSET);
+  const edgeOffset = kind === 'stop' || kind === 'give' ? SIGN_EDGE_OFFSET : EDGE_OFFSET;
+  const defaultLateral = width / 2 + (kind === 'rail' ? 0.7 : edgeOffset);
   const side = (px - hit.qx) * rx + (pz - hit.qz) * rz;
   const onRightSide = side >= width / 2 && side <= width / 2 + NODE_SIDE_MARGIN;
   let x: number;
@@ -446,7 +463,7 @@ function makeDirectional(
     x = hit.qx + rx * defaultLateral;
     z = hit.qz + rz * defaultLateral;
   }
-  const fixture: Fixture = { kind, x, z, doubleSided: false };
+  const fixture: Fixture = { kind, x, z, doubleSided: false, tx, tz };
   if (withStopLine || kind === 'give') {
     const length = fullWidthLane ? width : width / 2;
     const latCenter = fullWidthLane ? 0 : width / 4;
@@ -802,6 +819,21 @@ function collectFixtures(data: OsmData): { fixtures: Fixture[]; zebras: Zebra[];
     if (fixture.doubleSided) stats.centered++;
   }
   return { fixtures, zebras, calmings, stats };
+}
+
+/** 3D-объекты светофоров и знаков в тех же точках, где стоят их плоские иконки. */
+export function collectTrafficFurniture(data: OsmData): TrafficFurnitureObject[] {
+  const { fixtures } = collectFixtures(data);
+  return fixtures.map((fixture) => {
+    const [lon, lat] = toGeo(fixture.x, fixture.z);
+    return {
+      kind: fixture.kind,
+      lon,
+      lat,
+      ...(fixture.tx !== undefined && fixture.tz !== undefined ? { tx: fixture.tx, tz: fixture.tz } : {}),
+      doubleSided: fixture.doubleSided,
+    };
+  });
 }
 
 function fixtureSignature(fixtures: Fixture[], zebras: Zebra[], calmings: Calming[]): string {
@@ -1233,6 +1265,8 @@ export class Signals3DLayer {
   private attached = false;
   private signature: string | null = null;
   private visible = true;
+  /** Плоские иконки MapLibre (в 2D); в 3D их заменяют объёмные объекты. */
+  private flatIconsVisible = true;
   /** Вид «За рулём»: светофоры/знаки крупнее, в масштабе реальной высоты (3–4 м). */
   private driverRealScale = false;
   private crossingHighlight = false;
@@ -1367,8 +1401,11 @@ export class Signals3DLayer {
   private applyVisibility(): void {
     if (!this.map) return;
     const visibility = this.visible ? 'visible' : 'none';
-    for (const id of [this.stopLineLayerId, this.iconLayerId]) {
-      if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', visibility);
+    if (this.map.getLayer(this.stopLineLayerId)) {
+      this.map.setLayoutProperty(this.stopLineLayerId, 'visibility', visibility);
+    }
+    if (this.map.getLayer(this.iconLayerId)) {
+      this.map.setLayoutProperty(this.iconLayerId, 'visibility', this.visible && this.flatIconsVisible ? 'visible' : 'none');
     }
     if (this.map.getLayer(this.calmingLayerId)) {
       this.map.setLayoutProperty(
@@ -1407,6 +1444,13 @@ export class Signals3DLayer {
 
   setVisible(visible: boolean): void {
     this.visible = visible;
+    this.applyVisibility();
+  }
+
+  /** В 3D плоские иконки скрываем: на их местах стоят объёмные светофоры и знаки. */
+  setFlatIconsVisible(visible: boolean): void {
+    if (this.flatIconsVisible === visible) return;
+    this.flatIconsVisible = visible;
     this.applyVisibility();
   }
 

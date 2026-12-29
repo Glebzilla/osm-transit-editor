@@ -586,7 +586,8 @@
     "Новое название",
     "Поставить stop_position?",
     "Интервал движения, минут (interval)",
-    "Время между рейсами; сохраняется в тег interval (минуты)."
+    "Время между рейсами; сохраняется в тег interval (минуты).",
+    "3D-объекты"
   ],
   "translations": {
     "en": {
@@ -1175,7 +1176,9 @@
       "Новое название": "New name",
       "Поставить stop_position?": "Place a stop_position?",
       "Интервал движения, минут (interval)": "Headway, minutes (interval)",
-      "Время между рейсами; сохраняется в тег interval (минуты).": "Time between trips; saved to the interval tag (minutes)."
+      "Время между рейсами; сохраняется в тег interval (минуты).": "Time between trips; saved to the interval tag (minutes).",
+      "3D-объекты": "3D objects",
+      "Дополнительные 3D-объекты: светофоры, дорожные знаки, указатели улиц, фонари, вышки, растительность, ёлки, обустройство остановок, полусферы и здания. При выключении остаются только дороги, переходы и лежачие полицейские": "Extra 3D objects: traffic lights, road signs, street signs, lamps, towers, vegetation, Christmas decorations, stop amenities, highlight domes and buildings. When turned off, only roads, crossings and speed bumps remain"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1763,7 +1766,9 @@
       "Новое название": "اسم جديد",
       "Поставить stop_position?": "هل تريد وضع stop_position؟",
       "Интервал движения, минут (interval)": "الفاصل الزمني للحركة، بالدقائق (interval)",
-      "Время между рейсами; сохраняется в тег interval (минуты).": "الوقت بين الرحلات؛ يُحفظ في وسم interval (بالدقائق)."
+      "Время между рейсами; сохраняется в тег interval (минуты).": "الوقت بين الرحلات؛ يُحفظ في وسم interval (بالدقائق).",
+      "3D-объекты": "كائنات ثلاثية الأبعاد",
+      "Дополнительные 3D-объекты: светофоры, дорожные знаки, указатели улиц, фонари, вышки, растительность, ёлки, обустройство остановок, полусферы и здания. При выключении остаются только дороги, переходы и лежачие полицейские": "كائنات ثلاثية الأبعاد إضافية: إشارات المرور، اللوحات الإرشادية، لافتات الشوارع، أعمدة الإنارة، الأبراج، النباتات، زينة الأعياد، تجهيزات المواقف، القباب المضيئة والمباني. عند الإيقاف تبقى الطرق والمعابر والمطبات فقط"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2351,7 +2356,9 @@
       "Новое название": "新名称",
       "Поставить stop_position?": "放置 stop_position？",
       "Интервал движения, минут (interval)": "发车间隔，分钟 (interval)",
-      "Время между рейсами; сохраняется в тег interval (минуты).": "班次间隔时间；保存到 interval 标签（分钟）。"
+      "Время между рейсами; сохраняется в тег interval (минуты).": "班次间隔时间；保存到 interval 标签（分钟）。",
+      "3D-объекты": "3D 对象",
+      "Дополнительные 3D-объекты: светофоры, дорожные знаки, указатели улиц, фонари, вышки, растительность, ёлки, обустройство остановок, полусферы и здания. При выключении остаются только дороги, переходы и лежачие полицейские": "额外 3D 对象：交通信号灯、道路标志、路牌、路灯、塔架、植被、节日装饰、车站设施、高亮半球和建筑。关闭后仅保留道路、人行横道和减速带"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2939,7 +2946,9 @@
       "Новое название": "Nouveau nom",
       "Поставить stop_position?": "Placer un stop_position ?",
       "Интервал движения, минут (interval)": "Intervalle de passage, minutes (interval)",
-      "Время между рейсами; сохраняется в тег interval (минуты).": "Temps entre deux courses ; enregistré dans le tag interval (minutes)."
+      "Время между рейсами; сохраняется в тег interval (минуты).": "Temps entre deux courses ; enregistré dans le tag interval (minutes).",
+      "3D-объекты": "Objets 3D",
+      "Дополнительные 3D-объекты: светофоры, дорожные знаки, указатели улиц, фонари, вышки, растительность, ёлки, обустройство остановок, полусферы и здания. При выключении остаются только дороги, переходы и лежачие полицейские": "Objets 3D supplémentaires : feux, panneaux routiers, plaques de rues, lampadaires, pylônes, végétation, décorations de Noël, équipements d’arrêt, dômes de surbrillance et bâtiments. Désactivé, il ne reste que les routes, passages piétons et ralentisseurs"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3527,7 +3536,9 @@
       "Новое название": "Nuevo nombre",
       "Поставить stop_position?": "¿Colocar un stop_position?",
       "Интервал движения, минут (interval)": "Intervalo de paso, minutos (interval)",
-      "Время между рейсами; сохраняется в тег interval (минуты).": "Tiempo entre viajes; se guarda en la etiqueta interval (minutos)."
+      "Время между рейсами; сохраняется в тег interval (минуты).": "Tiempo entre viajes; se guarda en la etiqueta interval (minutos).",
+      "3D-объекты": "Objetos 3D",
+      "Дополнительные 3D-объекты: светофоры, дорожные знаки, указатели улиц, фонари, вышки, растительность, ёлки, обустройство остановок, полусферы и здания. При выключении остаются только дороги, переходы и лежачие полицейские": "Objetos 3D adicionales: semáforos, señales de tráfico, rótulos de calles, farolas, torres, vegetación, decoración navideña, equipamiento de paradas, cúpulas de resaltado y edificios. Al desactivarlo solo quedan carreteras, pasos de peatones y reductores"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
@@ -3628,7 +3639,9 @@
       "Не найдено: {text}": "Не найдено: {text}",
       "Найдено: {result}": "Найдено: {result}",
       "Ошибка поиска: {error}": "Ошибка поиска: {error}",
-      "▶ Поехать по маршруту": "▶ Поехать по маршруту"
+      "▶ Поехать по маршруту": "▶ Поехать по маршруту",
+      "3D-объекты": "3D-объекты",
+      "Дополнительные 3D-объекты: светофоры, дорожные знаки, указатели улиц, фонари, вышки, растительность, ёлки, обустройство остановок, полусферы и здания. При выключении остаются только дороги, переходы и лежачие полицейские": "Дополнительные 3D-объекты: светофоры, дорожные знаки, указатели улиц, фонари, вышки, растительность, ёлки, обустройство остановок, полусферы и здания. При выключении остаются только дороги, переходы и лежачие полицейские"
     }
   }
 }

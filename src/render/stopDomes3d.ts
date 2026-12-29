@@ -55,6 +55,7 @@ export class StopDomes3DLayer implements CustomLayerInterface {
   private mats = new Map<string, THREE.Material>();
   /** В виде «За рулём» полусферы-подсветки сжимаются до реального размера (~0.35 м). */
   private driverRealScale = false;
+  private visible = true;
 
   constructor() {
     // Основание конуса на земле (y=0), вершина сверху (y=1).
@@ -97,6 +98,12 @@ export class StopDomes3DLayer implements CustomLayerInterface {
       this.mats.set(key, mat);
     }
     return mat;
+  }
+
+  setVisible(on: boolean): void {
+    if (this.visible === on) return;
+    this.visible = on;
+    this.map?.triggerRepaint();
   }
 
   /** Реальный масштаб маркеров остановок для вида из кабины. */
@@ -176,7 +183,7 @@ export class StopDomes3DLayer implements CustomLayerInterface {
   };
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
-    if (!this.renderer || !this.map || this.root.children.length === 0) return;
+    if (!this.visible || !this.renderer || !this.map || this.root.children.length === 0) return;
     // Локальный origin в центре вида — меньше ошибка float32 для мелких полусфер.
     const center = this.map.getCenter();
     this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);

@@ -3,7 +3,8 @@ import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'mapl
 import type { OsmData, OsmWay, LonLat } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
 import type { TurnOption } from '../route/graph';
-import { isClosed, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
+import { isClosed, offsetLineLonLat, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
+import { pixelsPerMeterAtZoom18, roadProfileForWay } from '../roadStyle';
 import { getMapLang, localizedName, mapText } from '../maplang';
 import { elevateRouteLine, BRIDGE_RAMP_METERS } from './routeElevation';
 import { CURRENT_SEASON, type Season } from '../season';
@@ -450,9 +451,24 @@ export function refreshMapLanguage(map: MapLibreMap): void {
 
 
 // ── Стиль «Топокарта» ────────────────────────────────────────────────────────
+// В 3D дороги серенько-чёрные, независимо от класса.
 const DARK_ROAD_COLOR = ['match', ['get', 'class'],
-  'motorway', '#f2b34b', 'trunk', '#f2c14b', 'primary', '#f0d060',
-  'secondary', '#e8e8e8', 'tertiary', '#d8dde6', '#b9c0cc'] as unknown as any;
+  'motorway', '#4b4f56', 'trunk', '#464a50', 'primary', '#41454b',
+  'secondary', '#3c4046', 'tertiary', '#373b41',
+  'residential', '#32363b', 'unclassified', '#32363b',
+  'service', '#2b2e33', '#33373c'] as unknown as any;
+
+/** Ширина в пикселях, пропорциональная реальной ширине дороги (w18 — px на zoom 18). */
+function scaledRoadWidthExpr(extraPx = 0, minPx = 0.7): any {
+  const at = (z: number): unknown => {
+    const factor = Number(Math.pow(2, z - 18).toFixed(8));
+    const base: unknown[] = ['*', ['get', 'w18'], factor];
+    const withExtra: unknown = extraPx ? ['+', base, extraPx] : base;
+    return minPx > 0 ? ['max', minPx, withExtra] : withExtra;
+  };
+  return ['interpolate', ['exponential', 2], ['zoom'], 10, at(10), 14, at(14), 17, at(17), 18, at(18), 20, at(20), 22, at(22)];
+}
+const ROAD_MARKING_WIDTH = ['interpolate', ['linear'], ['zoom'], 13, 0.5, 16, 0.8, 18, 1.25, 20, 1.8, 22, 2.5] as unknown as any;
 const DARK_PEDESTRIAN_COLOR = ['match', ['get', 'class'],
   'footway', '#9fe8ff',
   'pedestrian', '#ffd166',
@@ -635,6 +651,10 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
       : ['match', ['to-number', ['coalesce', ['get', 'admin_level'], 0]], 2, '#8aa2c8', '#4b5f82']);
   }
   // Дома
+  setPaint('road-marking-solid', 'line-color', topo ? '#6b5138' : '#ededed');
+  setPaint('road-marking-solid', 'line-opacity', topo ? 0.8 : 0.92);
+  setPaint('road-marking-dashed', 'line-color', topo ? '#6b5138' : '#ededed');
+  setPaint('road-marking-dashed', 'line-opacity', topo ? 0.75 : 0.88);
   setPaint('buildings-fill', 'fill-color', topo ? '#ead5ae' : '#2a3548');
   setPaint('buildings-fill', 'fill-opacity', topo ? 0.92 : 0.92);
   setPaint('buildings-line', 'line-color', topo ? '#5a4630' : '#5b73a0');
@@ -642,18 +662,18 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
   setPaint('buildings-line', 'line-opacity', topo ? 0.85 : 0.9);
   // Линейные слои по уровням
   for (const level of LINEAR_LEVELS) {
-    setPaint('road-casing-' + level, 'line-color', topo ? '#3d3126' : '#11151c');
-    setPaint('road-casing-' + level, 'line-width', topo ? ['+', ['*', ['get', 'width'], 1.55], 1.4] : ['+', ['*', ['get', 'width'], 1.7], 2]);
-    setPaint('road-casing-' + level, 'line-opacity', topo ? 0.85 : 0.7);
+    setPaint('road-casing-' + level, 'line-color', topo ? '#3d3126' : '#101216');
+    setPaint('road-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.4 : 2.2, 0.8));
+    setPaint('road-casing-' + level, 'line-opacity', topo ? 0.85 : 0.82);
     setPaint('roads-' + level, 'line-color', topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR);
-    setPaint('roads-' + level, 'line-width', topo ? ['*', ['get', 'width'], 1.55] : ['*', ['get', 'width'], 1.7]);
-    setPaint('roads-' + level, 'line-opacity', topo ? 0.97 : 0.92);
-    setPaint('road-service-casing-' + level, 'line-color', topo ? '#4a3a2a' : '#11151c');
-    setPaint('road-service-casing-' + level, 'line-width', topo ? ['+', ['*', ['get', 'width'], 1.5], 1.2] : ['+', ['*', ['get', 'width'], 1.7], 2]);
-    setPaint('road-service-casing-' + level, 'line-opacity', topo ? 0.8 : 0.7);
+    setPaint('roads-' + level, 'line-width', scaledRoadWidthExpr(0, 0.6));
+    setPaint('roads-' + level, 'line-opacity', topo ? 0.97 : 0.97);
+    setPaint('road-service-casing-' + level, 'line-color', topo ? '#4a3a2a' : '#101216');
+    setPaint('road-service-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.2 : 1.8, 0.7));
+    setPaint('road-service-casing-' + level, 'line-opacity', topo ? 0.8 : 0.82);
     setPaint('road-service-' + level, 'line-color', topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR);
-    setPaint('road-service-' + level, 'line-width', topo ? ['*', ['get', 'width'], 1.5] : ['*', ['get', 'width'], 1.7]);
-    setPaint('road-service-' + level, 'line-opacity', topo ? 0.97 : 0.92);
+    setPaint('road-service-' + level, 'line-width', scaledRoadWidthExpr(0, 0.5));
+    setPaint('road-service-' + level, 'line-opacity', topo ? 0.97 : 0.97);
 
     setPaint('pedestrian-casing-' + level, 'line-color', topo ? '#7a5a3c' : '#0b0e13');
     setPaint('pedestrian-casing-' + level, 'line-width', topo ? ['+', ['*', ['get', 'width'], 1.4], 0.8] : ['+', ['*', ['get', 'width'], 1.55], 1.3]);
@@ -701,7 +721,7 @@ export function initLayers(map: MapLibreMap): void {
   addTopoPatternImages(map);
   addOnewayArrowImage(map);
   addRouteDirectionArrowImage(map);
-  for (const id of ['basemap-land', 'roads', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices', 'topo-waterlines', 'topo-powerlines', 'topo-relief', 'topo-pois']) addSource(map, id);
+  for (const id of ['basemap-land', 'roads', 'road-markings', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices', 'topo-waterlines', 'topo-powerlines', 'topo-relief', 'topo-pois']) addSource(map, id);
   // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
   // на отдалённых масштабах, где наши данные ещё не загружены.
   if (!map.getSource('place-labels')) {
@@ -982,17 +1002,18 @@ export function initLayers(map: MapLibreMap): void {
       type: 'line',
       source: 'roads',
       filter: ['all', onlyLevel, notService] as unknown as any,
-      paint: { 'line-color': '#11151c', 'line-width': ['+', ['*', ['get', 'width'], 1.7], 2], 'line-opacity': 0.7 },
+      paint: { 'line-color': '#101216', 'line-width': scaledRoadWidthExpr(2.2, 0.8), 'line-opacity': 0.82 },
     });
     map.addLayer({
       id: 'roads-' + level,
       type: 'line',
       source: 'roads',
       filter: ['all', onlyLevel, notService] as unknown as any,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
         'line-color': roadColor,
-        'line-width': ['*', ['get', 'width'], 1.7],
-        'line-opacity': 0.92,
+        'line-width': scaledRoadWidthExpr(0, 0.6),
+        'line-opacity': 0.97,
       },
     });
     // Сервисные дороги (дворы, парковки, проезды) — только начиная с zoom 16.
@@ -1002,7 +1023,7 @@ export function initLayers(map: MapLibreMap): void {
       source: 'roads',
       minzoom: SERVICE_ROAD_MIN_ZOOM,
       filter: ['all', onlyLevel, onlyService] as unknown as any,
-      paint: { 'line-color': '#11151c', 'line-width': ['+', ['*', ['get', 'width'], 1.7], 2], 'line-opacity': 0.7 },
+      paint: { 'line-color': '#101216', 'line-width': scaledRoadWidthExpr(1.8, 0.7), 'line-opacity': 0.82 },
     });
     map.addLayer({
       id: 'road-service-' + level,
@@ -1010,10 +1031,11 @@ export function initLayers(map: MapLibreMap): void {
       source: 'roads',
       minzoom: SERVICE_ROAD_MIN_ZOOM,
       filter: ['all', onlyLevel, onlyService] as unknown as any,
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
         'line-color': roadColor,
-        'line-width': ['*', ['get', 'width'], 1.7],
-        'line-opacity': 0.92,
+        'line-width': scaledRoadWidthExpr(0, 0.5),
+        'line-opacity': 0.97,
       },
     });
     map.addLayer({
@@ -1076,6 +1098,40 @@ export function initLayers(map: MapLibreMap): void {
       },
     });
   }
+  // Разметка дорог (3D-режим): двойная/одинарная сплошная по оси и пунктир между полосами.
+  map.addLayer({
+    id: 'road-marking-solid',
+    type: 'line',
+    source: 'road-markings',
+    minzoom: 14,
+    filter: ['==', ['get', 'kind'], 'solid'] as unknown as any,
+    layout: { 'line-join': 'round', 'line-cap': 'butt' },
+    paint: {
+      'line-color': '#ededed',
+      'line-width': ROAD_MARKING_WIDTH,
+      'line-opacity': 0.92,
+      'line-offset': ['interpolate', ['linear'], ['zoom'],
+        13, ['*', ['get', 'lineOffset'], 0.9],
+        16, ['*', ['get', 'lineOffset'], 1.2],
+        18, ['*', ['get', 'lineOffset'], 1.7],
+        20, ['*', ['get', 'lineOffset'], 2.1],
+        22, ['*', ['get', 'lineOffset'], 3.0]] as unknown as any,
+    },
+  });
+  map.addLayer({
+    id: 'road-marking-dashed',
+    type: 'line',
+    source: 'road-markings',
+    minzoom: 15,
+    filter: ['==', ['get', 'kind'], 'dashed'] as unknown as any,
+    layout: { 'line-join': 'round', 'line-cap': 'butt' },
+    paint: {
+      'line-color': '#ededed',
+      'line-width': ROAD_MARKING_WIDTH,
+      'line-opacity': 0.88,
+      'line-dasharray': [3, 3],
+    },
+  });
   map.addLayer({
     id: 'road-oneway-arrows',
     type: 'symbol',
@@ -1880,7 +1936,7 @@ export function applyMapDetailStyle(
         setVis(prefix + level, true);
       }
     }
-    for (const id of ['road-oneway-arrows', 'road-labels', 'road-service-labels', 'buildings-fill', 'buildings-line', 'addresses', 'address-labels']) {
+    for (const id of ['road-marking-solid', 'road-marking-dashed', 'road-oneway-arrows', 'road-labels', 'road-service-labels', 'buildings-fill', 'buildings-line', 'addresses', 'address-labels']) {
       setVis(id, true);
     }
     if (map.getLayer('buildings-fill')) {
@@ -2316,6 +2372,7 @@ export function updateData(
   const isSelectedPlatform = (type: 'node' | 'way', id: number): boolean =>
     !!selectedPlatform && selectedPlatform.type === type && selectedPlatform.id === id;
   const roads: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const roadMarkings: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const arrows: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const pedestrian: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const buildings: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -2343,13 +2400,48 @@ export function updateData(
     if (highway && ROAD_CLASSES.includes(highway) && !elevatedWayIds?.has(way.id)) {
       const feature = wayFeature(way, data);
       if (feature) {
-        const width = roadWidthForClass(highway);
+        const profile = roadProfileForWay(way.tags);
+        let latSum = 0;
+        let latCount = 0;
+        for (const nodeId of way.nodes) {
+          const node = data.nodes.get(nodeId);
+          if (node && Number.isFinite(node.lat)) { latSum += node.lat; latCount++; }
+        }
+        const wayLat = latCount > 0 ? latSum / latCount : 48;
+        const w18 = profile.widthM * pixelsPerMeterAtZoom18(wayLat);
         feature.properties = {
           ...feature.properties,
           ...(way.tags.name ? { name: labelName(way.tags) } : {}),
-          class: highway, width, level: osmLayerLevel(way.tags),
+          class: highway, width: roadWidthForClass(highway), w18,
+          widthM: profile.widthM, lanes: profile.lanes, laneWidthM: profile.laneWidthM,
+          level: osmLayerLevel(way.tags),
         };
         roads.features.push(feature);
+        if (profile.hasMarkings && feature.geometry.type === 'LineString') {
+          const coords = feature.geometry.coordinates as LonLat[];
+          if (profile.centerMarking === 'double') {
+            for (const side of [-1, 1]) {
+              roadMarkings.features.push({
+                type: 'Feature',
+                geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
+                properties: { kind: 'solid', lineOffset: side, wayId: way.id },
+              });
+            }
+          } else if (profile.centerMarking === 'single') {
+            roadMarkings.features.push({
+              type: 'Feature',
+              geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]] as LonLat) },
+              properties: { kind: 'solid', lineOffset: 0, wayId: way.id },
+            });
+          }
+          for (const offsetM of profile.dashedOffsetsM) {
+            roadMarkings.features.push({
+              type: 'Feature',
+              geometry: { type: 'LineString', coordinates: offsetLineLonLat(coords, offsetM) },
+              properties: { kind: 'dashed', wayId: way.id },
+            });
+          }
+        }
         const dir = onewayDirection(way.tags);
         if (dir !== 0 && feature.geometry.type === 'LineString') {
           arrows.features.push(...onewayArrowFeatures(feature.geometry.coordinates as LonLat[], dir));
@@ -2579,6 +2671,7 @@ export function updateData(
     }
   }
 
+  setData(map, 'road-markings', roadMarkings);
   setData(map, 'roads', roads);
   setData(map, 'road-oneway-arrows', arrows);
   setData(map, 'pedestrian', pedestrian);
@@ -2845,6 +2938,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
         'road-service-casing-' + level, 'road-service-' + level,
         'rail-casing-' + level, 'rail-' + level,
       ]),
+      'road-marking-solid', 'road-marking-dashed',
       'road-oneway-arrows', 'road-labels', 'road-service-labels',
     ],
     foot: LINEAR_LEVELS.flatMap((level) => ['pedestrian-casing-' + level, 'pedestrian-paths-' + level, 'pedestrian-dashed-' + level]),

@@ -1436,14 +1436,20 @@ export class PixelStopDomesLayer {
   readonly type = 'custom';
   private map: Map2D;
   private points: Array<{ lon: number; lat: number; color: number; shape?: string; radius?: number; opacity?: number }> = [];
+  private visible = true;
 
   constructor(map: Map2D) { this.map = map; }
+  setVisible(on: boolean): void {
+    if (this.visible === on) return;
+    this.visible = on;
+    this.map.requestRender();
+  }
   setPoints(points: Array<{ lon: number; lat: number; color: number; shape?: string; radius?: number; opacity?: number }>): void {
     this.points = points;
     this.map.requestRender();
   }
   draw(ctx: CanvasRenderingContext2D, map: Map2D, _now: number): void {
-    if (this.points.length === 0) return;
+    if (!this.visible || this.points.length === 0) return;
     const zoom = map.getZoom();
     const prevSmooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
