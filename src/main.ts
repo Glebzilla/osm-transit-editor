@@ -42,7 +42,7 @@ import {
   type SplitPlan,
   type SplitRequest,
 } from './route/split';
-import { groupRoutes, isStopRole, offsetLineLonLat, parseOsmBulbColors, railTrainKind, routeBounds, routeColor, routeLines, routeLinesDetailed, routeMode, routeModeLabel, type RouteGroup, type RouteLineDetailed, type RouteMode } from './osm/geo';
+import { groupRoutes, isStopRole, parseOsmBulbColors, railTrainKind, routeBounds, routeColor, routeLines, routeLinesDetailed, routeMode, routeModeLabel, type RouteGroup, type RouteLineDetailed, type RouteMode } from './osm/geo';
 import { elevateRouteLine } from './render/routeElevation';
 import { FEEDBACK_ENDPOINT, downloadFeedbackReport, submitFeedback, type FeedbackFilePayload, type FeedbackPayload } from './feedback';
 import { beginOsmLogin, completeOsmLogin, getStoredOsmUser, getOsmToken, logoutOsm, osmClientId, type OsmUser } from './oauth';
@@ -3832,7 +3832,8 @@ function routeAtCameraKey(): string {
   const canvas = map.getCanvas();
   return c.lng + ',' + c.lat + ',' + map.getZoom() + ',' + map.getBearing() + ',' + map.getPitch()
     + ',' + canvas.clientWidth + 'x' + canvas.clientHeight
-    + ',' + (pixelLayers ? pixelLayers.routes.laneVersion : 0);
+    + ',' + (pixelLayers ? pixelLayers.routes.laneVersion : 0)
+    + ',' + (leftHandTraffic ? 'L' : 'R');
 }
 function cachedProjectedLines(relation: OsmRelation, altitude: number): Array<Array<{ x: number; y: number }>> {
   let projected = routeAtScreenCache.get(relation.id);
@@ -3843,11 +3844,11 @@ function cachedProjectedLines(relation: OsmRelation, altitude: number): Array<Ar
     return projected;
   }
   projected = [];
-  const laneOffset = routes3d.getRouteLaneOffsetMeters(relation.id);
-  for (const line of cachedRouteLines(relation)) {
-    const shifted = laneOffset !== 0 ? offsetLineLonLat(line, laneOffset) : line;
+  const shiftedLines = routes3d.getRouteShiftedLines(relation.id);
+  const sourceLines = shiftedLines.length > 0 ? shiftedLines : cachedRouteLines(relation);
+  for (const line of sourceLines) {
     const pts: Array<{ x: number; y: number }> = [];
-    for (const coord of shifted) {
+    for (const coord of line) {
       const p = routes3d.projectPoint(coord[0], coord[1], altitude);
       if (p) pts.push(p);
     }

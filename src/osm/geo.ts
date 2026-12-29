@@ -1,7 +1,7 @@
 import type { Feature, FeatureCollection, LineString, MultiLineString, Point, Polygon } from 'geojson';
 import type { BBox, LonLat, OsmData, OsmNode, OsmRelation, OsmWay } from './types';
 import { distanceMeters, wayCoords } from './types';
-import { roadProfileForWay } from '../roadStyle';
+import { hasDrivableRoadProfile, roadProfileForWay } from '../roadStyle';
 
 export interface RouteInfo {
   id: number;
@@ -150,7 +150,9 @@ export function routeLinesDetailed(relation: OsmRelation, data: OsmData): RouteL
 
     const level = wayElevationLevel(way.tags);
     const oneway = isOneWayRoadTags(way.tags);
-    const roadProfile = way.tags.highway ? roadProfileForWay(way.tags) : null;
+    // Ширину реального полотна (и правую крайнюю полосу) знаем только для автомобильных дорог;
+    // у пешеходных/вело путей оно другое, туда смещение по полосам не применяем.
+    const roadProfile = hasDrivableRoadProfile(way.tags) ? roadProfileForWay(way.tags) : null;
     const roadWidthM = roadProfile ? roadProfile.widthM : 0;
     const laneWidthM = roadProfile ? roadProfile.laneWidthM : 0;
     for (const coord of coords) {
@@ -294,6 +296,130 @@ export function offsetLineLonLat(coords: LonLat[], offsetMeters: number): LonLat
       coords[i][0] + (vn.x * shift) / kx,
       coords[i][1] + (vn.y * shift) / ky,
     ]);
+  }
+  return out;
+}
+
+/**
+ * Смещение линии маршрута от оси дороги (м; + вправо по ходу, − влево) для номера полосы
+ * laneIndex (0 — ближайшая к правому краю полосы при правостороннем движении).
+ * Линии укладываются внутрь полотна дороги, начиная от правого края (левого для
+ * левостороннего движения): первая — по центру крайней полосы, следующие — левее/правее
+ * к центру, с поджатием шага, если полос маршрутов больше, чем помещается в свою половину.
+ * Для не-дорог (railway, footway и т.п.) сохраняется прежнее фиксированное смещение.
+ */
+export function routeLaneOffsetMeters(
+  roadWidthM: number,
+  laneWidthM: number,
+  oneway: boolean,
+  laneIndex: number,
+  leftHandTraffic: boolean,
+): number {
+  const lane = Math.max(0, Math.min(MAX_ROUTE_LANES - 1, Number.isFinite(laneIndex) ? Math.floor(laneIndex) : 0));
+  const side = leftHandTraffic ? -1 : 1;
+  const fallbackBaseM = 1.8;
+  const fallbackStepM = 2.2;
+  if (!(roadWidthM > 0) || !(laneWidthM > 0)) {
+    return side * (fallbackBaseM + lane * fallbackStepM);
+  }
+  // Ось way — середина проезжей части; край полотна на расстоянии width/2 при любом
+  // направлении. Крайняя полоса маршрута ставится по центру крайней полосы у края
+  // (правого, либо левого при левостороннем движении), следующие — внутрь полотна.
+  const edgeInset = Math.min(laneWidthM / 2, roadWidthM / 4);
+  const outerOffset = Math.max(0, roadWidthM / 2 - edgeInset);
+  // На двусторонней дороге линия остаётся на своей стороне (не заходит за ось),
+  // на односторонней можно занимать всю ширину проезжей части до противоположного края.
+  const innerLimit = oneway ? -outerOffset : Math.min(outerOffset * 0.35, Math.max(0.3, laneWidthM * 0.15));
+  const span = Math.max(0, outerOffset - innerLimit);
+  const step = Math.min(laneWidthM, span / Math.max(1, MAX_ROUTE_LANES - 1));
+  const alongSide = Math.max(innerLimit, outerOffset - lane * step);
+  return side * alongSide;
+}
+
+/**
+ * Горизонтальное смещение ломаной с разным offset (м, + вправо по ходу) на каждом отрезке.
+ * На стыках отрезков с разной шириной дороги точка ставится на пересечение смещённых
+ * линий соседних отрезков (miter ограничен, чтобы не выворачиваться на острых углах).
+ */
+export function offsetLineLonLatPerSegment(coords: LonLat[], segmentOffsetsM: number[]): LonLat[] {
+  const n = coords.length;
+  if (n < 2) return coords.map((c) => [c[0], c[1]] as LonLat);
+  const first = segmentOffsetsM[0] ?? 0;
+  let constant = true;
+  for (let i = 1; i < n - 1; i++) {
+    if (Math.abs((segmentOffsetsM[i] ?? 0) - first) > 0.005) { constant = false; break; }
+  }
+  if (constant) return offsetLineLonLat(coords, first);
+  const nSeg = n - 1;
+  let latSum = 0;
+  for (const c of coords) latSum += c[1];
+  const lat0 = latSum / n;
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  const ky = 110540;
+  const segNormals: Array<{ x: number; y: number }> = new Array(nSeg);
+  let lastNormal = { x: 0, y: 1 };
+  for (let i = 0; i < nSeg; i++) {
+    const dx = (coords[i + 1][0] - coords[i][0]) * kx;
+    const dy = (coords[i + 1][1] - coords[i][1]) * ky;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) { segNormals[i] = { ...lastNormal }; continue; }
+    const normal = { x: dy / len, y: -dx / len };
+    segNormals[i] = normal;
+    lastNormal = normal;
+  }
+  const closed = n >= 3 && distanceMeters(coords[0], coords[n - 1]) <= 0.6;
+  const out: LonLat[] = [];
+  for (let i = 0; i < n; i++) {
+    if (!closed && i === 0) {
+      const normal = segNormals[0];
+      const off = segmentOffsetsM[0] ?? 0;
+      out.push([coords[0][0] + (normal.x * off) / kx, coords[0][1] + (normal.y * off) / ky]);
+      continue;
+    }
+    if (!closed && i === n - 1) {
+      const normal = segNormals[n - 2];
+      const off = segmentOffsetsM[n - 2] ?? 0;
+      out.push([coords[i][0] + (normal.x * off) / kx, coords[i][1] + (normal.y * off) / ky]);
+      continue;
+    }
+    const prevIdx = closed && i === 0 ? n - 2 : i - 1;
+    const nextIdx = closed && i === n - 1 ? 0 : i;
+    const n1 = segNormals[prevIdx];
+    const n2 = segNormals[nextIdx];
+    const o1 = segmentOffsetsM[prevIdx] ?? 0;
+    const o2 = segmentOffsetsM[nextIdx] ?? 0;
+    const det = n1.x * n2.y - n1.y * n2.x;
+    let vx = 0;
+    let vy = 0;
+    if (Math.abs(det) > 1e-4) {
+      // Точка пересечения двух смещённых прямых: v·n1 = o1, v·n2 = o2.
+      vx = (o1 * n2.y - o2 * n1.y) / det;
+      vy = (o2 * n1.x - o1 * n2.x) / det;
+      const maxOff = Math.max(Math.abs(o1), Math.abs(o2), 1e-6);
+      const vlen = Math.hypot(vx, vy);
+      if (vlen > maxOff * 2) {
+        vx *= (maxOff * 2) / vlen;
+        vy *= (maxOff * 2) / vlen;
+      }
+    } else {
+      const sx = n1.x + n2.x;
+      const sy = n1.y + n2.y;
+      const sl = Math.hypot(sx, sy);
+      if (sl < 1e-4) {
+        const off = o2;
+        vx = n2.x * off;
+        vy = n2.y * off;
+      } else {
+        const nx = sx / sl;
+        const ny = sy / sl;
+        const dot = nx * n2.x + ny * n2.y;
+        const scale = dot > 0.05 ? Math.min(2, 1 / Math.max(0.5, dot)) : 1;
+        const off = (o1 + o2) / 2;
+        vx = nx * off * scale;
+        vy = ny * off * scale;
+      }
+    }
+    out.push([coords[i][0] + vx / kx, coords[i][1] + vy / ky]);
   }
   return out;
 }

@@ -26,6 +26,17 @@ export interface RoadProfile {
   hasMarkings: boolean;
 }
 
+/** Классы дорог, для которых в 3D-режиме рисуется реальное полотно по ширине полос. */
+export const DRIVABLE_ROAD_HIGHWAY_CLASSES: ReadonlySet<string> = new Set([
+  'motorway', 'trunk', 'primary', 'secondary', 'tertiary',
+  'unclassified', 'residential', 'living_street', 'service', 'busway', 'bus_guideway',
+  'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',
+]);
+
+export function hasDrivableRoadProfile(tags: Record<string, string>): boolean {
+  return DRIVABLE_ROAD_HIGHWAY_CLASSES.has((tags.highway ?? '').trim().toLowerCase());
+}
+
 const RANKS: Record<string, number> = {
   service: 0,
   unclassified: 1,

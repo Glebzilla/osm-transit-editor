@@ -5,16 +5,12 @@ import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
-import { assignRouteLanes, offsetLineLonLat, routeLinesDetailed, type RouteGroup } from '../osm/geo';
+import { assignRouteLanes, MAX_ROUTE_LANES, offsetLineLonLatPerSegment, routeLaneOffsetMeters, routeLinesDetailed, type RouteGroup } from '../osm/geo';
 import { elevateRouteLine } from './routeElevation';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 const BASE_ALTITUDE = 0.5;
 const STEP_ALTITUDE = 0.25;
-/** Горизонтальные полосы маршрутов на общей дороге (метры от оси; как логика полос в 2D). */
-const LANE_BASE_M = 1.8;
-/** Шаг между соседними полосами: плотнее прежних 3 м, но с зазором ~2–3 px на рабочем зуме. */
-const LANE_STEP_M = 2.2;
 /** Уровней «стопки» достаточно, чтобы линии не сливались, но высота — в пределах пары этажей. */
 const MAX_ROUTE_STACK_SLOTS = 32;
 /** Резервная высота 3D-линии маршрута по его slot (если группа ещё не отрисована). */
@@ -138,6 +134,8 @@ export class Routes3DLayer implements CustomLayerInterface {
   private gpxBuiltAltitude = Number.NaN;
   /** Полосы маршрутов на общих дорогах (relation id → индекс полосы). */
   private laneByRelation = new Map<number, number>();
+  /** Смещённые по полосам линии маршрутов последнего setData (relation id → линии). */
+  private shiftedLinesByRelation = new Map<number, LonLat[][]>();
   private leftHandTraffic = false;
   private lastData: OsmData | null = null;
   private lastGroups: RouteGroup[] = [];
@@ -179,11 +177,9 @@ export class Routes3DLayer implements CustomLayerInterface {
     else this.map?.triggerRepaint();
   }
 
-  /** Горизонтальное смещение полосы маршрута от оси дороги, м (знак — сторона движения). */
-  getRouteLaneOffsetMeters(relationId: number): number {
-    const lane = Math.min(this.laneByRelation.get(relationId) ?? 0, 2);
-    const distance = LANE_BASE_M + lane * LANE_STEP_M;
-    return this.leftHandTraffic ? -distance : distance;
+  /** Горизонтально смещённые линии маршрута (как нарисованы в 3D) — для точного hit-test. */
+  getRouteShiftedLines(relationId: number): LonLat[][] {
+    return this.shiftedLinesByRelation.get(relationId) ?? [];
   }
 
   /** Экранная точка для координаты на заданной высоте — для hit-test. */
@@ -403,6 +399,7 @@ export class Routes3DLayer implements CustomLayerInterface {
     this.clearRoutes();
     this.maxRouteAltitude = BASE_ALTITUDE;
     this.groupAltitudes.clear();
+    this.shiftedLinesByRelation.clear();
     // Логика полос как в 2D: маршруты одного направления на общих дорогах
     // разводятся по горизонтальным полосам; высота у всех базовая + мосты.
     this.laneByRelation = assignRouteLanes(groups, data);
@@ -410,15 +407,30 @@ export class Routes3DLayer implements CustomLayerInterface {
       const altitude = BASE_ALTITUDE;
       this.groupAltitudes.set(group.key, altitude);
       const palette = group.colors && group.colors.length > 0 ? group.colors : [group.color];
-      const laneOffset = this.getRouteLaneOffsetMeters(group.relation.id);
+      const laneIndex = Math.min(this.laneByRelation.get(group.relation.id) ?? 0, MAX_ROUTE_LANES - 1);
       for (const detailed of routeLinesDetailed(group.relation, data)) {
         if (detailed.coords.length < 2) continue;
         // Мосты (layer>0) поднимаем, до/после моста — плавный подъём/спуск.
         // Подземные участки (layer<0) на 2D-подложке не опускаем под землю: линия
         // остаётся на базовой высоте, а транспорт над ней рисуется плоской проекцией.
         const elevated = elevateRouteLine(detailed.coords, detailed.segmentLevels);
-        // Горизонтальная полоса маршрута (сохраняет количество точек => высоты совпадают).
-        const shiftedCoords = offsetLineLonLat(elevated.coords, laneOffset);
+        // Горизонтальная полоса маршрута: на широком полотне дороги линии укладываются
+        // от правого края (левого при левостороннем движении) внутрь, по ширине полос
+        // конкретного отрезка (ширина меняется на разных way маршрута).
+        const segmentOffsets = elevated.segmentSources.map((src) => routeLaneOffsetMeters(
+          detailed.segmentRoadWidthM[src] ?? 0,
+          detailed.segmentLaneWidthM[src] ?? 0,
+          detailed.segmentOneway[src] ?? false,
+          laneIndex,
+          this.leftHandTraffic,
+        ));
+        const shiftedCoords = offsetLineLonLatPerSegment(elevated.coords, segmentOffsets);
+        let relationLines = this.shiftedLinesByRelation.get(group.relation.id);
+        if (!relationLines) {
+          relationLines = [];
+          this.shiftedLinesByRelation.set(group.relation.id, relationLines);
+        }
+        relationLines.push(shiftedCoords.map((c) => [c[0], c[1]] as LonLat));
         const chunks = palette.length > 1
           ? splitColoredLine(shiftedCoords, elevated.elevations, palette)
           : [{ coords: shiftedCoords, elevations: elevated.elevations, color: palette[0] }];
