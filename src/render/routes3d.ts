@@ -9,7 +9,9 @@ import { assignRouteLanes, offsetLineLonLatPerSegment, routeLaneOffsetMeters, ro
 import { elevateRouteLine } from './routeElevation';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
-const BASE_ALTITUDE = 0.5;
+// Линии маршрутов лежат почти на полотне (6 см), а не парят над дорогой: на близком
+// зуме и крутом наклоне подъём 0,5 м давал заметный параллакс относительно разметки.
+const BASE_ALTITUDE = 0.06;
 const STEP_ALTITUDE = 0.25;
 /** Уровней «стопки» достаточно, чтобы линии не сливались, но высота — в пределах пары этажей. */
 const MAX_ROUTE_STACK_SLOTS = 32;
