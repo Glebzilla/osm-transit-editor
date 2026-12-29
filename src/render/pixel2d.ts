@@ -1451,10 +1451,15 @@ export class PixelStopDomesLayer {
       const pt = map.project([point.lon, point.lat]);
       if (pt.x < -20 || pt.y < -20 || pt.x > map.getCanvas().clientWidth + 20 || pt.y > map.getCanvas().clientHeight + 20) continue;
       const x = Math.round(pt.x); const y = Math.round(pt.y);
-      const r = Math.max(3, Math.round(clamp((point.radius ?? 5) * (zoom >= 18 ? 1 : 0.7), 3, 9)));
+      const isCone = point.shape === 'cone';
+      // В 2D выбранные остановки/платформы (полусферы маршрута и черновика) делаем заметно
+      // крупнее, чем было (раньше диаметр был всего 6–8 px и терялся на карте).
+      const domeScale = isCone ? 1 : 2;
+      const zoomScale = zoom >= 18 ? 1 : 0.72;
+      const r = Math.max(isCone ? 3 : 4, Math.round(clamp((point.radius ?? 5) * domeScale * zoomScale, 3, 12)));
       const color = hexColor(point.color ?? 0xf5f7fb);
       ctx.globalAlpha = point.opacity ?? 0.45;
-      if (point.shape === 'cone') {
+      if (isCone) {
         ctx.fillStyle = color;
         ctx.beginPath();
         ctx.moveTo(x, y - r);
