@@ -1419,6 +1419,21 @@ footer {
   text-align: left;
   cursor: pointer;
 }
+.stop-route-row { display: flex; align-items: stretch; gap: 3px; }
+.stop-route-row .stop-route-item { flex: 1 1 auto; width: auto; min-width: 0; }
+.stop-route-remove {
+  flex: none;
+  width: 24px;
+  padding: 0;
+  border: 1px solid #4a262c;
+  border-radius: 6px;
+  background: #241216;
+  color: #ff8f8f;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.stop-route-remove:hover { background: #4a1f27; border-color: #b04a55; color: #fff; }
 .stop-route-item:hover { background: #182233; }
 .stop-route-item.active { background: #20345a; border-color: #35507a; }
 .stop-route-item .dot {

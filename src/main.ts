@@ -15117,6 +15117,44 @@ function stopServingGroups(ids: Set<string>): RouteGroup[] {
   return [...found.values()].sort((a, b) => routeCollator.compare(a.label || a.name, b.label || b.name));
 }
 
+/** Убрать выбранный объект (stop_position или платформу) из одного маршрута.
+ *  Объект в OSM остаётся; парная платформа/остановка не затрагивается. */
+function removeSelectedObjectFromRoute(group: RouteGroup): void {
+  const target = selectedStop
+    ? { type: 'node' as const, id: selectedStop.node.id, kind: 'stop' as const, label: selectedStop.label }
+    : selectedCreated
+      ? { type: 'node' as const, id: selectedCreated.tempId, kind: 'stop' as const, label: selectedCreated.name }
+      : selectedExistingPlatform
+        ? {
+          type: selectedExistingPlatform.type,
+          id: selectedExistingPlatform.id,
+          kind: 'platform' as const,
+          label: selectedExistingPlatform.name,
+        }
+        : null;
+  if (!target) return;
+  const relation = data.relations.get(group.relation.id) ?? locallyModifiedRelations.get(group.relation.id);
+  if (!relation) return;
+  const matches = (member: OsmMember): boolean => {
+    if (member.type !== target.type || member.ref !== target.id) return false;
+    return target.kind === 'platform' ? isPlatformMemberRole(member.role) : isStopRole(member.role);
+  };
+  const next = relation.members.filter((member) => !matches(member)).map((member) => ({ ...member }));
+  if (next.length === relation.members.length) {
+    setDriveStatus('В маршруте «' + group.label + '» этот объект не найден как '
+      + (target.kind === 'platform' ? 'платформа' : 'остановка'));
+    return;
+  }
+  const kindWord = target.kind === 'platform' ? 'платформа' : 'остановка';
+  editRouteRelationMembersWithAccess(relation.id, next, 'убрана ' + kindWord + ' «' + target.label + '» из маршрута ' + group.label);
+  const msg = (target.kind === 'platform' ? 'Платформа «' : 'Остановка «') + target.label
+    + '» убрана из маршрута ' + group.label + ' — объект в OSM остался';
+  setDriveStatus(msg);
+  setStatus(msg);
+  refreshStopCandidates();
+  renderStopEdit();
+}
+
 /** Список маршрутов у выбранной остановки/платформы (клик — выбрать маршрут). */
 function renderStopRoutes(): void {
   const block = document.getElementById('stop-routes-block');
@@ -15157,11 +15195,14 @@ function renderStopRoutes(): void {
     list.appendChild(empty);
     return;
   }
+  const selectedKindWord = selectedExistingPlatform ? 'платформу' : 'остановку';
   for (const group of groups) {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'stop-route-item' + (selectedRouteKey === group.key ? ' active' : '');
-    row.title = 'Выбрать маршрут ' + group.label;
+    const row = document.createElement('div');
+    row.className = 'stop-route-row';
+    const main = document.createElement('button');
+    main.type = 'button';
+    main.className = 'stop-route-item' + (selectedRouteKey === group.key ? ' active' : '');
+    main.title = 'Выбрать маршрут ' + group.label;
     const dot = document.createElement('span');
     dot.className = 'dot';
     dot.style.setProperty('--dot', group.color);
@@ -15171,12 +15212,24 @@ function renderStopRoutes(): void {
     const name = document.createElement('span');
     name.className = 'name';
     name.textContent = group.name;
-    row.append(dot, ref, name);
-    row.addEventListener('click', () => {
+    main.append(dot, ref, name);
+    main.addEventListener('click', () => {
       selectRoute(group.key, false);
       setDriveStatus('Выбран маршрут «' + group.label + '»');
       renderStopRoutes();
     });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'stop-route-remove';
+    remove.textContent = '✕';
+    remove.title = 'Убрать ' + selectedKindWord + ' из маршрута ' + group.label + ' (объект в OSM останется)';
+    remove.setAttribute('aria-label', 'Убрать ' + selectedKindWord + ' из маршрута ' + group.label);
+    remove.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      removeSelectedObjectFromRoute(group);
+    });
+    row.append(main, remove);
     list.appendChild(row);
   }
 }
