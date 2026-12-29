@@ -520,8 +520,23 @@ const DARK_ROAD_COLOR = ['match', ['get', 'class'],
   'residential', '#32363b', 'unclassified', '#32363b',
   'service', '#2b2e33', '#33373c'] as unknown as any;
 
-/** Ширина в пикселях, пропорциональная реальной ширине дороги (w18 — px на zoom 18). */
-function scaledRoadWidthExpr(extraPx = 0, minPx = 0.7): any {
+/** Широкие дороги (реальная ширина полотна + разметка); при выключении — обычные линии ×2. */
+let wideRoadsEnabled = true;
+/** Последний применённый стиль подложки (нужен при переключении широких дорог). */
+let lastTopoPaint = false;
+/** Видимость группы «Дороги и рельсы» (чтобы разметка не всплывала при скрытых дорогах). */
+let roadsGroupVisible = true;
+const WIDE_ROAD_ONLY_LAYERS = ['road-marking-solid', 'road-marking-dashed', 'road-marking-edge', 'road-lane-arrows'];
+
+/** Ширина в пикселях: широкая — по реальной ширине дороги (w18 — px на zoom 18),
+ *  обычная — исходная ширина линии по классу, увеличенная в 2 раза. */
+function scaledRoadWidthExpr(extraPx = 0, minPx = 0.7, topo = false): any {
+  if (!wideRoadsEnabled) {
+    const factor = topo ? 3.1 : 3.4; // 1.55 / 1.7 (исходные линии) × 2
+    const base: unknown[] = ['*', ['get', 'width'], factor];
+    const withExtra: unknown = extraPx ? ['+', base, extraPx] : base;
+    return minPx > 0 ? ['max', minPx, withExtra] : withExtra;
+  }
   const at = (z: number): unknown => {
     const factor = Number(Math.pow(2, z - 18).toFixed(8));
     const base: unknown[] = ['*', ['get', 'w18'], factor];
@@ -675,6 +690,7 @@ function addTopoPatternImages(map: MapLibreMap): void {
 }
 
 function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
+  lastTopoPaint = topo;
   const setPaint = (id: string, name: string, value: unknown): void => {
     if (map.getLayer(id)) {
       try { (map as unknown as { setPaintProperty(a: string, b: string, c: unknown): void }).setPaintProperty(id, name, value); } catch { /* ignore */ }
@@ -729,16 +745,16 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
   // Линейные слои по уровням
   for (const level of LINEAR_LEVELS) {
     setPaint('road-casing-' + level, 'line-color', topo ? '#3d3126' : '#101216');
-    setPaint('road-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.4 : 2.2, 0.8));
+    setPaint('road-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.4 : 2.2, 0.8, topo));
     setPaint('road-casing-' + level, 'line-opacity', topo ? 0.85 : 0.82);
     setPaint('roads-' + level, 'line-color', topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR);
-    setPaint('roads-' + level, 'line-width', scaledRoadWidthExpr(0, 0.6));
+    setPaint('roads-' + level, 'line-width', scaledRoadWidthExpr(0, 0.6, topo));
     setPaint('roads-' + level, 'line-opacity', topo ? 0.97 : 0.97);
     setPaint('road-service-casing-' + level, 'line-color', topo ? '#4a3a2a' : '#101216');
-    setPaint('road-service-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.2 : 1.8, 0.7));
+    setPaint('road-service-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.2 : 1.8, 0.7, topo));
     setPaint('road-service-casing-' + level, 'line-opacity', topo ? 0.8 : 0.82);
     setPaint('road-service-' + level, 'line-color', topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR);
-    setPaint('road-service-' + level, 'line-width', scaledRoadWidthExpr(0, 0.5));
+    setPaint('road-service-' + level, 'line-width', scaledRoadWidthExpr(0, 0.5, topo));
     setPaint('road-service-' + level, 'line-opacity', topo ? 0.97 : 0.97);
 
     setPaint('pedestrian-casing-' + level, 'line-color', topo ? '#7a5a3c' : '#0b0e13');
@@ -781,6 +797,35 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
   setVis('topo-relief-teeth', topo);
   setVis('topo-relief-kerb-lines', topo);
   setVis('topo-relief-kerb-teeth', topo);
+}
+
+/**
+ * Включить/выключить широкие дороги (реальная ширина полотна и разметка).
+ * Выключено — дороги рисуются исходными линиями по классу, но в 2 раза шире;
+ * разметка (осевая, пунктир, краевые, стрелки) при этом скрывается.
+ */
+export function setWideRoadsMode(map: MapLibreMap, enabled: boolean): void {
+  if ((map as unknown as { is2D?: boolean }).is2D) {
+    (map as unknown as { setWideRoads(on: boolean): void }).setWideRoads(enabled);
+    return;
+  }
+  wideRoadsEnabled = enabled;
+  const topo = lastTopoPaint;
+  const setPaint = (id: string, name: string, value: unknown): void => {
+    if (!map.getLayer(id)) return;
+    try { (map as unknown as { setPaintProperty(a: string, b: string, c: unknown): void }).setPaintProperty(id, name, value); } catch { /* ignore */ }
+  };
+  for (const level of LINEAR_LEVELS) {
+    setPaint('road-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.4 : 2.2, 0.8, topo));
+    setPaint('roads-' + level, 'line-width', scaledRoadWidthExpr(0, 0.6, topo));
+    setPaint('road-service-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.2 : 1.8, 0.7, topo));
+    setPaint('road-service-' + level, 'line-width', scaledRoadWidthExpr(0, 0.5, topo));
+  }
+  for (const id of WIDE_ROAD_ONLY_LAYERS) {
+    if (!map.getLayer(id)) continue;
+    try { map.setLayoutProperty(id, 'visibility', enabled && roadsGroupVisible ? 'visible' : 'none'); } catch { /* ignore */ }
+  }
+  map.triggerRepaint();
 }
 
 export function initLayers(map: MapLibreMap): void {
@@ -2028,7 +2073,8 @@ export function applyMapDetailStyle(
         setVis(prefix + level, true);
       }
     }
-    for (const id of ['road-marking-solid', 'road-marking-dashed', 'road-marking-edge', 'road-lane-arrows', 'road-oneway-arrows', 'road-labels', 'road-service-labels', 'buildings-fill', 'buildings-line', 'addresses', 'address-labels']) {
+    for (const id of WIDE_ROAD_ONLY_LAYERS) setVis(id, wideRoadsEnabled && roadsGroupVisible);
+    for (const id of ['road-oneway-arrows', 'road-labels', 'road-service-labels', 'buildings-fill', 'buildings-line', 'addresses', 'address-labels']) {
       setVis(id, true);
     }
     if (map.getLayer('buildings-fill')) {
@@ -3005,6 +3051,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     (map as unknown as { setGroupVisibility(g: string, v: boolean): void }).setGroupVisibility(group, visible);
     return;
   }
+  if (group === 'roads') roadsGroupVisible = visible;
   const ids: Record<string, string[]> = {
     roads: [
       'buildings-fill', 'buildings-line',
@@ -3022,7 +3069,9 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     routes: ['route-hit', 'route-labels', 'junction-arrows', 'route-direction-arrows', 'reference-route-stops'],
   };
   for (const id of ids[group] ?? []) {
-    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
+    if (!map.getLayer(id)) continue;
+    const on = group === 'roads' && WIDE_ROAD_ONLY_LAYERS.includes(id) ? visible && wideRoadsEnabled : visible;
+    map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   }
 }
 

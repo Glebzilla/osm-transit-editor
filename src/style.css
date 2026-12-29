@@ -160,6 +160,7 @@ button:disabled { opacity: 0.5; cursor: wait; }
 }
 
 .layer-chip .swatch.roads { background: #f0d060; }
+.layer-chip .swatch.wideRoads { background: linear-gradient(90deg, #101216 0 15%, #41454b 15% 85%, #101216 85% 100%); }
 .layer-chip .swatch.addresses { background: #ffffff; }
 .layer-chip .swatch.stops { background: #ff4d5e; }
 .layer-chip .swatch.routes { background: linear-gradient(135deg, #ff5e8a, #4ad6ff); }

@@ -3,6 +3,7 @@ import type { LonLat, OsmData } from '../osm/types';
 import { distanceMeters } from '../osm/types';
 import { t } from '../i18n';
 import { TOPO_RELIEF_STYLES, type TopoReliefKind } from './topoRelief';
+import { offsetScreenLine } from './pixel2d';
 
 export interface LngLat {
   lng: number;
@@ -242,6 +243,8 @@ export class Map2D {
   private basemap: 'satellite' | 'vector' | 'osm' | 'topo' = 'satellite';
   private detailStyle = { simple: false, stopsMode: false, drawing: false, vector: false, topo: false };
   private groupVisibility: Record<string, boolean> = { roads: true, addresses: true, stops: true, routes: true, foot: false };
+  /** Широкие дороги (реальная ширина полотна + разметка); выкл. — исходные линии ×2. */
+  private wideRoads = true;
   private roadVerticesVisible = false;
   private featureBoundsCache = new WeakMap<object, [number, number, number, number]>();
   /** Занятые прямоугольники значков в текущем кадре (чтобы топографические символы не перекрывали друг друга). */
@@ -981,6 +984,11 @@ export class Map2D {
     this.groupVisibility[group] = visible;
     this.requestRender();
   }
+  setWideRoads(on: boolean): void {
+    if (this.wideRoads === on) return;
+    this.wideRoads = on;
+    this.requestRender();
+  }
   setRoadVerticesVisible(visible: boolean): void {
     this.roadVerticesVisible = visible;
     // Слой road-vertices в MapLibre по умолчанию скрыт; в 2D переключаем его видимость,
@@ -1433,17 +1441,18 @@ export class Map2D {
         }
       }
     }
-    // Дороги: подложка + полотно (светлая схема или топографическая окраска)
+    // Дороги: широкие (реальная ширина + разметка) или исходные линии ×2
     if (roadsVisible && (this.sourceVisibleByLayer('roads') || topoStyle)) {
       const feats = visibleFeatures('roads');
-      const roadFill: Record<string, string> = topoStyle ? {
+      const topoFill: Record<string, string> = {
         motorway: '#f2b265', trunk: '#f2b265', motorway_link: '#f4bd7c', trunk_link: '#f4bd7c',
         primary: '#f4c17a', primary_link: '#f4c17a',
         secondary: '#f7d79c', secondary_link: '#f7d79c',
         tertiary: '#fbe6bd', tertiary_link: '#fbe6bd',
         residential: '#ffffff', unclassified: '#ffffff', living_street: '#ffffff',
         service: '#f7f2e6', busway: '#fbe6bd', bus_guideway: '#fbe6bd',
-      } : {
+      };
+      const lightFill: Record<string, string> = {
         motorway: '#f7b267', trunk: '#f7b267', motorway_link: '#f7b267', trunk_link: '#f7c58a',
         primary: '#ffd486', primary_link: '#ffd486',
         secondary: '#ffe3a3', secondary_link: '#ffe3a3',
@@ -1451,37 +1460,95 @@ export class Map2D {
         residential: '#ffffff', unclassified: '#ffffff', living_street: '#ffffff',
         service: '#f4f2ec', busway: '#fff0bf', bus_guideway: '#fff0bf',
       };
+      const darkFill: Record<string, string> = {
+        motorway: '#4b4f56', trunk: '#464a50', primary: '#41454b',
+        secondary: '#3c4046', tertiary: '#373b41',
+        residential: '#32363b', unclassified: '#32363b', living_street: '#32363b',
+        service: '#2b2e33', busway: '#33373c', bus_guideway: '#33373c',
+      };
+      const wide = this.wideRoads;
+      const roadFill = topoStyle ? topoFill : (wide ? darkFill : lightFill);
       for (const pass of ['casing', 'fill'] as const) {
         for (const level of [-2, -1, 0, 1, 2]) {
           for (const f of feats) {
-            const props = (f.properties ?? {}) as { level?: number; width?: number; class?: string };
+            const props = (f.properties ?? {}) as { level?: number; width?: number; w18?: number; class?: string };
             if ((props.level ?? 0) !== level) continue;
             const cls = String(props.class ?? 'residential');
             if (cls === 'service' && !topoStyle && this.zoom < 16) continue;
             if (cls === 'service' && topoStyle && this.zoom < 15) continue;
-            const width = Math.max(1.4, Number(props.width ?? 3));
+            const origWidth = Math.max(1.4, Number(props.width ?? 3));
+            const origFill = origWidth * (topoStyle ? 1.25 : 1.3);
+            const w18 = Number(props.w18 ?? 0);
+            const realFill = w18 > 0 ? w18 * Math.pow(2, this.zoom - 19) : 0;
+            const fillWidth = wide ? Math.max(0.7, realFill > 0 ? realFill : origFill) : origFill * 2;
             ctx.beginPath();
             tracePath(featureCoordinates(f.geometry), false);
             if (pass === 'casing') {
               ctx.setLineDash([]);
               if (topoStyle) {
                 ctx.strokeStyle = '#3d3126';
-                ctx.lineWidth = width * 1.25 + 1.6;
+                ctx.lineWidth = fillWidth + (wide ? 1.4 : 1.6);
+                ctx.stroke();
+              } else if (wide) {
+                ctx.strokeStyle = '#101216';
+                ctx.lineWidth = fillWidth + 2.2;
                 ctx.stroke();
               } else {
                 ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-                ctx.lineWidth = width * 1.3 + 3.5;
+                ctx.lineWidth = fillWidth + 3.5;
                 ctx.stroke();
                 ctx.strokeStyle = 'rgba(158,148,134,0.85)';
-                ctx.lineWidth = width * 1.3 + 1.4;
+                ctx.lineWidth = fillWidth + 1.4;
                 ctx.stroke();
               }
             } else {
-              ctx.strokeStyle = roadFill[cls] ?? '#ffffff';
-              ctx.lineWidth = topoStyle ? width * 1.25 : width * 1.3;
+              ctx.strokeStyle = roadFill[cls] ?? (wide && !topoStyle ? '#33373c' : '#ffffff');
+              ctx.lineWidth = fillWidth;
               ctx.stroke();
             }
           }
+        }
+      }
+      // Широкая разметка поверх широких дорог (в 2D): осевая, пунктир, краевые, стрелки.
+      if (wide) {
+        const marks = this.sources.get('road-markings')?.data?.features ?? [];
+        if (marks.length > 0) {
+          const markColor = topoStyle ? '#6b5138' : '#ededed';
+          const baseW = topoStyle
+            ? clamp(0.55 + (this.zoom - 15) * 0.15, 0.55, 2.0)
+            : clamp(0.75 + (this.zoom - 15) * 0.17, 0.6, 2.4);
+          const drawKind = (kind: string, widthScale: number, opacity: number, dashed = false): void => {
+            for (const f of marks) {
+              const props = (f.properties ?? {}) as { kind?: string; lineOffset?: number };
+              if (props.kind !== kind) continue;
+              for (const line of featureCoordinates(f.geometry)) {
+                if (line.length < 2) continue;
+                let pts = line.map((c) => this.project([c[0], c[1]]));
+                const off = Number(props.lineOffset ?? 0);
+                if (kind === 'solid' && off !== 0) {
+                  pts = offsetScreenLine(pts, off * clamp(0.7 + (this.zoom - 13) * 0.125, 0.8, 2.5));
+                }
+                ctx.beginPath();
+                ctx.moveTo(pts[0].x, pts[0].y);
+                for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+                ctx.strokeStyle = markColor;
+                ctx.lineWidth = Math.max(0.45, baseW * widthScale);
+                ctx.globalAlpha = opacity;
+                ctx.lineJoin = 'round';
+                ctx.lineCap = kind === 'arrow' ? 'round' : 'butt';
+                ctx.setLineDash(dashed ? [Math.max(4, baseW * 3.2), Math.max(4, baseW * 3.2)] : []);
+                ctx.stroke();
+              }
+            }
+          };
+          ctx.save();
+          drawKind('edge', 0.78, topoStyle ? 0.72 : 0.82);
+          drawKind('dashed', 1, topoStyle ? 0.75 : 0.88, true);
+          drawKind('solid', 1, topoStyle ? 0.8 : 0.92);
+          drawKind('arrow', 1.15, topoStyle ? 0.82 : 0.95);
+          ctx.restore();
+          ctx.globalAlpha = 1;
+          ctx.setLineDash([]);
         }
       }
     }
@@ -2367,10 +2434,11 @@ export class Map2D {
       ctx.rotate(angle);
       ctx.font = font;
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = topoLabels ? 'rgba(251,244,223,0.95)' : 'rgba(255,255,255,0.95)';
+      const darkWideLabels = !topoLabels && this.wideRoads;
+      ctx.strokeStyle = topoLabels ? 'rgba(251,244,223,0.95)' : darkWideLabels ? 'rgba(17,21,28,0.95)' : 'rgba(255,255,255,0.95)';
       ctx.lineWidth = 3.3;
       ctx.strokeText(name, 0, 0.5);
-      ctx.fillStyle = topoLabels ? '#3f2f1e' : '#334155';
+      ctx.fillStyle = topoLabels ? '#3f2f1e' : darkWideLabels ? '#f2f4f8' : '#334155';
       ctx.fillText(name, 0, 0.5);
       ctx.restore();
       if (++drawn >= 80) break;

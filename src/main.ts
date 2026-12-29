@@ -12,7 +12,7 @@ import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { fetchBBoxThroughCache, OsmAreaCache } from './osm/areaCache';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, reloadBasemapTiles, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setEsriTileHealthListener, setEsriTileIssueListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, reloadBasemapTiles, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setEsriTileHealthListener, setEsriTileIssueListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, setWideRoadsMode, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
 import type { Bridges3DLayer } from './render/bridges3d';
 import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
@@ -28020,6 +28020,8 @@ function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
     setStreetSignsEnabled(on);
   } else if (group === 'extras') {
     setExtras3DEnabled(on);
+  } else if (group === 'wideRoads') {
+    setWideRoadsMode(map, on);
   } else {
     setGroupVisibility(map, group, on);
     bridges3d?.setGroupVisible(group, on);
@@ -29816,6 +29818,8 @@ function restoreLayerChips(): void {
       setStreetSignsEnabled(on);
     } else if (group === 'extras') {
       extras3DEnabled = on;
+    } else if (group === 'wideRoads') {
+      setWideRoadsMode(map, on);
     } else {
       setGroupVisibility(map, group, on);
       bridges3d?.setGroupVisible(group, on);
