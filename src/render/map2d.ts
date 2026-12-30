@@ -818,7 +818,17 @@ export class Map2D {
       bearing: options.bearing !== undefined ? options.bearing : this.bearing,
     };
     if (duration <= 0) return this.jumpTo(to as never);
-    this.anim = { start: performance.now(), duration, from: this.currentTarget(), to };
+    // Далекие перелёты (например, «Случайный город» через континент) в 2D делаем мгновенно:
+    // иначе анимация панорамирует через полмира и запрашивает тысячи тайлов, из-за чего
+    // фон в новом городе не успевает загрузиться.
+    const fromTarget = this.currentTarget();
+    const ws0 = TILE_SIZE * Math.pow(2, fromTarget.zoom ?? this.zoom);
+    const dxPx = Math.abs((mercX(to.center![0]) - mercX(fromTarget.center![0])) * ws0);
+    const dyPx = Math.abs((mercY(to.center![1]) - mercY(fromTarget.center![1])) * ws0);
+    if (Math.hypot(dxPx, dyPx) > Math.max(this.width, this.height) * 2.5) {
+      return this.jumpTo({ center: to.center, zoom: to.zoom, bearing: to.bearing } as never);
+    }
+    this.anim = { start: performance.now(), duration, from: fromTarget, to };
     this.moving = true;
     this.emit('movestart');
     this.requestRender();
@@ -1805,14 +1815,21 @@ export class Map2D {
             ctx.drawImage(img, dx, dy, tileWorld + 0.6, tileWorld + 0.6);
             continue;
           }
-          // Esri на больших зумах в части мест отдаёт серую заглушку «Map data not yet available»:
-          // берём ближайшую готовую родительскую плитку (до 4 уровней вверх) и вырезаем нужный кусок.
+          // Обычно плитка просто ещё грузится — не заваливаем сервер запросами родителей:
+          // родительские уровни только для уже закэшированных готовых плиток или если целевая
+          // плитка вернула ошибку/серую заглушку Esri.
+          const targetEntry = tileCache.get(layerKind + ':' + z + '/' + wx + '/' + ty);
+          const targetErrored = targetEntry?.state === 'error';
           for (let dz = 1; dz <= 4 && z - dz >= 0; dz++) {
             const pz = z - dz;
             const pn = Math.pow(2, pz);
             const px = Math.floor(tx / (1 << dz));
             const py = Math.floor(ty / (1 << dz));
-            const pimg = this.ensureTile(layerKind, pz, wrap(px), Math.max(0, Math.min(pn - 1, py)));
+            const parentX = wrap(px);
+            const parentY = Math.max(0, Math.min(pn - 1, py));
+            const parentKey = layerKind + ':' + pz + '/' + parentX + '/' + parentY;
+            const cachedParent = tileCache.get(parentKey);
+            const pimg = cachedParent?.state === 'ready' ? cachedParent.img : (targetErrored ? this.ensureTile(layerKind, pz, parentX, parentY) : null);
             if (!pimg) continue;
             const scale = 1 << dz;
             const sw = pimg.naturalWidth / scale;

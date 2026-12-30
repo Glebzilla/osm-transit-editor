@@ -19595,7 +19595,8 @@ function goToRandomCity(): void {
   markGeoResolved(city.lon, city.lat);
   setDetectedCountry(city.country);
   setDetectedCity(city.name);
-  map.flyTo({ center: [city.lon, city.lat], zoom: 15.5, duration: 900 });
+  // Случайный город — телепорт без перелёта через полмира, чтобы не грузить промежуточные тайлы.
+  map.jumpTo({ center: [city.lon, city.lat], zoom: 15.5 });
   const msg = tFormat('Случайный город: {city}', { city: city.name });
   setStatus(msg);
   setDriveStatus(tFormat('Переход в случайный город: {city}', { city: city.name }));
