@@ -32242,6 +32242,9 @@ function bindUi(): void {
       setStatus(t('Открываю JOSM… (нужен включённый Remote control в JOSM)'), 'loading');
       window.open(url, '_blank', 'noopener');
     });
+    mapMenuItem('Открыть в Lane Studio', 'Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)', () => {
+      window.open('https://lanestudio.marcelmarzec.com/', '_blank', 'noopener');
+    });
     // Панорамы: сначала самый полезный в стране лицензионно чистый источник.
     // Яндекс.Панорамы — только в России (там их использование в OSM подтверждено
     // разрешением Яндекса), Panoramax — первым во Франции (там лучшее покрытие),

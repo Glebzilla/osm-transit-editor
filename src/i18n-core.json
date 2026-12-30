@@ -602,7 +602,9 @@
     "🎲 Случайный город",
     "перейти в случайный крупный город СНГ",
     "Случайный город: {city}",
-    "Переход в случайный город: {city}"
+    "Переход в случайный город: {city}",
+    "Открыть в Lane Studio",
+    "Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)"
   ],
   "translations": {
     "en": {
@@ -1208,7 +1210,9 @@
       "🎲 Случайный город": "🎲 Random city",
       "перейти в случайный крупный город СНГ": "go to a random major CIS city",
       "Случайный город: {city}": "Random city: {city}",
-      "Переход в случайный город: {city}": "Going to random city: {city}"
+      "Переход в случайный город: {city}": "Going to random city: {city}",
+      "Открыть в Lane Studio": "Open in Lane Studio",
+      "Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)": "Road lane markings editor Lane Studio (lanestudio.marcelmarzec.com)"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1813,7 +1817,9 @@
       "🎲 Случайный город": "🎲 مدينة عشوائية",
       "перейти в случайный крупный город СНГ": "الانتقال إلى مدينة كبرى عشوائية في رابطة الدول المستقلة",
       "Случайный город: {city}": "مدينة عشوائية: {city}",
-      "Переход в случайный город: {city}": "الانتقال إلى مدينة عشوائية: {city}"
+      "Переход в случайный город: {city}": "الانتقال إلى مدينة عشوائية: {city}",
+      "Открыть в Lane Studio": "فتح في Lane Studio",
+      "Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)": "محرر علامات الطرق Lane Studio (lanestudio.marcelmarzec.com)"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2418,7 +2424,9 @@
       "🎲 Случайный город": "🎲 随机城市",
       "перейти в случайный крупный город СНГ": "前往随机独联体大城市",
       "Случайный город: {city}": "随机城市：{city}",
-      "Переход в случайный город: {city}": "前往随机城市：{city}"
+      "Переход в случайный город: {city}": "前往随机城市：{city}",
+      "Открыть в Lane Studio": "在 Lane Studio 中打开",
+      "Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)": "道路标线编辑器 Lane Studio (lanestudio.marcelmarzec.com)"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -3023,7 +3031,9 @@
       "🎲 Случайный город": "🎲 Ville aléatoire",
       "перейти в случайный крупный город СНГ": "aller dans une grande ville aléatoire de la CEI",
       "Случайный город: {city}": "Ville aléatoire : {city}",
-      "Переход в случайный город: {city}": "Déplacement vers une ville aléatoire : {city}"
+      "Переход в случайный город: {city}": "Déplacement vers une ville aléatoire : {city}",
+      "Открыть в Lane Studio": "Ouvrir dans Lane Studio",
+      "Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)": "Éditeur de marquage routier Lane Studio (lanestudio.marcelmarzec.com)"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3628,7 +3638,9 @@
       "🎲 Случайный город": "🎲 Ciudad aleatoria",
       "перейти в случайный крупный город СНГ": "ir a una gran ciudad aleatoria de la CEI",
       "Случайный город: {city}": "Ciudad aleatoria: {city}",
-      "Переход в случайный город: {city}": "Yendo a una ciudad aleatoria: {city}"
+      "Переход в случайный город: {city}": "Yendo a una ciudad aleatoria: {city}",
+      "Открыть в Lane Studio": "Abrir en Lane Studio",
+      "Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)": "Editor de marcas viales Lane Studio (lanestudio.marcelmarzec.com)"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
@@ -3747,7 +3759,9 @@
       "🎲 Случайный город": "🎲 Случайный город",
       "перейти в случайный крупный город СНГ": "перейти в случайный крупный город СНГ",
       "Случайный город: {city}": "Случайный город: {city}",
-      "Переход в случайный город: {city}": "Переход в случайный город: {city}"
+      "Переход в случайный город: {city}": "Переход в случайный город: {city}",
+      "Открыть в Lane Studio": "Открыть в Lane Studio",
+      "Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)": "Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)"
     }
   }
 }
