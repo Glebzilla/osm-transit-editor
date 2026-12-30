@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
-import { wayCoords, type OsmData, type OsmWay } from '../osm/types';
+import { wayCoords, type LonLat, type OsmData, type OsmWay } from '../osm/types';
 import { computeHeights } from '../vendor/simple3d/heights';
 import { buildTriangles, type LocalPolygon } from '../vendor/simple3d/building-geometry';
 import { buildFlatSymbolData, createFlatSymbolImages, type FlatIcon } from './flatSymbols';
@@ -36,7 +36,52 @@ function hashId(id: number): number {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
-interface BuildingRecord { way: OsmWay; coords: Array<[number, number]>; }
+interface BuildingShape { outer: LonLat[]; inners: LonLat[][]; }
+interface BuildingRecord { id: number; tags: Record<string, string>; shapes: BuildingShape[]; }
+
+/** Склеить набор линейных членов мультиполигона в замкнутые кольца. */
+function stitchClosedRings(chains: LonLat[][]): LonLat[][] {
+  const pending = chains.filter((c) => c.length >= 2).map((c) => c.map((pt) => [pt[0], pt[1]] as LonLat));
+  const rings: LonLat[][] = [];
+  while (pending.length > 0) {
+    const ring = pending.shift()!;
+    for (let guard = 0; guard < 2000; guard++) {
+      const last = ring[ring.length - 1];
+      const first = ring[0];
+      if (last[0] === first[0] && last[1] === first[1]) break;
+      const idx = pending.findIndex((c) => {
+        const a = c[0];
+        const b = c[c.length - 1];
+        return (a[0] === last[0] && a[1] === last[1]) || (b[0] === last[0] && b[1] === last[1]);
+      });
+      if (idx < 0) break;
+      const next = pending.splice(idx, 1)[0];
+      if (next[0][0] !== last[0] || next[0][1] !== last[1]) next.reverse();
+      for (let i = 1; i < next.length; i++) ring.push(next[i]);
+    }
+    if (ring.length >= 4) rings.push(ring);
+  }
+  return rings;
+}
+function pointInRing(lon: number, lat: number, ring: LonLat[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function ringCenter(ring: LonLat[]): LonLat | null {
+  let lon = 0; let lat = 0; let n = 0;
+  for (const pt of ring) {
+    if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+    lon += pt[0]; lat += pt[1]; n++;
+  }
+  return n > 0 ? [lon / n, lat / n] : null;
+}
 
 function pushGeomColor(colors: number[], hex: number, count: number): void {
   const c = new THREE.Color(hex);
@@ -249,26 +294,59 @@ export class Buildings3DLayer implements CustomLayerInterface {
     this.disposeContent();
     const records: BuildingRecord[] = [];
     let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+    const track = (coords: LonLat[]): void => {
+      for (const [lon, lat] of coords) {
+        if (lon < minLon) minLon = lon;
+        if (lon > maxLon) maxLon = lon;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+      }
+    };
     for (const way of data.ways.values()) {
       const tags = way.tags;
       if (!tags.building && !tags['building:part']) continue;
       if ((tags.building ?? '').toLowerCase() === 'no') continue;
       if (tags.building === 'roof' && !tags['building:part']) continue;
-      // В облегчённом режиме пропускаем детальные части зданий (building:part без building).
-      if (this.lite && !tags.building && tags['building:part']) continue;
       const ids = way.nodes;
       if (ids.length < 4 || ids[0] !== ids[ids.length - 1]) continue;
-      const coords: Array<[number, number]> = [];
-      for (let i = 0; i < ids.length - 1; i++) {
-        const node = data.nodes.get(ids[i]);
-        if (!node) { coords.length = 0; break; }
-        coords.push([node.lon, node.lat]);
-        if (node.lon < minLon) minLon = node.lon;
-        if (node.lon > maxLon) maxLon = node.lon;
-        if (node.lat < minLat) minLat = node.lat;
-        if (node.lat > maxLat) maxLat = node.lat;
+      const coords = wayCoords(way, data);
+      if (coords.length >= 3) {
+        track(coords);
+        records.push({ id: way.id, tags, shapes: [{ outer: coords, inners: [] }] });
       }
-      if (coords.length >= 3) records.push({ way, coords });
+    }
+    // Здания-мультиполигоны: контур задан отношением type=multipolygon + building=*/building:part=*.
+    for (const rel of data.relations.values()) {
+      const tags = rel.tags;
+      if (tags.type !== 'multipolygon') continue;
+      if (!tags.building && !tags['building:part']) continue;
+      if ((tags.building ?? '').toLowerCase() === 'no') continue;
+      if (tags.building === 'roof' && !tags['building:part']) continue;
+      const outers: LonLat[][] = [];
+      const inners: LonLat[][] = [];
+      for (const member of rel.members) {
+        if (member.type !== 'way' || member.role === 'subarea') continue;
+        const way = data.ways.get(member.ref);
+        if (!way) continue;
+        const coords = wayCoords(way, data);
+        if (coords.length < 2) continue;
+        if (member.role === 'inner') inners.push(coords);
+        else outers.push(coords);
+      }
+      const outerRings = stitchClosedRings(outers);
+      if (outerRings.length === 0) continue;
+      const innerRings = stitchClosedRings(inners);
+      const shapes: BuildingShape[] = [];
+      for (const outer of outerRings) {
+        const holes = innerRings.filter((inner) => {
+          const c = ringCenter(inner);
+          return !!c && pointInRing(c[0], c[1], outer);
+        });
+        track(outer);
+        for (const hole of holes) track(hole);
+        shapes.push({ outer, inners: holes });
+      }
+      records.push({ id: rel.id, tags, shapes });
     }
     const season = CURRENT_SEASON;
     // В обычном 3D-режиме берём только дома: деревья/фонари там рисуют свои слои.
@@ -301,22 +379,34 @@ export class Buildings3DLayer implements CustomLayerInterface {
       const m = MercatorCoordinate.fromLngLat([lon, lat], 0);
       return [(m.x - this.refOrigin.x) / this.unit, -(m.y - this.refOrigin.y) / this.unit];
     };
-    for (const rec of records) {
-      const { way, coords } = rec;
-      const local: Array<[number, number]> = coords.map(([lon, lat]) => toLocal(lon, lat));
+    const signedArea = (ring: Array<[number, number]>): number => {
       let signed = 0;
-      for (let i = 0; i < local.length; i++) {
-        const a = local[i], b = local[(i + 1) % local.length];
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length];
         signed += a[0] * b[1] - b[0] * a[1];
       }
-      if (signed < 0) local.reverse();
-      const poly: LocalPolygon = { outer: local, inners: [] };
-      const tags = way.tags;
+      return signed;
+    };
+    for (const rec of records) {
+      const { tags } = rec;
       const h = computeHeights(tags);
       if (h.top - h.min < 0.5) continue;
+      const polygons: LocalPolygon[] = [];
+      for (const shape of rec.shapes) {
+        const outer = shape.outer.map(([lon, lat]) => toLocal(lon, lat));
+        if (signedArea(outer) < 0) outer.reverse();
+        const inners = shape.inners.map((ring) => {
+          const local = ring.map(([lon, lat]) => toLocal(lon, lat));
+          // Дырка должна быть противоположно ориентирована относительно внешнего кольца.
+          if (signedArea(local) > 0) local.reverse();
+          return local;
+        });
+        polygons.push({ outer, inners });
+      }
+      if (polygons.length === 0) continue;
       let tri;
-      try { tri = buildTriangles([poly], h, tags); } catch { continue; }
-      const hash = hashId(way.id);
+      try { tri = buildTriangles(polygons, h, tags); } catch { continue; }
+      const hash = hashId(rec.id);
       // В виде из кабины все дома «ледяные», исходные цвета OSM не используем.
       const wall = WALL_PALETTE[hash % WALL_PALETTE.length];
       const roof = ROOF_PALETTE[(hash >>> 4) % ROOF_PALETTE.length];
