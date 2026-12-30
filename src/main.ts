@@ -581,11 +581,15 @@ function syncStreetLampsVisibility(): void {
 }
 function syncBuildings3DVisibility(): void {
   if (!buildings3d) return;
-  const driver = driverViewActive && extras3DEnabled;
-  const houses = !driver && !use2D && proUi && extras3DEnabled && buildings3DEnabled;
-  buildings3d.setMode(driver ? 'driver' : 'houses');
+  // В виде «За рулём» слой остаётся видимым ради дорожного полотна, даже если
+  // «3D-объекты» выключены — тогда скрываются только дома/деревья/фонари.
+  const driverMode = driverViewActive && !use2D;
+  const environment = driverMode && extras3DEnabled;
+  const houses = !driverMode && !use2D && proUi && extras3DEnabled && buildings3DEnabled;
+  buildings3d.setMode(driverMode ? 'driver' : 'houses');
+  buildings3d.setEnvironmentVisible(environment);
   buildings3d.setLite(followPerfLevel >= 1);
-  buildings3d.setVisible(driver || houses);
+  buildings3d.setVisible(driverMode || houses);
   setBuildings3DHousesActive(map, houses);
 }
 function syncBuildings3DButton(): void {

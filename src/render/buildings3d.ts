@@ -165,6 +165,8 @@ export class Buildings3DLayer implements CustomLayerInterface {
   private lastSignature = '';
   private mesh: THREE.Mesh | null = null;
   private roadMesh: THREE.Mesh | null = null;
+  /** Видимость окружения (дома/деревья/фонари). Полотно дорог в кабине остаётся видимым даже при выключенных 3D-объектах. */
+  private environmentVisible = true;
   private flatMeshes: THREE.Mesh[] = [];
   private iconTextures = new Map<string, THREE.CanvasTexture>();
   private iconSeason: Season | null = null;
@@ -210,6 +212,19 @@ export class Buildings3DLayer implements CustomLayerInterface {
     this.lastSignature = '';
     if (this.visible && this.pendingData) this.rebuildIfNeeded(this.pendingData);
     this.map?.triggerRepaint();
+  }
+
+  /** Показать/скрыть дома и плоские объекты, не затрагивая дорожное полотно в виде «За рулём». */
+  setEnvironmentVisible(on: boolean): void {
+    if (this.environmentVisible === on) return;
+    this.environmentVisible = on;
+    this.applyEnvironmentVisibility();
+    this.map?.triggerRepaint();
+  }
+
+  private applyEnvironmentVisibility(): void {
+    if (this.mesh) this.mesh.visible = this.environmentVisible;
+    for (const m of this.flatMeshes) m.visible = this.environmentVisible;
   }
 
   /** Включить/выключить облегчённую геометрию для повышения FPS (авто-качество слежения). */
@@ -695,6 +710,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
       this.flatMeshes.push(lampMesh);
     }
     if (model.children.length > 0) this.root.add(model);
+    this.applyEnvironmentVisibility();
     this.map?.triggerRepaint();
   }
 
