@@ -2214,25 +2214,9 @@ function roadColorForClass(highway: string): string {
   return '#b9c0cc';
 }
 
-/** Цвет полотна моста-дороги — тот же, что у обычных дорог в 3D (тёмная тема / топо). */
-function bridgeRoadColorForClass(highway: string, topo: boolean): string {
-  if (topo) {
-    if (highway === 'motorway' || highway === 'trunk') return '#f2b265';
-    if (highway === 'motorway_link' || highway === 'trunk_link') return '#f4bd7c';
-    if (highway === 'primary' || highway === 'primary_link') return '#f4c17a';
-    if (highway === 'secondary' || highway === 'secondary_link') return '#f7d79c';
-    if (highway === 'tertiary' || highway === 'tertiary_link') return '#fbe6bd';
-    if (highway === 'service') return '#f7f2e6';
-    return '#ffffff';
-  }
-  if (highway === 'motorway') return '#4b4f56';
-  if (highway === 'trunk') return '#464a50';
-  if (highway === 'primary') return '#41454b';
-  if (highway === 'secondary') return '#3c4046';
-  if (highway === 'tertiary') return '#373b41';
-  if (highway === 'residential' || highway === 'unclassified' || highway === 'living_street') return '#32363b';
-  if (highway === 'service') return '#2b2e33';
-  return '#33373c';
+/** Единый средний цвет полотна всех дорожных мостов: перекрытия и повороты не дают контрастных швов. */
+function bridgeRoadColorForClass(_highway: string, topo: boolean): string {
+  return topo ? '#ead4a4' : '#464c55';
 }
 
 function pedestrianColorForClass(highway: string): string {
@@ -2487,8 +2471,8 @@ function buildElevatedBridgeLines(data: OsmData): { lines: ElevatedBridgeLine[];
       edgeLine = highway !== 'service';
       markingColor = topo ? '#6b5138' : '#ededed';
       color = bridgeRoadColorForClass(highway, topo);
-      casingColor = topo ? '#3d3126' : '#101216';
-      casingOpacity = topo ? 0.85 : 0.82;
+      casingColor = color;
+      casingOpacity = 1;
       opacity = 0.97;
       minzoom = highway === 'service' ? SERVICE_ROAD_MIN_ZOOM : undefined;
       void w;

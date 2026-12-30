@@ -274,18 +274,8 @@ export class Bridges3DLayer implements CustomLayerInterface {
       geometries.push(geom);
       materials.push(mat);
     };
-    // Бортик/окантовка чуть шире и чуть ниже полотна.
-    // Полотно моста должно быть непрозрачным: полупрозрачный асфальт на перекрытиях
-    // и эстакадах просвечивал нижние дороги и давал артефакты сортировки.
-    // Полигональный сдвиг: детерминированно разводит совпадающие по высоте мосты
-    // (пересекающиеся рампы одного OSM layer), чтобы полотно не мерцало z-fighting.
-    const casingMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(line.casingColor), side: THREE.DoubleSide, toneMapped: false,
-      transparent: false, opacity: 1, depthWrite: true,
-      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2,
-    });
-    addMesh(this.ribbonGeometry(line.coords, line.elevations, widthM + 1.6, 0, -0.05), casingMat, 84);
-    // Полотно дороги.
+    // Одно полотно без отдельного тёмного «бортика»: у изгибов и перекрытий
+    // две копии полотна больше не проникают друг в друга разными цветами.
     const deckMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(line.color), side: THREE.DoubleSide, toneMapped: false,
       transparent: false, opacity: 1, depthWrite: true,
