@@ -2294,10 +2294,11 @@ export class Map2D {
         drawSquare(pt.x, pt.y, 7.5, props.active ? '#fbbf24' : '#ffb45c', '#7c3a00', alpha);
       }
     }
-    // Входы в метро: цветная точка по colour линии с буквой «М».
-    if (this.zoom >= 14.5) {
+    // Входы в метро: цветная точка с пиктограммой метро, видны только с zoom 18 (плавно к 18.5).
+    const entranceAlpha = Math.max(0, Math.min(1, (this.zoom - 18) / 0.5));
+    if (entranceAlpha > 0) {
       const entrances = this.sources.get('subway-entrances')?.data?.features ?? [];
-      const radius = Math.max(5, Math.min(9.5, 5.0 + (this.zoom - 15) * 0.85));
+      const radius = Math.max(7, Math.min(10.5, 7.5 + (this.zoom - 18) * 0.8));
       for (const f of entrances) {
         if (!f.geometry || f.geometry.type !== 'Point') continue;
         const c = f.geometry.coordinates;
@@ -2305,6 +2306,7 @@ export class Map2D {
         if (pt.x < -14 || pt.y < -14 || pt.x > this.width + 14 || pt.y > this.height + 14) continue;
         const props = (f.properties ?? {}) as { color?: string };
         ctx.save();
+        ctx.globalAlpha = entranceAlpha * 0.95;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
         ctx.fillStyle = props.color || '#d32f2f';
@@ -2317,6 +2319,7 @@ export class Map2D {
         ctx.translate(pt.x, pt.y);
         ctx.scale(scale, scale);
         ctx.translate(-12, -11.5);
+        ctx.globalAlpha = entranceAlpha;
         ctx.fillStyle = '#ffffff';
         ctx.fill(subwayIcon2d, 'evenodd');
         ctx.restore();
@@ -2397,8 +2400,9 @@ export class Map2D {
     drawFor('new-platforms', 'label', '#9a3412');
     drawFor('stops', 'name', '#0f172a');
     drawFor('platforms', 'name', '#7c2d12');
-    // Входы в метро: подпись «станция · номер входа» рядом с цветной точкой.
-    if (this.zoom >= 15) {
+    // Входы в метро: подпись «станция · номер входа» рядом с цветной точкой (с zoom 18).
+    const entranceLabelAlpha = Math.max(0, Math.min(1, (this.zoom - 18) / 0.5));
+    if (entranceLabelAlpha > 0) {
       const entrances = this.sources.get('subway-entrances')?.data?.features ?? [];
       for (const f of entrances) {
         if (!f.geometry || f.geometry.type !== 'Point') continue;
@@ -2416,7 +2420,7 @@ export class Map2D {
         const by = pt.y - 8;
         if (overlaps(bx, by, w, 12)) continue;
         placed.push({ x: bx, y: by, w, h: 12 });
-        this.drawLabelText(ctx, text, pt.x + 9, pt.y, '#111827', '600 10px Inter, Segoe UI, sans-serif', 1);
+        this.drawLabelText(ctx, text, pt.x + 9, pt.y, '#111827', '600 10px Inter, Segoe UI, sans-serif', entranceLabelAlpha);
       }
     }
   }

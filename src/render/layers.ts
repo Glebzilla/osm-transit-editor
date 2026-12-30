@@ -1898,41 +1898,46 @@ export function initLayers(map: MapLibreMap): void {
   });
 
   // Входы в метро (railway=subway_entrance): цветная точка по colour линии, «М» и название с номером входа.
+  // Входы в метро видны только начиная с zoom 18 и плавно проявляются к 18.5.
+  const entranceFade = ['interpolate', ['linear'], ['zoom'], 18, 0, 18.5, 1] as unknown as any;
   map.addLayer({
     id: 'subway-entrance-dots',
     type: 'circle',
     source: 'subway-entrances',
-    minzoom: 14.5,
+    minzoom: 18,
     paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 6.5, 18, 9, 20, 11] as unknown as any,
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 18, 8, 20, 10.5] as unknown as any,
       'circle-color': ['get', 'color'],
-      'circle-opacity': 0.95,
+      'circle-opacity': ['interpolate', ['linear'], ['zoom'], 18, 0, 18.5, 0.95] as unknown as any,
       'circle-stroke-color': '#ffffff',
       'circle-stroke-width': 1.8,
-      'circle-stroke-opacity': 0.95,
+      'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 18, 0, 18.5, 0.95] as unknown as any,
     },
   });
   map.addLayer({
     id: 'subway-entrance-m',
     type: 'symbol',
     source: 'subway-entrances',
-    minzoom: 14.5,
+    minzoom: 18,
     layout: {
       'icon-image': 'subway-entrance-icon',
-      'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.48, 18, 0.66, 20, 0.8] as unknown as any,
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 18, 0.6, 20, 0.75] as unknown as any,
       'icon-allow-overlap': true,
       'icon-ignore-placement': true,
+    },
+    paint: {
+      'icon-opacity': entranceFade,
     },
   });
   map.addLayer({
     id: 'subway-entrance-labels',
     type: 'symbol',
     source: 'subway-entrances',
-    minzoom: 15,
+    minzoom: 18,
     layout: {
       'text-field': ['get', 'label'],
       'text-font': ['Noto Sans Regular'],
-      'text-size': ['interpolate', ['linear'], ['zoom'], 15, 9.5, 18, 11.5] as unknown as any,
+      'text-size': ['interpolate', ['linear'], ['zoom'], 18, 11, 20, 12.5] as unknown as any,
       'text-offset': [0, 1.25],
       'text-anchor': 'top',
       'text-max-width': 9,
@@ -1943,6 +1948,7 @@ export function initLayers(map: MapLibreMap): void {
       'text-color': '#ffffff',
       'text-halo-color': '#11151c',
       'text-halo-width': 1.6,
+      'text-opacity': entranceFade,
     },
   });
 
