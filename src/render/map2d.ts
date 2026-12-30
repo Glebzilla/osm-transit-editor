@@ -1479,7 +1479,8 @@ export class Map2D {
             const origWidth = Math.max(1.4, Number(props.width ?? 3));
             const origFill = origWidth * (topoStyle ? 1.25 : 1.3);
             const w18 = Number(props.w18 ?? 0);
-            const realFill = w18 > 0 ? w18 * Math.pow(2, this.zoom - 19) : 0;
+            // w18 — ширина в пикселях на zoom 18 (как в слоях MapLibre: w18 * 2^(zoom-18)).
+            const realFill = w18 > 0 ? w18 * Math.pow(2, this.zoom - 18) : 0;
             const fillWidth = wide ? Math.max(0.7, realFill > 0 ? realFill : origFill) : origFill * 2;
             ctx.beginPath();
             tracePath(featureCoordinates(f.geometry), false);
@@ -1517,16 +1518,31 @@ export class Map2D {
           const baseW = topoStyle
             ? clamp(0.55 + (this.zoom - 15) * 0.15, 0.55, 2.0)
             : clamp(0.75 + (this.zoom - 15) * 0.17, 0.6, 2.4);
+          // Тот же коэффициент смещения двойной осевой, что в MapLibre-слое road-marking-solid.
+          const markOffsetScale = (z: number): number => {
+            if (z <= 13) return 0.9;
+            if (z <= 16) return 0.9 + ((z - 13) / 3) * 0.3;
+            if (z <= 18) return 1.2 + ((z - 16) / 2) * 0.5;
+            if (z <= 20) return 1.7 + ((z - 18) / 2) * 0.4;
+            if (z <= 22) return 2.1 + ((z - 20) / 2) * 0.9;
+            return 3.0;
+          };
           const drawKind = (kind: string, widthScale: number, opacity: number, dashed = false): void => {
             for (const f of marks) {
               const props = (f.properties ?? {}) as { kind?: string; lineOffset?: number };
               if (props.kind !== kind) continue;
               for (const line of featureCoordinates(f.geometry)) {
                 if (line.length < 2) continue;
-                let pts = line.map((c) => this.project([c[0], c[1]]));
+                // Внутри повёрнутой системы координат (translate + rotate) используем локальные
+                // координаты rp(), а не this.project(): иначе разметка получает повторный сдвиг/поворот
+                // и уезжает относительно дорог и подложки.
+                let pts = line.map((c) => {
+                  const q = rp(c[0], c[1]);
+                  return { x: q[0], y: q[1] };
+                });
                 const off = Number(props.lineOffset ?? 0);
                 if (kind === 'solid' && off !== 0) {
-                  pts = offsetScreenLine(pts, off * clamp(0.7 + (this.zoom - 13) * 0.125, 0.8, 2.5));
+                  pts = offsetScreenLine(pts, off * markOffsetScale(this.zoom));
                 }
                 ctx.beginPath();
                 ctx.moveTo(pts[0].x, pts[0].y);
