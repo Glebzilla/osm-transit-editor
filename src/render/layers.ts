@@ -2097,8 +2097,9 @@ export function applyMapDetailStyle(
     for (const id of ['road-oneway-arrows', 'road-labels', 'road-service-labels', 'addresses', 'address-labels']) {
       setVis(id, true);
     }
-    setVis('buildings-fill', buildingsFlatVisible());
-    setVis('buildings-line', buildingsFlatVisible());
+    // В простом режиме — только залитые фундаменты без контуров, даже в «Топокарте».
+    setVis('buildings-fill', options.simple ? true : buildingsFlatVisible());
+    setVis('buildings-line', options.simple ? false : buildingsFlatVisible());
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', '#ead5ae');
       map.setPaintProperty('buildings-fill', 'fill-opacity', 0.92);
@@ -2112,29 +2113,23 @@ export function applyMapDetailStyle(
     return;
   }
   if (!options.simple) return;
-  const showAddresses = options.stopsMode || !!options.drawing;
-  setVis('addresses', showAddresses);
-  setVis('address-labels', showAddresses);
+  // Простой режим — фиксированный набор: залитые фундаменты домов без контуров
+  // и номера домов видны всегда, независимо от чипов Pro-режима.
+  setVis('addresses', true);
+  setVis('address-labels', true);
+  setVis('buildings-fill', true);
+  setVis('buildings-line', false);
   if (options.vector) {
-    // Векторная подложка: дома как спокойные залитые площадки, без обводки.
-    setVis('buildings-fill', buildingsFlatVisible());
-    setVis('buildings-line', false);
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', '#2a3548');
       map.setPaintProperty('buildings-fill', 'fill-opacity', 0.92);
     }
-  } else if (options.stopsMode || options.drawing) {
-    // Спутник + «Остановки»/рисование маршрута: полупрозрачные залитые площадки, чтобы видеть адреса и дома.
-    setVis('buildings-fill', buildingsFlatVisible());
-    setVis('buildings-line', false);
+  } else {
+    // Спутник / растровый OSM: полупрозрачные светлые фундаменты, чтобы читались номера домов.
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', '#f1ead8');
-      map.setPaintProperty('buildings-fill', 'fill-opacity', 0.18);
+      map.setPaintProperty('buildings-fill', 'fill-opacity', options.stopsMode || options.drawing ? 0.18 : 0.24);
     }
-  } else {
-    // Спутник в просмотре/редактировании: дома не нужны, на снимке они и так видны.
-    setVis('buildings-fill', buildingsFlatVisible());
-    setVis('buildings-line', buildingsFlatVisible());
   }
   map.triggerRepaint();
 }

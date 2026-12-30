@@ -527,8 +527,9 @@ function updateDraftLine(path: number[][]): void {
 /** Включаются ли слои принудительно (вид «из-за руля»). */
 let driverViewActive = false;
 
-/** Включён ли слой «Остановки» (чип в Pro или переключатель в фильтре простого режима). */
+/** Включён ли слой «Остановки»: в простом режиме остановки не выключаются, в Pro — по чипу слоя. */
 function stopsLayerOn(): boolean {
+  if (!proUi) return true;
   const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
   return !chip || chip.classList.contains('active');
 }
@@ -571,13 +572,13 @@ function setStreetSignsEnabled(on: boolean): void {
 /** Объёмные фонари в обычном 3D-виде (в кабине их рисует Buildings3DLayer). */
 function syncStreetLampsVisibility(): void {
   if (!streetLamps3d) return;
-  const highOn = driverViewActive ? false : (flatExplicit.high ?? flatDefaultOn());
+  const highOn = driverViewActive ? false : (!proUi ? false : (flatExplicit.high ?? flatDefaultOn()));
   streetLamps3d.setVisible(!use2D && !driverViewActive && extras3DEnabled && highOn);
 }
 function syncBuildings3DVisibility(): void {
   if (!buildings3d) return;
   const driver = driverViewActive && extras3DEnabled;
-  const houses = !driver && !use2D && extras3DEnabled && buildings3DEnabled;
+  const houses = !driver && !use2D && proUi && extras3DEnabled && buildings3DEnabled;
   buildings3d.setMode(driver ? 'driver' : 'houses');
   buildings3d.setVisible(driver || houses);
   setBuildings3DHousesActive(map, houses);
@@ -727,8 +728,8 @@ function applyBasemapUi(silent = false): void {
   if (basemapEffective === 'topo') {
     applyDetailStyle();
   } else {
-    // После топостиля возвращаем видимость слоёв по чипам и обычные правила детализации.
-    restoreLayerChips();
+    // После топостиля возвращаем видимость слоёв по чипам (Pro) или фиксированный набор (простой режим).
+    applyActiveLayerProfile();
     applyDetailStyle();
   }
   syncFlatChips();
@@ -796,7 +797,7 @@ function flatDefaultOn(): boolean {
 function syncFlatChips(): void {
   for (const g of ['high', 'veg'] as const) {
     // В виде из-за руля деревья/столбы/вышки показываем всегда, не трогая сохранённые предпочтения.
-    const on = driverViewActive ? true : (flatExplicit[g] ?? flatDefaultOn());
+    const on = driverViewActive ? true : (!proUi ? false : (flatExplicit[g] ?? flatDefaultOn()));
     const btn = flatChip(g);
     btn?.classList.toggle('active', on);
     btn?.setAttribute('aria-pressed', String(on));
@@ -976,6 +977,11 @@ function syncProToggle(): void {
   }
 }
 function setProUi(on: boolean): void {
+  if (on === proUi) return;
+  // У Pro и простого режима свои независимые наборы фильтров: сохраняем текущий
+  // и загружаем набор того режима, в который переходим.
+  saveModeChips();
+  saveLayerChips();
   proUi = on;
   try { localStorage.setItem(PRO_UI_KEY, on ? '1' : '0'); } catch { /* не критично */ }
   syncProToggle();
@@ -984,9 +990,7 @@ function setProUi(on: boolean): void {
     if (xmasAddMode) setXmasAddMode(false);
   }
   updateProTip();
-  // В Pro возвращаем видимость слоёв по чипам; в простом — свои правила для
-  // домов и адресов (сразу, без перезагрузки).
-  if (on) restoreLayerChips();
+  restoreModeChips();
   applyBasemapUi();
   updateRoadNodeUi();
   layoutPanels();
@@ -1057,7 +1061,7 @@ function applyXmasVisible(on: boolean, persist: boolean): void {
   syncXmasLayerVisibility();
 }
 function syncXmasLayerVisibility(): void {
-  const show = xmasEnabled && (use2D || extras3DEnabled);
+  const show = xmasEnabled && (use2D || extras3DEnabled) && proUi;
   xmas3d.setVisible(show);
   if (map.getLayer('xmas-3d')) {
     map.setLayoutProperty('xmas-3d', 'visibility', show ? 'visible' : 'none');
@@ -28384,12 +28388,12 @@ function followViewButton(): HTMLButtonElement {
 const DRIVER_FORCED_CHIPS = ['roads', 'stops', 'foot', 'signs'] as const;
 let driverLayerSnapshot: { chips: Record<string, boolean> } | null = null;
 
-/** Синхронизировать переключатель в фильтре маршрутов с основным чипом слоя ('routes' или 'stops'). */
-function syncRouteFilterDisplay(group: 'routes' | 'stops' = 'routes'): void {
-  const btn = document.getElementById(group === 'routes' ? 'route-filter-display' : 'stop-filter-display') as HTMLButtonElement | null;
+/** Синхронизировать переключатель «Маршруты» в фильтре с состоянием текущего режима. */
+function syncRouteFilterDisplay(): void {
+  const btn = document.getElementById('route-filter-display') as HTMLButtonElement | null;
   if (!btn) return;
-  const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="' + group + '"]');
-  const on = mainChip ? mainChip.classList.contains('active') : (group === 'routes' ? routesLayerOn : true);
+  const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="routes"]');
+  const on = proUi ? (mainChip ? mainChip.classList.contains('active') : routesLayerOn) : routesLayerOn;
   btn.classList.toggle('active', on);
   btn.setAttribute('aria-pressed', String(on));
 }
@@ -28428,7 +28432,6 @@ function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
     if (group === 'stops') {
       syncStopAmenitiesVisibility();
       syncStopDomesVisibility();
-      syncRouteFilterDisplay('stops');
     }
   }
 }
@@ -28639,6 +28642,7 @@ function syncDriverViewLayers(): void {
         if (chip) applyLayerChipState(chip, !!snap.chips[group]);
       }
     }
+    if (!proUi) applySimpleModeProfile();
     syncFlatChips();
     syncStopAmenitiesVisibility();
     signals3d.setCalmingVisible(uiMode === 'stops');
@@ -30181,11 +30185,23 @@ function clearRouteSelection(): void {
 
 const LAYER_CHIPS_KEY = 'otc.layers';
 const MODE_CHIPS_KEY = 'otc.modes';
+const SIMPLE_LAYERS_KEY = 'otc.layersSimple';
+const SIMPLE_MODE_CHIPS_KEY = 'otc.modesSimple';
 const FOLLOW_KEY = 'otc.follow';
 
 function saveLayerChips(): void {
   // В виде из-за руля слои временно включены принудительно — не сохраняем их как выбор пользователя.
   if (driverViewActive) return;
+  if (!proUi) {
+    // Простой режим хранит только свои переключатели и не трогает набор Pro-режима.
+    const wideBtn = document.getElementById('wide-roads-toggle') as HTMLButtonElement | null;
+    const simpleState = {
+      wideRoads: wideBtn ? wideBtn.classList.contains('active') : true,
+      routes: routesLayerOn,
+    };
+    try { localStorage.setItem(SIMPLE_LAYERS_KEY, JSON.stringify(simpleState)); } catch { /* ignore */ }
+    return;
+  }
   const state: Record<string, boolean> = {};
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
     const group = chip.dataset.layer;
@@ -30235,20 +30251,65 @@ function restoreLayerChips(): void {
       if (group === 'stops') {
         syncStopAmenitiesVisibility();
         syncStopDomesVisibility();
-        syncRouteFilterDisplay('stops');
       }
     }
   }
   syncExtras3DVisibility();
-  syncRouteFilterDisplay('routes');
-  syncRouteFilterDisplay('stops');
+  syncRouteFilterDisplay();
   syncFlatChips();
+}
+
+/** Простой режим: фиксированный набор отображения (дороги, светофоры, остановки, маршруты,
+ *  залитые фундаменты домов без контуров и номера домов) и собственные переключатели.
+ *  Никакие фильтры Pro-режима сюда не переходят. */
+function applySimpleModeProfile(): void {
+  let saved: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SIMPLE_LAYERS_KEY) ?? '{}');
+    if (parsed && typeof parsed === 'object') saved = parsed as Record<string, unknown>;
+  } catch { /* ignore */ }
+  const wide = typeof saved.wideRoads === 'boolean' ? saved.wideRoads : true;
+  routesLayerOn = typeof saved.routes === 'boolean' ? saved.routes : true;
+  const wideBtn = document.getElementById('wide-roads-toggle') as HTMLButtonElement | null;
+  if (wideBtn) {
+    wideBtn.classList.toggle('active', wide);
+    wideBtn.setAttribute('aria-pressed', String(wide));
+  }
+  setWideRoadsMode(map, wide);
+  setGroupVisibility(map, 'roads', true);
+  setGroupVisibility(map, 'foot', false);
+  setGroupVisibility(map, 'stops', true);
+  setGroupVisibility(map, 'addresses', true);
+  setGroupVisibility(map, 'routes', routesLayerOn);
+  bridges3d?.setGroupVisible('roads', true);
+  bridges3d?.setGroupVisible('foot', false);
+  bridges3d?.setGroupVisible('stops', true);
+  bridges3d?.setGroupVisible('routes', routesLayerOn);
+  setSignalsVisible(true);
+  extras3DEnabled = true;
+  setStreetSignsEnabled(true);
+  applyViewLayers();
+  syncBuildings3DVisibility();
+  setGroupVisibility(map, 'buildings', true);
+  syncStopAmenitiesVisibility();
+  syncStopDomesVisibility();
+  syncExtras3DVisibility();
+  syncFlatChips();
+  applyDetailStyle();
+  syncRouteFilterDisplay();
+}
+
+/** Применить профиль слоёв текущего режима (Pro — по чипам, простой — фиксированный набор). */
+function applyActiveLayerProfile(): void {
+  if (proUi) restoreLayerChips();
+  else applySimpleModeProfile();
 }
 
 const CHIP_ROUTE_MODES: ReadonlySet<string> = new Set(['bus', 'tram', 'trolleybus', 'rail', 'suburban', 'long_distance', 'subway', 'bicycle', 'foot', 'horse', 'ski']);
 
 function saveModeChips(): void {
-  try { localStorage.setItem(MODE_CHIPS_KEY, JSON.stringify([...activeModes])); } catch { /* ignore */ }
+  const key = proUi ? MODE_CHIPS_KEY : SIMPLE_MODE_CHIPS_KEY;
+  try { localStorage.setItem(key, JSON.stringify([...activeModes])); } catch { /* ignore */ }
 }
 
 function modeChipModes(chip: HTMLButtonElement): RouteMode[] {
@@ -30269,12 +30330,19 @@ function syncModeChips(): void {
 }
 
 function restoreModeChips(): void {
+  const key = proUi ? MODE_CHIPS_KEY : SIMPLE_MODE_CHIPS_KEY;
   let saved: string[] | null = null;
   try {
-    const parsed = JSON.parse(localStorage.getItem(MODE_CHIPS_KEY) ?? 'null');
+    const parsed = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (Array.isArray(parsed)) saved = parsed.map(String);
   } catch { /* ignore */ }
-  if (!saved) return;
+  if (!saved) {
+    // Свой набор по умолчанию для каждого режима.
+    activeModes.clear();
+    for (const mode of ['bus', 'tram', 'trolleybus', ...OUTDOOR_MODES] as RouteMode[]) activeModes.add(mode);
+    syncModeChips();
+    return;
+  }
   activeModes.clear();
   for (const mode of saved) if (CHIP_ROUTE_MODES.has(mode)) activeModes.add(mode as RouteMode);
   // Совместимость: раньше была одна кнопка «ЖД». Если она была включена — включаем
@@ -30384,7 +30452,7 @@ function bindUi(): void {
   syncProToggle();
   document.getElementById('pro-toggle')?.addEventListener('click', () => setProUi(!proUi));
   document.getElementById('rpt-toggle')?.addEventListener('click', () => setRptEnabled(!rptEnabled));
-  restoreLayerChips();
+  applyActiveLayerProfile();
   restoreModeChips();
   try {
     const savedFollow = localStorage.getItem(FOLLOW_KEY);
@@ -30582,19 +30650,21 @@ function bindUi(): void {
     btn.setAttribute('aria-expanded', String(open));
   });
   document.getElementById('route-filter-display')?.addEventListener('click', () => {
-    const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="routes"]');
-    if (!mainChip) return;
-    const on = !mainChip.classList.contains('active');
-    applyLayerChipState(mainChip, on);
-    syncRouteFilterDisplay('routes');
-    saveLayerChips();
-  });
-  document.getElementById('stop-filter-display')?.addEventListener('click', () => {
-    const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
-    if (!mainChip) return;
-    const on = !mainChip.classList.contains('active');
-    applyLayerChipState(mainChip, on);
-    syncRouteFilterDisplay('stops');
+    if (proUi) {
+      const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="routes"]');
+      if (!mainChip) return;
+      const on = !mainChip.classList.contains('active');
+      applyLayerChipState(mainChip, on);
+      syncRouteFilterDisplay();
+      saveLayerChips();
+      return;
+    }
+    // Простой режим: свой переключатель маршрутов, не меняющий Pro-чип.
+    routesLayerOn = !routesLayerOn;
+    applyViewLayers();
+    setGroupVisibility(map, 'routes', routesLayerOn);
+    bridges3d?.setGroupVisible('routes', routesLayerOn);
+    syncRouteFilterDisplay();
     saveLayerChips();
   });
   document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapPreference('satellite'));
@@ -34376,20 +34446,22 @@ map.on('load', async () => {
   signals3d.setFlatIconsVisible(use2D);
   map.addLayer(xmas3d);
   setXmasEnabled(xmasEnabled);
-  // Мосты/эстакады — до 3D-маршрутов и транспорта: их полотно пишет глубину,
-  // поэтому поезд/маршрут под более высокой дорогой перекрываются дорогой.
-  if (buildings3d) {
-    // 3D-дома рисуем ПОСЛЕ дорог, разметки и рельсов, чтобы объёмные дома перекрывали
-    // дороги за ними в перспективе, но ДО остановок, адресов, подписей, светофоров и
-    // прочих точечных объектов: они должны оставаться поверх домов.
+  // Мосты/эстакады и 3D-дома — после дорог/разметки/рельсов, но ДО остановок, адресов,
+  // подписей, светофоров и прочих точечных объектов. Мосты добавляем раньше домов,
+  // чтобы дома в перспективе перекрывали мосты, а не наоборот.
+  {
     const layers = map.getStyle().layers ?? [];
     const beforeDetail = layers.find((layer) =>
       layer.id === 'platform-fill' || layer.id === 'platform-points' || layer.id === 'stops' || layer.id === 'addresses',
     )?.id;
-    if (beforeDetail) map.addLayer(buildings3d, beforeDetail);
-    else map.addLayer(buildings3d);
+    if (beforeDetail) {
+      if (bridges3d) map.addLayer(bridges3d, beforeDetail);
+      if (buildings3d) map.addLayer(buildings3d, beforeDetail);
+    } else {
+      if (bridges3d) map.addLayer(bridges3d);
+      if (buildings3d) map.addLayer(buildings3d);
+    }
   }
-  if (bridges3d) map.addLayer(bridges3d);
   map.addLayer(routes3d);
   map.addLayer(fleet3d);
   map.addLayer(streetSigns3d);

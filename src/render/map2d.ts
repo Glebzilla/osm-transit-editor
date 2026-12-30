@@ -1559,12 +1559,17 @@ export class Map2D {
       const stopsMode = this.detailStyle.stopsMode;
       const drawing = this.detailStyle.drawing;
       const vector = this.basemap === 'vector' || topoStyle;
-      const show = topoStyle || !simple || vector || stopsMode || drawing;
-      if (show && this.sourceVisibleByLayer('buildings')) {
+      if (this.sourceVisibleByLayer('buildings')) {
         for (const f of feats) {
           ctx.beginPath();
           tracePath(featureCoordinates(f.geometry), true);
-          if (topoStyle) {
+          if (simple) {
+            // Простой режим: только залитые фундаменты без контуров.
+            ctx.fillStyle = topoStyle ? '#ead5ae' : (vector ? '#2a3548' : (stopsMode || drawing ? 'rgba(241,234,216,0.18)' : 'rgba(241,234,216,0.24)'));
+            ctx.globalAlpha = vector ? 0.92 : 1;
+            ctx.fill('evenodd');
+            ctx.globalAlpha = 1;
+          } else if (topoStyle) {
             ctx.fillStyle = '#ead5ae';
             ctx.fill('evenodd');
             ctx.strokeStyle = '#5a4630';
@@ -2476,8 +2481,7 @@ export class Map2D {
   private drawAddresses(ctx: CanvasRenderingContext2D): void {
     const topoLabels = this.basemap === 'topo';
     const visible = this.groupVisibility.addresses !== false || topoLabels;
-    const simpleAllows = !this.detailStyle.simple || this.detailStyle.stopsMode || this.detailStyle.drawing || topoLabels;
-    if (!visible || !simpleAllows || this.zoom < 17.6) return;
+    if (!visible || this.zoom < 17.6) return;
     if (!topoLabels && !this.sourceVisibleByLayer('addresses')) return;
     const feats = this.sources.get('addresses')?.data?.features ?? [];
     ctx.save();
