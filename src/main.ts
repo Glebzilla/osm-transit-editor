@@ -28376,6 +28376,16 @@ function followViewButton(): HTMLButtonElement {
 const DRIVER_FORCED_CHIPS = ['roads', 'stops', 'foot', 'signs'] as const;
 let driverLayerSnapshot: { chips: Record<string, boolean> } | null = null;
 
+/** Синхронизировать переключатель «Маршруты» в фильтре с основным чипом слоя. */
+function syncRouteFilterDisplay(): void {
+  const btn = document.getElementById('route-filter-display') as HTMLButtonElement | null;
+  if (!btn) return;
+  const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="routes"]');
+  const on = mainChip ? mainChip.classList.contains('active') : routesLayerOn;
+  btn.classList.toggle('active', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+
 /** Применить состояние чипа слоя без сохранения в localStorage (для временного включения в виде из-за руля). */
 function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
   chip.classList.toggle('active', on);
@@ -28387,6 +28397,7 @@ function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
     routesLayerOn = on;
     applyViewLayers();
     setGroupVisibility(map, 'routes', on);
+    syncRouteFilterDisplay();
     if (wasFollowing && !fleetFollow) setDriveStatus('Слежение за моделью отпущено');
   } else if (group === 'signs') {
     setStreetSignsEnabled(on);
@@ -30193,6 +30204,7 @@ function restoreLayerChips(): void {
       routesLayerOn = on;
       applyViewLayers();
       setGroupVisibility(map, 'routes', on);
+      syncRouteFilterDisplay();
     } else if (group === 'signs') {
       setStreetSignsEnabled(on);
     } else if (group === 'extras') {
@@ -30542,14 +30554,22 @@ function bindUi(): void {
     selectRoute(null);
     setDriveStatus('Показаны все маршруты');
   });
-  document.getElementById('simple-route-filters-toggle')?.addEventListener('click', () => {
-    const panel = document.getElementById('simple-route-filters');
-    const btn = document.getElementById('simple-route-filters-toggle');
+  document.getElementById('route-filters-toggle')?.addEventListener('click', () => {
+    const panel = document.getElementById('route-filters');
+    const btn = document.getElementById('route-filters-toggle');
     if (!panel || !btn) return;
     const open = panel.classList.contains('hidden');
     panel.classList.toggle('hidden', !open);
     btn.classList.toggle('active', open);
     btn.setAttribute('aria-expanded', String(open));
+  });
+  document.getElementById('route-filter-display')?.addEventListener('click', () => {
+    const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="routes"]');
+    if (!mainChip) return;
+    const on = !mainChip.classList.contains('active');
+    applyLayerChipState(mainChip, on);
+    syncRouteFilterDisplay();
+    saveLayerChips();
   });
   document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapPreference('satellite'));
   document.getElementById('basemap-osm')?.addEventListener('click', () => setBasemapPreference('osm'));
