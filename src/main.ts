@@ -27861,9 +27861,11 @@ function layoutMobileHistoryPanel(): void {
   const left = 12 + safe.left;
   const gap = 6;
   const items: Array<{ el: HTMLElement; collapsed: boolean }> = [];
-  if (route) items.push({ el: route, collapsed: route.classList.contains('minimized') });
-  if (info) items.push({ el: info, collapsed: info.classList.contains('collapsed') });
+  // Порядок снизу вверх на телефоне: «Правки» → «Данные» → «Списки»
+  // (то есть сверху вниз: «Списки», «Данные», «Правки»).
   if (history) items.push({ el: history, collapsed: history.classList.contains('minimized') });
+  if (info) items.push({ el: info, collapsed: info.classList.contains('collapsed') });
+  if (route) items.push({ el: route, collapsed: route.classList.contains('minimized') });
   for (const item of items) {
     clearRectStyles(item.el);
     item.el.style.maxHeight = '';
