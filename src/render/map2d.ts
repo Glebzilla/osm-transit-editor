@@ -1460,8 +1460,12 @@ export class Map2D {
       };
       const wide = this.wideRoads;
       const roadFill = topoStyle ? topoFill : (wide ? darkFill : lightFill);
-      for (const pass of ['casing', 'fill'] as const) {
-        for (const level of [-2, -1, 0, 1, 2]) {
+      // Ж/д и трамвайные пути рисуем по уровням OSM layer вместе с дорогами:
+      // тоннели (level < 0) уходят под поверхность, мосты (level > 0) — поверх неё,
+      // а на одном уровне рельсы ложатся поверх полотна дороги.
+      const railFeats = roadsVisible && this.sourceVisibleByLayer('rail') ? visibleFeatures('rail') : [];
+      const drawRoadsLevel = (level: number): void => {
+        for (const pass of ['casing', 'fill'] as const) {
           for (const f of feats) {
             const props = (f.properties ?? {}) as { level?: number; width?: number; w18?: number; class?: string };
             if ((props.level ?? 0) !== level) continue;
@@ -1502,6 +1506,27 @@ export class Map2D {
             }
           }
         }
+      };
+      const drawRailLevel = (level: number): void => {
+        for (const f of railFeats) {
+          const props = (f.properties ?? {}) as { level?: number };
+          if ((props.level ?? 0) !== level) continue;
+          ctx.beginPath();
+          tracePath(featureCoordinates(f.geometry), false);
+          ctx.setLineDash([]);
+          ctx.strokeStyle = topoStyle ? '#f6f0de' : 'rgba(255,255,255,0.85)';
+          ctx.lineWidth = topoStyle ? 5 : 4;
+          ctx.stroke();
+          ctx.setLineDash(topoStyle ? [4, 3] : [5, 4]);
+          ctx.strokeStyle = topoStyle ? '#3f3428' : '#7d8794';
+          ctx.lineWidth = topoStyle ? 2.4 : 2.2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      };
+      for (const level of [-2, -1, 0, 1, 2]) {
+        drawRoadsLevel(level);
+        drawRailLevel(level);
       }
       // Широкая разметка поверх широких дорог (в 2D): осевая, пунктир, краевые, стрелки.
       if (wide) {
@@ -1549,27 +1574,6 @@ export class Map2D {
           drawKind('arrow', 1.15, topoStyle ? 0.82 : 0.95);
           ctx.restore();
           ctx.globalAlpha = 1;
-          ctx.setLineDash([]);
-        }
-      }
-    }
-    // Ж/д и трамвайные пути — поверх дорог и разметки, чтобы рельсы не терялись под широким полотном.
-    if (roadsVisible && this.sourceVisibleByLayer('rail')) {
-      const feats = visibleFeatures('rail');
-      for (const level of [-2, -1, 0, 1, 2]) {
-        for (const f of feats) {
-          const props = (f.properties ?? {}) as { level?: number };
-          if ((props.level ?? 0) !== level) continue;
-          ctx.beginPath();
-          tracePath(featureCoordinates(f.geometry), false);
-          ctx.setLineDash([]);
-          ctx.strokeStyle = topoStyle ? '#f6f0de' : 'rgba(255,255,255,0.85)';
-          ctx.lineWidth = topoStyle ? 5 : 4;
-          ctx.stroke();
-          ctx.setLineDash(topoStyle ? [4, 3] : [7, 5]);
-          ctx.strokeStyle = topoStyle ? '#3f3428' : '#7d8794';
-          ctx.lineWidth = topoStyle ? 2.4 : 2.2;
-          ctx.stroke();
           ctx.setLineDash([]);
         }
       }
