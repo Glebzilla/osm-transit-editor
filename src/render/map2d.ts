@@ -1433,27 +1433,6 @@ export class Map2D {
         }
       }
     }
-    // Ж/д пути
-    if (roadsVisible && this.sourceVisibleByLayer('rail')) {
-      const feats = visibleFeatures('rail');
-      for (const level of [-2, -1, 0, 1, 2]) {
-        for (const f of feats) {
-          const props = (f.properties ?? {}) as { level?: number };
-          if ((props.level ?? 0) !== level) continue;
-          ctx.beginPath();
-          tracePath(featureCoordinates(f.geometry), false);
-          ctx.setLineDash([]);
-          ctx.strokeStyle = topoStyle ? '#f6f0de' : 'rgba(255,255,255,0.85)';
-          ctx.lineWidth = topoStyle ? 5 : 4;
-          ctx.stroke();
-          ctx.setLineDash(topoStyle ? [4, 3] : [7, 5]);
-          ctx.strokeStyle = topoStyle ? '#3f3428' : '#7d8794';
-          ctx.lineWidth = topoStyle ? 2.4 : 2.2;
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-      }
-    }
     // Дороги: широкие (реальная ширина + разметка) или исходные линии ×2
     if (roadsVisible && (this.sourceVisibleByLayer('roads') || topoStyle)) {
       const feats = visibleFeatures('roads');
@@ -1570,6 +1549,27 @@ export class Map2D {
           drawKind('arrow', 1.15, topoStyle ? 0.82 : 0.95);
           ctx.restore();
           ctx.globalAlpha = 1;
+          ctx.setLineDash([]);
+        }
+      }
+    }
+    // Ж/д и трамвайные пути — поверх дорог и разметки, чтобы рельсы не терялись под широким полотном.
+    if (roadsVisible && this.sourceVisibleByLayer('rail')) {
+      const feats = visibleFeatures('rail');
+      for (const level of [-2, -1, 0, 1, 2]) {
+        for (const f of feats) {
+          const props = (f.properties ?? {}) as { level?: number };
+          if ((props.level ?? 0) !== level) continue;
+          ctx.beginPath();
+          tracePath(featureCoordinates(f.geometry), false);
+          ctx.setLineDash([]);
+          ctx.strokeStyle = topoStyle ? '#f6f0de' : 'rgba(255,255,255,0.85)';
+          ctx.lineWidth = topoStyle ? 5 : 4;
+          ctx.stroke();
+          ctx.setLineDash(topoStyle ? [4, 3] : [7, 5]);
+          ctx.strokeStyle = topoStyle ? '#3f3428' : '#7d8794';
+          ctx.lineWidth = topoStyle ? 2.4 : 2.2;
+          ctx.stroke();
           ctx.setLineDash([]);
         }
       }
