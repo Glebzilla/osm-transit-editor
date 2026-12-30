@@ -274,15 +274,17 @@ export class Bridges3DLayer implements CustomLayerInterface {
       materials.push(mat);
     };
     // Бортик/окантовка чуть шире и чуть ниже полотна.
+    // Полотно моста должно быть непрозрачным: полупрозрачный асфальт на перекрытиях
+    // и эстакадах просвечивал нижние дороги и давал артефакты сортировки.
     const casingMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(line.casingColor), side: THREE.DoubleSide, toneMapped: false,
-      transparent: true, opacity: line.casingOpacity ?? 0.85, depthWrite: true,
+      transparent: false, opacity: 1, depthWrite: true,
     });
     addMesh(this.ribbonGeometry(line.coords, line.elevations, widthM + 1.6, 0, -0.05), casingMat, 84);
     // Полотно дороги.
     const deckMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(line.color), side: THREE.DoubleSide, toneMapped: false,
-      transparent: true, opacity: line.opacity ?? 0.97, depthWrite: true,
+      transparent: false, opacity: 1, depthWrite: true,
     });
     addMesh(this.ribbonGeometry(line.coords, line.elevations, widthM, 0, 0), deckMat, 85);
 
@@ -351,7 +353,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
       geom.setPositions(positions);
       const mat = new LineMaterial({
         color: markColor, linewidth: 1.5, worldUnits: false,
-        depthTest: true, depthWrite: false, transparent: true, opacity,
+        depthTest: true, depthWrite: false, transparent: false, opacity: 1,
       });
       mat.resolution.copy(this.resolution);
       const lineObj = new Line2(geom as never, mat);
