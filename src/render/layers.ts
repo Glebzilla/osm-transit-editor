@@ -848,7 +848,28 @@ export function setWideRoadsMode(map: MapLibreMap, enabled: boolean): void {
   map.triggerRepaint();
 }
 
+// Иконка входа в метро: mdi-subway-variant (Material Design Icons, Apache 2.0) — силуэт вагона метро.
+const SUBWAY_ICON_PATH = 'M18,11H13V6H18M16.5,17A1.5,1.5 0 0,1 15,15.5A1.5,1.5 0 0,1 16.5,14A1.5,1.5 0 0,1 18,15.5A1.5,1.5 0 0,1 16.5,17M11,11H6V6H11M7.5,17A1.5,1.5 0 0,1 6,15.5A1.5,1.5 0 0,1 7.5,14A1.5,1.5 0 0,1 9,15.5A1.5,1.5 0 0,1 7.5,17M12,2C7.58,2 4,2.5 4,6V15.5A3.5,3.5 0 0,0 7.5,19L6,20.5V21H18V20.5L16.5,19A3.5,3.5 0 0,0 20,15.5V6C20,2.5 16.42,2 12,2Z';
+function addSubwayEntranceIcon(map: MapLibreMap): void {
+  if (map.hasImage('subway-entrance-icon')) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = 48;
+  canvas.height = 48;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.scale(2, 2);
+  // Рисуем белую пиктограмму вагона метро по центру 24×24.
+  const p2d = new Path2D(SUBWAY_ICON_PATH);
+  ctx.translate(12, 11.5);
+  ctx.scale(0.92, 0.92);
+  ctx.translate(-12, -11.5);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill(p2d, 'evenodd');
+  map.addImage('subway-entrance-icon', ctx.getImageData(0, 0, 48, 48), { pixelRatio: 2 });
+}
+
 export function initLayers(map: MapLibreMap): void {
+  addSubwayEntranceIcon(map);
   addTopoPatternImages(map);
   addOnewayArrowImage(map);
   addRouteDirectionArrowImage(map);
@@ -1883,7 +1904,7 @@ export function initLayers(map: MapLibreMap): void {
     source: 'subway-entrances',
     minzoom: 14.5,
     paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 5.5, 18, 7.5, 20, 9] as unknown as any,
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 6.5, 18, 9, 20, 11] as unknown as any,
       'circle-color': ['get', 'color'],
       'circle-opacity': 0.95,
       'circle-stroke-color': '#ffffff',
@@ -1897,17 +1918,10 @@ export function initLayers(map: MapLibreMap): void {
     source: 'subway-entrances',
     minzoom: 14.5,
     layout: {
-      'text-field': 'М',
-      'text-font': ['Noto Sans Bold'],
-      'text-size': ['interpolate', ['linear'], ['zoom'], 15, 7, 18, 9.5] as unknown as any,
-      'text-offset': [0, -0.05],
-      'text-allow-overlap': true,
-      'text-ignore-placement': true,
-    },
-    paint: {
-      'text-color': '#ffffff',
-      'text-halo-color': 'rgba(0,0,0,0.35)',
-      'text-halo-width': 0.5,
+      'icon-image': 'subway-entrance-icon',
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.48, 18, 0.66, 20, 0.8] as unknown as any,
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
     },
   });
   map.addLayer({

@@ -105,6 +105,9 @@ const ROTATE_MODE_KEY = 'otc.rotate2d';
 const MIN_ZOOM = 0;
 const MAX_ZOOM = 22;
 const TILE_SIZE = 256;
+// Иконка входа в метро: mdi-subway-variant (Material Design Icons, Apache 2.0).
+const SUBWAY_ICON_PATH = 'M18,11H13V6H18M16.5,17A1.5,1.5 0 0,1 15,15.5A1.5,1.5 0 0,1 16.5,14A1.5,1.5 0 0,1 18,15.5A1.5,1.5 0 0,1 16.5,17M11,11H6V6H11M7.5,17A1.5,1.5 0 0,1 6,15.5A1.5,1.5 0 0,1 7.5,14A1.5,1.5 0 0,1 9,15.5A1.5,1.5 0 0,1 7.5,17M12,2C7.58,2 4,2.5 4,6V15.5A3.5,3.5 0 0,0 7.5,19L6,20.5V21H18V20.5L16.5,19A3.5,3.5 0 0,0 20,15.5V6C20,2.5 16.42,2 12,2Z';
+let subwayIcon2d: Path2D | null = null;
 /** Проверка, что картинка — серая заглушка Esri «Map data not yet available». */
 function isGreyPlaceholderImage(img: HTMLImageElement): boolean {
   try {
@@ -2294,7 +2297,7 @@ export class Map2D {
     // Входы в метро: цветная точка по colour линии с буквой «М».
     if (this.zoom >= 14.5) {
       const entrances = this.sources.get('subway-entrances')?.data?.features ?? [];
-      const radius = Math.max(4, Math.min(7, 4.4 + (this.zoom - 15) * 0.65));
+      const radius = Math.max(5, Math.min(9.5, 5.0 + (this.zoom - 15) * 0.85));
       for (const f of entrances) {
         if (!f.geometry || f.geometry.type !== 'Point') continue;
         const c = f.geometry.coordinates;
@@ -2309,11 +2312,13 @@ export class Map2D {
         ctx.lineWidth = 1.6;
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
+        if (!subwayIcon2d) subwayIcon2d = new Path2D(SUBWAY_ICON_PATH);
+        const scale = radius * 0.08;
+        ctx.translate(pt.x, pt.y);
+        ctx.scale(scale, scale);
+        ctx.translate(-12, -11.5);
         ctx.fillStyle = '#ffffff';
-        ctx.font = '700 ' + Math.max(6.5, Math.round(radius * 1.15)) + 'px Inter, Segoe UI, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('М', pt.x, pt.y + 0.5);
+        ctx.fill(subwayIcon2d, 'evenodd');
         ctx.restore();
       }
     }
