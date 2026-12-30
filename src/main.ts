@@ -12,7 +12,7 @@ import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { fetchBBoxThroughCache, OsmAreaCache } from './osm/areaCache';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, reloadBasemapTiles, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setEsriTileHealthListener, setEsriTileIssueListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, setWideRoadsMode, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, reloadBasemapTiles, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setBuildings3DHousesActive, setEsriTileHealthListener, setEsriTileIssueListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, setWideRoadsMode, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
 import type { Bridges3DLayer } from './render/bridges3d';
 import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
@@ -444,6 +444,10 @@ const furniture3d = use2D ? null : new TrafficFurniture3DLayer();
 const streetLamps3d = use2D ? null : new StreetLamps3DLayer();
 // Общий выключатель дополнительных 3D-объектов (по умолчанию включены).
 let extras3DEnabled = true;
+/** Отдельная кнопка «3D-дома» в обычном 3D-виде (по умолчанию выключена). */
+let buildings3DEnabled = false;
+/** Выбор пользователя для кнопки «Контуры домов» (сохраняется, пока 3D-дома её временно вытесняют). */
+let buildingsContoursPref = true;
 let signalsRoadsVisible = true;
 // 3D-здания из OSM (генератор геометрии simple3d, ISC): показываем только в виде «За рулём» и только в 3D.
 const buildings3d: Buildings3DLayer | null = use2D ? null : new Buildings3DLayer();
@@ -562,6 +566,34 @@ function syncStreetLampsVisibility(): void {
   const highOn = driverViewActive ? false : (flatExplicit.high ?? flatDefaultOn());
   streetLamps3d.setVisible(!use2D && !driverViewActive && extras3DEnabled && highOn);
 }
+function syncBuildings3DVisibility(): void {
+  if (!buildings3d) return;
+  const driver = driverViewActive && extras3DEnabled;
+  const houses = !driver && !use2D && extras3DEnabled && buildings3DEnabled;
+  buildings3d.setMode(driver ? 'driver' : 'houses');
+  buildings3d.setVisible(driver || houses);
+  setBuildings3DHousesActive(map, houses);
+}
+function syncBuildings3DButton(): void {
+  const btn = document.getElementById('buildings-3d-toggle') as HTMLButtonElement | null;
+  if (!btn) return;
+  btn.classList.toggle('active', buildings3DEnabled);
+  btn.setAttribute('aria-pressed', String(buildings3DEnabled));
+}
+function setBuildings3DEnabled(on: boolean): void {
+  buildings3DEnabled = on;
+  syncBuildings3DButton();
+  // Контуры домов на время 3D-домов скрываются; их собственный выбор сохраняется
+  // и возвращается при выключении 3D-домов.
+  const contoursBtn = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="buildings"]');
+  if (contoursBtn) {
+    const shown = on ? false : buildingsContoursPref;
+    contoursBtn.classList.toggle('active', shown);
+    contoursBtn.setAttribute('aria-pressed', String(shown));
+    contoursBtn.disabled = on;
+  }
+  syncBuildings3DVisibility();
+}
 function syncExtras3DVisibility(): void {
   syncTrafficFurnitureVisibility();
   applyStreetSignsVisibility();
@@ -569,7 +601,7 @@ function syncExtras3DVisibility(): void {
   flatSymbols.setExtrasHidden(!use2D && !extras3DEnabled);
   syncXmasLayerVisibility();
   stopDomes3d.setVisible(use2D || extras3DEnabled);
-  buildings3d?.setVisible(driverViewActive && extras3DEnabled);
+  syncBuildings3DVisibility();
   syncStreetLampsVisibility();
 }
 function setExtras3DEnabled(on: boolean): void {
@@ -28362,6 +28394,11 @@ function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
     setExtras3DEnabled(on);
   } else if (group === 'wideRoads') {
     setWideRoadsMode(map, on);
+  } else if (group === 'buildings') {
+    buildingsContoursPref = on;
+    setGroupVisibility(map, 'buildings', on);
+  } else if (group === 'buildings3d') {
+    setBuildings3DEnabled(on);
   } else {
     setGroupVisibility(map, group, on);
     bridges3d?.setGroupVisible(group, on);
@@ -28553,7 +28590,7 @@ function syncDriverViewLayers(): void {
   (stopAmenities3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   (stopDomes3d as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   signals3d.setDriverRealScale(active);
-  buildings3d?.setVisible(active && extras3DEnabled);
+  syncBuildings3DVisibility();
   syncStreetLampsVisibility();
   if (active) {
     const chips: Record<string, boolean> = {};
@@ -30130,7 +30167,9 @@ function saveLayerChips(): void {
   for (const chip of Array.from(document.querySelectorAll<HTMLButtonElement>('.layer-chip'))) {
     const group = chip.dataset.layer;
     if (group === 'high' || group === 'veg') continue;
-    if (group) state[group] = chip.classList.contains('active');
+    if (group) state[group] = group === 'buildings' ? buildingsContoursPref
+      : group === 'buildings3d' ? buildings3DEnabled
+        : chip.classList.contains('active');
   }
   try { localStorage.setItem(LAYER_CHIPS_KEY, JSON.stringify(state)); } catch { /* ignore */ }
 }
@@ -30160,6 +30199,11 @@ function restoreLayerChips(): void {
       extras3DEnabled = on;
     } else if (group === 'wideRoads') {
       setWideRoadsMode(map, on);
+    } else if (group === 'buildings') {
+      buildingsContoursPref = on;
+      setGroupVisibility(map, 'buildings', on);
+    } else if (group === 'buildings3d') {
+      setBuildings3DEnabled(on);
     } else {
       setGroupVisibility(map, group, on);
       bridges3d?.setGroupVisible(group, on);

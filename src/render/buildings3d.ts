@@ -120,6 +120,8 @@ export class Buildings3DLayer implements CustomLayerInterface {
   private iconTextures = new Map<string, THREE.CanvasTexture>();
   private iconSeason: Season | null = null;
   private iconInfos: Map<string, FlatIcon> | null = null;
+  /** 'driver' — полное окружение кабины (дома + билборды/фонари); 'houses' — только дома для обычного 3D. */
+  private mode: 'driver' | 'houses' = 'driver';
 
   constructor() {
     this.camera.matrixAutoUpdate = false;
@@ -150,6 +152,15 @@ export class Buildings3DLayer implements CustomLayerInterface {
 
   private resize = (): void => { this.map?.triggerRepaint(); };
 
+  /** Режим слоя: в кабине — дома + плоские объекты, в обычном 3D — только объёмные дома. */
+  setMode(mode: 'driver' | 'houses'): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.lastSignature = '';
+    if (this.visible && this.pendingData) this.rebuildIfNeeded(this.pendingData);
+    this.map?.triggerRepaint();
+  }
+
   setVisible(on: boolean): void {
     if (this.visible === on) return;
     this.visible = on;
@@ -169,7 +180,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
       if (!way.tags.building && !way.tags['building:part']) continue;
       acc = (Math.imul(acc, 31) + way.id + way.version * 131 + way.nodes.length * 7) | 0;
     }
-    return sig + ':' + acc + ':' + CURRENT_SEASON;
+    return sig + ':' + acc + ':' + CURRENT_SEASON + ':' + this.mode;
   }
 
   private disposeContent(): void {
@@ -247,8 +258,13 @@ export class Buildings3DLayer implements CustomLayerInterface {
       if (coords.length >= 3) records.push({ way, coords });
     }
     const season = CURRENT_SEASON;
-    const flatData = buildFlatSymbolData(data, season, { denseForest: true });
-    const flatFeatures = [...flatData.high.features, ...flatData.veg.features];
+    // В обычном 3D-режиме берём только дома: деревья/фонари там рисуют свои слои.
+    const flatFeatures = this.mode === 'driver'
+      ? (() => {
+          const flatData = buildFlatSymbolData(data, season, { denseForest: true });
+          return [...flatData.high.features, ...flatData.veg.features];
+        })()
+      : [];
     if (records.length === 0 && flatFeatures.length === 0) {
       this.map?.triggerRepaint();
       return;
@@ -320,7 +336,8 @@ export class Buildings3DLayer implements CustomLayerInterface {
       const material = new THREE.MeshPhongMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: 0.52,
+        // В обычном 3D дома чуть плотнее, чем в кабине (0.52), но остаются ледяными.
+        opacity: this.mode === 'houses' ? 0.68 : 0.52,
         depthWrite: false,
         side: THREE.DoubleSide,
         shininess: 95,

@@ -283,7 +283,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
     });
     addMesh(this.ribbonGeometry(line.coords, line.elevations, widthM, 0, 0), deckMat, 85);
 
-    // Разметка поверх полотна (чуть выше на 4 см).
+    // Разметка поверх полотна (чуть выше на 6 см + polygonOffset, чтобы не спорить с полотном).
     const markColor = line.markingColor ?? '#ededed';
     const solidPositions: number[] = [];
     const dashedPositions: number[] = [];
@@ -299,8 +299,8 @@ export class Bridges3DLayer implements CustomLayerInterface {
           const b = shifted[i + 1];
           const segLen = distanceMeters(a, b);
           if (segLen < 1e-4) continue;
-          const altA = (line.elevations[i] ?? 0) + 0.04;
-          const altB = (line.elevations[i + 1] ?? 0) + 0.04;
+          const altA = (line.elevations[i] ?? 0) + 0.06;
+          const altB = (line.elevations[i + 1] ?? 0) + 0.06;
           let pos = 0;
           while (pos < segLen - 1e-6) {
             const phase = drawing ? dash : gap;
@@ -323,8 +323,8 @@ export class Bridges3DLayer implements CustomLayerInterface {
       } else {
         for (let i = 0; i < shifted.length - 1; i++) {
           target.push(
-            ...this.merc(shifted[i], (line.elevations[i] ?? 0) + 0.04),
-            ...this.merc(shifted[i + 1], (line.elevations[i + 1] ?? 0) + 0.04),
+            ...this.merc(shifted[i], (line.elevations[i] ?? 0) + 0.06),
+            ...this.merc(shifted[i + 1], (line.elevations[i + 1] ?? 0) + 0.06),
           );
         }
       }

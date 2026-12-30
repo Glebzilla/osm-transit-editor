@@ -4700,3 +4700,8 @@ body.pro-ui .simple-only { display: none !important; }
 .simple-filters > .layer-chip { width: 100%; justify-content: center; }
 .simple-filters .mode-chips { margin-top: 6px; }
 .layer-chip .swatch.buildings { background: #d7d2c4; border: 2px solid #ffcf6a; box-sizing: border-box; }
+
+/* Кнопка объёмных 3D-домов: только в 3D-режиме */
+body.render-2d #buildings-3d-toggle { display: none !important; }
+.layer-chip .swatch.buildings3d { background: linear-gradient(135deg, #cfefff, #6fb9df); border: 1px solid #9bd8f2; box-sizing: border-box; }
+.layer-chip:disabled { opacity: 0.45; cursor: default; }

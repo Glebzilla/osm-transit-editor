@@ -524,6 +524,11 @@ const DARK_ROAD_COLOR = ['match', ['get', 'class'],
 let wideRoadsEnabled = true;
 /** Контуры/заливка домов (отдельный чип в Pro-режиме). */
 let buildingsLayerEnabled = true;
+/** Включён режим объёмных 3D-домов: плоские контуры домов на время скрываются. */
+let buildings3DHousesActive = false;
+function buildingsFlatVisible(): boolean {
+  return buildingsLayerEnabled && !buildings3DHousesActive;
+}
 /** Последний применённый стиль подложки (нужен при переключении широких дорог). */
 let lastTopoPaint = false;
 /** Видимость группы «Дороги и рельсы» (чтобы разметка не всплывала при скрытых дорогах). */
@@ -806,6 +811,19 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
  * Выключено — дороги рисуются исходными линиями по классу, но в 2 раза шире;
  * разметка (осевая, пунктир, краевые, стрелки) при этом скрывается.
  */
+/** Включить/выключить объёмные 3D-дома (плоские контуры домов на это время скрываются). */
+export function setBuildings3DHousesActive(map: MapLibreMap, active: boolean): void {
+  if ((map as unknown as { is2D?: boolean }).is2D) return;
+  if (buildings3DHousesActive === active) return;
+  buildings3DHousesActive = active;
+  const show = buildingsFlatVisible();
+  for (const id of ['buildings-fill', 'buildings-line']) {
+    if (!map.getLayer(id)) continue;
+    try { map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none'); } catch { /* ignore */ }
+  }
+  map.triggerRepaint();
+}
+
 export function setWideRoadsMode(map: MapLibreMap, enabled: boolean): void {
   if ((map as unknown as { is2D?: boolean }).is2D) {
     (map as unknown as { setWideRoads(on: boolean): void }).setWideRoads(enabled);
@@ -2079,8 +2097,8 @@ export function applyMapDetailStyle(
     for (const id of ['road-oneway-arrows', 'road-labels', 'road-service-labels', 'addresses', 'address-labels']) {
       setVis(id, true);
     }
-    setVis('buildings-fill', buildingsLayerEnabled);
-    setVis('buildings-line', buildingsLayerEnabled);
+    setVis('buildings-fill', buildingsFlatVisible());
+    setVis('buildings-line', buildingsFlatVisible());
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', '#ead5ae');
       map.setPaintProperty('buildings-fill', 'fill-opacity', 0.92);
@@ -2099,7 +2117,7 @@ export function applyMapDetailStyle(
   setVis('address-labels', showAddresses);
   if (options.vector) {
     // Векторная подложка: дома как спокойные залитые площадки, без обводки.
-    setVis('buildings-fill', buildingsLayerEnabled);
+    setVis('buildings-fill', buildingsFlatVisible());
     setVis('buildings-line', false);
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', '#2a3548');
@@ -2107,7 +2125,7 @@ export function applyMapDetailStyle(
     }
   } else if (options.stopsMode || options.drawing) {
     // Спутник + «Остановки»/рисование маршрута: полупрозрачные залитые площадки, чтобы видеть адреса и дома.
-    setVis('buildings-fill', buildingsLayerEnabled);
+    setVis('buildings-fill', buildingsFlatVisible());
     setVis('buildings-line', false);
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', '#f1ead8');
@@ -2115,8 +2133,8 @@ export function applyMapDetailStyle(
     }
   } else {
     // Спутник в просмотре/редактировании: дома не нужны, на снимке они и так видны.
-    setVis('buildings-fill', buildingsLayerEnabled);
-    setVis('buildings-line', buildingsLayerEnabled);
+    setVis('buildings-fill', buildingsFlatVisible());
+    setVis('buildings-line', buildingsFlatVisible());
   }
   map.triggerRepaint();
 }
@@ -3096,7 +3114,9 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
   };
   for (const id of ids[group] ?? []) {
     if (!map.getLayer(id)) continue;
-    const on = group === 'roads' && WIDE_ROAD_ONLY_LAYERS.includes(id) ? visible && wideRoadsEnabled : visible;
+    const on = group === 'roads' && WIDE_ROAD_ONLY_LAYERS.includes(id) ? visible && wideRoadsEnabled
+      : group === 'buildings' ? visible && buildingsFlatVisible()
+        : visible;
     map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   }
 }
