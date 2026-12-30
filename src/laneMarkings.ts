@@ -9,6 +9,8 @@ export interface LaneTurnFlags {
   right: 'right' | 'slight_right' | 'sharp_right' | null;
   through: boolean;
   uturn: boolean;
+  mergeLeft: boolean;
+  mergeRight: boolean;
 }
 
 const ARROW_LENGTH_M = 5.2;
@@ -22,7 +24,7 @@ const ARROW_ROWS_MIN_GAP_M = ARROW_LENGTH_M + 1.2;
 const NORMALIZE_TURN: Record<string, string> = {
   left: 'left', sharp_left: 'sharp_left', slight_left: 'slight_left', slide_left: 'slight_left',
   right: 'right', sharp_right: 'sharp_right', slight_right: 'slight_right', slide_right: 'slight_right',
-  merge_to_left: 'slight_left', merge_to_right: 'slight_right',
+  merge_to_left: 'merge_to_left', merge_to_right: 'merge_to_right',
   through: 'through', straight: 'through', none: 'through',
   reverse: 'reverse', uturn: 'reverse', u_turn: 'reverse',
 };
@@ -45,7 +47,7 @@ export function parseTurnLanes(raw: string | undefined): string[][] | null {
 }
 
 export function turnFlags(tokens: string[]): LaneTurnFlags {
-  const flags: LaneTurnFlags = { left: null, right: null, through: false, uturn: false };
+  const flags: LaneTurnFlags = { left: null, right: null, through: false, uturn: false, mergeLeft: false, mergeRight: false };
   for (const token of tokens) {
     if (token === 'left' || token === 'slight_left' || token === 'sharp_left') {
       if (!flags.left || token === 'slight_left' || (token === 'left' && flags.left === 'sharp_left')) flags.left = token as LaneTurnFlags['left'];
@@ -53,6 +55,8 @@ export function turnFlags(tokens: string[]): LaneTurnFlags {
       if (!flags.right || token === 'slight_right' || (token === 'right' && flags.right === 'sharp_right')) flags.right = token as LaneTurnFlags['right'];
     } else if (token === 'through') flags.through = true;
     else if (token === 'reverse') flags.uturn = true;
+    else if (token === 'merge_to_left') flags.mergeLeft = true;
+    else if (token === 'merge_to_right') flags.mergeRight = true;
   }
   return flags;
 }
@@ -65,6 +69,8 @@ export function arrowKindFor(tokens: string[]): string {
   if (f.left) parts.push(f.left);
   if (f.through) parts.push('through');
   if (f.right) parts.push(f.right);
+  if (f.mergeLeft) parts.push('merge_to_left');
+  if (f.mergeRight) parts.push('merge_to_right');
   return parts.join('+') || 'through';
 }
 
@@ -72,11 +78,7 @@ export function arrowKindFor(tokens: string[]): string {
 
 interface LocalPoint { x: number; y: number; }
 
-function lerp(a: LocalPoint, b: LocalPoint, t: number): LocalPoint {
-  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-}
-
-function quadPath(a: LocalPoint, c: LocalPoint, b: LocalPoint, steps = 7): LocalPoint[] {
+function quadPath(a: LocalPoint, c: LocalPoint, b: LocalPoint, steps = 8): LocalPoint[] {
   const out: LocalPoint[] = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -89,11 +91,10 @@ function quadPath(a: LocalPoint, c: LocalPoint, b: LocalPoint, steps = 7): Local
   return out;
 }
 
-function withArrowHead(tip: LocalPoint, dir: LocalPoint, headLength = 1.15, headHalf = 0.54): LocalPoint[][] {
+function withArrowHead(tip: LocalPoint, dir: LocalPoint, headLength = 1.2, headHalf = 0.58): LocalPoint[][] {
   const len = Math.hypot(dir.x, dir.y) || 1;
   const dx = dir.x / len;
   const dy = dir.y / len;
-  // Перпендикуляр к направлению стрелки.
   const px = -dy;
   const py = dx;
   const wing1: LocalPoint = { x: tip.x - dx * headLength - px * headHalf, y: tip.y - dy * headLength - py * headHalf };
@@ -101,47 +102,15 @@ function withArrowHead(tip: LocalPoint, dir: LocalPoint, headLength = 1.15, head
   return [[wing1, tip, wing2]];
 }
 
+const TAIL_X = -ARROW_HALF_LENGTH_M;
+
 function straightArrowPaths(): LocalPoint[][] {
-  const tail: LocalPoint = { x: -ARROW_HALF_LENGTH_M, y: 0 };
-  const tip: LocalPoint = { x: ARROW_HALF_LENGTH_M, y: 0 };
-  return [[tail, tip], ...withArrowHead(tip, { x: 1, y: 0 })];
+  const tail: LocalPoint = { x: TAIL_X, y: 0 };
+  const tip: LocalPoint = { x: ARROW_HALF_LENGTH_M - 0.05, y: 0 };
+  return [[tail, tip], ...withArrowHead(tip, { x: 1, y: 0 }, 1.2, 0.62)];
 }
 
-function turnOnlyArrowPaths(side: -1 | 1, bend: 'slight' | 'normal' | 'sharp'): LocalPoint[][] {
-  const lat = bend === 'slight' ? 0.55 : bend === 'sharp' ? 1.28 : 0.98;
-  const start: LocalPoint = { x: -ARROW_HALF_LENGTH_M, y: 0 };
-  const stemEnd: LocalPoint = { x: -0.35, y: 0 };
-  const control: LocalPoint = { x: 0.55, y: side * lat * 0.25 };
-  const tip: LocalPoint = { x: 1.95, y: side * lat };
-  const curve = quadPath(stemEnd, control, tip, 8);
-  const beforeTip = curve[curve.length - 2] ?? stemEnd;
-  return [[start, stemEnd], curve, ...withArrowHead(tip, { x: tip.x - beforeTip.x, y: tip.y - beforeTip.y })];
-}
-
-function branchPath(side: -1 | 1, bend: 'slight' | 'normal' | 'sharp'): LocalPoint[][] {
-  const lat = bend === 'slight' ? 0.55 : bend === 'sharp' ? 1.28 : 0.98;
-  const start: LocalPoint = { x: -0.75, y: 0 };
-  const control: LocalPoint = { x: -0.25, y: side * lat * 0.75 };
-  const tip: LocalPoint = { x: 1.35, y: side * lat };
-  const curve = quadPath(start, control, tip, 7);
-  const beforeTip = curve[curve.length - 2] ?? start;
-  return [curve, ...withArrowHead(tip, { x: tip.x - beforeTip.x, y: tip.y - beforeTip.y })];
-}
-
-function uturnPaths(): LocalPoint[][] {
-  const start: LocalPoint = { x: -ARROW_HALF_LENGTH_M, y: 0 };
-  const stemEnd: LocalPoint = { x: 0.75, y: 0 };
-  const control: LocalPoint = { x: 0.6, y: -1.35 };
-  const tip: LocalPoint = { x: -0.7, y: -1.0 };
-  const curve = quadPath(stemEnd, control, tip, 9);
-  const beforeTip = curve[curve.length - 2] ?? stemEnd;
-  return [[start, stemEnd], curve, ...withArrowHead(tip, { x: tip.x - beforeTip.x, y: tip.y - beforeTip.y })];
-}
-
-/**
- * Строгий поворот на 90° (для restriction=only_right_turn / only_left_turn):
- * стержень вперёд и перпендикулярная ветвь с наконечником строго вправо/влево.
- */
+/** Строгий поворот на 90° (для restriction=only_right_turn / only_left_turn). */
 function strictTurn90Paths(side: -1 | 1): LocalPoint[][] {
   const start: LocalPoint = { x: -2.2, y: 0 };
   const corner: LocalPoint = { x: 1.0, y: 0 };
@@ -149,13 +118,104 @@ function strictTurn90Paths(side: -1 | 1): LocalPoint[][] {
   return [[start, corner, tip], ...withArrowHead(tip, { x: 0, y: side }, 0.56, 0.38)];
 }
 
+/** left / right (разметка turn:lanes): вертикальный стержень и поворот в сторону у верха. */
+function cornerTurnPaths(side: -1 | 1): LocalPoint[][] {
+  const start: LocalPoint = { x: TAIL_X, y: 0 };
+  const corner: LocalPoint = { x: 1.35, y: 0 };
+  const tip: LocalPoint = { x: 1.95, y: side * 1.05 };
+  return [[start, corner, tip], ...withArrowHead(tip, { x: tip.x - corner.x, y: tip.y - corner.y }, 1.15, 0.56)];
+}
+
+/** slight_left / slight_right: плавно изгибающийся в сторону стержень. */
+function slightTurnOnlyPaths(side: -1 | 1): LocalPoint[][] {
+  const start: LocalPoint = { x: TAIL_X, y: -side * 0.42 };
+  const control: LocalPoint = { x: -0.15, y: -side * 0.08 };
+  const tip: LocalPoint = { x: 1.95, y: side * 0.92 };
+  const curve = quadPath(start, control, tip, 10);
+  const prev = curve[curve.length - 2] ?? start;
+  return [curve, ...withArrowHead(tip, { x: tip.x - prev.x, y: tip.y - prev.y }, 1.15, 0.55)];
+}
+
+/** Боковая ветвь «прямо + налево/направо» от общего стержня. */
+function turnBranchPaths(side: -1 | 1): LocalPoint[][] {
+  const start: LocalPoint = { x: -0.55, y: 0 };
+  const control: LocalPoint = { x: 0.05, y: side * 0.45 };
+  const tip: LocalPoint = { x: 0.95, y: side * 1.3 };
+  const curve = quadPath(start, control, tip, 8);
+  const prev = curve[curve.length - 2] ?? start;
+  return [curve, ...withArrowHead(tip, { x: tip.x - prev.x, y: tip.y - prev.y }, 1.15, 0.55)];
+}
+
+/** «Налево и направо»: стержень до развилки и две симметричные ветви. */
+function splitSidesPaths(): LocalPoint[][] {
+  const start: LocalPoint = { x: TAIL_X, y: 0 };
+  const fork: LocalPoint = { x: 0.95, y: 0 };
+  const paths: LocalPoint[][] = [[start, fork]];
+  for (const side of [-1, 1] as const) {
+    const control: LocalPoint = { x: 1.1, y: side * 0.35 };
+    const tip: LocalPoint = { x: 1.45, y: side * 1.22 };
+    const curve = quadPath(fork, control, tip, 8);
+    const prev = curve[curve.length - 2] ?? fork;
+    paths.push(curve, ...withArrowHead(tip, { x: tip.x - prev.x, y: tip.y - prev.y }, 1.15, 0.55));
+  }
+  return paths;
+}
+
+/**
+ * Разворот (reverse): стержень вверх, петля в сторону side (-1 — влево, +1 — вправо)
+ * и спуск с наконечником вниз. Для правостороннего движения side = -1 (влево),
+ * для левостороннего — зеркально +1.
+ */
+function uturnPaths(side: -1 | 1, standalone = true): LocalPoint[][] {
+  if (!standalone) {
+    // Компактная ветвь разворота у составной стрелки (through;…;reverse и т.п.).
+    const start: LocalPoint = { x: -0.45, y: 0 };
+    const control: LocalPoint = { x: -1.0, y: side * 0.86 };
+    const tip: LocalPoint = { x: -1.85, y: side * 0.82 };
+    const curve = quadPath(start, control, tip, 8);
+    const prev = curve[curve.length - 2] ?? start;
+    return [curve, ...withArrowHead(tip, { x: tip.x - prev.x, y: tip.y - prev.y }, 1.05, 0.5)];
+  }
+  const startOffset = -side * 0.22; // стержень на стороне, противоположной петле
+  const bulge = side * 0.95;
+  const cy = (startOffset + bulge) / 2;
+  const radius = Math.abs(bulge - startOffset) / 2;
+  const cx = 1.4;
+  const stemEndX = cx;
+  const path: LocalPoint[] = [
+    { x: TAIL_X, y: startOffset },
+    { x: stemEndX, y: startOffset },
+  ];
+  const steps = 12;
+  for (let i = 1; i <= steps; i++) {
+    const theta = (Math.PI * i) / steps;
+    path.push({
+      x: cx + radius * Math.sin(theta),
+      y: cy - side * radius * Math.cos(theta),
+    });
+  }
+  const loopEnd = path[path.length - 1];
+  const tip: LocalPoint = { x: cx - 1.0, y: loopEnd.y };
+  path.push(tip);
+  return [path, ...withArrowHead(tip, { x: -1, y: 0 }, 1.1, 0.46)];
+}
+
+/** merge_to_left / merge_to_right: прямая стрелка + плавная вливающаяся ветвь без наконечника. */
+function mergeCurvePaths(side: -1 | 1): LocalPoint[][] {
+  // side = +1 — ветвь справа (merge_to_left), side = -1 — слева (merge_to_right).
+  const start: LocalPoint = { x: -0.25, y: 0 };
+  const control: LocalPoint = { x: -1.15, y: side * 0.25 };
+  const end: LocalPoint = { x: -2.45, y: side * 1.0 };
+  return [quadPath(start, control, end, 9)];
+}
+
 export type RestrictionArrowKind = 'right90' | 'left90' | 'straight' | 'uturn';
 
-export function restrictionArrowPaths(kind: RestrictionArrowKind): LocalPoint[][] {
+export function restrictionArrowPaths(kind: RestrictionArrowKind, leftHandTraffic = false): LocalPoint[][] {
   if (kind === 'right90') return strictTurn90Paths(1);
   if (kind === 'left90') return strictTurn90Paths(-1);
   if (kind === 'straight') return straightArrowPaths();
-  return uturnPaths();
+  return uturnPaths(leftHandTraffic ? 1 : -1, true);
 }
 
 function restrictionArrowFromValue(raw: string | undefined): RestrictionArrowKind | null {
@@ -194,42 +254,55 @@ function collectOnlyRestrictions(data: OsmData): Map<number, Array<{ nodeId: num
   return out;
 }
 
-/** Линии стрелки в локальных координатах для данного набора указаний поворотов. */
-export function arrowPathsForTokens(tokens: string[]): LocalPoint[][] {
+/**
+ * Линии стрелки по набору указаний поворотов полосы (формат OSM turn:lanes):
+ * through, left/right, slight_*, sharp_*, reverse, merge_to_*, а также их комбинации
+ * (through;right, through;left;reverse, right;reverse, left;right и т.п.).
+ * leftHandTraffic влияет только на сторону разворота (reverse): в правостороннем
+ * движении петля влево, в левостороннем — зеркально вправо.
+ */
+export function arrowPathsForTokens(tokens: string[], leftHandTraffic = false): LocalPoint[][] {
   const flags = turnFlags(tokens);
   const paths: LocalPoint[][] = [];
-  if (flags.uturn) {
-    paths.push(...uturnPaths());
-    if (!flags.through && !flags.left && !flags.right) return paths;
+  const uturnSide: -1 | 1 = flags.left && !flags.right ? -1 : flags.right && !flags.left ? 1 : (leftHandTraffic ? 1 : -1);
+  const hasStraight = flags.through || flags.mergeLeft || flags.mergeRight;
+  const leftKind: 'slight' | 'corner' | null = flags.left === 'slight_left' ? 'slight' : flags.left ? 'corner' : null;
+  const rightKind: 'slight' | 'corner' | null = flags.right === 'slight_right' ? 'slight' : flags.right ? 'corner' : null;
+
+  // Только разворот (без прямого и боковых поворотов).
+  if (flags.uturn && !hasStraight && !flags.left && !flags.right) {
+    paths.push(...uturnPaths(uturnSide, true));
+    return paths;
   }
-  const hasBranch = !!(flags.left || flags.right);
-  if (flags.through || (!hasBranch && !flags.uturn)) {
+  // Только налево и направо (без прямого): развилка-«вилка».
+  if (flags.left && flags.right && !hasStraight) {
+    paths.push(...splitSidesPaths());
+    if (flags.uturn) paths.push(...uturnPaths(uturnSide, false));
+    return paths;
+  }
+  // Есть прямой стержень (through / merge): он рисуется один раз, остальное — ветвями.
+  if (hasStraight) {
     paths.push(...straightArrowPaths());
-    if (flags.left) paths.push(...branchPath(-1, flags.left === 'slight_left' ? 'slight' : flags.left === 'sharp_left' ? 'sharp' : 'normal'));
-    if (flags.right) paths.push(...branchPath(1, flags.right === 'slight_right' ? 'slight' : flags.right === 'sharp_right' ? 'sharp' : 'normal'));
+    if (flags.left) paths.push(...turnBranchPaths(-1));
+    if (flags.right) paths.push(...turnBranchPaths(1));
+    if (flags.uturn) paths.push(...uturnPaths(uturnSide, false));
+    if (flags.mergeLeft) paths.push(...mergeCurvePaths(1));
+    if (flags.mergeRight) paths.push(...mergeCurvePaths(-1));
     return paths;
   }
-  if (flags.left && flags.right) {
-    // Только налево и направо: общий короткий стержень и две ветви.
-    const start: LocalPoint = { x: -ARROW_HALF_LENGTH_M, y: 0 };
-    const fork: LocalPoint = { x: -0.55, y: 0 };
-    paths.push([start, fork]);
-    const leftTip: LocalPoint = { x: 1.45, y: -1.0 };
-    const rightTip: LocalPoint = { x: 1.45, y: 1.0 };
-    const lc = quadPath(fork, { x: -0.2, y: -1.0 }, leftTip, 7);
-    const rc = quadPath(fork, { x: -0.2, y: 1.0 }, rightTip, 7);
-    paths.push(lc, ...withArrowHead(leftTip, { x: leftTip.x - lc[lc.length - 2].x, y: leftTip.y - lc[lc.length - 2].y }));
-    paths.push(rc, ...withArrowHead(rightTip, { x: rightTip.x - rc[rc.length - 2].x, y: rightTip.y - rc[rc.length - 2].y }));
+  // Один боковой поворот (left/right/slight_*) — возможно, вместе с разворотом.
+  if (flags.left && !flags.right) {
+    paths.push(...(leftKind === 'slight' ? slightTurnOnlyPaths(-1) : cornerTurnPaths(-1)));
+    if (flags.uturn) paths.push(...uturnPaths(uturnSide, false));
     return paths;
   }
-  if (flags.left) {
-    const bend = flags.left === 'slight_left' ? 'slight' : flags.left === 'sharp_left' ? 'sharp' : 'normal';
-    paths.push(...turnOnlyArrowPaths(-1, bend));
+  if (flags.right && !flags.left) {
+    paths.push(...(rightKind === 'slight' ? slightTurnOnlyPaths(1) : cornerTurnPaths(1)));
+    if (flags.uturn) paths.push(...uturnPaths(uturnSide, false));
+    return paths;
   }
-  if (flags.right) {
-    const bend = flags.right === 'slight_right' ? 'slight' : flags.right === 'sharp_right' ? 'sharp' : 'normal';
-    paths.push(...turnOnlyArrowPaths(1, bend));
-  }
+  // Пустой/неизвестный набор — как «прямо».
+  paths.push(...straightArrowPaths());
   return paths;
 }
 
@@ -377,7 +450,7 @@ function fitArrowRails(
   const out: Array<{ lane: number; turn: string; feature: Feature<MultiLineString> }> = [];
   for (let j = 0; j < m; j++) {
     const tokens = turns[j];
-    const paths = arrowPathsForTokens(tokens);
+    const paths = arrowPathsForTokens(tokens, leftHandTraffic);
     if (paths.length === 0) continue;
     const lateral = laneOffsetAlongRight(j);
     // На левостороннем движении полоса маршрута/стрелки зеркальна: крайняя полоса у левого края.
@@ -421,7 +494,7 @@ function fitRestrictionRails(
   const halfWidth = profile.widthM / 2;
   const ownHalf = profile.oneway === 0 ? profile.widthM / 2 : profile.widthM;
   const spacing = Math.min(profile.laneWidthM, ownHalf / m);
-  const paths = restrictionArrowPaths(arrowKind);
+  const paths = restrictionArrowPaths(arrowKind, leftHandTraffic);
   const out: Feature<MultiLineString>[] = [];
   for (let j = 0; j < m; j++) {
     const lateral = halfWidth - spacing / 2 - (m - 1 - j) * spacing;
