@@ -2291,6 +2291,32 @@ export class Map2D {
         drawSquare(pt.x, pt.y, 7.5, props.active ? '#fbbf24' : '#ffb45c', '#7c3a00', alpha);
       }
     }
+    // Входы в метро: цветная точка по colour линии с буквой «М».
+    if (this.zoom >= 14.5) {
+      const entrances = this.sources.get('subway-entrances')?.data?.features ?? [];
+      const radius = Math.max(4, Math.min(7, 4.4 + (this.zoom - 15) * 0.65));
+      for (const f of entrances) {
+        if (!f.geometry || f.geometry.type !== 'Point') continue;
+        const c = f.geometry.coordinates;
+        const pt = this.project([c[0], c[1]]);
+        if (pt.x < -14 || pt.y < -14 || pt.x > this.width + 14 || pt.y > this.height + 14) continue;
+        const props = (f.properties ?? {}) as { color?: string };
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = props.color || '#d32f2f';
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 ' + Math.max(6.5, Math.round(radius * 1.15)) + 'px Inter, Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('М', pt.x, pt.y + 0.5);
+        ctx.restore();
+      }
+    }
     // Новые остановки/платформы (черновик)
     for (const f of this.sources.get('new-stops')?.data?.features ?? []) {
       if (!f.geometry || f.geometry.type !== 'Point') continue;
@@ -2366,6 +2392,28 @@ export class Map2D {
     drawFor('new-platforms', 'label', '#9a3412');
     drawFor('stops', 'name', '#0f172a');
     drawFor('platforms', 'name', '#7c2d12');
+    // Входы в метро: подпись «станция · номер входа» рядом с цветной точкой.
+    if (this.zoom >= 15) {
+      const entrances = this.sources.get('subway-entrances')?.data?.features ?? [];
+      for (const f of entrances) {
+        if (!f.geometry || f.geometry.type !== 'Point') continue;
+        const c = f.geometry.coordinates;
+        const pt = this.project([c[0], c[1]]);
+        if (pt.x < -30 || pt.y < -30 || pt.x > this.width + 120 || pt.y > this.height + 30) continue;
+        const props = (f.properties ?? {}) as { label?: string; name?: string };
+        const text = String(props.label ?? props.name ?? '').trim();
+        if (!text) continue;
+        ctx.save();
+        ctx.font = '600 10px Inter, Segoe UI, sans-serif';
+        const w = ctx.measureText(text).width;
+        ctx.restore();
+        const bx = pt.x + 10;
+        const by = pt.y - 8;
+        if (overlaps(bx, by, w, 12)) continue;
+        placed.push({ x: bx, y: by, w, h: 12 });
+        this.drawLabelText(ctx, text, pt.x + 9, pt.y, '#111827', '600 10px Inter, Segoe UI, sans-serif', 1);
+      }
+    }
   }
 
   private drawRoadLabels(ctx: CanvasRenderingContext2D): void {

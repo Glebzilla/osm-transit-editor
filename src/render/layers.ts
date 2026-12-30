@@ -852,7 +852,7 @@ export function initLayers(map: MapLibreMap): void {
   addTopoPatternImages(map);
   addOnewayArrowImage(map);
   addRouteDirectionArrowImage(map);
-  for (const id of ['basemap-land', 'roads', 'road-markings', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'draft-stop-rings', 'hover-road', 'road-vertices', 'topo-waterlines', 'topo-powerlines', 'topo-relief', 'topo-pois']) addSource(map, id);
+  for (const id of ['basemap-land', 'roads', 'road-markings', 'road-oneway-arrows', 'pedestrian', 'rail', 'buildings', 'addresses', 'stops', 'platforms', 'route-labels', 'route-hit', 'draft', 'junction-arrows', 'route-direction-arrows', 'bus', 'start', 'current-road', 'active-stop', 'reference-route-stops', 'new-stops', 'new-platforms', 'stop-area-outline', 'subway-entrances', 'draft-stop-rings', 'hover-road', 'road-vertices', 'topo-waterlines', 'topo-powerlines', 'topo-relief', 'topo-pois']) addSource(map, id);
   // Названия городов/сёл из глобальных OSM-векторных тайлов (OpenFreeMap) — видны
   // на отдалённых масштабах, где наши данные ещё не загружены.
   if (!map.getSource('place-labels')) {
@@ -1876,6 +1876,62 @@ export function initLayers(map: MapLibreMap): void {
     },
   });
 
+  // Входы в метро (railway=subway_entrance): цветная точка по colour линии, «М» и название с номером входа.
+  map.addLayer({
+    id: 'subway-entrance-dots',
+    type: 'circle',
+    source: 'subway-entrances',
+    minzoom: 14.5,
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 5.5, 18, 7.5, 20, 9] as unknown as any,
+      'circle-color': ['get', 'color'],
+      'circle-opacity': 0.95,
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 1.8,
+      'circle-stroke-opacity': 0.95,
+    },
+  });
+  map.addLayer({
+    id: 'subway-entrance-m',
+    type: 'symbol',
+    source: 'subway-entrances',
+    minzoom: 14.5,
+    layout: {
+      'text-field': 'М',
+      'text-font': ['Noto Sans Bold'],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 15, 7, 18, 9.5] as unknown as any,
+      'text-offset': [0, -0.05],
+      'text-allow-overlap': true,
+      'text-ignore-placement': true,
+    },
+    paint: {
+      'text-color': '#ffffff',
+      'text-halo-color': 'rgba(0,0,0,0.35)',
+      'text-halo-width': 0.5,
+    },
+  });
+  map.addLayer({
+    id: 'subway-entrance-labels',
+    type: 'symbol',
+    source: 'subway-entrances',
+    minzoom: 15,
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 15, 9.5, 18, 11.5] as unknown as any,
+      'text-offset': [0, 1.25],
+      'text-anchor': 'top',
+      'text-max-width': 9,
+      'text-allow-overlap': false,
+      'text-padding': 2,
+    },
+    paint: {
+      'text-color': '#ffffff',
+      'text-halo-color': '#11151c',
+      'text-halo-width': 1.6,
+    },
+  });
+
   map.addLayer({
     id: 'start-marker',
     type: 'circle',
@@ -2035,6 +2091,27 @@ function ringCenter(ring: LonLat[]): LonLat | null {
     n++;
   }
   return n > 0 ? [lon / n, lat / n] : null;
+}
+
+const SUBWAY_COLOURS: Record<string, string> = {
+  red: '#e53935', darkred: '#b71c1c', blue: '#1e88e5', darkblue: '#1565c0', lightblue: '#4fc3f7',
+  green: '#43a047', darkgreen: '#2e7d32', lightgreen: '#7cb342', yellow: '#fdd835', orange: '#fb8c00',
+  brown: '#6d4c41', purple: '#8e24aa', violet: '#8e24aa', pink: '#ec407a', grey: '#757575',
+  gray: '#9e9e9e', black: '#212121', white: '#f5f5f5', turquoise: '#00acc1', cyan: '#00acc1', magenta: '#d81b60',
+  maroon: '#8e24aa', navy: '#1a237e', lime: '#7cb342', olive: '#827717',
+};
+function subwayEntranceColor(raw: string | undefined): string {
+  const first = (raw ?? '').split(';')[0].trim().toLowerCase();
+  if (!first) return '#d32f2f';
+  if (/^#[0-9a-f]{3}([0-9a-f]{3})?$/.test(first)) return first;
+  return SUBWAY_COLOURS[first] ?? SUBWAY_COLOURS[first.replace(/[\s_-]+/g, '')] ?? '#d32f2f';
+}
+function subwayEntranceLabel(name: string, ref: string): string {
+  const n = name.trim();
+  const r = ref.trim();
+  if (n && r) return n + ' · ' + r;
+  if (n) return n;
+  return r ? 'Вход ' + r : 'Метро';
 }
 
 export interface DataEdits {
@@ -2556,6 +2633,7 @@ export function updateData(
   const addresses: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const stops: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const platforms: FeatureCollection = { type: 'FeatureCollection', features: [] };
+  const subwayEntrances: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const basemapLand: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const roadVertices: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const topoWaterlines: FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -2566,6 +2644,28 @@ export function updateData(
 
   if (!skipRoadVertices && options?.extraRoadVertexIds) {
     for (const id of options.extraRoadVertexIds) roadVertexIds.add(id);
+  }
+  // Названия станций для входов метро: из stop_area-отношений (если сам вход без name).
+  const entranceStationNames = new Map<number, string>();
+  for (const rel of data.relations.values()) {
+    if (rel.tags.type !== 'public_transport' && rel.tags.public_transport !== 'stop_area') continue;
+    const names: string[] = [];
+    const entranceIds: number[] = [];
+    for (const member of rel.members) {
+      if (member.type !== 'node') continue;
+      const node = data.nodes.get(member.ref);
+      if (!node) continue;
+      if (node.tags.railway === 'station' || node.tags.public_transport === 'station' || member.role === 'station') {
+        const nm = labelName(node.tags).trim();
+        if (nm) names.push(nm);
+      }
+      if (node.tags.railway === 'subway_entrance' || member.role === 'subway_entrance' || member.role === 'entrance') {
+        entranceIds.push(member.ref);
+      }
+    }
+    if (names.length === 0) continue;
+    const joined = [...new Set(names)].join(' / ');
+    for (const id of entranceIds) if (!entranceStationNames.has(id)) entranceStationNames.set(id, joined);
   }
   for (const way of data.ways.values()) {
     const highway = way.tags.highway;
@@ -2748,6 +2848,19 @@ export function updateData(
       }));
     }
 
+    if (node.tags.railway === 'subway_entrance') {
+      const ref = (node.tags.ref ?? '').trim();
+      const noteName = (node.tags.note ?? '').split(';').map((s) => s.trim()).filter(Boolean).join(' / ');
+      const station = (labelName(node.tags) || entranceStationNames.get(node.id) || noteName).trim();
+      subwayEntrances.features.push(pointFeature(node, {
+        kind: 'subway_entrance',
+        id: node.id,
+        ref,
+        name: station,
+        label: subwayEntranceLabel(station, ref),
+        color: subwayEntranceColor(node.tags.colour),
+      }));
+    }
     const isStop = node.tags['public_transport'] === 'stop_position';
     const isOldBus = node.tags.highway === 'bus_stop';
     const isTram = node.tags.railway === 'tram_stop';
@@ -2855,6 +2968,7 @@ export function updateData(
   setData(map, 'addresses', addresses);
   setData(map, 'stops', stops);
   setData(map, 'platforms', platforms);
+  setData(map, 'subway-entrances', subwayEntrances);
   setData(map, 'topo-waterlines', topoWaterlines);
   setData(map, 'topo-powerlines', topoPowerlines);
   setData(map, 'topo-relief', topoRelief);
@@ -3107,6 +3221,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     stops: [
       'platform-fill', 'platform-line', 'platform-points', 'platform-labels', 'stops', 'stop-labels',
       'stop-area-fill', 'stop-area-line-existing', 'stop-area-line-new', 'stop-area-line-pair', 'stop-area-label',
+      'subway-entrance-dots', 'subway-entrance-m', 'subway-entrance-labels',
     ],
     routes: ['route-hit', 'route-labels', 'junction-arrows', 'route-direction-arrows', 'reference-route-stops'],
   };
