@@ -819,6 +819,7 @@ function setupFlatChips(): void {
       flatExplicit[g] = on;
       try { localStorage.setItem(FLAT_PREFS_KEY, JSON.stringify(flatExplicit)); } catch { /* ignore */ }
       syncFlatChips();
+      syncFilterUrl();
     });
   }
   syncFlatChips();
@@ -969,6 +970,9 @@ function snapToStopWay(
 const PRO_UI_KEY = 'otc.uiPro';
 let proUi = false;
 try { proUi = localStorage.getItem(PRO_UI_KEY) === '1'; } catch { /* приватный режим */ }
+// ?f=... — компактный код фильтров; первая буква задаёт Pro-режим (b — Pro, a — простой).
+const initialFilterParam = new URLSearchParams(window.location.search).get('f');
+if (initialFilterParam && /^[ab]/i.test(initialFilterParam)) proUi = initialFilterParam[0].toLowerCase() === 'b';
 function syncProToggle(): void {
   document.body.classList.toggle('pro-ui', proUi);
   const welcomePro = document.getElementById('welcome-pro-switch') as HTMLInputElement | null;
@@ -1004,6 +1008,7 @@ function setProUi(on: boolean): void {
   // перерисовываем окошко мастера сразу, не дожидаясь перевыбора маршрута.
   updateMasterDock();
   setDriveStatus(on ? 'Pro-режим включён — все поля, теги, слои и история' : 'Простой режим — минимум кнопок');
+  syncFilterUrl();
 }
 
 // Обучающие всплывающие подсказки (показываются один раз каждую).
@@ -1080,6 +1085,7 @@ function setXmasEnabled(on: boolean): void {
     return;
   }
   applyXmasVisible(on, true);
+  syncFilterUrl();
 }
 const statusEl = document.getElementById('status') as HTMLDivElement;
 const followEl = document.getElementById('follow') as HTMLInputElement;
@@ -2407,6 +2413,17 @@ function syncRelationUrl(): void {
   }
   selectedObjectUrlParams(url);
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+  syncFilterUrl();
+}
+
+/** Записать компактный код фильтров в ?f=... (см. currentFilterCode). */
+function syncFilterUrl(): void {
+  if (!syncUrlReady) return;
+  const url = new URL(window.location.href);
+  const code = currentFilterCode();
+  if (url.searchParams.get('f') === code) return;
+  url.searchParams.set('f', code);
+  window.history.replaceState(window.history.state, '', url);
 }
 
 type SideTab = 'routes' | 'stops';
@@ -27818,6 +27835,7 @@ function saveCollapsed(): void {
   } catch {
     // localStorage может быть недоступен — не критично
   }
+  syncFilterUrl();
 }
 
 /**
@@ -30319,6 +30337,7 @@ function saveLayerChips(): void {
       stops: simpleStopsOn,
     };
     try { localStorage.setItem(SIMPLE_LAYERS_KEY, JSON.stringify(simpleState)); } catch { /* ignore */ }
+    syncFilterUrl();
     return;
   }
   const state: Record<string, boolean> = {};
@@ -30330,6 +30349,7 @@ function saveLayerChips(): void {
         : chip.classList.contains('active');
   }
   try { localStorage.setItem(LAYER_CHIPS_KEY, JSON.stringify(state)); } catch { /* ignore */ }
+  syncFilterUrl();
 }
 
 /** Восстановить чипы слоёв карты и применить их видимость к уже созданным слоям. */
@@ -30433,6 +30453,7 @@ const CHIP_ROUTE_MODES: ReadonlySet<string> = new Set(['bus', 'tram', 'trolleybu
 function saveModeChips(): void {
   const key = proUi ? MODE_CHIPS_KEY : SIMPLE_MODE_CHIPS_KEY;
   try { localStorage.setItem(key, JSON.stringify([...activeModes])); } catch { /* ignore */ }
+  syncFilterUrl();
 }
 
 function modeChipModes(chip: HTMLButtonElement): RouteMode[] {
@@ -30570,7 +30591,123 @@ function openTagContextMenu(key: string, value: string, clientX: number, clientY
   tagContextMenuEl = menu;
 }
 
+// ── Компактный код фильтров в адресе: ?f=... ─────────────────────────────────
+// Позиции (каждая — одна буква/цифра):
+// 0   Pro-режим: a — простой, b — Pro
+// 1   свёрнутые панели: битовая маска a..p (биты: 1 — Меню, 2 — Списки, 4 — Данные, 8 — Правки)
+// 2   широкие дороги: a — выкл, b — вкл
+// 3   показ маршрутов: a — выкл, b — вкл
+// 4   показ остановок: a — выкл, b — вкл
+// 5-6 маска видов транспорта в base36 (биты: bus, tram, trolleybus, subway, suburban, long_distance, bicycle, foot, horse, ski)
+// 7-8 маска слоёв Pro в base36 (биты: roads, addresses, buildings, buildings3d, extras, foot, signs, xmas, high, veg)
+const FILTER_MODE_ORDER: RouteMode[] = ['bus', 'tram', 'trolleybus', 'subway', 'suburban', 'long_distance', 'bicycle', 'foot', 'horse', 'ski'];
+function toBase36Fixed(value: number, width = 2): string {
+  return Math.max(0, Math.floor(value)).toString(36).padStart(width, '0').slice(-width);
+}
+function currentFilterCode(): string {
+  let panels = 0;
+  if (collapsedKeys.has('panel.left')) panels |= 1;
+  if (collapsedKeys.has('panel.right')) panels |= 2;
+  if (collapsedKeys.has('panel.info')) panels |= 4;
+  if (collapsedKeys.has('panel.history')) panels |= 8;
+  const wideBtn = document.getElementById('wide-roads-toggle') as HTMLButtonElement | null;
+  const wide = wideBtn ? wideBtn.classList.contains('active') : true;
+  const routes = routesLayerOn;
+  const stops = stopsLayerOn();
+  let modes = 0;
+  FILTER_MODE_ORDER.forEach((mode, index) => { if (activeModes.has(mode)) modes |= 1 << index; });
+  const chipOn = (layer: string): boolean =>
+    !!document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="' + layer + '"]')?.classList.contains('active');
+  let layers = 0;
+  if (chipOn('roads')) layers |= 1 << 0;
+  if (chipOn('addresses')) layers |= 1 << 1;
+  if (buildingsContoursPref) layers |= 1 << 2;
+  if (buildings3DEnabled) layers |= 1 << 3;
+  if (chipOn('extras')) layers |= 1 << 4;
+  if (chipOn('foot')) layers |= 1 << 5;
+  if (streetSignsEnabled) layers |= 1 << 6;
+  if (xmasEnabled) layers |= 1 << 7;
+  if (flatExplicit.high ?? false) layers |= 1 << 8;
+  if (flatExplicit.veg ?? false) layers |= 1 << 9;
+  return (proUi ? 'b' : 'a')
+    + String.fromCharCode(97 + Math.max(0, Math.min(15, panels)))
+    + (wide ? 'b' : 'a')
+    + (routes ? 'b' : 'a')
+    + (stops ? 'b' : 'a')
+    + toBase36Fixed(modes, 2)
+    + toBase36Fixed(layers, 2);
+}
+
+/** Применить ?f=... к настройкам текущего режима (до восстановления чипов в bindUi). */
+function applyUrlFilters(): void {
+  const raw = new URLSearchParams(window.location.search).get('f');
+  if (!raw) return;
+  const code = raw.trim().toLowerCase();
+  if (code.length < 1) return;
+  const boolAt = (index: number, fallback: boolean): boolean => {
+    const ch = code[index];
+    if (ch === 'b') return true;
+    if (ch === 'a') return false;
+    return fallback;
+  };
+  proUi = code[0] === 'b';
+  try { localStorage.setItem(PRO_UI_KEY, proUi ? '1' : '0'); } catch { /* ignore */ }
+  // Свёрнутые панели.
+  if (code[1] && code[1] >= 'a' && code[1] <= 'p') {
+    const mask = code.charCodeAt(1) - 97;
+    const keys: Array<[string, number]> = [['panel.left', 1], ['panel.right', 2], ['panel.info', 4], ['panel.history', 8]];
+    for (const [key, bit] of keys) {
+      if (mask & bit) collapsedKeys.add(key); else collapsedKeys.delete(key);
+    }
+    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsedKeys])); } catch { /* ignore */ }
+  }
+  const wide = boolAt(2, true);
+  const routes = boolAt(3, true);
+  const stops = boolAt(4, true);
+  const modesMask = code.length >= 7 ? parseInt(code.slice(5, 7), 36) : NaN;
+  if (!proUi) {
+    try {
+      localStorage.setItem(SIMPLE_LAYERS_KEY, JSON.stringify({ wideRoads: wide, routes, stops }));
+    } catch { /* ignore */ }
+    if (Number.isFinite(modesMask)) {
+      const modes = FILTER_MODE_ORDER.filter((_, i) => (modesMask & (1 << i)) !== 0);
+      try { localStorage.setItem(SIMPLE_MODE_CHIPS_KEY, JSON.stringify(modes)); } catch { /* ignore */ }
+    }
+    return;
+  }
+  // Pro-режим: правим сохранённый набор чипов слоёв, не теряя остальные ключи.
+  let state: Record<string, boolean> = {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LAYER_CHIPS_KEY) ?? '{}');
+    if (parsed && typeof parsed === 'object') state = parsed as Record<string, boolean>;
+  } catch { /* ignore */ }
+  state.wideRoads = wide;
+  state.routes = routes;
+  state.stops = stops;
+  if (code.length >= 9) {
+    const layersMask = parseInt(code.slice(7, 9), 36);
+    if (Number.isFinite(layersMask)) {
+      const flags: Array<[string, number]> = [
+        ['roads', 0], ['addresses', 1], ['buildings', 2], ['buildings3d', 3], ['extras', 4],
+        ['foot', 5], ['signs', 6],
+      ];
+      for (const [key, bit] of flags) state[key] = (layersMask & (1 << bit)) !== 0;
+      const xmasOn = (layersMask & (1 << 7)) !== 0;
+      setXmasEnabled(xmasOn);
+      flatExplicit.high = (layersMask & (1 << 8)) !== 0;
+      flatExplicit.veg = (layersMask & (1 << 9)) !== 0;
+      try { localStorage.setItem(FLAT_PREFS_KEY, JSON.stringify(flatExplicit)); } catch { /* ignore */ }
+    }
+  }
+  try { localStorage.setItem(LAYER_CHIPS_KEY, JSON.stringify(state)); } catch { /* ignore */ }
+  if (Number.isFinite(modesMask)) {
+    const modes = FILTER_MODE_ORDER.filter((_, i) => (modesMask & (1 << i)) !== 0);
+    try { localStorage.setItem(MODE_CHIPS_KEY, JSON.stringify(modes)); } catch { /* ignore */ }
+  }
+}
+
 function bindUi(): void {
+  applyUrlFilters();
   syncRptToggle();
   syncProToggle();
   document.getElementById('pro-toggle')?.addEventListener('click', () => setProUi(!proUi));
