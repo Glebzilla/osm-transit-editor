@@ -4707,3 +4707,7 @@ body.pro-ui .simple-only { display: none !important; }
 body.render-2d #buildings-3d-toggle { display: none !important; }
 .layer-chip .swatch.buildings3d { background: linear-gradient(135deg, #cfefff, #6fb9df); border: 1px solid #9bd8f2; box-sizing: border-box; }
 .layer-chip:disabled { opacity: 0.45; cursor: default; }
+
+/* Простой режим: только широкие дороги, фильтр маршрутов и подложка; остальные слои — в Pro */
+.common-layers-row { margin-top: 8px; }
+.common-layers-row .layer-chip { width: 100%; justify-content: center; }

@@ -517,7 +517,6 @@
         <label>Слои карты</label>
         <div class="chips">
           <button class="layer-chip active" data-layer="roads" aria-pressed="true"><i class="swatch roads"></i>Дороги и рельсы</button>
-          <button id="wide-roads-toggle" type="button" class="layer-chip active" data-layer="wideRoads" aria-pressed="true" title="Широкие дороги: реальная ширина полос и дорожная разметка (в 2D и 3D). При выключении дороги рисуются обычными линиями, но в 2 раза шире прежних"><i class="swatch wideRoads"></i>Широкие дороги</button>
           <button class="layer-chip active" data-layer="addresses" aria-pressed="true"><i class="swatch addresses"></i>Адреса</button>
           <button id="building-outlines-toggle" type="button" class="layer-chip active" data-layer="buildings" aria-pressed="true" title="Показывать контуры и заливку домов на карте"><i class="swatch buildings"></i>Контуры домов</button>
           <button id="buildings-3d-toggle" type="button" class="layer-chip" data-layer="buildings3d" aria-pressed="false" title="Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние"><i class="swatch buildings3d"></i>3D-дома</button>
@@ -535,11 +534,15 @@
           <span><i class="lg pair"></i>пара без отношения</span>
         </div>
       </section>
+      <div class="chips common-layers-row">
+        <button id="wide-roads-toggle" type="button" class="layer-chip active" data-layer="wideRoads" aria-pressed="true" title="Широкие дороги: реальная ширина полос и дорожная разметка (в 2D и 3D). При выключении дороги рисуются обычными линиями, но в 2 раза шире прежних"><i class="swatch wideRoads"></i>Широкие дороги</button>
+      </div>
       <div class="route-filter-row">
         <button id="route-filters-toggle" type="button" class="layer-chip" aria-expanded="false" aria-controls="route-filters" title="Фильтр маршрутов: показать или скрыть маршруты и выбрать виды транспорта"><i class="swatch routes"></i>Фильтр маршрутов</button>
         <div id="route-filters" class="route-filters-panel hidden">
           <div class="chips">
             <button id="route-filter-display" type="button" class="layer-chip active" aria-pressed="true" title="Показывать или скрывать маршруты на карте"><i class="swatch routes"></i>Маршруты</button>
+            <button id="stop-filter-display" type="button" class="layer-chip active" aria-pressed="true" title="Показывать или скрывать остановки на карте"><i class="swatch stops"></i>Остановки</button>
           </div>
           <div class="mode-chips">
             <button class="mode-chip active" data-mode="bus" aria-pressed="true">Автобусы</button>
@@ -552,11 +555,11 @@
           </div>
         </div>
       </div>
-      <div class="chips signs-row">
+      <div class="chips signs-row pro-only">
         <button id="street-signs-toggle" class="layer-chip active" data-layer="signs" aria-pressed="true" title="Указатели названий улиц на перекрёстках — показываются только при рисовании нового маршрута и изменении существующего"><i class="swatch signs"></i>Указатели улиц</button>
         <button id="xmas-toggle" type="button" class="layer-chip active" aria-pressed="true" title="Зимний слой: ёлки, катки, лыжни — показываются только зимой (декабрь–февраль)"><i class="swatch xmas"></i>Зимний слой</button>
       </div>
-      <div class="chips flat-symbols-row">
+      <div class="chips flat-symbols-row pro-only">
         <button id="flat-high-toggle" type="button" class="layer-chip" data-layer="high" aria-pressed="false" title="Плоские фигурки: фонари (цвет лампы по типу источника: светодиод — белый, натриевая — тёплый), антенны, мачты, башни связи, водонапорные башни, опоры и столбы ЛЭП. По умолчанию включено в «Остановках» и «Топокарте»."><i class="swatch high"></i>Фонари и вышки</button>
         <button id="flat-veg-toggle" type="button" class="layer-chip" data-layer="veg" aria-pressed="false" title="Плоские фигурки растительности: одиночное дерево, ряд деревьев, лес, кустарник, куст. Цвет и вид зависят от породы и сезона; зимой лиственные — без листьев. По умолчанию включено в «Остановках» и «Топокарте»."><i class="swatch veg"></i>Растительность</button>
       </div>

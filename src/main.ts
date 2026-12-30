@@ -28376,12 +28376,12 @@ function followViewButton(): HTMLButtonElement {
 const DRIVER_FORCED_CHIPS = ['roads', 'stops', 'foot', 'signs'] as const;
 let driverLayerSnapshot: { chips: Record<string, boolean> } | null = null;
 
-/** Синхронизировать переключатель «Маршруты» в фильтре с основным чипом слоя. */
-function syncRouteFilterDisplay(): void {
-  const btn = document.getElementById('route-filter-display') as HTMLButtonElement | null;
+/** Синхронизировать переключатель в фильтре маршрутов с основным чипом слоя ('routes' или 'stops'). */
+function syncRouteFilterDisplay(group: 'routes' | 'stops' = 'routes'): void {
+  const btn = document.getElementById(group === 'routes' ? 'route-filter-display' : 'stop-filter-display') as HTMLButtonElement | null;
   if (!btn) return;
-  const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="routes"]');
-  const on = mainChip ? mainChip.classList.contains('active') : routesLayerOn;
+  const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="' + group + '"]');
+  const on = mainChip ? mainChip.classList.contains('active') : (group === 'routes' ? routesLayerOn : true);
   btn.classList.toggle('active', on);
   btn.setAttribute('aria-pressed', String(on));
 }
@@ -28417,7 +28417,10 @@ function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
       setSignalsVisible(on);
       if (on) signals3d.setCalmingVisible(true);
     }
-    if (group === 'stops') syncStopAmenitiesVisibility();
+    if (group === 'stops') {
+      syncStopAmenitiesVisibility();
+      syncRouteFilterDisplay('stops');
+    }
   }
 }
 
@@ -30220,10 +30223,15 @@ function restoreLayerChips(): void {
       setGroupVisibility(map, group, on);
       bridges3d?.setGroupVisible(group, on);
       if (group === 'roads') setSignalsVisible(on);
-      if (group === 'stops') syncStopAmenitiesVisibility();
+      if (group === 'stops') {
+        syncStopAmenitiesVisibility();
+        syncRouteFilterDisplay('stops');
+      }
     }
   }
   syncExtras3DVisibility();
+  syncRouteFilterDisplay('routes');
+  syncRouteFilterDisplay('stops');
   syncFlatChips();
 }
 
@@ -30568,7 +30576,15 @@ function bindUi(): void {
     if (!mainChip) return;
     const on = !mainChip.classList.contains('active');
     applyLayerChipState(mainChip, on);
-    syncRouteFilterDisplay();
+    syncRouteFilterDisplay('routes');
+    saveLayerChips();
+  });
+  document.getElementById('stop-filter-display')?.addEventListener('click', () => {
+    const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
+    if (!mainChip) return;
+    const on = !mainChip.classList.contains('active');
+    applyLayerChipState(mainChip, on);
+    syncRouteFilterDisplay('stops');
     saveLayerChips();
   });
   document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapPreference('satellite'));
