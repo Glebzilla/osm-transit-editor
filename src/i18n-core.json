@@ -598,7 +598,11 @@
     "Контуры домов",
     "Показывать контуры и заливку домов на карте",
     "3D-дома",
-    "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние"
+    "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние",
+    "🎲 Случайный город",
+    "перейти в случайный крупный город СНГ",
+    "Случайный город: {city}",
+    "Переход в случайный город: {city}"
   ],
   "translations": {
     "en": {
@@ -1200,7 +1204,11 @@
       "Показывать контуры и заливку домов на карте": "Show building outlines and fills on the map",
       "3D-дома": "3D buildings",
       "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Volumetric 3D buildings (as in «Driving» view), slightly less transparent; when enabled, building outlines are hidden; when disabled, they return to their previous state",
-      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 Bugs and suggestions can be reported on GitHub Issues or in the «OSM Transit Editor» Telegram group."
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 Bugs and suggestions can be reported on GitHub Issues or in the «OSM Transit Editor» Telegram group.",
+      "🎲 Случайный город": "🎲 Random city",
+      "перейти в случайный крупный город СНГ": "go to a random major CIS city",
+      "Случайный город: {city}": "Random city: {city}",
+      "Переход в случайный город: {city}": "Going to random city: {city}"
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1801,7 +1809,11 @@
       "Показывать контуры и заливку домов на карте": "عرض حدود المباني وتعبئتها على الخريطة",
       "3D-дома": "مبانٍ ثلاثية الأبعاد",
       "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "مبانٍ ثلاثية الأبعاد مجسّمة (كما في عرض «القيادة») وأقل شفافية قليلًا؛ عند التشغيل تُخفى حدود المباني، وعند الإيقاف تعود إلى حالتها السابقة",
-      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 يمكن الإبلاغ عن الأخطاء والاقتراحات عبر GitHub Issues أو في مجموعة تيليجرام «OSM Transit Editor»."
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 يمكن الإبلاغ عن الأخطاء والاقتراحات عبر GitHub Issues أو في مجموعة تيليجرام «OSM Transit Editor».",
+      "🎲 Случайный город": "🎲 مدينة عشوائية",
+      "перейти в случайный крупный город СНГ": "الانتقال إلى مدينة كبرى عشوائية في رابطة الدول المستقلة",
+      "Случайный город: {city}": "مدينة عشوائية: {city}",
+      "Переход в случайный город: {city}": "الانتقال إلى مدينة عشوائية: {city}"
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2402,7 +2414,11 @@
       "Показывать контуры и заливку домов на карте": "在地图上显示建筑轮廓和填充",
       "3D-дома": "3D 建筑",
       "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "立体 3D 建筑（与“驾驶”视图相同），透明度稍低；开启时隐藏建筑轮廓，关闭时恢复轮廓之前的状态",
-      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 错误和建议可以在 GitHub Issues 或「OSM Transit Editor」Telegram 群组中提交。"
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 错误和建议可以在 GitHub Issues 或「OSM Transit Editor」Telegram 群组中提交。",
+      "🎲 Случайный город": "🎲 随机城市",
+      "перейти в случайный крупный город СНГ": "前往随机独联体大城市",
+      "Случайный город: {city}": "随机城市：{city}",
+      "Переход в случайный город: {city}": "前往随机城市：{city}"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -3003,7 +3019,11 @@
       "Показывать контуры и заливку домов на карте": "Afficher les contours et remplissages des bâtiments sur la carte",
       "3D-дома": "Bâtiments 3D",
       "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Bâtiments 3D volumétriques (comme dans la vue « Conduite »), légèrement moins transparents ; activés, les contours des bâtiments sont masqués ; désactivés, ils reviennent à leur état précédent",
-      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 Les bugs et suggestions peuvent être signalés sur GitHub Issues ou dans le groupe Telegram « OSM Transit Editor »."
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 Les bugs et suggestions peuvent être signalés sur GitHub Issues ou dans le groupe Telegram « OSM Transit Editor ».",
+      "🎲 Случайный город": "🎲 Ville aléatoire",
+      "перейти в случайный крупный город СНГ": "aller dans une grande ville aléatoire de la CEI",
+      "Случайный город: {city}": "Ville aléatoire : {city}",
+      "Переход в случайный город: {city}": "Déplacement vers une ville aléatoire : {city}"
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3604,7 +3624,11 @@
       "Показывать контуры и заливку домов на карте": "Mostrar contornos y rellenos de edificios en el mapa",
       "3D-дома": "Edificios 3D",
       "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Edificios 3D volumétricos (como en la vista «Conducción»), algo menos transparentes; al activarlos se ocultan los contornos de edificios y al desactivarlos vuelven a su estado anterior",
-      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 Los errores y sugerencias se pueden enviar en GitHub Issues o en el grupo de Telegram «OSM Transit Editor»."
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 Los errores y sugerencias se pueden enviar en GitHub Issues o en el grupo de Telegram «OSM Transit Editor».",
+      "🎲 Случайный город": "🎲 Ciudad aleatoria",
+      "перейти в случайный крупный город СНГ": "ir a una gran ciudad aleatoria de la CEI",
+      "Случайный город: {city}": "Ciudad aleatoria: {city}",
+      "Переход в случайный город: {city}": "Yendo a una ciudad aleatoria: {city}"
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
@@ -3719,7 +3743,11 @@
       "Контуры домов": "Контуры домов",
       "Показывать контуры и заливку домов на карте": "Показывать контуры и заливку домов на карте",
       "3D-дома": "3D-дома",
-      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние"
+      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние",
+      "🎲 Случайный город": "🎲 Случайный город",
+      "перейти в случайный крупный город СНГ": "перейти в случайный крупный город СНГ",
+      "Случайный город: {city}": "Случайный город: {city}",
+      "Переход в случайный город: {city}": "Переход в случайный город: {city}"
     }
   }
 }

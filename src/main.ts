@@ -19567,6 +19567,27 @@ function findMyLocation(): void {
   }
 }
 
+/** Перейти в случайный крупный город СНГ (кнопка 🎲 в разделе «Место»). */
+function goToRandomCity(): void {
+  if (CIS_CITIES.length === 0) return;
+  const center = map.getCenter();
+  const pool = CIS_CITIES.filter((c) => distanceMeters([center.lng, center.lat], [c.lon, c.lat]) > 25000);
+  const list = pool.length > 0 ? pool : CIS_CITIES;
+  const city = list[Math.floor(Math.random() * list.length)];
+  suppressFollowUntil = Date.now() + 1500;
+  markGeoResolved(city.lon, city.lat);
+  setDetectedCountry(city.country);
+  setDetectedCity(city.name);
+  map.flyTo({ center: [city.lon, city.lat], zoom: 15.5, duration: 900 });
+  const msg = tFormat('Случайный город: {city}', { city: city.name });
+  setStatus(msg);
+  setDriveStatus(tFormat('Переход в случайный город: {city}', { city: city.name }));
+  const statusEl = document.getElementById('welcome-jump-status');
+  if (statusEl) { statusEl.textContent = msg; statusEl.classList.remove('error'); }
+  hideWelcome();
+  welcomeJumpStandalone = false;
+}
+
 function setWelcomeView(view: 'location' | 'jump' | 'actions'): void {
   document.getElementById('welcome-location-view')?.classList.toggle('hidden', view !== 'location');
   document.getElementById('welcome-jump-view')?.classList.toggle('hidden', view !== 'jump');
@@ -30826,6 +30847,7 @@ function bindUi(): void {
   document.getElementById('welcome-stay')?.addEventListener('click', () => showWelcomeActions());
   document.getElementById('welcome-geo')?.addEventListener('click', () => findMyLocation());
   document.getElementById('welcome-jump-geo')?.addEventListener('click', () => findMyLocation());
+  document.getElementById('welcome-jump-random')?.addEventListener('click', () => goToRandomCity());
   document.getElementById('welcome-other')?.addEventListener('click', () => {
     setWelcomeView('jump');
     (document.getElementById('welcome-jump-input') as HTMLInputElement | null)?.focus();
