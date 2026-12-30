@@ -2063,6 +2063,39 @@ body:not(.pro-ui) #info-panel .info-title { color: #ffd45c; font-family: "Courie
 }
 .route-gap-fix:hover { background: #274575; border-color: #7aa2f7; }
 .route-gap-fix:disabled { opacity: 0.45; cursor: default; }
+.route-gap-item, .route-wrong-item { margin: 3px 0 5px; }
+.route-repair-preview {
+  margin: 2px 0;
+  padding: 4px 6px;
+  border: 1px solid #4a3a44;
+  border-radius: 5px;
+  background: rgba(20, 26, 38, 0.7);
+  color: #e4edf9;
+  font-size: 10px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.route-repair-preview.failed { color: #ffd08a; border-color: #6a4f2a; background: rgba(74, 48, 20, 0.45); }
+.route-repair-preview.rejected { color: #b9c2d0; }
+.route-repair-stops { color: #c7d8ef; border-color: #3c4c66; }
+.route-repair-actions { display: flex; gap: 4px; margin: 2px 0; }
+.route-repair-btn {
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid #4a5568;
+  border-radius: 5px;
+  background: #1b2333;
+  color: #dce6f7;
+  font-size: 10px;
+  cursor: pointer;
+  text-align: center;
+}
+.route-repair-btn.apply { border-color: #3f8f5f; background: #173a28; color: #c9f5d8; }
+.route-repair-btn.apply:hover { background: #21573b; }
+.route-repair-btn.reject { border-color: #805060; background: #34202a; color: #ffd7dc; }
+.route-repair-btn.reject:hover { background: #4a2a36; }
+.route-repair-btn.link { border-color: #4f5f7a; background: #1a263a; color: #cfe0ff; }
+.route-repair-btn.link:hover { background: #253754; }
 .map-gap-marker {
   width: 28px;
   height: 28px;

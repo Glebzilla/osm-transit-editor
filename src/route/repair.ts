@@ -91,13 +91,17 @@ export interface GapRepairPath {
  * дубликаты), односторонние дороги учитываются (кроме мест, где ОТ разрешён встречный
  * проезд через oneway:bus/oneway:psv=no). Возвращает way в порядке движения.
  */
-export function findGapConnectorWays(data: OsmData, relation: OsmRelation, gap: GapRepairTarget): GapRepairPath | null {
+function findPathWays(
+  data: OsmData,
+  relation: OsmRelation,
+  from: LonLat,
+  to: LonLat,
+  forbiddenWays: ReadonlySet<number>,
+  maxMeters: number,
+): GapRepairPath | null {
   const mode = routeMode(relation);
   const railMode = mode === 'tram' || isRailMode(mode) || mode === 'subway';
-  const existingWays = new Set<number>();
-  for (const member of relation.members) {
-    if (member.type === 'way') existingWays.add(member.ref);
-  }
+  const existingWays = forbiddenWays;
   const adjacency = new Map<number, AdjEdge[]>();
   const coordNodeIds = new Map<string, number>();
   const nodeCoord = new Map<number, LonLat>();
@@ -155,11 +159,11 @@ export function findGapConnectorWays(data: OsmData, relation: OsmRelation, gap: 
     if (best !== null && bestDist <= limit) return best;
     return null;
   };
-  const start = nearestAdjNode(gap.from);
-  const target = nearestAdjNode(gap.to);
+  const start = nearestAdjNode(from);
+  const target = nearestAdjNode(to);
   if (start === null || target === null) return null;
   if (start === target) return { wayIds: [], meters: 0 };
-  const maxDist = Math.max(800, Math.min(10000, gap.meters * 8 + 500));
+  const maxDist = maxMeters;
   const dist = new Map<number, number>();
   const prev = new Map<number, { from: number; wayId: number }>();
   const heap = new MinHeap();
@@ -193,4 +197,35 @@ export function findGapConnectorWays(data: OsmData, relation: OsmRelation, gap: 
   }
   if (cur !== start) return null;
   return { wayIds, meters: dist.get(target) ?? 0 };
+}
+
+/** Проложить соединительный путь для разрыва: существующие way маршрута не используются. */
+export function findGapConnectorWays(data: OsmData, relation: OsmRelation, gap: GapRepairTarget): GapRepairPath | null {
+  const existingWays = new Set<number>();
+  for (const member of relation.members) {
+    if (member.type === 'way') existingWays.add(member.ref);
+  }
+  return findPathWays(data, relation, gap.from, gap.to, existingWays, Math.max(800, Math.min(10000, gap.meters * 8 + 500)));
+}
+
+/**
+ * Подобрать объезд для встречного участка маршрута: путь с from на to по дорогам
+ * в разрешённых направлениях (oneway), не используя уже входящие в маршрут way
+ * и сам встречный way.
+ */
+export function findWrongWayDetourWays(
+  data: OsmData,
+  relation: OsmRelation,
+  wrongWayId: number,
+  from: LonLat,
+  to: LonLat,
+): GapRepairPath | null {
+  const existingWays = new Set<number>();
+  for (const member of relation.members) {
+    if (member.type === 'way') existingWays.add(member.ref);
+  }
+  existingWays.add(wrongWayId);
+  const direct = distanceMeters(from, to);
+  const maxMeters = Math.min(12000, Math.max(1500, direct * 4 + 1000));
+  return findPathWays(data, relation, from, to, existingWays, maxMeters);
 }

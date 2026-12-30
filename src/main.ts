@@ -27,7 +27,7 @@ import type { StopAmenities3DLayer, AmenityPlatform } from './render/amenities3d
 import type { StopDomes3DLayer, StopDomePoint } from './render/stopDomes3d';
 import { liveryForGroup, liveryForKind } from './render/livery';
 import { RoadGraph, type GraphMode, type GraphNode, type TurnOption } from './route/graph';
-import { findGapConnectorWays } from './route/repair';
+import { findGapConnectorWays, findWrongWayDetourWays, type GapRepairPath } from './route/repair';
 import { gpxTrackBounds, parseGpxTrack, type GpxTrack } from './route/gpx';
 import { DriveController, ROUTE_SPEED_BASE, routeMemberFor, type CreatedStop, type NearStop, type RouteDraft, type RouteStop, type StopAccess } from './route/drive';
 import { collectPlatforms, collectStops, nearestPointOnPlatform, nearestPointOnPlatformCandidate, nearestStop, platformPoint, snapToWay, type PlatformCandidate, type PlatformRef, type SnapResult, type StopCandidate } from './route/stops';
@@ -5337,83 +5337,314 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
   return gaps;
 }
 
-/**
- * Автокоррекция разорванной линии маршрута: для каждого разрыва между соседними way
- * ищет по загруженным дорогам соединительный путь и вставляет недостающие way в отношение
- * на нужное место. Изменение локальное (черновик), с отменой/повтором и попадает в экспорт.
- */
-function autoFixRouteGaps(relationId: number): void {
+interface GapRepairUiState {
+  status: 'proposed' | 'rejected' | 'failed';
+  path?: GapRepairPath;
+  message?: string;
+}
+const gapRepairUiStates = new Map<string, GapRepairUiState>();
+function gapRepairKey(relationId: number, gap: RouteGap): string {
+  return [relationId, gap.kind, gap.afterWay ?? '', gap.beforeWay,
+    gap.from[0].toFixed(6), gap.from[1].toFixed(6), gap.to[0].toFixed(6), gap.to[1].toFixed(6)].join('|');
+}
+function describeRepairWays(wayIds: number[]): string {
+  return wayIds.map((id) => {
+    const way = data.ways.get(id);
+    const name = (way?.tags.name ?? way?.tags.ref ?? '').trim();
+    const hw = (way?.tags.highway ?? way?.tags.railway ?? '').trim();
+    return 'way ' + id + (name ? ' «' + name + '»' : '') + (hw ? ' (' + hw + ')' : '');
+  }).join(' → ');
+}
+function proposeGapRepair(relationId: number, gap: RouteGap): void {
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  const key = gapRepairKey(relationId, gap);
+  const path = findGapConnectorWays(data, relation, gap);
+  if (!path || path.wayIds.length === 0) {
+    gapRepairUiStates.set(key, { status: 'failed', message: 'Не удалось проложить соединительный путь по загруженным дорогам' });
+  } else {
+    gapRepairUiStates.set(key, { status: 'proposed', path });
+  }
+  updateRoutePanel();
+}
+function rejectGapRepair(relationId: number, gap: RouteGap): void {
+  gapRepairUiStates.set(gapRepairKey(relationId, gap), { status: 'rejected' });
+  updateRoutePanel();
+}
+function resetGapRepair(relationId: number, gap: RouteGap): void {
+  gapRepairUiStates.delete(gapRepairKey(relationId, gap));
+  updateRoutePanel();
+}
+/** Применить ремонт только одного разрыва (пошагово, с отменой/повтором). */
+function applyGapRepair(relationId: number, gap: RouteGap, path: GapRepairPath): void {
   const relation = data.relations.get(relationId);
   if (!relation) return;
   if (driving || routeModification || routeRedraw) {
-    setStatus('Сейчас идёт запись/изменение маршрута — автокоррекция разрывов недоступна до завершения', 'error');
+    setStatus('Сейчас идёт запись/изменение маршрута — ремонт разрыва недоступен до завершения', 'error');
     return;
   }
-  const gaps = routeGapsFor(relation);
-  if (gaps.length === 0) {
-    setStatus('Разрывов линии маршрута нет — автокоррекция не нужна');
-    return;
-  }
-  const inserts = new Map<number, number[]>();
-  const failed: string[] = [];
-  let fixedGaps = 0;
-  let addedWays = 0;
-  let addedMeters = 0;
-  for (const gap of gaps) {
-    const path = findGapConnectorWays(data, relation, gap);
-    if (!path || path.wayIds.length === 0) {
-      failed.push(Math.round(gap.meters) + ' м');
-      continue;
+  let insertIndex: number;
+  if (gap.kind === 'closure') {
+    let lastWayIndex = -1;
+    relation.members.forEach((member, index) => {
+      if (member.type === 'way' && !isPlatformMemberRole(member.role)) lastWayIndex = index;
+    });
+    insertIndex = lastWayIndex >= 0 ? lastWayIndex + 1 : relation.members.length;
+  } else {
+    const idx = relation.members.findIndex((member) =>
+      member.type === 'way' && member.ref === gap.beforeWay && !isPlatformMemberRole(member.role));
+    if (idx < 0) {
+      setStatus('Не найден way, перед которым нужно вставить ремонт #' + gap.beforeWay, 'error');
+      return;
     }
-    let insertIndex: number;
-    if (gap.kind === 'closure') {
-      let lastWayIndex = -1;
-      relation.members.forEach((member, index) => {
-        if (member.type === 'way' && !isPlatformMemberRole(member.role)) lastWayIndex = index;
-      });
-      insertIndex = lastWayIndex >= 0 ? lastWayIndex + 1 : relation.members.length;
-    } else {
-      const idx = relation.members.findIndex((member) =>
-        member.type === 'way' && member.ref === gap.beforeWay && !isPlatformMemberRole(member.role));
-      if (idx < 0) { failed.push(Math.round(gap.meters) + ' м'); continue; }
-      insertIndex = idx;
-    }
-    const list = inserts.get(insertIndex) ?? [];
-    for (const wayId of path.wayIds) if (!list.includes(wayId)) list.push(wayId);
-    inserts.set(insertIndex, list);
-    fixedGaps += 1;
-    addedWays += path.wayIds.length;
-    addedMeters += path.meters;
-  }
-  if (inserts.size === 0) {
-    const msg = 'Автокоррекция: не удалось проложить соединительные way по загруженным дорогам'
-      + (failed.length > 0 ? ' (разрывы ' + failed.join(', ') + ')' : '');
-    setStatus(msg, 'error');
-    setDriveStatus(msg);
-    return;
+    insertIndex = idx;
   }
   const nextMembers: OsmMember[] = [];
   relation.members.forEach((member, index) => {
-    const ways = inserts.get(index);
-    if (ways) for (const wayId of ways) nextMembers.push({ type: 'way', ref: wayId, role: '' });
+    if (index === insertIndex) {
+      for (const wayId of path.wayIds) nextMembers.push({ type: 'way', ref: wayId, role: '' });
+    }
     nextMembers.push({ ...member });
   });
-  const trailing = inserts.get(relation.members.length);
-  if (trailing) {
-    for (const wayId of trailing) nextMembers.push({ type: 'way', ref: wayId, role: '' });
+  if (insertIndex >= relation.members.length) {
+    for (const wayId of path.wayIds) nextMembers.push({ type: 'way', ref: wayId, role: '' });
   }
-  const label = routeModification ? 'автокоррекция разрывов маршрута' : 'автокоррекция разрывов маршрута #' + relationId;
-  editRouteRelationMembers(relationId, nextMembers, label);
+  gapRepairUiStates.delete(gapRepairKey(relationId, gap));
+  editRouteRelationMembers(relationId, nextMembers, 'ремонт разрыва маршрута #' + relationId + ' (way ' + (gap.afterWay ?? '—') + ' → ' + gap.beforeWay + ')');
   const updated = data.relations.get(relationId);
   const remaining = updated ? routeGapsFor(updated).length : 0;
-  const parts = ['Автокоррекция маршрута: проложено way — ' + addedWays + ' (≈' + Math.round(addedMeters) + ' м), исправлено разрывов: ' + fixedGaps + ' из ' + gaps.length];
-  if (remaining > 0) parts.push('осталось разрывов: ' + remaining + (failed.length > 0 ? ' (не проложены: ' + failed.join(', ') + ')' : ''));
-  else parts.push('разрывы устранены');
-  const msg = parts.join(' · ');
+  const msg = 'Ремонт разрыва применён: добавлено way — ' + path.wayIds.length + ' (≈' + Math.round(path.meters) + ' м)'
+    + (remaining > 0 ? ' · осталось разрывов: ' + remaining : ' · разрывов не осталось');
   setStatus(msg);
   setDriveStatus(msg);
 }
+interface WrongWayStopProposal {
+  oldId: number;
+  role: string;
+  name: string;
+  point: LonLat;
+  wayId: number;
+  dist: number;
+}
+interface WrongWayRepairUiState {
+  status: 'proposed' | 'rejected' | 'failed';
+  path?: GapRepairPath;
+  stops?: WrongWayStopProposal[];
+  message?: string;
+}
+const wrongWayRepairUiStates = new Map<string, WrongWayRepairUiState>();
+
+function wrongWayRepairKey(relationId: number, seg: WrongWaySegment): string {
+  return [relationId, seg.memberIndex, seg.wayId,
+    seg.from[0].toFixed(6), seg.from[1].toFixed(6), seg.to[0].toFixed(6), seg.to[1].toFixed(6)].join('|');
+}
+
+function nearestPointOnCoordsLine(point: LonLat, coords: LonLat[]): { point: LonLat; dist: number } | null {
+  if (coords.length === 0) return null;
+  const kx = 111320 * Math.cos((point[1] * Math.PI) / 180);
+  const ky = 110540;
+  let best: { point: LonLat; dist: number } | null = null;
+  if (coords.length === 1) {
+    const d = Math.hypot((coords[0][0] - point[0]) * kx, (coords[0][1] - point[1]) * ky);
+    return { point: coords[0], dist: d };
+  }
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1];
+    const b = coords[i];
+    const ax = (a[0] - point[0]) * kx;
+    const ay = (a[1] - point[1]) * ky;
+    const bx = (b[0] - point[0]) * kx;
+    const by = (b[1] - point[1]) * ky;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 1e-9 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+    const px = ax + t * dx;
+    const py = ay + t * dy;
+    const dist = Math.hypot(px, py);
+    if (!best || dist < best.dist) {
+      best = { point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], dist };
+    }
+  }
+  return best;
+}
+
+function nearestPointOnWayId(point: LonLat, wayId: number): { point: LonLat; dist: number } | null {
+  const way = data.ways.get(wayId);
+  if (!way) return null;
+  return nearestPointOnCoordsLine(point, wayCoords(way, data));
+}
+
+function wrongWayProposalKeyFor(relationId: number, seg: WrongWaySegment): string {
+  return wrongWayRepairKey(relationId, seg);
+}
+
+function proposeWrongWayRepair(relationId: number, seg: WrongWaySegment): void {
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  const key = wrongWayProposalKeyFor(relationId, seg);
+  const path = findWrongWayDetourWays(data, relation, seg.wayId, seg.from, seg.to);
+  if (!path || path.wayIds.length === 0) {
+    wrongWayRepairUiStates.set(key, { status: 'failed', message: 'Параллельная дорога по загруженным данным не найдена' });
+    updateRoutePanel();
+    return;
+  }
+  const oldWay = data.ways.get(seg.wayId);
+  const oldCoords = oldWay ? wayCoords(oldWay, data) : [];
+  const stops: WrongWayStopProposal[] = [];
+  for (const member of relation.members) {
+    if (member.type !== 'node' || !isStopRole(member.role)) continue;
+    const pt = liveNodePoint(member.ref);
+    if (!pt) continue;
+    const toOld = nearestPointOnCoordsLine(pt, oldCoords);
+    if (!toOld || toOld.dist > 25) continue;
+    let best: { point: LonLat; wayId: number; dist: number } | null = null;
+    for (const wayId of path.wayIds) {
+      const proj = nearestPointOnWayId(pt, wayId);
+      if (!proj) continue;
+      if (!best || proj.dist < best.dist) best = { point: proj.point, wayId, dist: proj.dist };
+    }
+    if (!best) continue;
+    const tags = liveTagsFor('node', member.ref) ?? data.nodes.get(member.ref)?.tags ?? {};
+    stops.push({
+      oldId: member.ref, role: member.role,
+      name: stopLabelForModify(member.ref) || tags.name || ('#' + member.ref),
+      point: best.point, wayId: best.wayId, dist: best.dist,
+    });
+  }
+  wrongWayRepairUiStates.set(key, { status: 'proposed', path, stops });
+  updateRoutePanel();
+}
+
+function rejectWrongWayRepair(relationId: number, seg: WrongWaySegment): void {
+  wrongWayRepairUiStates.set(wrongWayProposalKeyFor(relationId, seg), { status: 'rejected' });
+  updateRoutePanel();
+}
+
+function resetWrongWayRepair(relationId: number, seg: WrongWaySegment): void {
+  wrongWayRepairUiStates.delete(wrongWayProposalKeyFor(relationId, seg));
+  updateRoutePanel();
+}
+
+/** Заменить состав отношения и синхронно добавить/убрать новые stop_position (с общей отменой). */
+function editRouteRelationWithCreatedStops(
+  relationId: number,
+  nextMembers: OsmMember[],
+  addedStops: CreatedStop[],
+  historyLabel: string,
+): boolean {
+  const relation = data.relations.get(relationId);
+  if (!relation) return false;
+  if (routeStopsEdit?.relationId === relationId) routeStopsEditDirty = true;
+  const prevMembers = relation.members.map((member) => ({ ...member }));
+  if (relationId > 0 && !relationPendingBaseline.has(relationId)
+      && !locallyModifiedRelations.has(relationId)
+      && !pendingModifiedRouteXmlParts.some((part) => new RegExp('<relation\\b[^>]*\\bid="' + relationId + '"[^>]*>').test(part))) {
+    relationPendingBaseline.set(relationId, {
+      members: prevMembers.map((member) => ({ ...member })),
+      tags: { ...relation.tags },
+    });
+  }
+  const apply = (members: OsmMember[], withStops: boolean): void => {
+    for (const created of addedStops) {
+      const i = createdStops.indexOf(created);
+      if (withStops && i < 0) createdStops.push(created);
+      else if (!withStops && i >= 0) createdStops.splice(i, 1);
+    }
+    refreshStopCandidates();
+    const rel = data.relations.get(relationId);
+    if (!rel) return;
+    const normalizedRel = rel.tags.type === 'route'
+      ? normalizeRelationStopOrder({ ...rel, members: members.map((member) => ({ ...member })) })
+      : { ...rel, members: members.map((member) => ({ ...member })) };
+    rel.members = normalizedRel.members.map((member) => ({ ...member }));
+    locallyModifiedRelations.set(relationId, rel);
+    updatePendingRouteXmlForRelation(rel);
+    render();
+    updateRoutePanel();
+    renderDraftMembers();
+    updateExportButton();
+    scheduleLocalDraftSave();
+  };
+  apply(nextMembers, true);
+  pushHistory(historyLabel, () => apply(prevMembers, false), () => apply(nextMembers, true));
+  return true;
+}
+
+function applyWrongWayRepair(relationId: number, seg: WrongWaySegment, state: WrongWayRepairUiState): void {
+  if (driving || routeModification || routeRedraw) {
+    setStatus('Сейчас идёт запись/изменение маршрута — замена встречного участка недоступна до завершения', 'error');
+    return;
+  }
+  const relation = data.relations.get(relationId);
+  const path = state.path;
+  if (!relation || !path || path.wayIds.length === 0) return;
+  let wayIndex = seg.memberIndex;
+  const memberAt = relation.members[wayIndex];
+  if (!memberAt || memberAt.type !== 'way' || memberAt.ref !== seg.wayId) {
+    wayIndex = relation.members.findIndex((member) => member.type === 'way' && member.ref === seg.wayId && !isPlatformMemberRole(member.role));
+  }
+  if (wayIndex < 0) {
+    setStatus('Встречный way ' + seg.wayId + ' уже не найден в маршруте', 'error');
+    return;
+  }
+  const routeM = routeMode(relation);
+  const stopMode: CreatedStop['mode'] = routeM === 'tram' ? 'tram' : routeM === 'trolleybus' ? 'trolleybus' : (isRailMode(routeM) || routeM === 'subway') ? 'rail' : 'bus';
+  const createdStopsForEdit: CreatedStop[] = [];
+  const stopReplacements = new Map<number, number>();
+  for (const stop of state.stops ?? []) {
+    const oldTags = liveTagsFor('node', stop.oldId) ?? data.nodes.get(stop.oldId)?.tags ?? {};
+    const tags: Record<string, string> = { ...oldTags, public_transport: 'stop_position' };
+    if (!(tags.name ?? '').trim() && stop.name) tags.name = stop.name;
+    const attachWay = wayAttachInfo(stop.wayId, stop.point);
+    const created: CreatedStop = {
+      tempId: nextTempId--,
+      lon: stop.point[0],
+      lat: stop.point[1],
+      name: tags.name || stop.name,
+      mode: stopMode,
+      tags,
+      ...(attachWay ? { attachWay } : {}),
+    };
+    createdStopsForEdit.push(created);
+    stopReplacements.set(stop.oldId, created.tempId);
+  }
+  const nextMembers: OsmMember[] = [];
+  let replaced = false;
+  relation.members.forEach((member, index) => {
+    if (index === wayIndex && member.type === 'way' && member.ref === seg.wayId) {
+      for (const wayId of path.wayIds) nextMembers.push({ type: 'way', ref: wayId, role: '' });
+      replaced = true;
+      return;
+    }
+    if (member.type === 'node' && stopReplacements.has(member.ref)) {
+      nextMembers.push({ type: 'node', ref: stopReplacements.get(member.ref)!, role: member.role });
+      return;
+    }
+    nextMembers.push({ ...member });
+  });
+  if (!replaced) {
+    setStatus('Не удалось заменить встречный way ' + seg.wayId, 'error');
+    return;
+  }
+  const key = wrongWayProposalKeyFor(relationId, seg);
+  wrongWayRepairUiStates.delete(key);
+  const ok = editRouteRelationWithCreatedStops(
+    relationId,
+    nextMembers,
+    createdStopsForEdit,
+    'замена встречного way ' + seg.wayId + ' на объезд (' + path.wayIds.join(', ') + ')',
+  );
+  if (!ok) return;
+  const msg = 'Встречный участок way ' + seg.wayId + ' заменён на объезд: ' + path.wayIds.length + ' way (≈' + Math.round(path.meters) + ' м)'
+    + (createdStopsForEdit.length > 0 ? ' · создано новых stop_position: ' + createdStopsForEdit.length : '');
+  setStatus(msg);
+  setDriveStatus(msg);
+}
+
 interface WrongWaySegment {
+  /** Индекс way-члена в relation.members (для точечной замены). */
+  memberIndex: number;
   wayId: number;
   name: string;
   from: LonLat;
@@ -5439,11 +5670,12 @@ function wayOnewayFlow(tags: Record<string, string>): 0 | 1 | -1 {
 /** Участки выбранного маршрута, которые проходят по oneway-дороге против движения. */
 function routeWrongWaySegments(relation: OsmRelation): WrongWaySegment[] {
   const result: WrongWaySegment[] = [];
-  const wayMembers = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role));
   let prevEnd: LonLat | null = null;
   const firstStopMember = relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
   const firstStopAnchor = firstStopMember ? liveNodePoint(firstStopMember.ref) : null;
-  for (const member of wayMembers) {
+  for (let memberIndex = 0; memberIndex < relation.members.length; memberIndex++) {
+    const member = relation.members[memberIndex];
+    if (member.type !== 'way' || isPlatformMemberRole(member.role)) continue;
     const way = data.ways.get(member.ref);
     if (!way) return [];
     const original = wayCoords(way, data);
@@ -5481,6 +5713,7 @@ function routeWrongWaySegments(relation: OsmRelation): WrongWaySegment[] {
         accum += seg;
       }
       result.push({
+        memberIndex,
         wayId: way.id,
         name: (way.tags.name ?? way.tags.ref ?? '').trim(),
         from: coords[0],
@@ -12209,11 +12442,14 @@ function updateRoutePanel(): void {
       wrongWayEl.classList.add('hidden');
     } else {
       wrongWayEl.classList.remove('hidden');
+      const relationId = selectedGroupForGaps.relation.id;
       const head = document.createElement('div');
       head.className = 'route-gaps-head';
       head.textContent = '⚠ Маршрут движется по дороге встречного направления (' + selectedWrongWay.length + ')';
       wrongWayEl.appendChild(head);
       for (const seg of selectedWrongWay) {
+        const item = document.createElement('div');
+        item.className = 'route-wrong-item';
         const row = document.createElement('div');
         row.className = 'route-wrong-row';
         const fly = document.createElement('button');
@@ -12232,11 +12468,71 @@ function updateRoutePanel(): void {
         link.textContent = '↗ OSM';
         link.title = 'Открыть way ' + seg.wayId + ' в OpenStreetMap';
         row.append(fly, link);
-        wrongWayEl.appendChild(row);
+        item.appendChild(row);
+        const state = wrongWayRepairUiStates.get(wrongWayProposalKeyFor(relationId, seg));
+        const addActions = (buttons: Array<{ text: string; cls: string; title: string; click: () => void }>): void => {
+          const actions = document.createElement('div');
+          actions.className = 'route-repair-actions';
+          for (const spec of buttons) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'route-repair-btn ' + spec.cls;
+            b.textContent = spec.text;
+            b.title = spec.title;
+            b.addEventListener('click', (event) => { event.stopPropagation(); spec.click(); });
+            actions.appendChild(b);
+          }
+          item.appendChild(actions);
+        };
+        if (!state) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'route-gap-fix';
+          btn.textContent = '🔧 Предложить объезд';
+          btn.title = 'Найти по загруженным дорогам параллельный путь в разрешённом направлении (без встречки) и предложить замену этого way';
+          btn.addEventListener('click', (event) => { event.stopPropagation(); proposeWrongWayRepair(relationId, seg); });
+          item.appendChild(btn);
+        } else if (state.status === 'proposed' && state.path) {
+          const preview = document.createElement('div');
+          preview.className = 'route-repair-preview';
+          preview.textContent = 'Заменить way ' + seg.wayId + ' на: ' + describeRepairWays(state.path.wayIds)
+            + ' · ≈' + Math.round(state.path.meters) + ' м';
+          item.appendChild(preview);
+          if (state.stops && state.stops.length > 0) {
+            const stopsPreview = document.createElement('div');
+            stopsPreview.className = 'route-repair-preview route-repair-stops';
+            stopsPreview.textContent = 'Новые stop_position на новой дороге (' + state.stops.length + '): '
+              + state.stops.slice(0, 5).map((s) => s.name + ' → way ' + s.wayId).join('; ')
+              + (state.stops.length > 5 ? '…' : '');
+            item.appendChild(stopsPreview);
+          }
+          addActions([
+            { text: '✅ Применить', cls: 'apply', title: 'Заменить встречный way на предложенный объезд и создать новые stop_position (локальная правка, можно отменить)', click: () => applyWrongWayRepair(relationId, seg, state) },
+            { text: '✖ Отклонить', cls: 'reject', title: 'Отклонить предложенный объезд для этого участка', click: () => rejectWrongWayRepair(relationId, seg) },
+          ]);
+        } else if (state.status === 'rejected') {
+          const preview = document.createElement('div');
+          preview.className = 'route-repair-preview rejected';
+          preview.textContent = 'Объезд отклонён';
+          item.appendChild(preview);
+          addActions([
+            { text: '↺ Предложить снова', cls: 'link', title: 'Снова подобрать объезд для этого участка', click: () => resetWrongWayRepair(relationId, seg) },
+          ]);
+        } else {
+          const preview = document.createElement('div');
+          preview.className = 'route-repair-preview failed';
+          preview.textContent = '⚠ ' + (state.message ?? 'Не удалось подобрать объезд');
+          item.appendChild(preview);
+          addActions([
+            { text: '↺ Попробовать снова', cls: 'link', title: 'Повторить поиск объезда', click: () => resetWrongWayRepair(relationId, seg) },
+            { text: '✖ Отклонить', cls: 'reject', title: 'Отклонить ремонт этого участка', click: () => rejectWrongWayRepair(relationId, seg) },
+          ]);
+        }
+        wrongWayEl.appendChild(item);
       }
       const note = document.createElement('div');
       note.className = 'route-gaps-note';
-      note.textContent = 'Проверьте направление oneway-участков: маршрут должен идти по ходу движения.';
+      note.textContent = 'Для каждого участка можно отдельно предложить объезд по параллельной дороге; stop_position со старой дороги переносятся на новую.';
       wrongWayEl.appendChild(note);
     }
   }
@@ -12246,21 +12542,14 @@ function updateRoutePanel(): void {
       gapsEl.classList.add('hidden');
     } else {
       gapsEl.classList.remove('hidden');
+      const relationId = selectedGroupForGaps.relation.id;
       const head = document.createElement('div');
       head.className = 'route-gaps-head';
       head.textContent = '⚠ Линия маршрута разорвана (' + selectedGaps.length + ')';
       gapsEl.appendChild(head);
-      const fixBtn = document.createElement('button');
-      fixBtn.type = 'button';
-      fixBtn.className = 'route-gap-fix';
-      fixBtn.textContent = '🔧 Автокоррекция: проложить пропущенные way';
-      fixBtn.title = 'Найти по загруженным дорогам соединительные way между разрывами и вставить их в отношение маршрута (локальная правка, можно отменить)';
-      fixBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        autoFixRouteGaps(selectedGroupForGaps.relation.id);
-      });
-      gapsEl.appendChild(fixBtn);
       for (const gap of selectedGaps) {
+        const item = document.createElement('div');
+        item.className = 'route-gap-item';
         const row = document.createElement('button');
         row.type = 'button';
         row.className = 'route-gap-row';
@@ -12271,11 +12560,62 @@ function updateRoutePanel(): void {
         row.addEventListener('click', () => {
           map.flyTo({ center: gap.from, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
         });
-        gapsEl.appendChild(row);
+        item.appendChild(row);
+        const state = gapRepairUiStates.get(gapRepairKey(relationId, gap));
+        const addActions = (buttons: Array<{ text: string; cls: string; title: string; click: () => void }>): void => {
+          const actions = document.createElement('div');
+          actions.className = 'route-repair-actions';
+          for (const spec of buttons) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'route-repair-btn ' + spec.cls;
+            b.textContent = spec.text;
+            b.title = spec.title;
+            b.addEventListener('click', (event) => { event.stopPropagation(); spec.click(); });
+            actions.appendChild(b);
+          }
+          item.appendChild(actions);
+        };
+        if (!state) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'route-gap-fix';
+          btn.textContent = '🔧 Предложить ремонт';
+          btn.title = 'Найти по загруженным дорогам соединительные way для этого разрыва (локальная правка, можно отменить)';
+          btn.addEventListener('click', (event) => { event.stopPropagation(); proposeGapRepair(relationId, gap); });
+          item.appendChild(btn);
+        } else if (state.status === 'proposed' && state.path) {
+          const preview = document.createElement('div');
+          preview.className = 'route-repair-preview';
+          preview.textContent = 'Проложить: ' + describeRepairWays(state.path.wayIds) + ' · ≈' + Math.round(state.path.meters) + ' м';
+          item.appendChild(preview);
+          addActions([
+            { text: '✅ Применить', cls: 'apply', title: 'Вставить эти way в отношение на место этого разрыва', click: () => applyGapRepair(relationId, gap, state.path!) },
+            { text: '✖ Отклонить', cls: 'reject', title: 'Отклонить ремонт этого разрыва', click: () => rejectGapRepair(relationId, gap) },
+          ]);
+        } else if (state.status === 'rejected') {
+          const preview = document.createElement('div');
+          preview.className = 'route-repair-preview rejected';
+          preview.textContent = 'Ремонт отклонён';
+          item.appendChild(preview);
+          addActions([
+            { text: '↺ Предложить снова', cls: 'link', title: 'Снова подобрать путь для этого разрыва', click: () => resetGapRepair(relationId, gap) },
+          ]);
+        } else {
+          const preview = document.createElement('div');
+          preview.className = 'route-repair-preview failed';
+          preview.textContent = '⚠ ' + (state.message ?? 'Не удалось проложить путь');
+          item.appendChild(preview);
+          addActions([
+            { text: '↺ Попробовать снова', cls: 'link', title: 'Повторить поиск пути для этого разрыва', click: () => resetGapRepair(relationId, gap) },
+            { text: '✖ Отклонить', cls: 'reject', title: 'Отклонить ремонт этого разрыва', click: () => rejectGapRepair(relationId, gap) },
+          ]);
+        }
+        gapsEl.appendChild(item);
       }
       const note = document.createElement('div');
       note.className = 'route-gaps-note';
-      note.textContent = 'Возможно, в отношении пропущен соединительный way. Автокоррекция проложит его по загруженным дорогам и добавит в маршрут.';
+      note.textContent = 'Каждый разрыв ремонтируется отдельно: нажмите «Предложить ремонт», проверьте вариант и примените или отклоните.';
       gapsEl.appendChild(note);
     }
   }
