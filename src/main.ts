@@ -12,7 +12,7 @@ import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { fetchBBoxThroughCache, OsmAreaCache } from './osm/areaCache';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, reloadBasemapTiles, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setBuildings3DHousesActive, setEsriTileHealthListener, setEsriTileIssueListener, setGroupVisibility, setReferenceStopSink, setRoadVerticesVisible, setWideRoadsMode, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, reloadBasemapTiles, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setBuildings3DHousesActive, setEsriTileHealthListener, setEsriTileIssueListener, setGroupVisibility, setNativeRoadsHidden, setReferenceStopSink, setRoadVerticesVisible, setWideRoadsMode, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
 import type { Bridges3DLayer } from './render/bridges3d';
 import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
@@ -28659,6 +28659,7 @@ function syncDriverViewLayers(): void {
   const active = (!!routeRun || !!fleetFollow) && followCameraView === 'driver';
   if (active === driverViewActive) return;
   driverViewActive = active;
+  setNativeRoadsHidden(map, active);
   // Реальные размеры окружения только для вида из кабины (в обзорных видах остаётся прежний масштаб).
   (flatSymbols as unknown as { setDriverRealScale?: (on: boolean) => void }).setDriverRealScale?.(active);
   // В 3D-кабине деревья/фонари/столбы рисует Buildings3DLayer (общий z-буфер с домами),

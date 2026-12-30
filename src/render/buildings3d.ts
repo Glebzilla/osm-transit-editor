@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl';
-import { wayCoords, type LonLat, type OsmData, type OsmWay } from '../osm/types';
+import { distanceMeters, wayCoords, type LonLat, type OsmData, type OsmWay } from '../osm/types';
+import { DRIVABLE_ROAD_HIGHWAY_CLASSES, roadProfileForWay } from '../roadStyle';
+import { offsetLineLonLat } from '../osm/geo';
+import { buildRoadMarkings } from '../laneMarkings';
 import { computeHeights } from '../vendor/simple3d/heights';
 import { buildTriangles, type LocalPolygon } from '../vendor/simple3d/building-geometry';
 import { buildFlatSymbolData, createFlatSymbolImages, type FlatIcon } from './flatSymbols';
@@ -161,6 +164,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
   private pendingData: OsmData | null = null;
   private lastSignature = '';
   private mesh: THREE.Mesh | null = null;
+  private roadMesh: THREE.Mesh | null = null;
   private flatMeshes: THREE.Mesh[] = [];
   private iconTextures = new Map<string, THREE.CanvasTexture>();
   private iconSeason: Season | null = null;
@@ -248,6 +252,12 @@ export class Buildings3DLayer implements CustomLayerInterface {
       const mat = this.mesh.material;
       if (Array.isArray(mat)) for (const m of mat) materials.add(m); else materials.add(mat);
       this.mesh = null;
+    }
+    if (this.roadMesh) {
+      geometries.add(this.roadMesh.geometry);
+      const mat = this.roadMesh.material;
+      if (Array.isArray(mat)) for (const m of mat) materials.add(m); else materials.add(mat);
+      this.roadMesh = null;
     }
     for (const m of this.flatMeshes) {
       geometries.add(m.geometry);
@@ -356,7 +366,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
           return [...flatData.high.features, ...flatData.veg.features];
         })()
       : [];
-    if (records.length === 0 && flatFeatures.length === 0) {
+    if (records.length === 0 && flatFeatures.length === 0 && this.mode !== 'driver') {
       this.map?.triggerRepaint();
       return;
     }
@@ -423,10 +433,117 @@ export class Buildings3DLayer implements CustomLayerInterface {
       append(tri.walls, wall);
       append(tri.roof, roof);
     }
+    // В виде «За рулём» дороги рисуем в этой же 3D-сцене настоящими лентами реальной
+    // ширины: нативные линейные слои MapLibre задают ширину в экранных пикселях и в
+    // перспективе кабины выглядят огромными/неправильными.
+    const roadPositions: number[] = [];
+    const roadColors: number[] = [];
+    if (this.mode === 'driver') {
+      const pushRoadTri = (a: [number, number], b: [number, number], c: [number, number], z: number, color: THREE.Color): void => {
+        for (const p of [a, b, c]) {
+          roadPositions.push(p[0], z, p[1]);
+          roadColors.push(color.r, color.g, color.b);
+        }
+      };
+      const addRibbon = (coords: LonLat[], widthM: number, offsetM: number, z: number, color: THREE.Color): void => {
+        if (coords.length < 2) return;
+        const half = Math.max(0.05, widthM / 2);
+        const left = offsetLineLonLat(coords, offsetM + half);
+        const right = offsetLineLonLat(coords, offsetM - half);
+        for (let i = 0; i < coords.length - 1; i++) {
+          if (distanceMeters(coords[i], coords[i + 1]) < 0.03) continue;
+          const lA = toLocal(left[i][0], left[i][1]);
+          const rA = toLocal(right[i][0], right[i][1]);
+          const lB = toLocal(left[i + 1][0], left[i + 1][1]);
+          const rB = toLocal(right[i + 1][0], right[i + 1][1]);
+          pushRoadTri(lA, rA, lB, z, color);
+          pushRoadTri(rA, rB, lB, z, color);
+        }
+      };
+      const skipWayIds = new Set<number>();
+      for (const way of data.ways.values()) {
+        const highway = way.tags.highway ?? '';
+        if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(highway)) continue;
+        const rawLayer = (way.tags.layer ?? '').trim().replace(',', '.');
+        let level = rawLayer && Number.isFinite(Number(rawLayer)) ? Number(rawLayer) : 0;
+        const bridge = (way.tags.bridge ?? '').trim().toLowerCase();
+        const tunnel = (way.tags.tunnel ?? '').trim().toLowerCase();
+        if (!rawLayer && bridge && bridge !== 'no') level = 1;
+        if (!rawLayer && tunnel && tunnel !== 'no') level = -1;
+        if (level !== 0) { skipWayIds.add(way.id); continue; }
+        if ((way.tags.area ?? '').toLowerCase() === 'yes') continue;
+        const coords = wayCoords(way, data);
+        if (coords.length < 2) continue;
+        for (const c of coords) {
+          if (c[0] < minLon) minLon = c[0];
+          if (c[0] > maxLon) maxLon = c[0];
+          if (c[1] < minLat) minLat = c[1];
+          if (c[1] > maxLat) maxLat = c[1];
+        }
+        const profile = roadProfileForWay(way.tags);
+        if (profile.widthM <= 0) continue;
+        const asphaltHex = highway === 'service' ? '#2c3035'
+          : (highway.startsWith('motorway') || highway.startsWith('trunk')) ? '#43474e'
+            : highway.startsWith('primary') ? '#3e4248' : '#353940';
+        addRibbon(coords, profile.widthM, 0, 0.04, new THREE.Color(asphaltHex));
+      }
+      // Дорожная разметка: осевая, пунктир полос и краевые линии (тонкими лентами).
+      if (roadPositions.length > 0) {
+        const markColor = new THREE.Color('#ededed');
+        for (const feature of buildRoadMarkings(data, { skipWayIds })) {
+          const props = (feature.properties ?? {}) as { kind?: string; lineOffset?: number };
+          const kind = props.kind;
+          if (kind !== 'solid' && kind !== 'dashed' && kind !== 'edge') continue;
+          const coords = feature.geometry.coordinates as LonLat[];
+          if (coords.length < 2) continue;
+          const extraOffset = kind === 'solid' ? Number(props.lineOffset ?? 0) * 0.18 : 0;
+          if (kind === 'dashed') {
+            const dash = 3; const gap = 3;
+            let carried = 0; let drawing = true;
+            for (let i = 0; i < coords.length - 1; i++) {
+              const a = coords[i]; const b = coords[i + 1];
+              const len = distanceMeters(a, b);
+              if (len < 1e-3) continue;
+              let pos = 0;
+              while (pos < len - 1e-6) {
+                const phase = drawing ? dash : gap;
+                const leftLen = Math.max(0, phase - carried);
+                const take = Math.min(leftLen, len - pos);
+                if (drawing && take > 0.1) {
+                  const t0 = pos / len; const t1 = (pos + take) / len;
+                  const c0: LonLat = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0];
+                  const c1: LonLat = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1];
+                  addRibbon([c0, c1], 0.15, extraOffset, 0.075, markColor);
+                }
+                pos += take; carried += take;
+                if (carried >= phase - 1e-6) { carried = 0; drawing = !drawing; }
+              }
+            }
+          } else {
+            addRibbon(coords, kind === 'edge' ? 0.12 : 0.16, extraOffset, 0.075, markColor);
+          }
+        }
+      }
+    }
     // Модель (rotation.x = +90° переводит локальные (восток, высота, север) в Mercator).
     const model = new THREE.Group();
     model.rotation.x = Math.PI / 2;
     model.scale.setScalar(this.unit);
+
+    if (roadPositions.length > 0) {
+      const roadGeom = new THREE.BufferGeometry();
+      roadGeom.setAttribute('position', new THREE.Float32BufferAttribute(roadPositions, 3));
+      roadGeom.setAttribute('color', new THREE.Float32BufferAttribute(roadColors, 3));
+      const roadMat = new THREE.MeshBasicMaterial({
+        vertexColors: true, toneMapped: false, side: THREE.DoubleSide, depthWrite: true,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+      });
+      const roadMesh = new THREE.Mesh(roadGeom, roadMat);
+      roadMesh.frustumCulled = false;
+      roadMesh.renderOrder = 10;
+      model.add(roadMesh);
+      this.roadMesh = roadMesh;
+    }
 
     if (positions.length > 0) {
       const geom = new THREE.BufferGeometry();
@@ -582,7 +699,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
   }
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
-    if (!this.renderer || !this.visible || !this.map || (!this.mesh && this.flatMeshes.length === 0)) return;
+    if (!this.renderer || !this.visible || !this.map || (!this.mesh && !this.roadMesh && this.flatMeshes.length === 0)) return;
     const center = this.map.getCenter();
     this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
     this.root.position.set(

@@ -812,6 +812,36 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
  * разметка (осевая, пунктир, краевые, стрелки) при этом скрывается.
  */
 /** Включить/выключить объёмные 3D-дома (плоские контуры домов на это время скрываются). */
+let driverNativeRoadsSnapshot: Map<string, string> | null = null;
+/** В виде «За рулём» скрыть нативные линейные слои дорог: их заменяют 3D-ленты зданий/дорог. */
+export function setNativeRoadsHidden(map: MapLibreMap, hidden: boolean): void {
+  if ((map as unknown as { is2D?: boolean }).is2D) return;
+  if (hidden) {
+    if (driverNativeRoadsSnapshot) return;
+    driverNativeRoadsSnapshot = new Map();
+    for (const layer of map.getStyle().layers ?? []) {
+      const id = layer.id;
+      const isRoad = id.startsWith('road-casing-') || id.startsWith('roads-') || id.startsWith('road-service-')
+        || id === 'road-marking-solid' || id === 'road-marking-dashed' || id === 'road-marking-edge'
+        || id === 'road-lane-arrows' || id === 'road-oneway-arrows' || id === 'road-labels' || id === 'road-service-labels';
+      if (!isRoad) continue;
+      try {
+        const prev = (map.getLayoutProperty(id, 'visibility') as string | undefined) ?? 'visible';
+        driverNativeRoadsSnapshot.set(id, prev);
+        map.setLayoutProperty(id, 'visibility', 'none');
+      } catch { /* ignore */ }
+    }
+  } else {
+    if (!driverNativeRoadsSnapshot) return;
+    for (const [id, vis] of driverNativeRoadsSnapshot) {
+      if (!map.getLayer(id)) continue;
+      try { map.setLayoutProperty(id, 'visibility', vis as 'visible' | 'none'); } catch { /* ignore */ }
+    }
+    driverNativeRoadsSnapshot = null;
+  }
+  map.triggerRepaint();
+}
+
 export function setBuildings3DHousesActive(map: MapLibreMap, active: boolean): void {
   if ((map as unknown as { is2D?: boolean }).is2D) return;
   if (buildings3DHousesActive === active) return;
