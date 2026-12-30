@@ -122,6 +122,8 @@ export class Buildings3DLayer implements CustomLayerInterface {
   private iconInfos: Map<string, FlatIcon> | null = null;
   /** 'driver' — полное окружение кабины (дома + билборды/фонари); 'houses' — только дома для обычного 3D. */
   private mode: 'driver' | 'houses' = 'driver';
+  /** Облегчённый режим (авто-качество при слежении): без деревьев/фонарей-билбордов и building:part. */
+  private lite = false;
 
   constructor() {
     this.camera.matrixAutoUpdate = false;
@@ -161,6 +163,15 @@ export class Buildings3DLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  /** Включить/выключить облегчённую геометрию для повышения FPS (авто-качество слежения). */
+  setLite(on: boolean): void {
+    if (this.lite === on) return;
+    this.lite = on;
+    this.lastSignature = '';
+    if (this.visible && this.pendingData) this.rebuildIfNeeded(this.pendingData);
+    this.map?.triggerRepaint();
+  }
+
   setVisible(on: boolean): void {
     if (this.visible === on) return;
     this.visible = on;
@@ -180,7 +191,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
       if (!way.tags.building && !way.tags['building:part']) continue;
       acc = (Math.imul(acc, 31) + way.id + way.version * 131 + way.nodes.length * 7) | 0;
     }
-    return sig + ':' + acc + ':' + CURRENT_SEASON + ':' + this.mode;
+    return sig + ':' + acc + ':' + CURRENT_SEASON + ':' + this.mode + ':' + (this.lite ? 'lite' : 'full');
   }
 
   private disposeContent(): void {
@@ -243,6 +254,8 @@ export class Buildings3DLayer implements CustomLayerInterface {
       if (!tags.building && !tags['building:part']) continue;
       if ((tags.building ?? '').toLowerCase() === 'no') continue;
       if (tags.building === 'roof' && !tags['building:part']) continue;
+      // В облегчённом режиме пропускаем детальные части зданий (building:part без building).
+      if (this.lite && !tags.building && tags['building:part']) continue;
       const ids = way.nodes;
       if (ids.length < 4 || ids[0] !== ids[ids.length - 1]) continue;
       const coords: Array<[number, number]> = [];
@@ -259,7 +272,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
     }
     const season = CURRENT_SEASON;
     // В обычном 3D-режиме берём только дома: деревья/фонари там рисуют свои слои.
-    const flatFeatures = this.mode === 'driver'
+    const flatFeatures = this.mode === 'driver' && !this.lite
       ? (() => {
           const flatData = buildFlatSymbolData(data, season, { denseForest: true });
           return [...flatData.high.features, ...flatData.veg.features];

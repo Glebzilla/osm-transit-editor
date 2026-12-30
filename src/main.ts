@@ -444,6 +444,8 @@ const furniture3d = use2D ? null : new TrafficFurniture3DLayer();
 const streetLamps3d = use2D ? null : new StreetLamps3DLayer();
 // Общий выключатель дополнительных 3D-объектов (по умолчанию включены).
 let extras3DEnabled = true;
+/** Уровень авто-качества графики в режиме слежения/езды (0 — обычный, 1..3 — облегчённый). */
+let followPerfLevel = 0;
 /** Отдельная кнопка «3D-дома» в обычном 3D-виде (по умолчанию выключена). */
 let buildings3DEnabled = false;
 /** Выбор пользователя для кнопки «Контуры домов» (сохраняется, пока 3D-дома её временно вытесняют). */
@@ -538,15 +540,15 @@ function stopsLayerOn(): boolean {
 /** 3D-обустройство остановок показываем в «Остановках» и в виде из-за руля (и по чипу слоя). */
 function syncStopAmenitiesVisibility(): void {
   const layerOn = stopsLayerOn();
-  stopAmenities3d.setVisible((uiMode === 'stops' || driverViewActive) && layerOn && (use2D || extras3DEnabled));
+  stopAmenities3d.setVisible((uiMode === 'stops' || driverViewActive) && layerOn && (use2D || extras3DEnabled) && followPerfLevel < 1);
 }
 /** Полусферы/конусы остановок тоже подчиняются слою «Остановки». */
 function syncStopDomesVisibility(): void {
-  stopDomes3d.setVisible((use2D || extras3DEnabled) && stopsLayerOn());
+  stopDomes3d.setVisible((use2D || extras3DEnabled) && stopsLayerOn() && followPerfLevel < 1);
 }
 
 function syncTrafficFurnitureVisibility(): void {
-  furniture3d?.setVisible(signalsRoadsVisible && extras3DEnabled && !use2D);
+  furniture3d?.setVisible(signalsRoadsVisible && extras3DEnabled && !use2D && followPerfLevel < 1);
 }
 
 /** Светофоры/знаки привязаны к чипу «Дороги и рельсы» (видимость слоёв signals-3d). */
@@ -559,7 +561,7 @@ function setSignalsVisible(on: boolean): void {
 /** Указатели улиц: отдельный чип в «Данные», показываются только при записи/изменении маршрута. */
 let streetSignsEnabled = true;
 function applyStreetSignsVisibility(): void {
-  streetSigns3d.setVisible((driving || driverViewActive) && streetSignsEnabled && (use2D || extras3DEnabled));
+  streetSigns3d.setVisible((driving || driverViewActive) && streetSignsEnabled && (use2D || extras3DEnabled) && followPerfLevel < 1);
 }
 function setStreetSignsEnabled(on: boolean): void {
   streetSignsEnabled = on;
@@ -575,13 +577,14 @@ function setStreetSignsEnabled(on: boolean): void {
 function syncStreetLampsVisibility(): void {
   if (!streetLamps3d) return;
   const highOn = driverViewActive ? false : (!proUi ? false : (flatExplicit.high ?? flatDefaultOn()));
-  streetLamps3d.setVisible(!use2D && !driverViewActive && extras3DEnabled && highOn);
+  streetLamps3d.setVisible(!use2D && !driverViewActive && extras3DEnabled && highOn && followPerfLevel < 1);
 }
 function syncBuildings3DVisibility(): void {
   if (!buildings3d) return;
   const driver = driverViewActive && extras3DEnabled;
   const houses = !driver && !use2D && proUi && extras3DEnabled && buildings3DEnabled;
   buildings3d.setMode(driver ? 'driver' : 'houses');
+  buildings3d.setLite(followPerfLevel >= 1);
   buildings3d.setVisible(driver || houses);
   setBuildings3DHousesActive(map, houses);
 }
@@ -800,10 +803,11 @@ function syncFlatChips(): void {
   for (const g of ['high', 'veg'] as const) {
     // В виде из-за руля деревья/столбы/вышки показываем всегда, не трогая сохранённые предпочтения.
     const on = driverViewActive ? true : (!proUi ? false : (flatExplicit[g] ?? flatDefaultOn()));
+    const visibleOn = on && followPerfLevel < 1;
     const btn = flatChip(g);
     btn?.classList.toggle('active', on);
     btn?.setAttribute('aria-pressed', String(on));
-    flatSymbols.setGroupVisible(g, on);
+    flatSymbols.setGroupVisible(g, visibleOn);
   }
   syncStreetLampsVisibility();
 }
@@ -1063,7 +1067,7 @@ function applyXmasVisible(on: boolean, persist: boolean): void {
   syncXmasLayerVisibility();
 }
 function syncXmasLayerVisibility(): void {
-  const show = xmasEnabled && (use2D || extras3DEnabled) && proUi;
+  const show = xmasEnabled && (use2D || extras3DEnabled) && proUi && followPerfLevel < 1;
   xmas3d.setVisible(show);
   if (map.getLayer('xmas-3d')) {
     map.setLayoutProperty('xmas-3d', 'visibility', show ? 'visible' : 'none');
@@ -29190,6 +29194,90 @@ function buildFollowStops(group: RouteGroup): { stops: RunStop[]; total: number 
   return { stops: unique, total: cum[cum.length - 1] };
 }
 
+// ── Авто-качество графики в режиме слежения за транспортом / езды по маршруту ─────────
+const FOLLOW_PERF_CAPS = [Infinity, 1, 0.85, 0.7] as const;
+let followPerfRaf = 0;
+let followPerfFrames = 0;
+let followPerfWindowStart = 0;
+let followPerfLowStreak = 0;
+let followPerfHighStreak = 0;
+let followPerfLastChangeAt = 0;
+function followPerfSessionActive(): boolean {
+  return !use2D && (!!fleetFollow || !!routeRun);
+}
+function applyFollowPerfPixelRatio(level: number): void {
+  const m = map as unknown as { setPixelRatio?: (ratio: number | null) => void };
+  if (!m.setPixelRatio) return;
+  const cap = FOLLOW_PERF_CAPS[level] ?? Infinity;
+  if (!Number.isFinite(cap)) {
+    m.setPixelRatio(null);
+  } else {
+    m.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+  }
+}
+function applyFollowPerfLevel(level: number): void {
+  const next = Math.max(0, Math.min(FOLLOW_PERF_CAPS.length - 1, level));
+  if (next === followPerfLevel) return;
+  followPerfLevel = next;
+  followPerfLastChangeAt = performance.now();
+  applyFollowPerfPixelRatio(next);
+  syncExtras3DVisibility();
+  syncFlatChips();
+  syncStopAmenitiesVisibility();
+  syncStopDomesVisibility();
+  map.triggerRepaint();
+}
+function startFollowPerfMonitor(): void {
+  if (followPerfRaf || !followPerfSessionActive()) return;
+  followPerfFrames = 0;
+  followPerfLowStreak = 0;
+  followPerfHighStreak = 0;
+  followPerfWindowStart = performance.now();
+  const tick = (now: number): void => {
+    followPerfRaf = 0;
+    if (!followPerfSessionActive()) {
+      // Сессия слежения закончилась — возвращаем обычное качество.
+      if (followPerfLevel !== 0) applyFollowPerfLevel(0);
+      else applyFollowPerfPixelRatio(0);
+      return;
+    }
+    followPerfRaf = requestAnimationFrame(tick);
+    if (document.hidden) {
+      followPerfFrames = 0;
+      followPerfWindowStart = now;
+      return;
+    }
+    followPerfFrames += 1;
+    const elapsed = now - followPerfWindowStart;
+    if (elapsed < 1500) return;
+    const fps = (followPerfFrames * 1000) / elapsed;
+    followPerfFrames = 0;
+    followPerfWindowStart = now;
+    if (!Number.isFinite(fps) || fps <= 0) return;
+    if (fps < 38) {
+      followPerfLowStreak += 1;
+      followPerfHighStreak = 0;
+      const need = fps < 22 ? 1 : 2;
+      if (followPerfLowStreak >= need && followPerfLevel < FOLLOW_PERF_CAPS.length - 1) {
+        followPerfLowStreak = 0;
+        applyFollowPerfLevel(followPerfLevel + 1);
+      }
+    } else if (fps > 56) {
+      followPerfHighStreak += 1;
+      followPerfLowStreak = 0;
+      // Возвращаем качество только после длительного запаса по FPS и не сразу после снижения.
+      if (followPerfHighStreak >= 6 && followPerfLevel > 0 && now - followPerfLastChangeAt > 12000) {
+        followPerfHighStreak = 0;
+        applyFollowPerfLevel(followPerfLevel - 1);
+      }
+    } else {
+      followPerfLowStreak = 0;
+      followPerfHighStreak = 0;
+    }
+  };
+  followPerfRaf = requestAnimationFrame(tick);
+}
+
 /** Отпустить слежение за моделькой: снять подсветку, скрыть табло, остановить камеру. */
 function releaseFleetFollow(message = false): void {
   if (!fleetFollow) return;
@@ -29231,6 +29319,7 @@ function startFleetFollow(pick: FleetPick): void {
   // Панель маршрута и его остановки — как при ручном выборе; ensureFullRelation вызовется внутри.
   selectRoute(group.key);
   setDriveStatus('Следим за «' + group.label + '» (' + group.name + ') · Esc или клик по пустому месту — отпустить');
+  startFollowPerfMonitor();
   followFrame();
 }
 
@@ -29634,6 +29723,7 @@ async function startRouteRun(fromDistance = 0, fromCamera = false, hintPoint?: L
   document.getElementById('route-stop')?.classList.remove('active');
   setDriveStatus('Едем по маршруту «' + fresh.label + '» · «Пауза» или Esc — пауза/выход');
   showTip('viewer', 'Просмотр маршрута', 'Табло сверху показывает текущую и следующую остановку. Кнопки в панели справа — назад, вперёд, пауза и сброс.');
+  startFollowPerfMonitor();
   run.raf = requestAnimationFrame(runFrame);
 }
 
@@ -34885,6 +34975,8 @@ if (import.meta.env.DEV) {
     get stops() { return stopCandidates; },
     get viewFleet() { return viewFleet; },
     get fleetFollow() { return fleetFollow; },
+    get followPerfLevel() { return followPerfLevel; },
+    applyFollowPerfLevel,
     startFleetFollow,
     selectStop,
     selectExistingPlatform,
