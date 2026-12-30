@@ -4,6 +4,8 @@ import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { LonLat } from '../osm/types';
+import { distanceMeters } from '../osm/types';
+import { offsetLineLonLat } from '../osm/geo';
 
 const ORIGIN: [number, number] = [49.105, 55.774];
 
@@ -17,7 +19,7 @@ export interface ElevatedBridgeLine {
   coords: LonLat[];
   /** Высота над землёй, м (длина = coords.length). */
   elevations: number[];
-  /** Ширина полотна, px (как у 2D-линии). */
+  /** Ширина полотна, px (для линий без реальной ширины). */
   widthPx: number;
   color: string;
   casingColor: string;
@@ -26,15 +28,20 @@ export interface ElevatedBridgeLine {
   opacity?: number;
   /** Для сервисных дорог — минимальный зум, как у 2D-слоя. */
   minzoom?: number;
+  /** Реальная ширина полотна дороги (м) — если задана, мост рисуется лентой-дорогой. */
+  widthM?: number;
+  centerMarking?: 'none' | 'single' | 'double';
+  centerOffsetM?: number;
+  dashedOffsetsM?: number[];
+  edgeLine?: boolean;
+  markingColor?: string;
 }
 
 interface BridgeEntry {
   kind: ElevatedKind;
-  casing: Line2;
-  casingMat: LineMaterial;
-  deck: Line2 | null;
-  deckMat: LineMaterial | null;
   minzoom?: number;
+  objects: THREE.Object3D[];
+  dispose: () => void;
 }
 
 /**
@@ -55,6 +62,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
   private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
   private resolution = new THREE.Vector2(1, 1);
   private entries: BridgeEntry[] = [];
+  private lineMaterials: LineMaterial[] = [];
   private signature: string | null = null;
   private groupVisible: Record<ElevatedKind, boolean> = { road: true, pedestrian: false, rail: true };
   private visible = true;
@@ -102,8 +110,9 @@ export class Bridges3DLayer implements CustomLayerInterface {
     let changed = false;
     for (const entry of this.entries) {
       const on = this.visible && this.groupVisible[entry.kind] && (!entry.minzoom || zoom >= entry.minzoom);
-      if (entry.casing.visible !== on) { entry.casing.visible = on; changed = true; }
-      if (entry.deck && entry.deck.visible !== on) { entry.deck.visible = on; changed = true; }
+      for (const obj of entry.objects) {
+        if (obj.visible !== on) { obj.visible = on; changed = true; }
+      }
     }
     if (changed) this.map?.triggerRepaint();
   };
@@ -114,6 +123,8 @@ export class Bridges3DLayer implements CustomLayerInterface {
         line.id, line.kind, line.coords.length, line.elevations.length,
         line.widthPx.toFixed(2), line.casingWidthPx.toFixed(2), line.color, line.casingColor,
         line.minzoom ?? '', line.opacity ?? '', line.casingOpacity ?? '',
+        line.widthM ?? '', line.centerMarking ?? '', line.centerOffsetM ?? '', (line.dashedOffsetsM ?? []).join(','),
+        line.edgeLine ? 1 : 0, line.markingColor ?? '',
         line.coords.length > 0 ? line.coords[0][0].toFixed(6) + ',' + line.coords[0][1].toFixed(6) : '',
         line.coords.length > 0 ? line.coords[line.coords.length - 1][0].toFixed(6) + ',' + line.coords[line.coords.length - 1][1].toFixed(6) : '',
       ].join('~'))
@@ -122,8 +133,13 @@ export class Bridges3DLayer implements CustomLayerInterface {
     this.signature = signature;
     this.clear();
 
-    // Объединяем линии с одинаковым стилем в одну геометрию (LineSegmentsGeometry):
-    // на карте бывает сотни мостов, а draw-call'ов — единицы.
+    // Дороги на мостах — полноценные ленты реальной ширины с разметкой;
+    // пешеходные пути/рельсы и линии без ширины — как раньше, Line2.
+    const lineLines = lines.filter((line) => !(line.kind === 'road' && (line.widthM ?? 0) > 0));
+    for (const line of lines) {
+      if (line.kind === 'road' && (line.widthM ?? 0) > 0) this.addRoadDeck(line);
+    }
+
     interface Group {
       kind: ElevatedKind;
       minzoom?: number;
@@ -131,7 +147,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
       style: ElevatedBridgeLine;
     }
     const groups = new Map<string, Group>();
-    for (const line of lines) {
+    for (const line of lineLines) {
       if (line.coords.length < 2) continue;
       const styleKey = [
         line.kind, line.color, line.widthPx.toFixed(2),
@@ -172,6 +188,8 @@ export class Bridges3DLayer implements CustomLayerInterface {
       casing.frustumCulled = false;
       casing.renderOrder = 86;
       this.scene.add(casing);
+      const objects: THREE.Object3D[] = [casing];
+      this.lineMaterials.push(casingMat);
 
       let deck: Line2 | null = null;
       let deckMat: LineMaterial | null = null;
@@ -192,37 +210,188 @@ export class Bridges3DLayer implements CustomLayerInterface {
         deck.frustumCulled = false;
         deck.renderOrder = 87;
         this.scene.add(deck);
+        objects.push(deck);
+        this.lineMaterials.push(deckMat);
       }
-      this.entries.push({ kind: group.kind, casing, casingMat, deck, deckMat, minzoom: group.minzoom });
+      this.entries.push({
+        kind: group.kind,
+        minzoom: group.minzoom,
+        objects,
+        dispose: () => {
+          casing.geometry.dispose();
+          casingMat.dispose();
+          if (deck) deck.geometry.dispose();
+          deckMat?.dispose();
+        },
+      });
     }
     this.scene.visible = this.visible;
     this.applyVisibility();
     this.map?.triggerRepaint();
   }
 
+  /** Точка в локальных Mercator-координатах слоя с учётом высоты (м). */
+  private merc(coord: LonLat, altitude: number): [number, number, number] {
+    const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
+    return [m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z];
+  }
+
+  /** Лента постоянной ширины (м) вдоль линии на высотах elevations + yOffset. */
+  private ribbonGeometry(coords: LonLat[], elevations: number[], widthM: number, centerOffsetM = 0, yOffset = 0): THREE.BufferGeometry {
+    const half = Math.max(0.2, widthM / 2);
+    const left = centerOffsetM !== 0 ? offsetLineLonLat(coords, centerOffsetM + half) : offsetLineLonLat(coords, half);
+    const right = centerOffsetM !== 0 ? offsetLineLonLat(coords, centerOffsetM - half) : offsetLineLonLat(coords, -half);
+    const positions: number[] = [];
+    for (let i = 0; i < coords.length - 1; i++) {
+      const altA = (elevations[i] ?? 0) + yOffset;
+      const altB = (elevations[i + 1] ?? 0) + yOffset;
+      const lA = this.merc(left[i], altA);
+      const rA = this.merc(right[i], altA);
+      const lB = this.merc(left[i + 1], altB);
+      const rB = this.merc(right[i + 1], altB);
+      positions.push(...lA, ...rA, ...lB, ...rA, ...rB, ...lB);
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geom.computeBoundingSphere();
+    return geom;
+  }
+
+  /** Полноценная дорога на мосту: тёмное/топо полотно реальной ширины + разметка. */
+  private addRoadDeck(line: ElevatedBridgeLine): void {
+    const widthM = line.widthM ?? 0;
+    if (widthM <= 0 || line.coords.length < 2) return;
+    const objects: THREE.Object3D[] = [];
+    const materials: THREE.Material[] = [];
+    const geometries: THREE.BufferGeometry[] = [];
+    const addMesh = (geom: THREE.BufferGeometry, mat: THREE.Material, renderOrder: number): void => {
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = renderOrder;
+      this.scene.add(mesh);
+      objects.push(mesh);
+      geometries.push(geom);
+      materials.push(mat);
+    };
+    // Бортик/окантовка чуть шире и чуть ниже полотна.
+    const casingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(line.casingColor), side: THREE.DoubleSide, toneMapped: false,
+      transparent: true, opacity: line.casingOpacity ?? 0.85, depthWrite: true,
+    });
+    addMesh(this.ribbonGeometry(line.coords, line.elevations, widthM + 1.6, 0, -0.05), casingMat, 84);
+    // Полотно дороги.
+    const deckMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(line.color), side: THREE.DoubleSide, toneMapped: false,
+      transparent: true, opacity: line.opacity ?? 0.97, depthWrite: true,
+    });
+    addMesh(this.ribbonGeometry(line.coords, line.elevations, widthM, 0, 0), deckMat, 85);
+
+    // Разметка поверх полотна (чуть выше на 4 см).
+    const markColor = line.markingColor ?? '#ededed';
+    const solidPositions: number[] = [];
+    const dashedPositions: number[] = [];
+    const pushLineSegments = (target: number[], offsetM: number, dashed: boolean): void => {
+      const shifted = Math.abs(offsetM) > 0.01 ? offsetLineLonLat(line.coords, offsetM) : line.coords;
+      if (dashed) {
+        const dash = 3.0;
+        const gap = 3.0;
+        let carried = 0;
+        let drawing = true;
+        for (let i = 0; i < shifted.length - 1; i++) {
+          const a = shifted[i];
+          const b = shifted[i + 1];
+          const segLen = distanceMeters(a, b);
+          if (segLen < 1e-4) continue;
+          const altA = (line.elevations[i] ?? 0) + 0.04;
+          const altB = (line.elevations[i + 1] ?? 0) + 0.04;
+          let pos = 0;
+          while (pos < segLen - 1e-6) {
+            const phase = drawing ? dash : gap;
+            const left = Math.max(0, phase - carried);
+            const take = Math.min(left, segLen - pos);
+            if (drawing && take > 1e-4) {
+              const t0 = pos / segLen;
+              const t1 = (pos + take) / segLen;
+              const c0: LonLat = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0];
+              const c1: LonLat = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1];
+              const alt0 = altA + (altB - altA) * t0;
+              const alt1 = altA + (altB - altA) * t1;
+              target.push(...this.merc(c0, alt0), ...this.merc(c1, alt1));
+            }
+            pos += take;
+            carried += take;
+            if (carried >= phase - 1e-6) { carried = 0; drawing = !drawing; }
+          }
+        }
+      } else {
+        for (let i = 0; i < shifted.length - 1; i++) {
+          target.push(
+            ...this.merc(shifted[i], (line.elevations[i] ?? 0) + 0.04),
+            ...this.merc(shifted[i + 1], (line.elevations[i + 1] ?? 0) + 0.04),
+          );
+        }
+      }
+    };
+    if (line.edgeLine) {
+      const edge = Math.max(0.15, widthM / 2 - 0.22);
+      pushLineSegments(solidPositions, edge, false);
+      pushLineSegments(solidPositions, -edge, false);
+    }
+    if (line.centerMarking === 'double') {
+      const c = line.centerOffsetM ?? 0;
+      pushLineSegments(solidPositions, c + 0.18, false);
+      pushLineSegments(solidPositions, c - 0.18, false);
+    } else if (line.centerMarking === 'single') {
+      pushLineSegments(solidPositions, line.centerOffsetM ?? 0, false);
+    }
+    for (const off of line.dashedOffsetsM ?? []) pushLineSegments(dashedPositions, off, true);
+    const addMarkingLine = (positions: number[], opacity: number): void => {
+      if (positions.length < 6) return;
+      const geom = new LineSegmentsGeometry();
+      geom.setPositions(positions);
+      const mat = new LineMaterial({
+        color: markColor, linewidth: 1.5, worldUnits: false,
+        depthTest: true, depthWrite: false, transparent: true, opacity,
+      });
+      mat.resolution.copy(this.resolution);
+      const lineObj = new Line2(geom as never, mat);
+      lineObj.frustumCulled = false;
+      lineObj.renderOrder = 88;
+      this.scene.add(lineObj);
+      objects.push(lineObj);
+      geometries.push(geom);
+      materials.push(mat);
+      this.lineMaterials.push(mat);
+    };
+    addMarkingLine(solidPositions, 0.92);
+    addMarkingLine(dashedPositions, 0.88);
+
+    this.entries.push({
+      kind: line.kind,
+      minzoom: line.minzoom,
+      objects,
+      dispose: () => {
+        for (const geom of geometries) geom.dispose();
+        for (const mat of materials) mat.dispose();
+      },
+    });
+  }
+
   private resize = (): void => {
     const canvas = this.map?.getCanvas();
     if (!canvas) return;
     this.resolution.set(canvas.clientWidth || canvas.width, canvas.clientHeight || canvas.height);
-    for (const entry of this.entries) {
-      entry.casingMat.resolution.copy(this.resolution);
-      entry.deckMat?.resolution.copy(this.resolution);
-    }
+    for (const mat of this.lineMaterials) mat.resolution.copy(this.resolution);
     this.map?.triggerRepaint();
   };
 
   private clear(): void {
     for (const entry of this.entries) {
-      this.scene.remove(entry.casing);
-      entry.casing.geometry.dispose();
-      entry.casingMat.dispose();
-      if (entry.deck) {
-        this.scene.remove(entry.deck);
-        entry.deck.geometry.dispose();
-      }
-      entry.deckMat?.dispose();
+      for (const obj of entry.objects) this.scene.remove(obj);
+      entry.dispose();
     }
     this.entries = [];
+    this.lineMaterials = [];
   }
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
