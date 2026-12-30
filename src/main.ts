@@ -527,9 +527,11 @@ function updateDraftLine(path: number[][]): void {
 /** Включаются ли слои принудительно (вид «из-за руля»). */
 let driverViewActive = false;
 
-/** Включён ли слой «Остановки»: в простом режиме остановки не выключаются, в Pro — по чипу слоя. */
+/** Свой переключатель остановок простого режима (независим от Pro-чипа «Остановки»). */
+let simpleStopsOn = true;
+/** Включён ли слой «Остановки»: в простом режиме — по своему переключателю, в Pro — по чипу слоя. */
 function stopsLayerOn(): boolean {
-  if (!proUi) return true;
+  if (!proUi) return simpleStopsOn;
   const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
   return !chip || chip.classList.contains('active');
 }
@@ -28388,12 +28390,14 @@ function followViewButton(): HTMLButtonElement {
 const DRIVER_FORCED_CHIPS = ['roads', 'stops', 'foot', 'signs'] as const;
 let driverLayerSnapshot: { chips: Record<string, boolean> } | null = null;
 
-/** Синхронизировать переключатель «Маршруты» в фильтре с состоянием текущего режима. */
-function syncRouteFilterDisplay(): void {
-  const btn = document.getElementById('route-filter-display') as HTMLButtonElement | null;
+/** Синхронизировать переключатель в фильтре с состоянием текущего режима ('routes' или 'stops'). */
+function syncRouteFilterDisplay(group: 'routes' | 'stops' = 'routes'): void {
+  const btn = document.getElementById(group === 'routes' ? 'route-filter-display' : 'stop-filter-display') as HTMLButtonElement | null;
   if (!btn) return;
-  const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="routes"]');
-  const on = proUi ? (mainChip ? mainChip.classList.contains('active') : routesLayerOn) : routesLayerOn;
+  const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="' + group + '"]');
+  let on: boolean;
+  if (group === 'routes') on = proUi ? (mainChip ? mainChip.classList.contains('active') : routesLayerOn) : routesLayerOn;
+  else on = proUi ? (mainChip ? mainChip.classList.contains('active') : true) : simpleStopsOn;
   btn.classList.toggle('active', on);
   btn.setAttribute('aria-pressed', String(on));
 }
@@ -28432,6 +28436,7 @@ function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
     if (group === 'stops') {
       syncStopAmenitiesVisibility();
       syncStopDomesVisibility();
+      syncRouteFilterDisplay('stops');
     }
   }
 }
@@ -30198,6 +30203,7 @@ function saveLayerChips(): void {
     const simpleState = {
       wideRoads: wideBtn ? wideBtn.classList.contains('active') : true,
       routes: routesLayerOn,
+      stops: simpleStopsOn,
     };
     try { localStorage.setItem(SIMPLE_LAYERS_KEY, JSON.stringify(simpleState)); } catch { /* ignore */ }
     return;
@@ -30251,11 +30257,13 @@ function restoreLayerChips(): void {
       if (group === 'stops') {
         syncStopAmenitiesVisibility();
         syncStopDomesVisibility();
+        syncRouteFilterDisplay('stops');
       }
     }
   }
   syncExtras3DVisibility();
   syncRouteFilterDisplay();
+  syncRouteFilterDisplay('stops');
   syncFlatChips();
 }
 
@@ -30270,6 +30278,7 @@ function applySimpleModeProfile(): void {
   } catch { /* ignore */ }
   const wide = typeof saved.wideRoads === 'boolean' ? saved.wideRoads : true;
   routesLayerOn = typeof saved.routes === 'boolean' ? saved.routes : true;
+  simpleStopsOn = typeof saved.stops === 'boolean' ? saved.stops : true;
   const wideBtn = document.getElementById('wide-roads-toggle') as HTMLButtonElement | null;
   if (wideBtn) {
     wideBtn.classList.toggle('active', wide);
@@ -30278,12 +30287,12 @@ function applySimpleModeProfile(): void {
   setWideRoadsMode(map, wide);
   setGroupVisibility(map, 'roads', true);
   setGroupVisibility(map, 'foot', false);
-  setGroupVisibility(map, 'stops', true);
+  setGroupVisibility(map, 'stops', simpleStopsOn);
   setGroupVisibility(map, 'addresses', true);
   setGroupVisibility(map, 'routes', routesLayerOn);
   bridges3d?.setGroupVisible('roads', true);
   bridges3d?.setGroupVisible('foot', false);
-  bridges3d?.setGroupVisible('stops', true);
+  bridges3d?.setGroupVisible('stops', simpleStopsOn);
   bridges3d?.setGroupVisible('routes', routesLayerOn);
   setSignalsVisible(true);
   extras3DEnabled = true;
@@ -30296,7 +30305,8 @@ function applySimpleModeProfile(): void {
   syncExtras3DVisibility();
   syncFlatChips();
   applyDetailStyle();
-  syncRouteFilterDisplay();
+  syncRouteFilterDisplay('routes');
+  syncRouteFilterDisplay('stops');
 }
 
 /** Применить профиль слоёв текущего режима (Pro — по чипам, простой — фиксированный набор). */
@@ -30655,7 +30665,7 @@ function bindUi(): void {
       if (!mainChip) return;
       const on = !mainChip.classList.contains('active');
       applyLayerChipState(mainChip, on);
-      syncRouteFilterDisplay();
+      syncRouteFilterDisplay('routes');
       saveLayerChips();
       return;
     }
@@ -30664,7 +30674,26 @@ function bindUi(): void {
     applyViewLayers();
     setGroupVisibility(map, 'routes', routesLayerOn);
     bridges3d?.setGroupVisible('routes', routesLayerOn);
-    syncRouteFilterDisplay();
+    syncRouteFilterDisplay('routes');
+    saveLayerChips();
+  });
+  document.getElementById('stop-filter-display')?.addEventListener('click', () => {
+    if (proUi) {
+      const mainChip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
+      if (!mainChip) return;
+      const on = !mainChip.classList.contains('active');
+      applyLayerChipState(mainChip, on);
+      syncRouteFilterDisplay('stops');
+      saveLayerChips();
+      return;
+    }
+    // Простой режим: свой переключатель остановок, не меняющий Pro-чип.
+    simpleStopsOn = !simpleStopsOn;
+    setGroupVisibility(map, 'stops', simpleStopsOn);
+    bridges3d?.setGroupVisible('stops', simpleStopsOn);
+    syncStopAmenitiesVisibility();
+    syncStopDomesVisibility();
+    syncRouteFilterDisplay('stops');
     saveLayerChips();
   });
   document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapPreference('satellite'));
