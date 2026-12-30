@@ -519,6 +519,7 @@
           <button class="layer-chip active" data-layer="roads" aria-pressed="true"><i class="swatch roads"></i>Дороги и рельсы</button>
           <button id="wide-roads-toggle" type="button" class="layer-chip active" data-layer="wideRoads" aria-pressed="true" title="Широкие дороги: реальная ширина полос и дорожная разметка (в 2D и 3D). При выключении дороги рисуются обычными линиями, но в 2 раза шире прежних"><i class="swatch wideRoads"></i>Широкие дороги</button>
           <button class="layer-chip active" data-layer="addresses" aria-pressed="true"><i class="swatch addresses"></i>Адреса</button>
+          <button id="building-outlines-toggle" type="button" class="layer-chip active" data-layer="buildings" aria-pressed="true" title="Показывать контуры и заливку домов на карте"><i class="swatch buildings"></i>Контуры домов</button>
           <button class="layer-chip active" data-layer="stops" aria-pressed="true"><i class="swatch stops"></i>Остановки</button>
           <button class="layer-chip active" data-layer="routes" aria-pressed="true"><i class="swatch routes"></i>Маршруты</button>
           <button class="layer-chip" data-layer="foot" aria-pressed="false" title="Пешеходные дорожки и улицы, тропы, лестницы, велодорожки, грунтовки"><i class="swatch foot"></i>Тропы и вело</button>
@@ -555,6 +556,18 @@
         <button id="basemap-osm" type="button" class="basemap-btn" aria-pressed="false" title="Растровая карта OpenStreetMap (tile.openstreetmap.org) — привычные улицы и подписи на всех масштабах">🛣 OSM</button>
         <button id="basemap-vec" type="button" class="basemap-btn" aria-pressed="false" title="Векторная карта из уже загруженных данных OSM — быстрее при плохой связи; на отдалении отключается автоматически">🗺 Вектор</button>
         <button id="basemap-topo" type="button" class="basemap-btn" aria-pressed="false" title="Топографическая карта из загруженных данных OSM (стиль «Топокарта»): больше объектов, сезонная растительность, болота, ЛЭП, шрифты топокарты">🗺 Топокарта</button>
+      </div>
+      <div class="simple-filters simple-only">
+        <button id="simple-route-filters-toggle" type="button" class="layer-chip" aria-expanded="false" aria-controls="simple-route-filters" title="Фильтр маршрутов по видам транспорта: включить или отключить нужные"><i class="swatch routes"></i>Фильтр маршрутов</button>
+        <div id="simple-route-filters" class="mode-chips hidden">
+          <button class="mode-chip active" data-mode="bus" aria-pressed="true">Автобусы</button>
+          <button class="mode-chip active" data-mode="tram" aria-pressed="true">Трамваи</button>
+          <button class="mode-chip active" data-mode="trolleybus" aria-pressed="true">Троллейбусы</button>
+          <button class="mode-chip" data-mode="subway" aria-pressed="false">Метро</button>
+          <button class="mode-chip" data-mode="suburban" aria-pressed="false" title="Пригородные поезда, электрички, МЦД">Пригородные</button>
+          <button class="mode-chip" data-mode="long_distance" aria-pressed="false" title="Поезда дальнего следования">Дальнего следования</button>
+          <button class="mode-chip active" data-route-modes="bicycle foot horse ski" aria-pressed="true" title="Веломаршруты, пешие, конные и лыжные маршруты — включаются и выключаются одной кнопкой">Вело/пешие/конные/лыжи</button>
+        </div>
       </div>
       <div id="status">Инициализация…</div>
       <div id="geo-readout" class="geo-readout" title="Текущее местоположение (центр карты)">

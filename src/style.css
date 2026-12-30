@@ -4693,3 +4693,10 @@ body:not(.pro-ui) .road-node-raw-details { display: none !important; }
 .tag-suggest-item:hover,
 .tag-suggest-item.active { background: #1d3557; color: #ffffff; }
 .stop-tag-typo-warn { color: #ffc078; }
+
+/* Простой режим: компактный фильтр маршрутов рядом с выбором подложки */
+body.pro-ui .simple-only { display: none !important; }
+.simple-filters { margin-top: 8px; }
+.simple-filters > .layer-chip { width: 100%; justify-content: center; }
+.simple-filters .mode-chips { margin-top: 6px; }
+.layer-chip .swatch.buildings { background: #d7d2c4; border: 2px solid #ffcf6a; box-sizing: border-box; }

@@ -522,6 +522,8 @@ const DARK_ROAD_COLOR = ['match', ['get', 'class'],
 
 /** Широкие дороги (реальная ширина полотна + разметка); при выключении — обычные линии ×2. */
 let wideRoadsEnabled = true;
+/** Контуры/заливка домов (отдельный чип в Pro-режиме). */
+let buildingsLayerEnabled = true;
 /** Последний применённый стиль подложки (нужен при переключении широких дорог). */
 let lastTopoPaint = false;
 /** Видимость группы «Дороги и рельсы» (чтобы разметка не всплывала при скрытых дорогах). */
@@ -2074,9 +2076,11 @@ export function applyMapDetailStyle(
       }
     }
     for (const id of WIDE_ROAD_ONLY_LAYERS) setVis(id, wideRoadsEnabled && roadsGroupVisible);
-    for (const id of ['road-oneway-arrows', 'road-labels', 'road-service-labels', 'buildings-fill', 'buildings-line', 'addresses', 'address-labels']) {
+    for (const id of ['road-oneway-arrows', 'road-labels', 'road-service-labels', 'addresses', 'address-labels']) {
       setVis(id, true);
     }
+    setVis('buildings-fill', buildingsLayerEnabled);
+    setVis('buildings-line', buildingsLayerEnabled);
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', '#ead5ae');
       map.setPaintProperty('buildings-fill', 'fill-opacity', 0.92);
@@ -2095,7 +2099,7 @@ export function applyMapDetailStyle(
   setVis('address-labels', showAddresses);
   if (options.vector) {
     // Векторная подложка: дома как спокойные залитые площадки, без обводки.
-    setVis('buildings-fill', true);
+    setVis('buildings-fill', buildingsLayerEnabled);
     setVis('buildings-line', false);
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', '#2a3548');
@@ -2103,7 +2107,7 @@ export function applyMapDetailStyle(
     }
   } else if (options.stopsMode || options.drawing) {
     // Спутник + «Остановки»/рисование маршрута: полупрозрачные залитые площадки, чтобы видеть адреса и дома.
-    setVis('buildings-fill', true);
+    setVis('buildings-fill', buildingsLayerEnabled);
     setVis('buildings-line', false);
     if (map.getLayer('buildings-fill')) {
       map.setPaintProperty('buildings-fill', 'fill-color', '#f1ead8');
@@ -2111,8 +2115,8 @@ export function applyMapDetailStyle(
     }
   } else {
     // Спутник в просмотре/редактировании: дома не нужны, на снимке они и так видны.
-    setVis('buildings-fill', false);
-    setVis('buildings-line', false);
+    setVis('buildings-fill', buildingsLayerEnabled);
+    setVis('buildings-line', buildingsLayerEnabled);
   }
   map.triggerRepaint();
 }
@@ -3089,9 +3093,10 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     return;
   }
   if (group === 'roads') roadsGroupVisible = visible;
+  if (group === 'buildings') buildingsLayerEnabled = visible;
   const ids: Record<string, string[]> = {
+    buildings: ['buildings-fill', 'buildings-line'],
     roads: [
-      'buildings-fill', 'buildings-line',
       ...LINEAR_LEVELS.flatMap((level) => [
         'road-casing-' + level, 'roads-' + level,
         'road-service-casing-' + level, 'road-service-' + level,

@@ -136,8 +136,9 @@ export class Bridges3DLayer implements CustomLayerInterface {
     // Дороги на мостах — полноценные ленты реальной ширины с разметкой;
     // пешеходные пути/рельсы и линии без ширины — как раньше, Line2.
     const lineLines = lines.filter((line) => !(line.kind === 'road' && (line.widthM ?? 0) > 0));
+    let deckIndex = 0;
     for (const line of lines) {
-      if (line.kind === 'road' && (line.widthM ?? 0) > 0) this.addRoadDeck(line);
+      if (line.kind === 'road' && (line.widthM ?? 0) > 0) this.addRoadDeck(line, deckIndex++);
     }
 
     interface Group {
@@ -258,7 +259,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
   }
 
   /** Полноценная дорога на мосту: тёмное/топо полотно реальной ширины + разметка. */
-  private addRoadDeck(line: ElevatedBridgeLine): void {
+  private addRoadDeck(line: ElevatedBridgeLine, deckIndex = 0): void {
     const widthM = line.widthM ?? 0;
     if (widthM <= 0 || line.coords.length < 2) return;
     const objects: THREE.Object3D[] = [];
@@ -276,15 +277,19 @@ export class Bridges3DLayer implements CustomLayerInterface {
     // Бортик/окантовка чуть шире и чуть ниже полотна.
     // Полотно моста должно быть непрозрачным: полупрозрачный асфальт на перекрытиях
     // и эстакадах просвечивал нижние дороги и давал артефакты сортировки.
+    // Полигональный сдвиг: детерминированно разводит совпадающие по высоте мосты
+    // (пересекающиеся рампы одного OSM layer), чтобы полотно не мерцало z-fighting.
     const casingMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(line.casingColor), side: THREE.DoubleSide, toneMapped: false,
       transparent: false, opacity: 1, depthWrite: true,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2,
     });
     addMesh(this.ribbonGeometry(line.coords, line.elevations, widthM + 1.6, 0, -0.05), casingMat, 84);
     // Полотно дороги.
     const deckMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(line.color), side: THREE.DoubleSide, toneMapped: false,
       transparent: false, opacity: 1, depthWrite: true,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -(3 + (deckIndex % 64)),
     });
     addMesh(this.ribbonGeometry(line.coords, line.elevations, widthM, 0, 0), deckMat, 85);
 
@@ -355,6 +360,10 @@ export class Bridges3DLayer implements CustomLayerInterface {
         color: markColor, linewidth: 1.5, worldUnits: false,
         depthTest: true, depthWrite: false, transparent: false, opacity: 1,
       });
+      // Маркировка рисуется поверх полотна; лёгкий сдвиг к камере, чтобы не спорить с ним.
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = -2;
+      mat.polygonOffsetUnits = -4;
       mat.resolution.copy(this.resolution);
       const lineObj = new Line2(geom as never, mat);
       lineObj.frustumCulled = false;

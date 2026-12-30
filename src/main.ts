@@ -30498,6 +30498,15 @@ function bindUi(): void {
     selectRoute(null);
     setDriveStatus('Показаны все маршруты');
   });
+  document.getElementById('simple-route-filters-toggle')?.addEventListener('click', () => {
+    const panel = document.getElementById('simple-route-filters');
+    const btn = document.getElementById('simple-route-filters-toggle');
+    if (!panel || !btn) return;
+    const open = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !open);
+    btn.classList.toggle('active', open);
+    btn.setAttribute('aria-expanded', String(open));
+  });
   document.getElementById('basemap-sat')?.addEventListener('click', () => setBasemapPreference('satellite'));
   document.getElementById('basemap-osm')?.addEventListener('click', () => setBasemapPreference('osm'));
   document.getElementById('basemap-vec')?.addEventListener('click', () => setBasemapPreference('vector'));
