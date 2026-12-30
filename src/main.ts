@@ -527,11 +527,19 @@ function updateDraftLine(path: number[][]): void {
 /** Включаются ли слои принудительно (вид «из-за руля»). */
 let driverViewActive = false;
 
+/** Включён ли слой «Остановки» (чип в Pro или переключатель в фильтре простого режима). */
+function stopsLayerOn(): boolean {
+  const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
+  return !chip || chip.classList.contains('active');
+}
 /** 3D-обустройство остановок показываем в «Остановках» и в виде из-за руля (и по чипу слоя). */
 function syncStopAmenitiesVisibility(): void {
-  const chip = document.querySelector<HTMLButtonElement>('.layer-chip[data-layer="stops"]');
-  const layerOn = !chip || chip.classList.contains('active');
+  const layerOn = stopsLayerOn();
   stopAmenities3d.setVisible((uiMode === 'stops' || driverViewActive) && layerOn && (use2D || extras3DEnabled));
+}
+/** Полусферы/конусы остановок тоже подчиняются слою «Остановки». */
+function syncStopDomesVisibility(): void {
+  stopDomes3d.setVisible((use2D || extras3DEnabled) && stopsLayerOn());
 }
 
 function syncTrafficFurnitureVisibility(): void {
@@ -600,7 +608,7 @@ function syncExtras3DVisibility(): void {
   syncStopAmenitiesVisibility();
   flatSymbols.setExtrasHidden(!use2D && !extras3DEnabled);
   syncXmasLayerVisibility();
-  stopDomes3d.setVisible(use2D || extras3DEnabled);
+  syncStopDomesVisibility();
   syncBuildings3DVisibility();
   syncStreetLampsVisibility();
 }
@@ -28419,6 +28427,7 @@ function applyLayerChipState(chip: HTMLButtonElement, on: boolean): void {
     }
     if (group === 'stops') {
       syncStopAmenitiesVisibility();
+      syncStopDomesVisibility();
       syncRouteFilterDisplay('stops');
     }
   }
@@ -30225,6 +30234,7 @@ function restoreLayerChips(): void {
       if (group === 'roads') setSignalsVisible(on);
       if (group === 'stops') {
         syncStopAmenitiesVisibility();
+        syncStopDomesVisibility();
         syncRouteFilterDisplay('stops');
       }
     }

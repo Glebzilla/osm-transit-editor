@@ -3110,7 +3110,7 @@ export function setGroupVisibility(map: MapLibreMap, group: string, visible: boo
     foot: LINEAR_LEVELS.flatMap((level) => ['pedestrian-casing-' + level, 'pedestrian-paths-' + level, 'pedestrian-dashed-' + level]),
     addresses: ['addresses', 'address-labels'],
     stops: [
-      'platform-fill', 'platform-line', 'stops', 'stop-labels',
+      'platform-fill', 'platform-line', 'platform-points', 'platform-labels', 'stops', 'stop-labels',
       'stop-area-fill', 'stop-area-line-existing', 'stop-area-line-new', 'stop-area-line-pair', 'stop-area-label',
     ],
     routes: ['route-hit', 'route-labels', 'junction-arrows', 'route-direction-arrows', 'reference-route-stops'],
