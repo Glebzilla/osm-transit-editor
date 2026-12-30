@@ -34590,8 +34590,9 @@ map.on('load', async () => {
   // Мосты/эстакады и 3D-дома — после дорог/разметки/рельсов, но ДО остановок, адресов,
   // подписей, светофоров и прочих точечных объектов. Мосты добавляем раньше домов,
   // чтобы дома в перспективе перекрывали мосты, а не наоборот.
-  {
-    const layers = map.getStyle().layers ?? [];
+  if (bridges3d || buildings3d) {
+    const getStyle = (map as unknown as { getStyle?: () => { layers?: Array<{ id: string }> } }).getStyle;
+    const layers = getStyle ? getStyle.call(map).layers ?? [] : [];
     const beforeDetail = layers.find((layer) =>
       layer.id === 'platform-fill' || layer.id === 'platform-points' || layer.id === 'stops' || layer.id === 'addresses',
     )?.id;
