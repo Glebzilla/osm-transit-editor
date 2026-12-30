@@ -32243,7 +32243,10 @@ function bindUi(): void {
       window.open(url, '_blank', 'noopener');
     });
     mapMenuItem('Открыть в Lane Studio', 'Редактор дорожной разметки Lane Studio (lanestudio.marcelmarzec.com)', () => {
-      window.open('https://lanestudio.marcelmarzec.com/', '_blank', 'noopener');
+      const laneUrl = 'https://lanestudio.marcelmarzec.com/editor/#disable_features=boundaries&map='
+        + zoom.toFixed(2) + '/' + lat.toFixed(5) + '/' + lng.toFixed(5)
+        + '&background=EsriWorldImagery';
+      window.open(laneUrl, '_blank', 'noopener');
     });
     // Панорамы: сначала самый полезный в стране лицензионно чистый источник.
     // Яндекс.Панорамы — только в России (там их использование в OSM подтверждено
