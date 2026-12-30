@@ -6,7 +6,7 @@ An online public transport route and stop editor for OpenStreetMap.
 > Unsaved edits are autosaved in the browser and restored after a reload or OSM login;
 > the draft is cleared after a successful OSM upload. Changes can be exported as `.osm` for JOSM
 > or uploaded to OSM via OAuth from the app. See [CHANGELOG.md](CHANGELOG.md).
-> To report a bug, use the «Отзыв» button in the app or open an issue.
+> To report a bug, open an issue on GitHub (the «Отзыв» button in the app opens GitHub Issues) or ask in the Telegram group.
 
 [Русский](README.md) | **English**
 

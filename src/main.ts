@@ -14084,7 +14084,7 @@ const PRO_TIPS = [
   '🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.',
   '🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.',
   '🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.',
-  '💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».',
+  '💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».',
 ];
 let proTipIndex = 0;
 function updateProTip(): void {
@@ -31818,7 +31818,7 @@ function bindUi(): void {
   document.getElementById('feedback-toggle')?.addEventListener('click', () => openFeedbackModal());
   document.getElementById('feedback-cancel')?.addEventListener('click', () => closeFeedbackModal());
   document.getElementById('feedback-open')?.addEventListener('click', () => {
-    window.open('https://forms.yandex.ru/u/6b24ec57de8ec346c56d23d6', '_blank', 'noopener');
+    window.open('https://github.com/Glebzilla/osm-transit-editor/issues/new/choose', '_blank', 'noopener');
   });
   document.getElementById('feedback-send')?.addEventListener('click', () => void sendFeedback());
   document.getElementById('feedback-download')?.addEventListener('click', () => void downloadFeedbackReportClick());

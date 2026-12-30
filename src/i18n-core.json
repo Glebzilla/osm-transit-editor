@@ -295,7 +295,7 @@
     "🧩 Отношение stop_area: кнопка «отношение» работает и от платформы; «разрушить» удаляет stop_area с возможностью отмены.",
     "🔍 Поиск маршрута справа понимает номер, название, relation id и похожие латинские/кириллические буквы; при поиске ищет по всем загруженным маршрутам.",
     "🛠️ Если маршрут стал «сломанным» после вставки остановки или разрезания way — откройте «Изменить маршрут» или визуальный режим остановок; проверка разрывов подскажет проблемные way.",
-    "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».",
+    "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».",
     "Остановка на пути",
     "Клавиатура: Space — включить выделенный объект и перейти к следующему; W — пропустить выделенный лишний объект (когда всё выбрано — ехать дальше); S — сбросить последний выбор (когда сбрасывать нечего — задним ходом). Мышкой можно прощёлкать ✔/✖/↩ у любого объекта.",
     "Вы за рулём",
@@ -926,7 +926,6 @@
       "Ошибка поиска: {error}": "Search error: {error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "Looks like a circular route — mark it as circular?",
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Data © OpenStreetMap contributors. Basemap and labels © Esri.",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Feedback and suggestions can be sent through the «Feedback» form or in the «OSM Transit Editor» Telegram group.",
       "Или задайте вопрос в Telegram-группе:": "Or ask a question in the Telegram group:",
       "Telegram-группа": "Telegram group",
       "▶ Поехать по маршруту": "▶ Ride the route",
@@ -1200,7 +1199,8 @@
       "Контуры домов": "Building outlines",
       "Показывать контуры и заливку домов на карте": "Show building outlines and fills on the map",
       "3D-дома": "3D buildings",
-      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Volumetric 3D buildings (as in «Driving» view), slightly less transparent; when enabled, building outlines are hidden; when disabled, they return to their previous state"
+      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Volumetric 3D buildings (as in «Driving» view), slightly less transparent; when enabled, building outlines are hidden; when disabled, they return to their previous state",
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 Bugs and suggestions can be reported on GitHub Issues or in the «OSM Transit Editor» Telegram group."
     },
     "ar": {
       "Маршруты и остановки по данным OpenStreetMap": "خطوط النقل والمواقف وفق بيانات OpenStreetMap",
@@ -1527,7 +1527,6 @@
       "Ошибка поиска: {error}": "خطأ في البحث: {error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "يبدو أن المسار دائري — هل تريد وضع علامة مسار دائري؟",
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "البيانات © مساهمو OpenStreetMap. الخريطة الأساسية والتسميات © Esri.",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 يمكن إرسال الملاحظات والاقتراحات عبر نموذج «الملاحظات» أو في مجموعة تيليجرام «OSM Transit Editor».",
       "Или задайте вопрос в Telegram-группе:": "أو اطرح سؤالك في مجموعة تيليجرام:",
       "Telegram-группа": "مجموعة تيليجرام",
       "▶ Поехать по маршруту": "▶ تجول على الخط",
@@ -1801,7 +1800,8 @@
       "Контуры домов": "حدود المباني",
       "Показывать контуры и заливку домов на карте": "عرض حدود المباني وتعبئتها على الخريطة",
       "3D-дома": "مبانٍ ثلاثية الأبعاد",
-      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "مبانٍ ثلاثية الأبعاد مجسّمة (كما في عرض «القيادة») وأقل شفافية قليلًا؛ عند التشغيل تُخفى حدود المباني، وعند الإيقاف تعود إلى حالتها السابقة"
+      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "مبانٍ ثلاثية الأبعاد مجسّمة (كما في عرض «القيادة») وأقل شفافية قليلًا؛ عند التشغيل تُخفى حدود المباني، وعند الإيقاف تعود إلى حالتها السابقة",
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 يمكن الإبلاغ عن الأخطاء والاقتراحات عبر GitHub Issues أو في مجموعة تيليجرام «OSM Transit Editor»."
     },
     "zh": {
       "Маршруты и остановки по данным OpenStreetMap": "基于 OpenStreetMap 数据的路线和站点",
@@ -2128,7 +2128,6 @@
       "Ошибка поиска: {error}": "搜索错误：{error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "看起来是环线——要标记为环线吗？",
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "数据 © OpenStreetMap 贡献者。底图与标注 © Esri。",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 反馈和建议可通过「反馈」表单发送，或在「OSM Transit Editor」Telegram 群组中发送。",
       "Или задайте вопрос в Telegram-группе:": "或在 Telegram 群组中提问：",
       "Telegram-группа": "Telegram 群组",
       "▶ Поехать по маршруту": "▶ 沿线行驶",
@@ -2402,7 +2401,8 @@
       "Контуры домов": "建筑轮廓",
       "Показывать контуры и заливку домов на карте": "在地图上显示建筑轮廓和填充",
       "3D-дома": "3D 建筑",
-      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "立体 3D 建筑（与“驾驶”视图相同），透明度稍低；开启时隐藏建筑轮廓，关闭时恢复轮廓之前的状态"
+      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "立体 3D 建筑（与“驾驶”视图相同），透明度稍低；开启时隐藏建筑轮廓，关闭时恢复轮廓之前的状态",
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 错误和建议可以在 GitHub Issues 或「OSM Transit Editor」Telegram 群组中提交。"
     },
     "fr": {
       "Маршруты и остановки по данным OpenStreetMap": "Itinéraires et arrêts d’après OpenStreetMap",
@@ -2729,7 +2729,6 @@
       "Ошибка поиска: {error}": "Erreur de recherche : {error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "On dirait un itinéraire circulaire — le marquer comme circulaire ?",
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Données © contributeurs OpenStreetMap. Fond de carte et libellés © Esri.",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Les avis et suggestions peuvent être envoyés via le formulaire « Avis » ou dans le groupe Telegram « OSM Transit Editor ».",
       "Или задайте вопрос в Telegram-группе:": "Ou posez votre question dans le groupe Telegram :",
       "Telegram-группа": "Groupe Telegram",
       "▶ Поехать по маршруту": "▶ Parcourir la ligne",
@@ -3003,7 +3002,8 @@
       "Контуры домов": "Contours des bâtiments",
       "Показывать контуры и заливку домов на карте": "Afficher les contours et remplissages des bâtiments sur la carte",
       "3D-дома": "Bâtiments 3D",
-      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Bâtiments 3D volumétriques (comme dans la vue « Conduite »), légèrement moins transparents ; activés, les contours des bâtiments sont masqués ; désactivés, ils reviennent à leur état précédent"
+      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Bâtiments 3D volumétriques (comme dans la vue « Conduite »), légèrement moins transparents ; activés, les contours des bâtiments sont masqués ; désactivés, ils reviennent à leur état précédent",
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 Les bugs et suggestions peuvent être signalés sur GitHub Issues ou dans le groupe Telegram « OSM Transit Editor »."
     },
     "es": {
       "Маршруты и остановки по данным OpenStreetMap": "Rutas y paradas según datos de OpenStreetMap",
@@ -3330,7 +3330,6 @@
       "Ошибка поиска: {error}": "Error de búsqueda: {error}",
       "Похоже, маршрут кольцевой — отметить как кольцевой?": "Parece una ruta circular: ¿marcarla como circular?",
       "Данные © участники OpenStreetMap. Подложка и подписи © Esri.": "Datos © colaboradores de OpenStreetMap. Mapa base y etiquetas © Esri.",
-      "💬 Отзыв и предложения можно отправить через форму «Отзыв» или в Telegram-группе «OSM Transit Editor».": "💬 Los comentarios y sugerencias se pueden enviar mediante el formulario «Comentarios» o en el grupo de Telegram «OSM Transit Editor».",
       "Или задайте вопрос в Telegram-группе:": "O pregunta en el grupo de Telegram:",
       "Telegram-группа": "Grupo de Telegram",
       "▶ Поехать по маршруту": "▶ Recorrer la ruta",
@@ -3604,7 +3603,8 @@
       "Контуры домов": "Contornos de edificios",
       "Показывать контуры и заливку домов на карте": "Mostrar contornos y rellenos de edificios en el mapa",
       "3D-дома": "Edificios 3D",
-      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Edificios 3D volumétricos (como en la vista «Conducción»), algo menos transparentes; al activarlos se ocultan los contornos de edificios y al desactivarlos vuelven a su estado anterior"
+      "Объёмные 3D-дома (как в виде «За рулём»), чуть менее прозрачные; при включении контуры домов скрываются, при выключении возвращаются в прежнее состояние": "Edificios 3D volumétricos (como en la vista «Conducción»), algo menos transparentes; al activarlos se ocultan los contornos de edificios y al desactivarlos vuelven a su estado anterior",
+      "💬 Ошибки и предложения можно отправить в GitHub Issues или в Telegram-группе «OSM Transit Editor».": "💬 Los errores y sugerencias se pueden enviar en GitHub Issues o en el grupo de Telegram «OSM Transit Editor»."
     },
     "ru": {
       "Обязательный тег маршрута — изменить нельзя": "Обязательный тег маршрута — изменить нельзя",
