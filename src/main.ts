@@ -9,6 +9,7 @@ import stopAccessBothUrl from './assets/stops/stop-access-both.png';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
+import { DRIVABLE_ROAD_HIGHWAY_CLASSES } from './roadStyle';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { fetchBBoxThroughCache, OsmAreaCache } from './osm/areaCache';
@@ -15801,6 +15802,37 @@ function removeSelectedObjectFromRoute(group: RouteGroup): void {
 
 let stopRouteAddOpenFor: string | null = null;
 
+/** Проверка, что маршрут проходит по той же дороге, где стоит остановка/платформа.
+ *  Сравниваем расстояние от точки до ближайшей автомобильной дороги вообще и до дорог-членов
+ *  отношения маршрута: если ближайшая дорога не входит в маршрут — добавлять остановку нельзя. */
+function routePassesStopRoad(relation: OsmRelation, point: LonLat): { ok: boolean; nearestWayId: number | null; nearestDist: number; routeDist: number } {
+  const memberWays = new Set<number>();
+  for (const member of relation.members) if (member.type === 'way') memberWays.add(member.ref);
+  let minAny = Infinity; let minRoute = Infinity; let nearestWayId: number | null = null;
+  const seen = new Set<number>();
+  const considerWay = (way: OsmWay): void => {
+    if (seen.has(way.id)) return;
+    const hw = (way.tags.highway ?? '').trim().toLowerCase();
+    if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw)) return;
+    const coords = wayCoords(way, data);
+    if (coords.length < 2) return;
+    seen.add(way.id);
+    const hit = nearestPointOnCoordsLine(point, coords);
+    if (!hit) return;
+    if (hit.dist < minAny) { minAny = hit.dist; nearestWayId = way.id; }
+    if (memberWays.has(way.id) && hit.dist < minRoute) minRoute = hit.dist;
+  };
+  for (const id of memberWays) {
+    const way = data.ways.get(id);
+    if (way) considerWay(way);
+  }
+  for (const way of data.ways.values()) considerWay(way);
+  if (!Number.isFinite(minRoute)) {
+    return { ok: false, nearestWayId, nearestDist: minAny, routeDist: minRoute };
+  }
+  return { ok: minRoute <= minAny + 2.5, nearestWayId, nearestDist: minAny, routeDist: minRoute };
+}
+
 /** Добавить выбранную остановку/платформу в загруженный маршрут (по линии, с парой при необходимости). */
 function addSelectedObjectToRoute(group: RouteGroup): void {
   const relation = data.relations.get(group.relation.id) ?? locallyModifiedRelations.get(group.relation.id);
@@ -15849,6 +15881,16 @@ function addSelectedObjectToRoute(group: RouteGroup): void {
   if (!proj || proj.dist > ROUTE_STOPS_EDIT_CORRIDOR_M) {
     const msg = 'Остановка «' + label + '» далеко от линии маршрута ' + group.label
       + (proj ? ' (' + Math.round(proj.dist) + ' м > ' + ROUTE_STOPS_EDIT_CORRIDOR_M + ' м)' : '')
+      + ' — добавить нельзя';
+    setDriveStatus(msg);
+    setStatus(msg, 'error');
+    return;
+  }
+  const roadCheckPoint: LonLat = stopId !== null ? (liveNodePoint(stopId) ?? anchor) : anchor;
+  const roadMatch = routePassesStopRoad(relation, roadCheckPoint);
+  if (!roadMatch.ok) {
+    const msg = 'Маршрут «' + group.label + '» не проходит по дороге с этой остановкой'
+      + (roadMatch.nearestWayId ? ' (ближайшая дорога #' + roadMatch.nearestWayId + ' не входит в маршрут)' : '')
       + ' — добавить нельзя';
     setDriveStatus(msg);
     setStatus(msg, 'error');
@@ -22623,6 +22665,16 @@ function toggleVisualRouteStop(lon: number, lat: number): void {
   if (proj.dist > ROUTE_STOPS_EDIT_CORRIDOR_M) {
     const msg = 'Остановка «' + pick.label + '» далеко от линии маршрута (' + Math.round(proj.dist)
       + ' м > ' + ROUTE_STOPS_EDIT_CORRIDOR_M + ' м) — встроить нельзя';
+    setDriveStatus(msg);
+    setStatus(msg, 'error');
+    return;
+  }
+  const pickStopPoint: LonLat = pick.stopId !== null ? (liveNodePoint(pick.stopId) ?? pick.anchor) : pick.anchor;
+  const roadMatch = routePassesStopRoad(relation, pickStopPoint);
+  if (!roadMatch.ok) {
+    const msg = 'Маршрут не проходит по дороге с остановкой «' + pick.label + '»'
+      + (roadMatch.nearestWayId ? ' (ближайшая дорога #' + roadMatch.nearestWayId + ' не входит в маршрут)' : '')
+      + ' — встроить нельзя';
     setDriveStatus(msg);
     setStatus(msg, 'error');
     return;
