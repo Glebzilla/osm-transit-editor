@@ -4,6 +4,7 @@ import { distanceMeters, wayCoords, type LonLat, type OsmData, type OsmWay } fro
 import { DRIVABLE_ROAD_HIGHWAY_CLASSES, roadProfileForWay } from '../roadStyle';
 import { offsetLineLonLat } from '../osm/geo';
 import { buildRoadMarkings } from '../laneMarkings';
+import { computeRoadEndAdjustments, roadRenderCoords } from '../roadEndSmoothing';
 import { computeHeights } from '../vendor/simple3d/heights';
 import { buildTriangles, type LocalPolygon } from '../vendor/simple3d/building-geometry';
 import { buildFlatSymbolData, createFlatSymbolImages, type FlatIcon } from './flatSymbols';
@@ -519,6 +520,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
         }
       };
       const skipWayIds = new Set<number>();
+      const driverRoadAdjustments = computeRoadEndAdjustments(data);
       for (const way of data.ways.values()) {
         const highway = way.tags.highway ?? '';
         if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(highway)) continue;
@@ -530,7 +532,7 @@ export class Buildings3DLayer implements CustomLayerInterface {
         if (!rawLayer && tunnel && tunnel !== 'no') level = -1;
         if (level !== 0) { skipWayIds.add(way.id); continue; }
         if ((way.tags.area ?? '').toLowerCase() === 'yes') continue;
-        const coords = wayCoords(way, data);
+        const coords = roadRenderCoords(way, data, driverRoadAdjustments);
         if (coords.length < 2) continue;
         for (const c of coords) {
           if (c[0] < minLon) minLon = c[0];
