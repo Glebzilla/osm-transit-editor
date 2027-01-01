@@ -86,7 +86,7 @@ export const PEDESTRIAN_CLASSES: Record<string, { width: number; dashed: boolean
 };
 
 /**
- * Спутниковые снимки (Esri, Esri Clarity, Bing, Sentinel-2): на больших зумах
+ * Спутниковые снимки (Esri, Esri Clarity, Bing, Mapbox): на больших зумах
  * провайдер может не иметь плитки или отдавать серую заглушку — тогда берём
  * родительскую плитку с меньшего зума и вырезаем из неё нужный кусок.
  */

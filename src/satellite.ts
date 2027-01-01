@@ -1,5 +1,5 @@
 /** Разрешённые для OSM спутниковые подложки (из editor-layer-index / iD / JOSM). */
-export type SatelliteProviderId = 'esri' | 'esri-clarity' | 'bing' | 'sentinel2';
+export type SatelliteProviderId = 'esri' | 'esri-clarity' | 'bing' | 'mapbox';
 
 export interface SatelliteProvider {
   id: SatelliteProviderId;
@@ -13,8 +13,18 @@ export interface SatelliteProvider {
   checkPlaceholder?: boolean;
   /** Есть ли у провайдера растровые тайлы подписей Esri, которые можно наложить в 2D. */
   labelsOverlay?: boolean;
+  /** Нужен ли пользовательский access token (Mapbox). */
+  requiresToken?: boolean;
   /** URL плитки 256×256 (Web Mercator, z/x/y). */
   tileUrl: (z: number, x: number, y: number) => string;
+}
+
+let mapboxToken = '';
+export function setMapboxToken(token: string): void {
+  mapboxToken = (token ?? '').trim();
+}
+export function getMapboxToken(): string {
+  return mapboxToken;
 }
 
 /** Quadkey для Bing Maps (схема тайлов Bing). */
@@ -59,12 +69,13 @@ export const SATELLITE_PROVIDERS: Record<SatelliteProviderId, SatelliteProvider>
       return 'https://ecn.t' + sub + '.tiles.virtualearth.net/tiles/a' + bingQuadkey(x, y, z) + '.jpeg?g=1';
     },
   },
-  sentinel2: {
-    id: 'sentinel2',
-    name: 'Sentinel-2',
-    attribution: 'Sentinel-2 cloudless © EOX IT Services GmbH (Copernicus Sentinel)',
-    maxZoom: 18,
-    tileUrl: (z, x, y) => 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/g/' + z + '/' + y + '/' + x + '.jpg',
+  mapbox: {
+    id: 'mapbox',
+    name: 'Mapbox',
+    attribution: 'Imagery © Mapbox, Maxar',
+    maxZoom: 19,
+    requiresToken: true,
+    tileUrl: (z, x, y) => 'https://api.mapbox.com/v4/mapbox.satellite/' + z + '/' + x + '/' + y + '.jpg?access_token=' + encodeURIComponent(mapboxToken),
   },
 };
 
@@ -72,7 +83,7 @@ export const SATELLITE_PROVIDER_LIST: SatelliteProvider[] = [
   SATELLITE_PROVIDERS.esri,
   SATELLITE_PROVIDERS['esri-clarity'],
   SATELLITE_PROVIDERS.bing,
-  SATELLITE_PROVIDERS.sentinel2,
+  SATELLITE_PROVIDERS.mapbox,
 ];
 
 export const DEFAULT_SATELLITE_PROVIDER: SatelliteProviderId = 'esri';

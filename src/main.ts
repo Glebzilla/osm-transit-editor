@@ -58,7 +58,7 @@ import { Map2D, Map2DMarker, is2DPreferred, save2DPreference } from './render/ma
 import { suggestTagKeys, suggestTagValues, TAG_KEY_SUGGESTIONS } from './tagSuggest';
 import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 import { geofabrikTaginfoBase } from './taginfo-regions';
-import { DEFAULT_SATELLITE_PROVIDER, isSatelliteProviderId, satelliteProvider, type SatelliteProviderId } from './satellite';
+import { DEFAULT_SATELLITE_PROVIDER, isSatelliteProviderId, satelliteProvider, setMapboxToken, type SatelliteProviderId } from './satellite';
 
 initI18n();
 initMapLang();
@@ -667,6 +667,11 @@ try {
   const saved = localStorage.getItem(SATELLITE_KEY);
   if (isSatelliteProviderId(saved)) satellitePref = saved;
 } catch { /* приватный режим */ }
+const MAPBOX_TOKEN_KEY = 'otc.mapboxToken';
+let mapboxToken = '';
+try { mapboxToken = localStorage.getItem(MAPBOX_TOKEN_KEY) ?? ''; } catch { /* приватный режим */ }
+setMapboxToken(mapboxToken);
+if (satellitePref === 'mapbox' && !mapboxToken) satellitePref = DEFAULT_SATELLITE_PROVIDER;
 let basemapEffective: BasemapMode = basemapPref;
 let basemapAutoSwitched = false;
 let basemapEsriFallback = false;
@@ -726,8 +731,8 @@ function basemapHintText(mode: BasemapMode): string {
     if (provider.id === 'bing') {
       return 'Данные © участники OpenStreetMap. Подложка © Microsoft, Bing Maps.' + labels;
     }
-    if (provider.id === 'sentinel2') {
-      return 'Данные © участники OpenStreetMap. Подложка: Sentinel-2 cloudless © EOX IT Services GmbH (Copernicus Sentinel).' + labels;
+    if (provider.id === 'mapbox') {
+      return 'Данные © участники OpenStreetMap. Подложка © Mapbox, Maxar.' + labels;
     }
     if (provider.id === 'esri-clarity') {
       return use2D
@@ -812,9 +817,21 @@ function setBasemapPreference(mode: BasemapMode): void {
   }
 }
 
-/** Переключить источник внутри активной спутниковой подложки (Esri / Clarity / Bing / Sentinel-2). */
+/** Переключить источник внутри активной спутниковой подложки (Esri / Clarity / Bing / Mapbox). */
 function setSatellitePreference(id: SatelliteProviderId): void {
   const provider = satelliteProvider(id);
+  if (provider.requiresToken && !mapboxToken) {
+    const entered = window.prompt('Для Mapbox Satellite нужен свой публичный access token (pk....).\nОн сохранится только в этом браузере:');
+    const token = (entered ?? '').trim();
+    if (!token) {
+      setStatus('Mapbox не выбран: нужен access token Mapbox', 'error');
+      applyBasemapUi(true);
+      return;
+    }
+    mapboxToken = token;
+    setMapboxToken(token);
+    try { localStorage.setItem(MAPBOX_TOKEN_KEY, token); } catch { /* не критично */ }
+  }
   const changed = satellitePref !== provider.id;
   satellitePref = provider.id;
   try { localStorage.setItem(SATELLITE_KEY, satellitePref); } catch { /* не критично */ }
