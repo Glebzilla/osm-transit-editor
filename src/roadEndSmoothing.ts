@@ -186,6 +186,75 @@ export function computeRoadEndAdjustments(data: OsmData): Map<number, RoadEndAdj
       }
     }
   }
+  // Двусторонняя дорога (например, 2 полосы: по одной в каждую сторону) и односторонние
+  // ветви у её конца: ветвь привязывается к центру своей половины проезжей части, а не
+  // к общей оси — тогда ветви расходятся из своих полос без пересечения.
+  const applyBranchToTwoWay = (
+    node: LonLat,
+    dirFX: number,
+    dirFY: number,
+    profile: ReturnType<typeof roadProfileForWay>,
+    branchRefs: EndRef[],
+    kx: number,
+    ky: number,
+  ): void => {
+    const dirBX = -dirFX;
+    const dirBY = -dirFY;
+    const rx = dirFY;
+    const ry = -dirFX;
+    for (const ref of branchRefs) {
+      const alongF = ref.dirX * dirFX + ref.dirY * dirFY;
+      const alongB = ref.dirX * dirBX + ref.dirY * dirBY;
+      let groupLanes = 0;
+      let groupCenter = 0;
+      if (alongF >= 0.55 && profile.lanesForward > 0) {
+        groupLanes = profile.lanesForward;
+        groupCenter = profile.centerOffsetM + (profile.lanesForward * profile.laneWidthM) / 2;
+      } else if (alongB >= 0.55 && profile.lanesBackward > 0) {
+        groupLanes = profile.lanesBackward;
+        groupCenter = profile.centerOffsetM - (profile.lanesBackward * profile.laneWidthM) / 2;
+      } else {
+        continue;
+      }
+      const targetWidth = groupLanes * profile.laneWidthM;
+      if (Math.abs(ref.widthM - targetWidth) > Math.max(1.2, targetWidth * 0.4)) continue;
+      shiftEndpoint(ref, node, rx * groupCenter, ry * groupCenter, kx, ky);
+    }
+  };
+  for (const way of data.ways.values()) {
+    const hw = (way.tags.highway ?? '').trim().toLowerCase();
+    if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw)) continue;
+    const oneway = roadOnewayDirection(way.tags);
+    if (oneway !== 0) continue;
+    if (way.nodes.length < 2) continue;
+    const profile = roadProfileForWay(way.tags);
+    if (!(profile.widthM > 0) || profile.lanes < 2) continue;
+    const coords = wayCoords(way, data);
+    if (coords.length < 2) continue;
+    const firstNodeId = way.nodes[0];
+    const lastNodeId = way.nodes[way.nodes.length - 1];
+    if (firstNodeId === lastNodeId) continue;
+    for (const atStart of [true, false] as const) {
+      const nodeId = atStart ? firstNodeId : lastNodeId;
+      const nodeEntity = data.nodes.get(nodeId);
+      if (!nodeEntity) continue;
+      const ends = nodesEnds.get(nodeId);
+      if (!ends || (ends.incoming.length === 0 && ends.outgoing.length === 0)) continue;
+      const node: LonLat = [nodeEntity.lon, nodeEntity.lat];
+      const kx = 111320 * Math.cos(node[1] * Math.PI / 180);
+      const ky = 110540;
+      const a = atStart ? coords[0] : coords[coords.length - 2];
+      const b = atStart ? coords[1] : coords[coords.length - 1];
+      const dx = (b[0] - a[0]) * kx;
+      const dy = (b[1] - a[1]) * ky;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-4) continue;
+      const dirFX = dx / len;
+      const dirFY = dy / len;
+      applyBranchToTwoWay(node, dirFX, dirFY, profile, [...ends.incoming, ...ends.outgoing], kx, ky);
+    }
+  }
+
   return adjustments;
 }
 
