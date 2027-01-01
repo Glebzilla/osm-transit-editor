@@ -5334,7 +5334,7 @@ function routeSearchCompact(value: string): string {
 // Анализируем только полностью загруженные отношения (иначе часть way ещё не
 // подгружена и можно получить ложный разрыв).
 interface RouteGap {
-  kind: 'between' | 'closure';
+  kind: 'between' | 'closure' | 'tail' | 'head';
   afterWay: number | null;
   beforeWay: number;
   meters: number;
@@ -5347,6 +5347,7 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
   const wayMembers = relation.members.filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role));
   let prevEnd: LonLat | null = null;
   let prevWayId: number | null = null;
+  let firstWayId: number | null = null;
   let chainStart: LonLat | null = null;
   let allWaysLoaded = true;
   const firstStopMember = relation.members.find((member) => member.type === 'node' && isStopRole(member.role));
@@ -5388,10 +5389,50 @@ function routeGapsFor(relation: OsmRelation): RouteGap[] {
     } else if (!chainStart) {
       chainStart = coords[0];
     }
+    if (firstWayId === null) firstWayId = member.ref;
     prevEnd = coords[coords.length - 1];
     prevWayId = member.ref;
   }
   const isLoop = isCircularRouteRelation(relation);
+  if (!isLoop && allWaysLoaded && chainStart && prevEnd && wayMembers.length > 0) {
+    const stopMembers = relation.members.filter((member) => member.type === 'node' && isStopRole(member.role));
+    const firstStop = stopMembers[0];
+    const lastStop = stopMembers[stopMembers.length - 1];
+    const firstStopPoint = firstStop ? liveNodePoint(firstStop.ref) : null;
+    const lastStopPoint = lastStop ? liveNodePoint(lastStop.ref) : null;
+    // Конечная/начальная stop_position осталась за концом/началом линии:
+    // такое часто случается, если запись остановили в радиусе захвата (28 м)
+    // до самой остановки. Показываем это как разрыв, чтобы его можно было
+    // автоматически предложить и починить, а не искать вручную.
+    if (lastStopPoint && prevWayId !== null) {
+      const gap = distanceMeters(prevEnd, lastStopPoint);
+      if (gap > 5) {
+        gaps.push({
+          kind: 'tail',
+          afterWay: prevWayId,
+          beforeWay: 0,
+          meters: gap,
+          from: prevEnd,
+          to: lastStopPoint,
+          mid: [(prevEnd[0] + lastStopPoint[0]) / 2, (prevEnd[1] + lastStopPoint[1]) / 2],
+        });
+      }
+    }
+    if (firstStopPoint && firstWayId !== null) {
+      const gap = distanceMeters(firstStopPoint, chainStart);
+      if (gap > 5) {
+        gaps.push({
+          kind: 'head',
+          afterWay: null,
+          beforeWay: firstWayId,
+          meters: gap,
+          from: firstStopPoint,
+          to: chainStart,
+          mid: [(firstStopPoint[0] + chainStart[0]) / 2, (firstStopPoint[1] + chainStart[1]) / 2],
+        });
+      }
+    }
+  }
   if (isLoop && allWaysLoaded && chainStart && prevEnd) {
     const gap = distanceMeters(prevEnd, chainStart);
     if (gap > 2) {
@@ -5456,12 +5497,20 @@ function applyGapRepair(relationId: number, gap: RouteGap, path: GapRepairPath):
     return;
   }
   let insertIndex: number;
-  if (gap.kind === 'closure') {
+  if (gap.kind === 'closure' || gap.kind === 'tail') {
     let lastWayIndex = -1;
     relation.members.forEach((member, index) => {
       if (member.type === 'way' && !isPlatformMemberRole(member.role)) lastWayIndex = index;
     });
     insertIndex = lastWayIndex >= 0 ? lastWayIndex + 1 : relation.members.length;
+  } else if (gap.kind === 'head') {
+    const idx = relation.members.findIndex((member) =>
+      member.type === 'way' && !isPlatformMemberRole(member.role));
+    if (idx < 0) {
+      setStatus('В маршруте нет way для вставки ремонта', 'error');
+      return;
+    }
+    insertIndex = idx;
   } else {
     const idx = relation.members.findIndex((member) =>
       member.type === 'way' && member.ref === gap.beforeWay && !isPlatformMemberRole(member.role));
@@ -12656,7 +12705,11 @@ function updateRoutePanel(): void {
         row.className = 'route-gap-row';
         row.textContent = gap.kind === 'closure'
           ? 'Кольцо не смыкается: ' + Math.round(gap.meters) + ' м (way ' + gap.afterWay + ' → way ' + gap.beforeWay + ')'
-          : 'Разрыв ' + Math.round(gap.meters) + ' м: way ' + gap.afterWay + ' → way ' + gap.beforeWay;
+          : gap.kind === 'tail'
+            ? 'Конечная остановка не на линии маршрута: ' + Math.round(gap.meters) + ' м после way ' + gap.afterWay
+            : gap.kind === 'head'
+              ? 'Начальная остановка не на линии маршрута: ' + Math.round(gap.meters) + ' м до way ' + gap.beforeWay
+              : 'Разрыв ' + Math.round(gap.meters) + ' м: way ' + gap.afterWay + ' → way ' + gap.beforeWay;
         row.title = 'Показать разрыв на карте';
         row.addEventListener('click', () => {
           map.flyTo({ center: gap.from, zoom: Math.max(map.getZoom(), 18), pitch: 55 });
@@ -23480,10 +23533,155 @@ function alignNewRouteToStops(next: RouteDraft): boolean {
             changed = true;
           }
         }
+        if (extendDraftEndBeyondChainToStop(next, entries, last.point)) changed = true;
       }
     }
   }
   return changed;
+}
+
+function mergeDraftPathCoords(base: LonLat[], extra: LonLat[]): LonLat[] {
+  const merged = base.slice();
+  for (const p of extra) {
+    if (!merged.length || distanceMeters(merged[merged.length - 1], p) > 0.15) merged.push(p);
+  }
+  return merged;
+}
+
+/** Префикс полилинии до расстояния s с добавлением точки проекции на последнем отрезке. */
+function pathPrefixUpToDistance(path: LonLat[], s: number): LonLat[] {
+  if (path.length === 0) return [];
+  const out: LonLat[] = [path[0]];
+  if (s <= 0) return out;
+  let acc = 0;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const segLen = distanceMeters(a, b);
+    if (acc + segLen >= s - 0.01) {
+      const t = segLen > 0 ? Math.max(0, Math.min(1, (s - acc) / segLen)) : 0;
+      const p = lerpLonLat(a, b, t);
+      if (distanceMeters(out[out.length - 1], p) > 0.05) out.push(p);
+      return out;
+    }
+    out.push(b);
+    acc += segLen;
+  }
+  return out;
+}
+
+/**
+ * Дотянуть конец записанного маршрута до крайней остановки, если она попала в
+ * радиус захвата (28 м), но лежит уже на следующем way за концом последнего
+ * проеханного way. Без этого в отношение попадала остановка, а соединительный
+ * way (например, 15-метровый кусок после разреза) — нет, и маршрут заканчивался
+ * «не доезжая» до остановки.
+ */
+function extendDraftEndBeyondChainToStop(next: RouteDraft, entries: RouteWayChainEntry[], stopPoint: LonLat): boolean {
+  if (entries.length === 0 || next.path.length < 2) return false;
+  const lastEntry = entries[entries.length - 1];
+  const chainEnd = lastEntry.coords[lastEntry.coords.length - 1];
+  const chainTotal = entries[entries.length - 1].end;
+  if (distanceMeters(chainEnd, stopPoint) > 35) return false;
+  const onChain = projectPointOnChainDetailed(entries, stopPoint, true);
+  if (onChain && onChain.dist <= 35 && onChain.distance < chainTotal - 0.5) return false;
+  const lastWay = data.ways.get(lastEntry.id);
+  if (!lastWay || lastWay.nodes.length < 2) return false;
+  const endNodeId = (() => {
+    const candidates = [lastWay.nodes[lastWay.nodes.length - 1], lastWay.nodes[0]];
+    for (const nodeId of candidates) {
+      const node = data.nodes.get(nodeId);
+      if (node && distanceMeters([node.lon, node.lat], chainEnd) <= 1.0) return nodeId;
+    }
+    return null;
+  })();
+  if (endNodeId === null) return false;
+  // Локальный граф только по автомобильным/рельсовым way, примыкающим к узлу.
+  const incident = new Map<number, number[]>();
+  for (const way of data.ways.values()) {
+    if (way.id === lastEntry.id || way.nodes.length < 2 || isAreaWay(way)) continue;
+    const tags = way.tags ?? {};
+    if (!tags.highway && !tags.railway) continue;
+    const a = way.nodes[0];
+    const b = way.nodes[way.nodes.length - 1];
+    const ends = a === b ? [a] : [a, b];
+    for (const nodeId of ends) {
+      let list = incident.get(nodeId);
+      if (!list) { list = []; incident.set(nodeId, list); }
+      list.push(way.id);
+    }
+  }
+  interface SearchState { nodeId: number; walked: number; coords: LonLat[]; wayIds: number[]; }
+  const queue: SearchState[] = [{ nodeId: endNodeId, walked: 0, coords: [], wayIds: [] }];
+  const visited = new Map<number, number>();
+  const maxWalkMeters = 45;
+  let best: { total: number; coords: LonLat[]; wayIds: number[] } | null = null;
+  while (queue.length > 0) {
+    queue.sort((a, b) => a.walked - b.walked);
+    const state = queue.shift()!;
+    if (state.walked > maxWalkMeters) break;
+    if (best && state.walked >= best.total) break;
+    const prev = visited.get(state.nodeId);
+    if (prev !== undefined && prev <= state.walked + 0.01) continue;
+    visited.set(state.nodeId, state.walked);
+    for (const wayId of incident.get(state.nodeId) ?? []) {
+      const way = data.ways.get(wayId);
+      if (!way || way.nodes.length < 2) continue;
+      const startsHere = way.nodes[0] === state.nodeId;
+      const endsHere = way.nodes[way.nodes.length - 1] === state.nodeId;
+      if (!startsHere && !endsHere) continue;
+      const orientedNodeIds = startsHere ? way.nodes : [...way.nodes].reverse();
+      const orientedCoords: LonLat[] = [];
+      let nodesOk = true;
+      for (const nodeId of orientedNodeIds) {
+        const node = data.nodes.get(nodeId);
+        if (!node) { nodesOk = false; break; }
+        orientedCoords.push([node.lon, node.lat]);
+      }
+      if (!nodesOk || orientedCoords.length < 2) continue;
+      const proj = projectPointOnPathDetailed(orientedCoords, stopPoint);
+      if (proj && proj.distance <= 35 && proj.s > 0.5) {
+        const total = state.walked + proj.s;
+        if (total <= maxWalkMeters && (!best || total < best.total)) {
+          const prefix = pathPrefixUpToDistance(orientedCoords, proj.s);
+          best = {
+            total,
+            coords: mergeDraftPathCoords(state.coords, prefix),
+            wayIds: [...state.wayIds, wayId],
+          };
+        }
+      }
+      let wayLen = 0;
+      for (let i = 1; i < orientedCoords.length; i++) wayLen += distanceMeters(orientedCoords[i - 1], orientedCoords[i]);
+      if (state.walked + wayLen > maxWalkMeters) continue;
+      queue.push({
+        nodeId: orientedNodeIds[orientedNodeIds.length - 1],
+        walked: state.walked + wayLen,
+        coords: mergeDraftPathCoords(state.coords, orientedCoords),
+        wayIds: [...state.wayIds, wayId],
+      });
+    }
+  }
+  if (!best) return false;
+  // Сначала доводим запись до конца последнего way (если она остановилась чуть раньше),
+  // затем добавляем новый соединительный участок и его way в черновик.
+  const merged = next.path.slice();
+  const endProj = projectPointOnChainDetailed(entries, next.path[next.path.length - 1], true);
+  if (endProj && endProj.distance < chainTotal - 0.3) {
+    const tail = coordsAlongChain(entries, endProj.distance, chainTotal);
+    for (const p of tail) {
+      if (distanceMeters(merged[merged.length - 1], p) > 0.2) merged.push(p);
+    }
+  }
+  for (const p of best.coords) {
+    if (distanceMeters(merged[merged.length - 1], p) > 0.15) merged.push(p);
+  }
+  if (merged.length <= next.path.length) return false;
+  next.path = merged;
+  for (const id of best.wayIds) {
+    if (!next.ways.includes(id)) next.ways.push(id);
+  }
+  return true;
 }
 
 /**
@@ -23499,17 +23697,25 @@ function alignDraftEndToLastStop(next: RouteDraft): boolean {
   if (entries.length === 0) return false;
   const chainProj = projectPointOnChainDetailed(entries, last.point, true);
   if (!chainProj || chainProj.dist > 35) return false;
+  const chainTotal = entries[entries.length - 1].end;
   const endPoint = next.path[next.path.length - 1];
   const endProj = projectPointOnChainDetailed(entries, endPoint, true);
-  if (!endProj || chainProj.distance <= endProj.distance + 0.3) return false;
-  const ext = coordsAlongChain(entries, endProj.distance, chainProj.distance, undefined, chainProj.nearest);
-  const merged = next.path.slice();
-  for (const p of ext) {
-    if (!merged.length || distanceMeters(merged[merged.length - 1], p) > 0.2) merged.push(p);
+  let changed = false;
+  if (endProj && chainProj.distance > endProj.distance + 0.3) {
+    const ext = coordsAlongChain(entries, endProj.distance, chainProj.distance, undefined, chainProj.nearest);
+    const merged = next.path.slice();
+    for (const p of ext) {
+      if (!merged.length || distanceMeters(merged[merged.length - 1], p) > 0.2) merged.push(p);
+    }
+    if (merged.length > next.path.length) {
+      next.path = merged;
+      changed = true;
+    }
   }
-  if (merged.length <= next.path.length) return false;
-  next.path = merged;
-  return true;
+  if (chainProj.distance >= chainTotal - 0.5 && distanceMeters(entries[entries.length - 1].coords[entries[entries.length - 1].coords.length - 1], last.point) > 1.0) {
+    if (extendDraftEndBeyondChainToStop(next, entries, last.point)) changed = true;
+  }
+  return changed;
 }
 
 /** Куда вставить члена: по порядку вдоль записанного маршрута, а не в конец. */

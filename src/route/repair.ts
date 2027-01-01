@@ -72,7 +72,7 @@ class MinHeap {
 }
 
 export interface GapRepairTarget {
-  kind: 'between' | 'closure';
+  kind: 'between' | 'closure' | 'tail' | 'head';
   afterWay: number | null;
   beforeWay: number;
   meters: number;
