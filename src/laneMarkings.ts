@@ -2,6 +2,7 @@ import type { Feature, LineString, MultiLineString } from 'geojson';
 import type { LonLat, OsmData, OsmNode, OsmWay } from './osm/types';
 import { DRIVABLE_ROAD_HIGHWAY_CLASSES, roadOnewayDirection, roadProfileForWay, type RoadProfile } from './roadStyle';
 import { offsetLineLonLat } from './osm/geo';
+import { computeRoadEndAdjustments, roadRenderCoords, type RoadEndAdjustment } from './roadEndSmoothing';
 
 /** Обозначения поворотов полосы (turn:lanes / turn:lanes:forward / turn:lanes:backward). */
 export interface LaneTurnFlags {
@@ -378,12 +379,19 @@ interface WayGeometry {
   ky: number;
 }
 
-function buildWayGeometry(way: OsmWay, data: OsmData): WayGeometry | null {
+function buildWayGeometry(way: OsmWay, data: OsmData, adjustments?: Map<number, RoadEndAdjustment>): WayGeometry | null {
   const nodes: OsmNode[] = [];
-  for (const id of way.nodes) {
+  const adjustedCoords = adjustments ? roadRenderCoords(way, data, adjustments) : null;
+  for (let i = 0; i < way.nodes.length; i++) {
+    const id = way.nodes[i];
     const node = data.nodes.get(id);
     if (!node) return null; // индексы geom.nodes должны совпадать с way.nodes
-    nodes.push(node);
+    const c = adjustedCoords?.[i];
+    if (c && (Math.abs(c[0] - node.lon) > 1e-9 || Math.abs(c[1] - node.lat) > 1e-9)) {
+      nodes.push({ ...node, lon: c[0], lat: c[1] });
+    } else {
+      nodes.push(node);
+    }
   }
   if (nodes.length < 2) return null;
   const lat0 = nodes.reduce((s, n) => s + n.lat, 0) / nodes.length;
@@ -523,6 +531,7 @@ export function buildTurnLaneArrows(
   const features: Feature<MultiLineString>[] = [];
   const waysAtNode = new Map<number, WayNodeRef[]>();
   const arrowWays: OsmWay[] = [];
+  const roadEndAdjustments = computeRoadEndAdjustments(data);
   for (const way of data.ways.values()) {
     if (!isArrowRoad(way)) continue;
     arrowWays.push(way);
@@ -542,7 +551,7 @@ export function buildTurnLaneArrows(
     if (!hasTurnTags(tags)) continue;
     const profile = roadProfileForWay(tags);
     if (!(profile.widthM > 0) || !(profile.laneWidthM > 0)) continue;
-    const geom = buildWayGeometry(way, data);
+    const geom = buildWayGeometry(way, data, roadEndAdjustments);
     if (!geom) continue;
     const oneway = roadOnewayDirection(tags);
     const fwdRaw = parseTurnLanes(tags['turn:lanes:forward']) ?? (oneway > 0 ? parseTurnLanes(tags['turn:lanes']) : null);
@@ -591,7 +600,7 @@ export function buildTurnLaneArrows(
       if (hw !== 'service' && hasTurnTags(way.tags)) continue;
       const profile = roadProfileForWay(way.tags);
       if (!(profile.widthM > 0) || !(profile.laneWidthM > 0)) continue;
-      const geom = buildWayGeometry(way, data);
+      const geom = buildWayGeometry(way, data, roadEndAdjustments);
       if (!geom) continue;
       const oneway = roadOnewayDirection(way.tags);
       for (const trig of triggers) {
@@ -797,13 +806,14 @@ function forEachRoadWay(
     }
   }
   const restrictionViaNodes = collectRestrictionViaNodes(data);
+  const roadEndAdjustments = computeRoadEndAdjustments(data);
   for (const way of data.ways.values()) {
     const hw = (way.tags.highway ?? '').trim().toLowerCase();
     if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw) || (skipService && hw === 'service')) continue;
     if (skip?.has(way.id)) continue;
     const profile = roadProfileForWay(way.tags);
     if (!(profile.widthM > 0)) continue;
-    const geom = buildWayGeometry(way, data);
+    const geom = buildWayGeometry(way, data, roadEndAdjustments);
     if (!geom) continue;
     const allBreaks: Array<[number, number]> = [];
     const centerBreaks: Array<[number, number]> = [];

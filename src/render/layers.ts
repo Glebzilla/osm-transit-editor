@@ -1,10 +1,11 @@
-import type { Feature, FeatureCollection } from 'geojson';
+import type { Feature, FeatureCollection, LineString } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import type { OsmData, OsmWay, LonLat } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
 import type { TurnOption } from '../route/graph';
 import { isClosed, offsetLineLonLat, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
 import { pixelsPerMeterAtZoom18, roadProfileForWay } from '../roadStyle';
+import { computeRoadEndAdjustments, roadRenderCoords } from '../roadEndSmoothing';
 import { buildRoadMarkings, buildTurnLaneArrows } from '../laneMarkings';
 import { getMapLang, localizedName, mapText } from '../maplang';
 import { elevateRouteLine, BRIDGE_RAMP_METERS } from './routeElevation';
@@ -2691,6 +2692,7 @@ export function updateData(
   const topoRelief: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const topoPois: FeatureCollection = { type: 'FeatureCollection', features: [] };
   const roadVertexIds = new Set<number>();
+  const roadEndAdjustments = computeRoadEndAdjustments(data);
 
   if (!skipRoadVertices && options?.extraRoadVertexIds) {
     for (const id of options.extraRoadVertexIds) roadVertexIds.add(id);
@@ -2724,7 +2726,10 @@ export function updateData(
       for (const id of way.nodes) roadVertexIds.add(id);
     }
     if (highway && ROAD_CLASSES.includes(highway) && !elevatedWayIds?.has(way.id)) {
-      const feature = wayFeature(way, data);
+      const coords = roadRenderCoords(way, data, roadEndAdjustments);
+      const feature: Feature<LineString> | null = coords.length >= 2
+        ? { type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: { id: way.id, ...way.tags } }
+        : null;
       if (feature) {
         const profile = roadProfileForWay(way.tags);
         let latSum = 0;

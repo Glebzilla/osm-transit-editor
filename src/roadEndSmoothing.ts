@@ -1,0 +1,177 @@
+import { wayCoords, type LonLat, type OsmData, type OsmWay } from './osm/types';
+import { DRIVABLE_ROAD_HIGHWAY_CLASSES, roadOnewayDirection, roadProfileForWay } from './roadStyle';
+
+export interface RoadEndAdjustment {
+  /** Сдвиг первой точки геометрии way (lon, lat). */
+  start?: LonLat;
+  /** Сдвиг последней точки геометрии way (lon, lat). */
+  end?: LonLat;
+}
+
+interface EndRef {
+  way: OsmWay;
+  lanes: number;
+  widthM: number;
+  /** Направление движения у узла (восток, север), единичное. */
+  dirX: number;
+  dirY: number;
+  /** Ближайшая к узлу точка до/после узла по ходу движения. */
+  nearPoint: LonLat;
+  /** Индекс координаты way, которую нужно сдвинуть (0 — начало, иначе конец). */
+  coordIndex: 0 | -1;
+}
+
+interface NodeEnds {
+  incoming: EndRef[];
+  outgoing: EndRef[];
+}
+
+/**
+ * Сглаживание стыков слияния/разделения односторонних дорог по полосам:
+ * например 1 + 3 полосы → 4 полосы. В OSM такие way обычно сходятся в один узел
+ * центральными линиями; чтобы обочины и пунктир не пересекались крест-накрест,
+ * концы way сдвигаются поперёк на свои полосы в общей поперечной секции.
+ */
+export function computeRoadEndAdjustments(data: OsmData): Map<number, RoadEndAdjustment> {
+  const adjustments = new Map<number, RoadEndAdjustment>();
+  const nodesEnds = new Map<number, NodeEnds>();
+  const unit = (a: LonLat, b: LonLat, kx: number, ky: number): { x: number; y: number; len: number } => {
+    const dx = (b[0] - a[0]) * kx;
+    const dy = (b[1] - a[1]) * ky;
+    const len = Math.hypot(dx, dy);
+    return { x: len > 1e-6 ? dx / len : 0, y: len > 1e-6 ? dy / len : 0, len };
+  };
+  const endsOf = (nodeId: number): NodeEnds => {
+    let ends = nodesEnds.get(nodeId);
+    if (!ends) { ends = { incoming: [], outgoing: [] }; nodesEnds.set(nodeId, ends); }
+    return ends;
+  };
+  for (const way of data.ways.values()) {
+    const hw = (way.tags.highway ?? '').trim().toLowerCase();
+    if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw)) continue;
+    const oneway = roadOnewayDirection(way.tags);
+    if (oneway === 0) continue;
+    if (way.nodes.length < 2) continue;
+    const profile = roadProfileForWay(way.tags);
+    if (!(profile.widthM > 0)) continue;
+    const coords = wayCoords(way, data);
+    if (coords.length < 2) continue;
+    let latSum = 0;
+    for (const c of coords) latSum += c[1];
+    const lat0 = latSum / coords.length;
+    const kx = 111320 * Math.cos(lat0 * Math.PI / 180);
+    const ky = 110540;
+    const lanes = Math.max(1, profile.lanes || 1);
+    const firstNode = way.nodes[0];
+    const lastNode = way.nodes[way.nodes.length - 1];
+    if (firstNode === lastNode) continue;
+    if (oneway > 0) {
+      // Движение по порядку точек way: старт — первая, финиш — последняя.
+      const outDir = unit(coords[0], coords[1], kx, ky);
+      if (outDir.len > 1e-4) {
+        endsOf(firstNode).outgoing.push({
+          way, lanes, widthM: profile.widthM, dirX: outDir.x, dirY: outDir.y,
+          nearPoint: coords[1], coordIndex: 0,
+        });
+      }
+      const inDir = unit(coords[coords.length - 2], coords[coords.length - 1], kx, ky);
+      if (inDir.len > 1e-4) {
+        endsOf(lastNode).incoming.push({
+          way, lanes, widthM: profile.widthM, dirX: inDir.x, dirY: inDir.y,
+          nearPoint: coords[coords.length - 2], coordIndex: -1,
+        });
+      }
+    } else {
+      // oneway=-1: движение против порядка точек way.
+      const outDir = unit(coords[coords.length - 1], coords[coords.length - 2], kx, ky);
+      if (outDir.len > 1e-4) {
+        endsOf(lastNode).outgoing.push({
+          way, lanes, widthM: profile.widthM, dirX: outDir.x, dirY: outDir.y,
+          nearPoint: coords[coords.length - 2], coordIndex: -1,
+        });
+      }
+      const inDir = unit(coords[1], coords[0], kx, ky);
+      if (inDir.len > 1e-4) {
+        endsOf(firstNode).incoming.push({
+          way, lanes, widthM: profile.widthM, dirX: inDir.x, dirY: inDir.y,
+          nearPoint: coords[1], coordIndex: 0,
+        });
+      }
+    }
+  }
+
+  const shiftEndpoint = (ref: EndRef, node: LonLat, shiftX: number, shiftY: number, kx: number, ky: number): void => {
+    if (Math.hypot(shiftX, shiftY) < 0.05) return;
+    const target: LonLat = [node[0] + shiftX / kx, node[1] + shiftY / ky];
+    let adj = adjustments.get(ref.way.id);
+    if (!adj) { adj = {}; adjustments.set(ref.way.id, adj); }
+    if (ref.coordIndex === 0) adj.start = target;
+    else adj.end = target;
+  };
+  const assignSlots = (
+    node: LonLat,
+    refs: EndRef[],
+    refDirX: number,
+    refDirY: number,
+    totalWidth: number,
+    kx: number,
+    ky: number,
+  ): void => {
+    // Правая нормаль к направлению движения: (север, -восток).
+    const rx = refDirY;
+    const ry = -refDirX;
+    const sorted = refs.map((ref) => ({
+      ref,
+      lateral: (ref.nearPoint[0] - node[0]) * kx * rx + (ref.nearPoint[1] - node[1]) * ky * ry,
+    })).sort((a, b) => a.lateral - b.lateral);
+    let prefix = 0;
+    for (const { ref } of sorted) {
+      const centerOffset = -totalWidth / 2 + prefix + ref.widthM / 2;
+      prefix += ref.widthM;
+      shiftEndpoint(ref, node, rx * centerOffset, ry * centerOffset, kx, ky);
+    }
+  };
+
+  for (const [nodeId, ends] of nodesEnds) {
+    const nodeEntity = data.nodes.get(nodeId);
+    if (!nodeEntity) continue;
+    const node: LonLat = [nodeEntity.lon, nodeEntity.lat];
+    const kx = 111320 * Math.cos(node[1] * Math.PI / 180);
+    const ky = 110540;
+    if (ends.incoming.length >= 2 && ends.outgoing.length === 1) {
+      const out = ends.outgoing[0];
+      const sumLanes = ends.incoming.reduce((s, r) => s + r.lanes, 0);
+      const totalWidth = ends.incoming.reduce((s, r) => s + r.widthM, 0);
+      const aligned = ends.incoming.every((r) => r.dirX * out.dirX + r.dirY * out.dirY > 0.1);
+      const widthOk = Math.abs(totalWidth - out.widthM) <= Math.max(2, out.widthM * 0.35);
+      if (aligned && sumLanes === out.lanes && widthOk) {
+        assignSlots(node, ends.incoming, out.dirX, out.dirY, totalWidth, kx, ky);
+      }
+    } else if (ends.incoming.length === 1 && ends.outgoing.length >= 2) {
+      const inc = ends.incoming[0];
+      const sumLanes = ends.outgoing.reduce((s, r) => s + r.lanes, 0);
+      const totalWidth = ends.outgoing.reduce((s, r) => s + r.widthM, 0);
+      const aligned = ends.outgoing.every((r) => inc.dirX * r.dirX + inc.dirY * r.dirY > 0.1);
+      const widthOk = Math.abs(totalWidth - inc.widthM) <= Math.max(2, inc.widthM * 0.35);
+      if (aligned && sumLanes === inc.lanes && widthOk) {
+        // Для разделения слоты outgoing считаем относительно направления входящего потока.
+        assignSlots(node, ends.outgoing, inc.dirX, inc.dirY, totalWidth, kx, ky);
+      }
+    }
+  }
+  return adjustments;
+}
+
+/** Координаты way для отрисовки дороги/разметки с учётом сглаженных концов на слияниях. */
+export function roadRenderCoords(
+  way: OsmWay,
+  data: OsmData,
+  adjustments: Map<number, RoadEndAdjustment> | null | undefined,
+): LonLat[] {
+  const coords = wayCoords(way, data);
+  const adj = adjustments?.get(way.id);
+  if (!adj || coords.length < 2) return coords;
+  if (adj.start) coords[0] = [adj.start[0], adj.start[1]];
+  if (adj.end) coords[coords.length - 1] = [adj.end[0], adj.end[1]];
+  return coords;
+}
