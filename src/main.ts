@@ -15801,6 +15801,21 @@ function removeSelectedObjectFromRoute(group: RouteGroup): void {
 }
 
 let stopRouteAddOpenFor: string | null = null;
+let hoverPreviewRouteKey: string | null = null;
+
+/** Временное визуальное выделение маршрута при наведении на его название в карточке остановки.
+ *  Не меняет выбранный маршрут в панели; при mouseleave возвращает постоянное выделение. */
+function setRouteHoverPreview(key: string | null): void {
+  if (hoverPreviewRouteKey === key) return;
+  hoverPreviewRouteKey = key;
+  if (key) {
+    routes3d.setSelected(key, true, true);
+  } else {
+    const multiPinnedView = uiMode === 'view' && viewPinnedRoutes.size > 1 && !fleetActive();
+    const routeFocus = uiMode === 'view' && selectedRouteKey !== null && !fleetActive();
+    routes3d.setSelected(selectedRouteKey, selectedRouteKey !== null && !multiPinnedView, routeFocus && !multiPinnedView);
+  }
+}
 
 /** Проверка, что маршрут проходит по той же дороге, где стоит остановка/платформа.
  *  Сравниваем расстояние от точки до ближайшей автомобильной дороги вообще и до дорог-членов
@@ -15977,6 +15992,7 @@ function renderStopRoutes(): void {
     return;
   }
   const groups = stopServingGroups(ids);
+  if (hoverPreviewRouteKey !== null) setRouteHoverPreview(null);
   block.classList.remove('hidden');
   const title = document.getElementById('stop-routes-title');
   if (title) title.textContent = 'Маршруты остановки' + (groups.length > 0 ? ' · ' + groups.length : '');
@@ -16017,6 +16033,8 @@ function renderStopRoutes(): void {
       setDriveStatus('Выбран маршрут «' + group.label + '»');
       renderStopRoutes();
     });
+    row.addEventListener('mouseenter', () => setRouteHoverPreview(group.key));
+    row.addEventListener('mouseleave', () => setRouteHoverPreview(null));
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'stop-route-remove';
@@ -16075,6 +16093,8 @@ function renderStopRoutes(): void {
         name.className = 'name';
         name.textContent = group.name;
         btn.append(dot, ref, name);
+        btn.addEventListener('mouseenter', () => setRouteHoverPreview(group.key));
+        btn.addEventListener('mouseleave', () => setRouteHoverPreview(null));
         btn.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -16123,8 +16143,11 @@ function openStopCard(titleText: string, kindLabel: string, ids: Set<string>): v
       name.className = 'name';
       name.textContent = group.name;
       row.append(dot, ref, name);
+      row.addEventListener('mouseenter', () => setRouteHoverPreview(group.key));
+      row.addEventListener('mouseleave', () => setRouteHoverPreview(null));
       row.addEventListener('click', () => {
         closeStopCard();
+        setRouteHoverPreview(null);
         selectRoute(group.key, false);
         void ensureRelationLoaded(group.key);
         setDriveStatus('Выбран маршрут «' + group.label + '»');
