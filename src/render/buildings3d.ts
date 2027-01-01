@@ -373,6 +373,25 @@ export class Buildings3DLayer implements CustomLayerInterface {
       }
       records.push({ id: rel.id, tags, shapes });
     }
+    // Если у здания есть детальные building:part внутри контура, сам общий контур
+    // не рисуем: иначе в 3D одновременно видны и весь объём-контур, и его части.
+    const partPoints: LonLat[] = [];
+    for (const rec of records) {
+      if (!rec.tags['building:part']) continue;
+      for (const shape of rec.shapes) {
+        const center = ringCenter(shape.outer);
+        partPoints.push(center ?? shape.outer[0]);
+      }
+    }
+    if (partPoints.length > 0) {
+      const filteredRecords = records.filter((rec) => {
+        if (rec.tags['building:part']) return true;
+        return !rec.shapes.some((shape) => partPoints.some((pt) => pointInRing(pt[0], pt[1], shape.outer)));
+      });
+      records.length = 0;
+      records.push(...filteredRecords);
+    }
+
     const season = CURRENT_SEASON;
     // В обычном 3D-режиме берём только дома: деревья/фонари там рисуют свои слои.
     const flatFeatures = this.mode === 'driver' && !this.lite
