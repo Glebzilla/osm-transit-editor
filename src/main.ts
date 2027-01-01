@@ -584,7 +584,7 @@ function syncBuildings3DVisibility(): void {
   // В виде «За рулём» слой остаётся видимым ради дорожного полотна, даже если
   // «3D-объекты» выключены — тогда скрываются только дома/деревья/фонари.
   const driverMode = driverViewActive && !use2D;
-  const environment = driverMode && extras3DEnabled;
+  const environment = extras3DEnabled;
   const houses = !driverMode && !use2D && proUi && extras3DEnabled && buildings3DEnabled;
   buildings3d.setMode(driverMode ? 'driver' : 'houses');
   buildings3d.setEnvironmentVisible(environment);
