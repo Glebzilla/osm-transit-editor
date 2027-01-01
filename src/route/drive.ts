@@ -1702,6 +1702,15 @@ export class DriveController {
   private platformBesideCurrentRoad(platform: PlatformCandidate): boolean {
     const center: LonLat = [platform.lon, platform.lat];
     if (this.pointBelongsToCurrentRoad(center, 2.5)) return true;
+    // Платформа в стороне от оси (тротуар/карман), но рядом со stop_position на текущей
+    // дороге (обычно из того же stop_area): у перекрёстка её проекция попадает на конец
+    // ребра и раньше отсекалась проверкой «не ближе 4 м к концу сегмента». Если стоп на
+    // текущей дороге, такую платформу нужно предлагать вместе с ним.
+    for (const stop of this.stops) {
+      if (this.passed.has(stopKey(stop.node.id))) continue;
+      if (distanceMeters(center, [stop.lon, stop.lat]) > 35) continue;
+      if (this.isStopOnCurrentRoad([stop.lon, stop.lat])) return true;
+    }
     const edges = this.continuationEdges();
     const own = this.distanceToEdges(center, edges);
     if (!Number.isFinite(own) || own > 30) return false;
