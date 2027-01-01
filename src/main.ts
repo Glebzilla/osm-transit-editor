@@ -9596,6 +9596,35 @@ function createPlatformForStopGroup(relationId: number, group: StopGroupForModif
   renderRouteStopsEdit();
   setDriveStatus('Кликните на карте, где поставить платформу для «' + stopLabel + '» · Esc — отмена');
 }
+/** Быстрое исправление проблемной остановки маршрута из списка/валидатора:
+ *  «только платформа» — подключить ближайшую существующую stop_position или создать на линии,
+ *  «только stop_position» — подключить ближайшую платформу или открыть создание новой. */
+function quickFixStopGroupIssue(relation: OsmRelation, group: StopGroupForModify, issue: StopGroupIssue): void {
+  if (issue === 'only-platform') {
+    const nearby = nearbyStopsForPlatformGroup(relation, group);
+    if (nearby.length > 0) {
+      resolvePlatformGroupWithStop(relation.id, group, nearby[0].stop.node.id);
+    } else {
+      autoCreateStopForPlatformGroup(relation.id, group);
+    }
+    return;
+  }
+  if (issue === 'only-stop') {
+    const nearby = nearbyPlatformsForStopGroup(relation, group);
+    if (nearby.length > 0) {
+      resolveStopGroupWithPlatform(relation.id, group, nearby[0].platform.ref);
+      return;
+    }
+    if (!routeStopsEdit && selectedGroup()?.relation.id === relation.id) startRouteStopsEdit();
+    if (routeStopsEdit?.relationId === relation.id) {
+      createPlatformForStopGroup(relation.id, group);
+    } else {
+      const msg = 'Рядом с stop_position не нашлось платформы — откройте «Редактировать» → «🚏 Добавить / убрать остановки» и создайте платформу';
+      setDriveStatus(msg);
+      setStatus(msg, 'error');
+    }
+  }
+}
 function openModifyFinishModal(): void {
   const mod = routeModification;
   if (!mod || !draft || draft.path.length < 2) {
@@ -12886,6 +12915,31 @@ function updateRoutePanel(): void {
         const label = document.createElement('span');
         fillStopGroupLabel(label, group, '• ');
         row.appendChild(label);
+        if (issue) {
+          const fixBtn = document.createElement('button');
+          fixBtn.type = 'button';
+          fixBtn.className = 'stop-run stop-fix-quick';
+          fixBtn.textContent = issue === 'only-platform' ? '➕ stop' : '➕ платф.';
+          const relationForFix = selectedGroupForGaps ?? selectedGroup();
+          if (issue === 'only-platform') {
+            const nearby = relationForFix ? nearbyStopsForPlatformGroup(relationForFix.relation, group) : [];
+            fixBtn.title = nearby.length > 0
+              ? 'Подключить к платформе ближайшую существующую stop_position #' + nearby[0].stop.node.id
+                + (nearby[0].stop.label ? ' «' + nearby[0].stop.label + '»' : '') + ' (' + Math.round(nearby[0].dist) + ' м)'
+              : 'Создать stop_position на линии маршрута и подключить к платформе';
+          } else {
+            const nearby = relationForFix ? nearbyPlatformsForStopGroup(relationForFix.relation, group) : [];
+            fixBtn.title = nearby.length > 0
+              ? 'Подключить к stop_position ближайшую существующую платформу «' + platformRefLabelForVisual(nearby[0].platform.ref) + '» (' + Math.round(nearby[0].dist) + ' м)'
+              : 'Создать платформу для stop_position';
+          }
+          fixBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const relation = relationForFix?.relation ?? data.relations.get(selectedRouteRelationId ?? -1);
+            if (relation) quickFixStopGroupIssue(relation, group, issue);
+          });
+          row.appendChild(fixBtn);
+        }
         if (point) {
           row.title = issue
             ? 'Проблемная остановка: ' + stopGroupIssueText(issue) + ' — нажмите, чтобы показать на карте'

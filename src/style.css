@@ -4711,3 +4711,7 @@ body.render-2d #buildings-3d-toggle { display: none !important; }
 /* Простой режим: только широкие дороги, фильтр маршрутов и подложка; остальные слои — в Pro */
 .common-layers-row { margin-top: 8px; }
 .common-layers-row .layer-chip { width: 100%; justify-content: center; }
+
+/* Быстрая кнопка исправления проблемной остановки в списке маршрута */
+.route-stops .row.route-stop-row .stop-fix-quick { flex: none; padding: 0 5px; font-size: 10px; line-height: 16px; color: #ffd0c0; border-color: #8a4638; }
+.route-stops .row.route-stop-row .stop-fix-quick:hover { color: #fff; border-color: #ff8a65; }
