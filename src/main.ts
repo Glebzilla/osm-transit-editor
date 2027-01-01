@@ -15799,6 +15799,120 @@ function removeSelectedObjectFromRoute(group: RouteGroup): void {
   renderStopEdit();
 }
 
+let stopRouteAddOpenFor: string | null = null;
+
+/** Добавить выбранную остановку/платформу в загруженный маршрут (по линии, с парой при необходимости). */
+function addSelectedObjectToRoute(group: RouteGroup): void {
+  const relation = data.relations.get(group.relation.id) ?? locallyModifiedRelations.get(group.relation.id);
+  if (!relation) return;
+  let stopId: number | null = null;
+  let platformRef: PlatformRef | null = null;
+  let label = '';
+  let anchor: LonLat | null = null;
+  if (selectedStop) {
+    stopId = selectedStop.node.id;
+    platformRef = selectedStop.platform ?? null;
+    label = selectedStop.label;
+    anchor = liveNodePoint(stopId) ?? [selectedStop.lon, selectedStop.lat];
+  } else if (selectedCreated) {
+    stopId = selectedCreated.tempId;
+    platformRef = selectedCreated.platform ? { type: 'node', id: selectedCreated.platform.tempId } : null;
+    label = selectedCreated.name;
+    anchor = [selectedCreated.lon, selectedCreated.lat];
+  } else if (selectedExistingPlatform) {
+    platformRef = { type: selectedExistingPlatform.type, id: selectedExistingPlatform.id };
+    stopId = pairedStopForPlatformVisual(platformRef);
+    label = selectedExistingPlatform.name;
+    anchor = [selectedExistingPlatform.lon, selectedExistingPlatform.lat];
+    const cand = platformCandidates.find((item) => item.ref.type === platformRef!.type && item.ref.id === platformRef!.id);
+    if (cand) anchor = nearestPointOnPlatformCandidate(cand, anchor);
+  }
+  if (!anchor || (!stopId && !platformRef)) return;
+  const kindWord = selectedExistingPlatform ? 'платформа' : 'остановка';
+  const hasOwn = selectedExistingPlatform && platformRef
+    ? relation.members.some((member) => member.type === platformRef!.type && member.ref === platformRef!.id && isPlatformMemberRole(member.role))
+    : stopId !== null && relation.members.some((member) => member.type === 'node' && member.ref === stopId && isStopRole(member.role));
+  if (hasOwn) {
+    const msg = 'Объект уже есть в маршруте ' + group.label;
+    setDriveStatus(msg);
+    setStatus(msg);
+    return;
+  }
+  const chain = orientedRelationChain(relation);
+  if (chain.length === 0) {
+    const msg = 'У маршрута ' + group.label + ' нет загруженной линии — добавить остановку нельзя';
+    setDriveStatus(msg);
+    setStatus(msg, 'error');
+    return;
+  }
+  const proj = projectPointOnChainDetailed(chain, anchor);
+  if (!proj || proj.dist > ROUTE_STOPS_EDIT_CORRIDOR_M) {
+    const msg = 'Остановка «' + label + '» далеко от линии маршрута ' + group.label
+      + (proj ? ' (' + Math.round(proj.dist) + ' м > ' + ROUTE_STOPS_EDIT_CORRIDOR_M + ' м)' : '')
+      + ' — добавить нельзя';
+    setDriveStatus(msg);
+    setStatus(msg, 'error');
+    return;
+  }
+  // Платформа без пары получает автоматически созданную stop_position на линии маршрута.
+  if (stopId === null && platformRef) {
+    const stopPoint: LonLat = [proj.nearest[0], proj.nearest[1]];
+    const attachWay = wayAttachInfo(proj.wayId, stopPoint);
+    const record = createAutoStopForPlatform(platformRef, label, stopPoint, attachWay);
+    if (record) {
+      stopId = record.created.tempId;
+      if (platformRef.type === 'node') {
+        const createdPlatform = createdPlatforms.find((item) => item.tempId === platformRef!.id);
+        if (createdPlatform) createdPlatform.stopId = stopId;
+      }
+    }
+  }
+  const hasStop = stopId !== null && relation.members.some((member) =>
+    member.type === 'node' && isStopRole(member.role) && member.ref === stopId);
+  const hasPlatform = !!platformRef && relation.members.some((member) =>
+    member.type === platformRef!.type && isPlatformMemberRole(member.role) && member.ref === platformRef!.id);
+  const groups = extractStopGroupsForModify(relation);
+  const existingGroup = groups.find((item) =>
+    (stopId !== null && item.stopId === stopId)
+    || (!!platformRef && item.platforms.some((member) => member.type === platformRef!.type && member.ref === platformRef!.id))) ?? null;
+  const access = existingGroup ? stopGroupAccess(existingGroup) : undefined;
+  const additions: OsmMember[] = [];
+  if (stopId !== null && !hasStop) additions.push({ type: 'node', ref: stopId, role: roleWithStopAccess('stop', access) });
+  if (platformRef && !hasPlatform) additions.push({ type: platformRef.type, ref: platformRef.id, role: roleWithStopAccess('platform', access) });
+  if (additions.length === 0) {
+    const msg = 'Объект уже есть в маршруте ' + group.label;
+    setDriveStatus(msg);
+    setStatus(msg);
+    return;
+  }
+  let next: OsmMember[];
+  if (existingGroup && additions.length === 1) {
+    const add = additions[0];
+    const addingStop = add.type === 'node' && isStopRole(add.role);
+    next = addMemberNearGroup(relation, existingGroup, add, addingStop ? 'before-platform' : 'after-stop');
+  } else {
+    const inserted = visualInsertMembers(relation, additions, anchor);
+    if (!inserted.ok) {
+      const msg = inserted.reason === 'far'
+        ? 'Остановка далеко от линии маршрута (' + Math.round(inserted.dist ?? 0) + ' м) — добавить нельзя'
+        : 'Не удалось встроить остановку в линию маршрута';
+      setDriveStatus(msg);
+      setStatus(msg, 'error');
+      return;
+    }
+    next = inserted.next;
+  }
+  editRouteRelationMembersWithAccess(relation.id, next,
+    'добавлена ' + kindWord + ' «' + label + '» в маршрут ' + group.label, { resetOldEndpoints: true });
+  const msg = (kindWord === 'платформа' ? 'Платформа «' : 'Остановка «') + label
+    + '» добавлена в маршрут ' + group.label + ' — встроена по линии, геометрия не менялась';
+  setDriveStatus(msg);
+  setStatus(msg);
+  stopRouteAddOpenFor = null;
+  refreshStopCandidates();
+  renderStopEdit();
+}
+
 /** Список маршрутов у выбранной остановки/платформы (клик — выбрать маршрут). */
 function renderStopRoutes(): void {
   const block = document.getElementById('stop-routes-block');
@@ -15837,7 +15951,6 @@ function renderStopRoutes(): void {
     empty.className = 'stop-routes-empty';
     empty.textContent = 'Среди загруженных маршрутов у этой остановки маршрутов нет';
     list.appendChild(empty);
-    return;
   }
   const selectedKindWord = selectedExistingPlatform ? 'платформу' : 'остановку';
   for (const group of groups) {
@@ -15876,6 +15989,61 @@ function renderStopRoutes(): void {
     row.append(main, remove);
     list.appendChild(row);
   }
+  // Добавление выбранной остановки/платформы в другой загруженный маршрут.
+  const targetKey = [...ids].sort().join('|');
+  const allTransit = groupRoutes([...data.relations.values()])
+    .filter((group) => TRANSIT_MODES.has(group.mode) && !groups.some((item) => item.relation.id === group.relation.id))
+    .sort((a, b) => routeCollator.compare(a.label || a.name, b.label || b.name));
+  const addWrap = document.createElement('div');
+  addWrap.className = 'stop-route-add';
+  const addToggle = document.createElement('button');
+  addToggle.type = 'button';
+  addToggle.className = 'stop-route-add-toggle';
+  const isOpen = stopRouteAddOpenFor === targetKey;
+  addToggle.textContent = isOpen ? '✕ Отмена добавления' : '➕ Добавить в маршрут';
+  addToggle.title = 'Показать загруженные маршруты, в которые ещё не входит этот объект';
+  addToggle.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    stopRouteAddOpenFor = stopRouteAddOpenFor === targetKey ? null : targetKey;
+    renderStopRoutes();
+  });
+  addWrap.appendChild(addToggle);
+  if (isOpen) {
+    const picker = document.createElement('div');
+    picker.className = 'stop-route-add-list';
+    if (allTransit.length === 0) {
+      const none = document.createElement('div');
+      none.className = 'stop-routes-empty';
+      none.textContent = 'Все загруженные маршруты уже содержат этот объект';
+      picker.appendChild(none);
+    } else {
+      for (const group of allTransit) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'stop-route-item stop-route-add-item';
+        btn.title = 'Добавить ' + selectedKindWord + ' в маршрут ' + group.label + ' по линии маршрута';
+        const dot = document.createElement('span');
+        dot.className = 'dot';
+        dot.style.setProperty('--dot', group.color);
+        const ref = document.createElement('span');
+        ref.className = 'ref';
+        ref.textContent = group.label;
+        const name = document.createElement('span');
+        name.className = 'name';
+        name.textContent = group.name;
+        btn.append(dot, ref, name);
+        btn.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          addSelectedObjectToRoute(group);
+        });
+        picker.appendChild(btn);
+      }
+    }
+    addWrap.appendChild(picker);
+  }
+  list.appendChild(addWrap);
 }
 
 function closeStopCard(): void {

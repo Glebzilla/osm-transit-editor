@@ -4715,3 +4715,10 @@ body.render-2d #buildings-3d-toggle { display: none !important; }
 /* Быстрая кнопка исправления проблемной остановки в списке маршрута */
 .route-stops .row.route-stop-row .stop-fix-quick { flex: none; padding: 0 5px; font-size: 10px; line-height: 16px; color: #ffd0c0; border-color: #8a4638; }
 .route-stops .row.route-stop-row .stop-fix-quick:hover { color: #fff; border-color: #ff8a65; }
+
+/* Добавление остановки/платформы в загруженный маршрут */
+.stop-route-add { margin-top: 5px; padding-top: 5px; border-top: 1px dashed #263246; }
+.stop-route-add-toggle { width: 100%; padding: 5px 8px; border: 1px solid #2f5f49; border-radius: 6px; background: #15281f; color: #b9f0cf; font-size: 11px; cursor: pointer; }
+.stop-route-add-toggle:hover { background: #1d3a2d; border-color: #4a9a72; color: #fff; }
+.stop-route-add-list { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; max-height: 170px; overflow-y: auto; }
+.stop-route-add-item { border-color: #243a2f; }
