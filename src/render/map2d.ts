@@ -4,6 +4,7 @@ import { distanceMeters } from '../osm/types';
 import { t } from '../i18n';
 import { TOPO_RELIEF_STYLES, type TopoReliefKind } from './topoRelief';
 import { offsetScreenLine } from './pixel2d';
+import { DEFAULT_SATELLITE_PROVIDER, satelliteProvider, type SatelliteProviderId } from '../satellite';
 
 export interface LngLat {
   lng: number;
@@ -244,6 +245,7 @@ export class Map2D {
   private anim: { start: number; duration: number; from: CameraTarget; to: CameraTarget } | null = null;
   private followed = new Set<number>();
   private basemap: 'satellite' | 'vector' | 'osm' | 'topo' = 'satellite';
+  private satelliteProviderId: SatelliteProviderId = DEFAULT_SATELLITE_PROVIDER;
   private detailStyle = { simple: false, stopsMode: false, drawing: false, vector: false, topo: false };
   private groupVisibility: Record<string, boolean> = { roads: true, addresses: true, stops: true, routes: true, foot: false };
   /** Широкие дороги (реальная ширина полотна + разметка); выкл. — исходные линии ×2. */
@@ -987,6 +989,11 @@ export class Map2D {
     if (sat) sat.visibility = mode === 'satellite' ? 'visible' : 'none';
     const osm = this.layers.get('osm-raster');
     if (osm) osm.visibility = mode === 'osm' ? 'visible' : 'none';
+    this.requestRender();
+  }
+  setSatelliteProvider(providerId: SatelliteProviderId): void {
+    if (this.satelliteProviderId === providerId) return;
+    this.satelliteProviderId = satelliteProvider(providerId).id;
     this.requestRender();
   }
   setDetailStyle(options: { simple: boolean; stopsMode: boolean; drawing?: boolean; vector: boolean; topo?: boolean }): void {
@@ -1791,8 +1798,10 @@ export class Map2D {
   }
 
   private drawRasterTiles(ctx: CanvasRenderingContext2D, ws: number, cMx: number, cMy: number): void {
-    const kind = this.basemap === 'satellite' ? 'sat' : 'osm';
-    const maxTileZoom = 19;
+    const satProvider = satelliteProvider(this.satelliteProviderId);
+    const isSat = this.basemap === 'satellite';
+    const kind = isSat ? 'sat:' + satProvider.id : 'osm';
+    const maxTileZoom = isSat ? Math.min(19, satProvider.maxZoom) : 19;
     const z = clamp(Math.floor(this.zoom), 0, maxTileZoom);
     const n = Math.pow(2, z);
     // Диапазон тайлов по четырём углам экрана (с учётом поворота)
@@ -1849,8 +1858,8 @@ export class Map2D {
       }
     };
     drawTileLayer(kind);
-    // В 2D поверх спутника рисуем прозрачные тайлы подписей Esri (страны, города, населённые пункты).
-    if (this.basemap === 'satellite') drawTileLayer('sat-labels');
+    // В 2D поверх спутника Esri рисуем прозрачные тайлы подписей Esri (страны, города, населённые пункты).
+    if (isSat && satProvider.labelsOverlay) drawTileLayer('sat-labels');
   }
 
   private ensureTile(kind: string, z: number, x: number, y: number): HTMLImageElement | null {
@@ -1862,10 +1871,11 @@ export class Map2D {
       img.decoding = 'async';
       entry = { img, state: 'loading' };
       tileCache.set(key, entry);
+      const satKind = kind.startsWith('sat:') ? satelliteProvider(kind.slice(4)) : null;
       img.onload = () => {
         if (entry) {
           // Серую заглушку Esri считаем отсутствием плитки — тогда сработает родительская.
-          const placeholder = kind === 'sat' && isGreyPlaceholderImage(img);
+          const placeholder = !!satKind?.checkPlaceholder && isGreyPlaceholderImage(img);
           entry.state = placeholder ? 'error' : 'ready';
         }
         this.requestRender();
@@ -1874,8 +1884,8 @@ export class Map2D {
         if (entry) entry.state = 'error';
         this.requestRender();
       };
-      if (kind === 'sat') {
-        img.src = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + y + '/' + x;
+      if (satKind) {
+        img.src = satKind.tileUrl(z, x, y);
       } else if (kind === 'sat-labels') {
         img.src = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/' + z + '/' + y + '/' + x;
       } else {

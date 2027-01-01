@@ -13,7 +13,7 @@ import { DRIVABLE_ROAD_HIGHWAY_CLASSES } from './roadStyle';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { fetchBBoxThroughCache, OsmAreaCache } from './osm/areaCache';
-import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, reloadBasemapTiles, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setBuildings3DHousesActive, setEsriTileHealthListener, setEsriTileIssueListener, setGroupVisibility, setNativeRoadsHidden, setReferenceStopSink, setRoadVerticesVisible, setWideRoadsMode, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
+import { applyMapDetailStyle, baseStyle, initEsriImageryProtocol, initLayers, reloadBasemapTiles, setActiveStopDomeSink, setBasemapMode, setBridgeLinesSink, setSatelliteProvider, setBuildings3DHousesActive, setEsriTileHealthListener, setEsriTileIssueListener, setGroupVisibility, setNativeRoadsHidden, setReferenceStopSink, setRoadVerticesVisible, setWideRoadsMode, showJunctionArrows, updateActiveStop, updateCurrentRoad, updateData, updateDraft, updateDraftStops, updateHoverRoad, updateNewPlatforms, updateNewStops, updateReferenceRouteStops, updateRouteDirectionArrows, updateRouteHit, updateRouteLabels, updateStart, updateStopAreas, refreshMapLanguage } from './render/layers';
 import type { Routes3DLayer } from './render/routes3d';
 import type { Bridges3DLayer } from './render/bridges3d';
 import type { Fleet3DLayer, FleetPick } from './render/fleet3d';
@@ -58,6 +58,7 @@ import { Map2D, Map2DMarker, is2DPreferred, save2DPreference } from './render/ma
 import { suggestTagKeys, suggestTagValues, TAG_KEY_SUGGESTIONS } from './tagSuggest';
 import { createPixelLayers, isLeftHandTrafficCountry } from './render/pixel2d';
 import { geofabrikTaginfoBase } from './taginfo-regions';
+import { DEFAULT_SATELLITE_PROVIDER, isSatelliteProviderId, satelliteProvider, type SatelliteProviderId } from './satellite';
 
 initI18n();
 initMapLang();
@@ -653,12 +654,18 @@ function setRptEnabled(on: boolean): void {
 // Подложка карты: спутник Esri, растровая карта OSM (tile.openstreetmap.org) или вектор из загруженных данных OSM.
 type BasemapMode = 'satellite' | 'vector' | 'osm' | 'topo';
 const BASEMAP_KEY = 'otc.basemap';
+const SATELLITE_KEY = 'otc.satellite';
 /** При отдалении (zoom меньше этого) векторная подложка автоматически уступает растровой карте OSM. */
 const VECTOR_AUTO_OFF_ZOOM = 13;
 let basemapPref: BasemapMode = 'satellite';
 try {
   const saved = localStorage.getItem(BASEMAP_KEY);
   if (saved === 'vector' || saved === 'osm' || saved === 'satellite' || saved === 'topo') basemapPref = saved;
+} catch { /* приватный режим */ }
+let satellitePref: SatelliteProviderId = DEFAULT_SATELLITE_PROVIDER;
+try {
+  const saved = localStorage.getItem(SATELLITE_KEY);
+  if (isSatelliteProviderId(saved)) satellitePref = saved;
 } catch { /* приватный режим */ }
 let basemapEffective: BasemapMode = basemapPref;
 let basemapAutoSwitched = false;
@@ -694,7 +701,7 @@ function scheduleBasemapTileRetry(): void {
       return;
     }
     basemapRetryTimer = undefined;
-    reloadBasemapTiles(map, 'satellite');
+    reloadBasemapTiles(map, 'satellite', satellitePref);
   };
   basemapRetryTimer = window.setTimeout(run, delayMs);
 }
@@ -714,9 +721,22 @@ function applyDetailStyle(): void {
 }
 function basemapHintText(mode: BasemapMode): string {
   if (mode === 'satellite') {
+    const provider = satelliteProvider(satellitePref);
+    const labels = use2D ? '' : ' Подписи © OpenFreeMap.';
+    if (provider.id === 'bing') {
+      return 'Данные © участники OpenStreetMap. Подложка © Microsoft, Bing Maps.' + labels;
+    }
+    if (provider.id === 'sentinel2') {
+      return 'Данные © участники OpenStreetMap. Подложка: Sentinel-2 cloudless © EOX IT Services GmbH (Copernicus Sentinel).' + labels;
+    }
+    if (provider.id === 'esri-clarity') {
+      return use2D
+        ? 'Данные © участники OpenStreetMap. Подложка и подписи © Esri (Clarity).'
+        : 'Данные © участники OpenStreetMap. Подложка © Esri (Clarity).' + labels;
+    }
     return use2D
       ? 'Данные © участники OpenStreetMap. Подложка и подписи © Esri.'
-      : 'Данные © участники OpenStreetMap. Подложка © Esri. Подписи © OpenFreeMap.';
+      : 'Данные © участники OpenStreetMap. Подложка © Esri.' + labels;
   }
   if (mode === 'topo') return 'Данные © участники OpenStreetMap. Стиль «Топокарта».';
   if (mode === 'vector') return 'Данные и подложка © участники OpenStreetMap. Подписи © OpenFreeMap.';
@@ -755,6 +775,12 @@ function applyBasemapUi(silent = false): void {
     button?.classList.toggle('active', active);
     button?.setAttribute('aria-pressed', String(active));
   }
+  const satRow = document.getElementById('satellite-source-row');
+  if (satRow) satRow.classList.toggle('hidden', basemapEffective !== 'satellite');
+  const satSelect = document.getElementById('satellite-source') as HTMLSelectElement | null;
+  if (satSelect) satSelect.value = satellitePref;
+  const satButton = document.getElementById('basemap-sat');
+  if (satButton) satButton.title = 'Спутниковые снимки (' + satelliteProvider(satellitePref).name + ')';
   const hint = document.getElementById('basemap-hint');
   if (hint) hint.textContent = basemapHintText(basemapEffective);
 }
@@ -770,10 +796,11 @@ function setBasemapPreference(mode: BasemapMode): void {
   // Повторный клик по активной растровой подложке — принудительно перезагрузить тайлы
   // (например, если часть квадратов не догрузилась). При включении спутника — тоже
   // перезапрашиваем плитки, чтобы не остались старые дыры после авто-переключения.
-  if (mode === 'satellite') reloadBasemapTiles(map, 'satellite');
+  if (mode === 'satellite') setSatelliteProvider(map, satellitePref);
   else if (mode === 'osm') reloadBasemapTiles(map, 'osm');
+  const satName = satelliteProvider(satellitePref).name;
   const messages: Record<BasemapMode, string> = {
-    satellite: repeated ? 'Спутниковая подложка Esri — тайлы перезагружаются' : 'Спутниковая подложка Esri',
+    satellite: repeated ? 'Спутниковая подложка ' + satName + ' — тайлы перезагружаются' : 'Спутниковая подложка: ' + satName,
     osm: repeated ? 'Растровая карта OpenStreetMap — тайлы перезагружаются' : 'Растровая карта OpenStreetMap (tile.openstreetmap.org)',
     vector: 'Векторная подложка из данных OSM',
     topo: 'Топографическая карта из данных OSM — стиль «Топокарта»',
@@ -783,6 +810,24 @@ function setBasemapPreference(mode: BasemapMode): void {
   } else {
     setStatus(messages[mode]);
   }
+}
+
+/** Переключить источник внутри активной спутниковой подложки (Esri / Clarity / Bing / Sentinel-2). */
+function setSatellitePreference(id: SatelliteProviderId): void {
+  const provider = satelliteProvider(id);
+  const changed = satellitePref !== provider.id;
+  satellitePref = provider.id;
+  try { localStorage.setItem(SATELLITE_KEY, satellitePref); } catch { /* не критично */ }
+  resetBasemapTileRetry();
+  basemapAutoSwitched = true;
+  basemapEsriFallback = false;
+  if (basemapPref !== 'satellite') {
+    setBasemapPreference('satellite');
+    return;
+  }
+  setSatelliteProvider(map, satellitePref);
+  applyBasemapUi(true);
+  setStatus('Спутниковая подложка: ' + provider.name + (changed ? ' — тайлы перезагружаются' : ''));
 }
 
 // ── Плоские фигурки: отдельные флажки «Фонари и вышки» (ЛЭП, вышки, водонапорные башни) и «Растительность» ─────
@@ -31467,10 +31512,16 @@ function bindUi(): void {
   document.getElementById('basemap-osm')?.addEventListener('click', () => setBasemapPreference('osm'));
   document.getElementById('basemap-vec')?.addEventListener('click', () => setBasemapPreference('vector'));
   document.getElementById('basemap-topo')?.addEventListener('click', () => setBasemapPreference('topo'));
+  document.getElementById('satellite-source')?.addEventListener('change', (event) => {
+    const value = (event.target as HTMLSelectElement | null)?.value;
+    if (isSatelliteProviderId(value)) setSatellitePreference(value);
+  });
+  document.getElementById('satellite-source-row')?.classList.add('hidden');
   setupFlatChips();
   map.on('zoom', () => {
     if (computeBasemapEffective() !== basemapEffective) applyBasemapUi();
   });
+  setSatelliteProvider(map, satellitePref);
   applyBasemapUi(true);
   setEsriTileHealthListener((slow) => {
     if (!slow || basemapEffective === 'vector' || basemapAutoSwitched || basemapPref === 'osm') return;
@@ -35219,6 +35270,7 @@ map.on('load', async () => {
   await hydrateLocalDraftFromIdb();
   setSeasonForLatitude(map.getCenter().lat);
   initLayers(map);
+  setSatelliteProvider(map, satellitePref);
   flatSymbols.attach();
   setActiveStopDomeSink((points) => {
     activeDomePoints = points.map((p) => ({

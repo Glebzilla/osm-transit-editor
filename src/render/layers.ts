@@ -13,6 +13,7 @@ import { CURRENT_SEASON, type Season } from '../season';
 import { samplePatternInRing } from './flatSymbols';
 import { TOPO_RELIEF_STYLES, reliefTeethSegments, topoReliefKindFromTags } from './topoRelief';
 import type { ElevatedBridgeLine, ElevatedKind } from './bridges3d';
+import { DEFAULT_SATELLITE_PROVIDER, isSatelliteProviderId, satelliteProvider, type SatelliteProviderId } from '../satellite';
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
@@ -85,12 +86,10 @@ export const PEDESTRIAN_CLASSES: Record<string, { width: number; dashed: boolean
 };
 
 /**
- * Снимки Esri: на больших зумах в части мест сервер отдаёт серую заглушку
- * «Map data not yet available». Тогда берём родительскую плитку с меньшего зума
- * и вырезаем из неё нужный кусок.
+ * Спутниковые снимки (Esri, Esri Clarity, Bing, Sentinel-2): на больших зумах
+ * провайдер может не иметь плитки или отдавать серую заглушку — тогда берём
+ * родительскую плитку с меньшего зума и вырезаем из неё нужный кусок.
  */
-const ESRI_TILE_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile';
-
 interface EsriTile {
   buf: ArrayBuffer;
   placeholder: boolean;
@@ -187,6 +186,7 @@ async function fetchEsriTileOnce(url: string): Promise<{ buf: ArrayBuffer; type:
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) return null;
+    if ((res.headers.get('x-ve-tile-info') ?? '').toLowerCase().includes('no-tile')) return null;
     const buf = await res.arrayBuffer();
     if (buf.byteLength === 0) return null;
     return { buf, type: res.headers.get('content-type') || 'image/jpeg' };
@@ -197,17 +197,19 @@ async function fetchEsriTileOnce(url: string): Promise<{ buf: ArrayBuffer; type:
   }
 }
 
-function esriTile(z: number, x: number, y: number): Promise<EsriTile | null> {
-  const key = z + '/' + x + '/' + y;
+function satelliteTile(providerId: SatelliteProviderId, z: number, x: number, y: number): Promise<EsriTile | null> {
+  const provider = satelliteProvider(providerId);
+  const key = provider.id + ':' + z + '/' + x + '/' + y;
   let pending = esriTileCache.get(key);
   if (!pending) {
     pending = (async (): Promise<EsriTile | null> => {
       const started = performance.now();
       let fetched: { buf: ArrayBuffer; type: string } | null = null;
+      const url = provider.tileUrl(z, x, y);
       // Несколько попыток с короткой паузой: одиночный обрыв/429 не должен оставлять дыру.
       for (let attempt = 0; attempt < ESRI_FETCH_ATTEMPTS; attempt++) {
         if (attempt > 0) await delay(ESRI_RETRY_DELAY_MS[attempt - 1] ?? 1200);
-        fetched = await fetchEsriTileOnce(ESRI_TILE_URL + '/' + z + '/' + y + '/' + x);
+        fetched = await fetchEsriTileOnce(url);
         if (fetched) break;
       }
       if (!fetched) {
@@ -215,8 +217,8 @@ function esriTile(z: number, x: number, y: number): Promise<EsriTile | null> {
         return null;
       }
       const { buf, type } = fetched;
-      // маленькие ответы могут быть заглушкой — проверяем по цвету
-      if (buf.byteLength <= 6000) {
+      // У Esri маленькие ответы могут быть серой заглушкой — проверяем по цвету.
+      if (provider.checkPlaceholder && buf.byteLength <= 6000) {
         let bitmap: ImageBitmap;
         try {
           bitmap = await createImageBitmap(new Blob([buf], { type }));
@@ -251,17 +253,43 @@ function esriTile(z: number, x: number, y: number): Promise<EsriTile | null> {
   return pending;
 }
 
-async function loadEsriTile(z: number, y: number, x: number): Promise<ArrayBuffer> {
+async function loadSatelliteTile(providerId: SatelliteProviderId, z: number, y: number, x: number): Promise<ArrayBuffer> {
+  const provider = satelliteProvider(providerId);
+  // Если провайдер не отдаёт плитки такого крупного зума — сразу берём родительскую
+  // плитку его максимального зума и вырезаем нужный кусок.
+  if (z > provider.maxZoom) {
+    const dz = z - provider.maxZoom;
+    const scale = 1 << dz;
+    const parentX = Math.floor(x / scale);
+    const parentY = Math.floor(y / scale);
+    const parentBuf = await loadSatelliteTile(provider.id, provider.maxZoom, parentY, parentX);
+    if (parentBuf.byteLength > 0) {
+      try {
+        const bitmap = await createImageBitmap(new Blob([parentBuf], { type: 'image/jpeg' }));
+        const crop = 256 / scale;
+        const sx = (x - parentX * scale) * crop;
+        const sy = (y - parentY * scale) * crop;
+        const { ctx, blob } = makeCanvas(256, 256);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(bitmap, sx, sy, crop, crop, 0, 0, 256, 256);
+        bitmap.close();
+        return await blob('image/jpeg');
+      } catch {
+        // пробуем обычный путь ниже
+      }
+    }
+  }
   // Запросы не привязываем к abort-сигналу конкретного тайла MapLibre: иначе
   // сдвиг/зум во время загрузки отменяет fetch и тайл остаётся пустым навсегда.
-  const own = await esriTile(z, x, y);
+  const own = await satelliteTile(provider.id, z, x, y);
   if (own && !own.placeholder) return own.buf;
   // заглушка или ошибка — ищем ближайшего предка со снимком (до 6 уровней вверх)
   for (let dz = 1; dz <= 6 && z - dz >= 0; dz++) {
     const pz = z - dz;
+    if (pz > provider.maxZoom) continue;
     const px = Math.floor(x / (1 << dz));
     const py = Math.floor(y / (1 << dz));
-    const parent = await esriTile(pz, px, py);
+    const parent = await satelliteTile(provider.id, pz, px, py);
     if (!parent || parent.placeholder) {
       parent?.bitmap?.close();
       continue;
@@ -288,17 +316,30 @@ async function loadEsriTile(z: number, y: number, x: number): Promise<ArrayBuffe
 }
 
 /** Перезагрузить растровые тайлы активной подложки (спутник/OSM), например после сбоев. */
-export function reloadBasemapTiles(map: MapLibreMap, mode: 'satellite' | 'osm'): void {
+export function reloadBasemapTiles(
+  map: MapLibreMap,
+  mode: 'satellite' | 'osm',
+  satelliteId: SatelliteProviderId = DEFAULT_SATELLITE_PROVIDER,
+): void {
   if ((map as unknown as { is2D?: boolean }).is2D) return;
   const source = map.getSource(mode) as unknown as { setTiles?: (tiles: string[]) => void } | undefined;
   if (!source || typeof source.setTiles !== 'function') return;
   const token = Date.now();
   if (mode === 'satellite') {
-    source.setTiles(['esri-fallback://tile/{z}/{y}/{x}?reload=' + token]);
+    source.setTiles(['esri-fallback://tile/' + satelliteProvider(satelliteId).id + '/{z}/{y}/{x}?reload=' + token]);
   } else {
     source.setTiles(['https://tile.openstreetmap.org/{z}/{x}/{y}.png?reload=' + token]);
   }
   map.triggerRepaint();
+}
+
+/** Переключить источник спутниковых снимков (в 3D — протокол/тайлы, в 2D — URL загрузчика). */
+export function setSatelliteProvider(map: MapLibreMap, providerId: SatelliteProviderId): void {
+  if ((map as unknown as { is2D?: boolean }).is2D) {
+    (map as unknown as { setSatelliteProvider?: (id: SatelliteProviderId) => void }).setSatelliteProvider?.(providerId);
+    return;
+  }
+  reloadBasemapTiles(map, 'satellite', providerId);
 }
 
 let esriProtocolReady = false;
@@ -310,13 +351,14 @@ export async function initEsriImageryProtocol(): Promise<void> {
   // maplibre-gl загружается лениво только в 3D-режиме (в 2D этот модуль не тянет WebGL-движок).
   const { addProtocol } = await import('maplibre-gl');
   addProtocol('esri-fallback', async (params, abortController) => {
-    const m = /esri-fallback:\/\/tile\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
+    const m = /esri-fallback:\/\/tile\/([a-z0-9-]+)\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
     if (!m) throw new Error('esri-fallback: bad tile url ' + params.url);
-    const z = Number(m[1]);
-    const y = Number(m[2]);
-    const x = Number(m[3]);
+    const providerId: SatelliteProviderId = isSatelliteProviderId(m[1]) ? m[1] : DEFAULT_SATELLITE_PROVIDER;
+    const z = Number(m[2]);
+    const y = Number(m[3]);
+    const x = Number(m[4]);
     void abortController;
-    const data = await loadEsriTile(z, y, x);
+    const data = await loadSatelliteTile(providerId, z, y, x);
     return { data };
   });
 }
@@ -328,10 +370,10 @@ export function baseStyle(): StyleSpecification {
     sources: {
       satellite: {
         type: 'raster',
-        tiles: ['esri-fallback://tile/{z}/{y}/{x}'],
+        tiles: ['esri-fallback://tile/esri/{z}/{y}/{x}'],
         tileSize: 256,
         maxzoom: 19,
-        attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+        attribution: satelliteProvider(DEFAULT_SATELLITE_PROVIDER).attribution,
       },
       'osm-raster': {
         type: 'raster',
