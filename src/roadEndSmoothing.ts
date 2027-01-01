@@ -113,7 +113,7 @@ export function computeRoadEndAdjustments(data: OsmData): Map<number, RoadEndAdj
     refs: EndRef[],
     refDirX: number,
     refDirY: number,
-    totalWidth: number,
+    refWidthM: number,
     kx: number,
     ky: number,
   ): void => {
@@ -124,11 +124,34 @@ export function computeRoadEndAdjustments(data: OsmData): Map<number, RoadEndAdj
       ref,
       lateral: (ref.nearPoint[0] - node[0]) * kx * rx + (ref.nearPoint[1] - node[1]) * ky * ry,
     })).sort((a, b) => a.lateral - b.lateral);
-    let prefix = 0;
-    for (const { ref } of sorted) {
-      const centerOffset = -totalWidth / 2 + prefix + ref.widthM / 2;
-      prefix += ref.widthM;
-      shiftEndpoint(ref, node, rx * centerOffset, ry * centerOffset, kx, ky);
+    const widths = sorted.map((item) => item.ref.widthM);
+    const totalWidth = widths.reduce((s, w) => s + w, 0);
+    const centers: number[] = new Array(sorted.length).fill(0);
+    if (sorted.length === 2) {
+      // Края двух потоков выравниваются по краям опорной дороги; если сумма
+      // шире опорной (4 → 3+2), внутренние полосы перекрываются на разницу.
+      centers[0] = -refWidthM / 2 + widths[0] / 2;
+      centers[1] = refWidthM / 2 - widths[1] / 2;
+    } else if (totalWidth >= refWidthM) {
+      centers[0] = -refWidthM / 2 + widths[0] / 2;
+      centers[sorted.length - 1] = refWidthM / 2 - widths[sorted.length - 1] / 2;
+      let cum = widths[0];
+      for (let i = 1; i < sorted.length - 1; i++) {
+        const t = totalWidth > widths[0] + widths[sorted.length - 1]
+          ? (cum - widths[0] / 2) / (totalWidth - widths[0] / 2 - widths[sorted.length - 1] / 2)
+          : i / (sorted.length - 1);
+        centers[i] = centers[0] + (centers[sorted.length - 1] - centers[0]) * t;
+        cum += widths[i];
+      }
+    } else {
+      let prefix = -totalWidth / 2;
+      for (let i = 0; i < sorted.length; i++) {
+        centers[i] = prefix + widths[i] / 2;
+        prefix += widths[i];
+      }
+    }
+    for (let i = 0; i < sorted.length; i++) {
+      shiftEndpoint(sorted[i].ref, node, rx * centers[i], ry * centers[i], kx, ky);
     }
   };
 
@@ -143,19 +166,23 @@ export function computeRoadEndAdjustments(data: OsmData): Map<number, RoadEndAdj
       const sumLanes = ends.incoming.reduce((s, r) => s + r.lanes, 0);
       const totalWidth = ends.incoming.reduce((s, r) => s + r.widthM, 0);
       const aligned = ends.incoming.every((r) => r.dirX * out.dirX + r.dirY * out.dirY > 0.1);
-      const widthOk = Math.abs(totalWidth - out.widthM) <= Math.max(2, out.widthM * 0.35);
-      if (aligned && sumLanes === out.lanes && widthOk) {
-        assignSlots(node, ends.incoming, out.dirX, out.dirY, totalWidth, kx, ky);
+      const overlapLanes = sumLanes - out.lanes;
+      const laneW = out.widthM / Math.max(1, out.lanes);
+      const widthOk = totalWidth >= out.widthM * 0.65 && totalWidth <= out.widthM + laneW * 2.1 + 1;
+      if (aligned && overlapLanes >= 0 && overlapLanes <= 2 && widthOk) {
+        assignSlots(node, ends.incoming, out.dirX, out.dirY, out.widthM, kx, ky);
       }
     } else if (ends.incoming.length === 1 && ends.outgoing.length >= 2) {
       const inc = ends.incoming[0];
       const sumLanes = ends.outgoing.reduce((s, r) => s + r.lanes, 0);
       const totalWidth = ends.outgoing.reduce((s, r) => s + r.widthM, 0);
       const aligned = ends.outgoing.every((r) => inc.dirX * r.dirX + inc.dirY * r.dirY > 0.1);
-      const widthOk = Math.abs(totalWidth - inc.widthM) <= Math.max(2, inc.widthM * 0.35);
-      if (aligned && sumLanes === inc.lanes && widthOk) {
-        // Для разделения слоты outgoing считаем относительно направления входящего потока.
-        assignSlots(node, ends.outgoing, inc.dirX, inc.dirY, totalWidth, kx, ky);
+      const overlapLanes = sumLanes - inc.lanes;
+      const laneW = inc.widthM / Math.max(1, inc.lanes);
+      const widthOk = totalWidth >= inc.widthM * 0.65 && totalWidth <= inc.widthM + laneW * 2.1 + 1;
+      if (aligned && overlapLanes >= 0 && overlapLanes <= 2 && widthOk) {
+        // Для разделения слоты outgoing выравниваем по краям входящего потока.
+        assignSlots(node, ends.outgoing, inc.dirX, inc.dirY, inc.widthM, kx, ky);
       }
     }
   }
