@@ -7074,11 +7074,12 @@ function relocateNodeToOtherWay(
   const targetWayId = hit?.wayId ?? null;
   const targetWay = targetWayId !== null ? data.ways.get(targetWayId) : undefined;
   if (options?.requireAttached && (!targetWay || targetWayId === null)) return null;
-  // Если точка уходит из way (на другую линию или вне линии), старая линия должна
-  // сохранить геометрию: в старом месте остаётся обычная безымянная вершина.
-  const reinsertsIntoTargetOldWay = !options?.forbidAttach && targetWayId !== null
-    && oldWays.some((way) => way.id === targetWayId);
-  const needsReplacement = oldWays.some((way) => !(reinsertsIntoTargetOldWay && way.id === targetWayId));
+  // Если точка уходит из way (на другую линию, вне линии или в другое место той же линии),
+  // КАЖДАЯ старая линия должна сохранить геометрию: в старом месте остаётся обычная
+  // безымянная вершина. Раньше для target-way, совпадавшего со старым way, замену не
+  // ставили — при извлечении stop_position на стыке двух way геометрия target-way теряла
+  // старую вершину и между way возникал разрыв (дорога «рвалась»).
+  const needsReplacement = oldWays.length > 0;
   const replacementId = needsReplacement ? nextRoadNodeId-- : null;
   const replacementNode: OsmNode | null = replacementId !== null
     ? {
@@ -7120,9 +7121,8 @@ function relocateNodeToOtherWay(
 
   const nextWayNodes = new Map<number, number[]>();
   for (const way of oldWays) {
-    const preserveGeometry = !(reinsertsIntoTargetOldWay && way.id === targetWayId);
     const next = way.nodes
-      .map((nodeId) => (nodeId === id && preserveGeometry && replacementId !== null ? replacementId : nodeId))
+      .map((nodeId) => (nodeId === id && replacementId !== null ? replacementId : nodeId))
       .filter((nodeId) => nodeId !== id);
     nextWayNodes.set(way.id, next);
   }
