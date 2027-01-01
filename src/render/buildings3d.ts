@@ -373,20 +373,44 @@ export class Buildings3DLayer implements CustomLayerInterface {
       }
       records.push({ id: rel.id, tags, shapes });
     }
-    // Если у здания есть детальные building:part внутри контура, сам общий контур
-    // не рисуем: иначе в 3D одновременно видны и весь объём-контур, и его части.
-    const partPoints: LonLat[] = [];
+    // building:part внутри контура: если части покрывают большую часть здания, общий
+    // контур не рисуем (иначе двойные стены/призрачный объём). Если же части есть только
+    // у крыла/пристройки (меньше половины площади), общий контур нужен — иначе основная
+    // часть здания без building:part просто исчезает.
+    const ringAreaM2 = (ring: LonLat[]): number => {
+      if (ring.length < 4) return 0;
+      let s = 0;
+      let latSum = 0;
+      for (let i = 0; i < ring.length - 1; i++) {
+        s += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
+        latSum += ring[i][1];
+      }
+      const lat = latSum / Math.max(1, ring.length - 1);
+      const kx = 111320 * Math.max(0.05, Math.cos(lat * Math.PI / 180));
+      const ky = 110540;
+      return Math.abs(s / 2) * kx * ky;
+    };
+    const partShapes: Array<{ pt: LonLat; area: number }> = [];
     for (const rec of records) {
       if (!rec.tags['building:part']) continue;
       for (const shape of rec.shapes) {
         const center = ringCenter(shape.outer);
-        partPoints.push(center ?? shape.outer[0]);
+        partShapes.push({ pt: center ?? shape.outer[0], area: ringAreaM2(shape.outer) });
       }
     }
-    if (partPoints.length > 0) {
+    if (partShapes.length > 0) {
       const filteredRecords = records.filter((rec) => {
         if (rec.tags['building:part']) return true;
-        return !rec.shapes.some((shape) => partPoints.some((pt) => pointInRing(pt[0], pt[1], shape.outer)));
+        let baseArea = 0;
+        let coveredArea = 0;
+        for (const shape of rec.shapes) {
+          baseArea += ringAreaM2(shape.outer);
+          for (const part of partShapes) {
+            if (pointInRing(part.pt[0], part.pt[1], shape.outer)) coveredArea += part.area;
+          }
+        }
+        // Части покрывают большую часть контура — это разбивка всего здания на части.
+        return baseArea > 0 && coveredArea < baseArea * 0.5;
       });
       records.length = 0;
       records.push(...filteredRecords);
