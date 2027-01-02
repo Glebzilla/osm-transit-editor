@@ -7761,10 +7761,16 @@ function routeStopEntries(relation: OsmRelation): Array<{ groupIndex: number; no
   groups.forEach((item, groupIndex) => {
     if (item.stopId === null) return;
     const stopId = item.stopId;
+    const stopTags = editedNodes.get(stopId) ?? data.nodes.get(stopId)?.tags;
+    let label = stopLabelForModify(stopId);
+    if (!(stopTags?.name ?? '').trim() && !(stopTags?.ref ?? '').trim()) {
+      const platformLabel = item.platforms.map((platform) => memberDisplayNameForModify(platform)).find((name) => !!name.trim());
+      if (platformLabel) label = platformLabel;
+    }
     out.push({
       groupIndex,
       nodeId: stopId,
-      label: stopLabelForModify(stopId),
+      label,
       point: liveNodePoint(stopId),
     });
   });
@@ -10156,6 +10162,122 @@ function applyRouteNameToRelation(relationId: number, name: string, from: string
   };
   apply(afterTags);
   pushHistory('название маршрута', () => apply(beforeTags), () => apply(afterTags));
+}
+
+const ROUTE_NAME_LANG_RE = /^name:([a-z]{2,3}(?:-[a-z0-9]+)?)$/i;
+let routeRenameRelationId: number | null = null;
+
+function applyRouteRenamedTagsToRelation(relationId: number, afterTags: Record<string, string>, historyLabel: string): boolean {
+  const relation = data.relations.get(relationId);
+  if (!relation) return false;
+  const beforeTags = { ...relation.tags };
+  if (JSON.stringify(beforeTags) === JSON.stringify(afterTags)) return false;
+  const apply = (tags: Record<string, string>): void => {
+    const rel = data.relations.get(relationId);
+    if (!rel) return;
+    rel.tags = { ...tags };
+    locallyModifiedRelations.set(relationId, rel);
+    if (editedRelations.has(relationId)) editedRelations.set(relationId, { ...tags });
+    updatePendingRouteXmlForRelation(rel);
+    const updatedGroup = allRouteGroups().find((group) => group.relation.id === relationId);
+    if (updatedGroup) {
+      if (selectedRouteKey) selectedRouteKey = updatedGroup.key;
+      if (routeStopsEdit && routeStopsEdit.relationId === relationId) routeStopsEdit.groupKey = updatedGroup.key;
+    }
+    syncRouteTagsView();
+    render();
+    updateRoutePanel();
+    updateMasterDock();
+    updateExportButton();
+    scheduleLocalDraftSave();
+  };
+  apply(afterTags);
+  pushHistory(historyLabel, () => apply(beforeTags), () => apply(afterTags));
+  return true;
+}
+
+function addRouteRenameLangRow(lang: string, value: string): HTMLDivElement {
+  const box = document.getElementById('route-rename-i18n');
+  const row = document.createElement('div');
+  row.className = 'route-rename-i18n-row';
+  const langInput = document.createElement('input');
+  langInput.type = 'text';
+  langInput.className = 'route-rename-lang';
+  langInput.value = lang;
+  langInput.maxLength = 12;
+  langInput.setAttribute('list', 'alt-lang-list');
+  langInput.title = 'Код языка (be, ru, en, …)';
+  langInput.setAttribute('aria-label', 'Язык названия');
+  const valueInput = document.createElement('input');
+  valueInput.type = 'text';
+  valueInput.className = 'route-rename-value';
+  valueInput.value = value;
+  valueInput.autocomplete = 'off';
+  valueInput.spellcheck = false;
+  valueInput.placeholder = 'Название на этом языке';
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'route-rename-remove';
+  remove.textContent = '✕';
+  remove.title = 'Убрать название на этом языке';
+  remove.addEventListener('click', () => row.remove());
+  row.append(langInput, valueInput, remove);
+  if (box) box.appendChild(row);
+  return row;
+}
+
+function openRouteRenameModal(relationId: number): void {
+  if (driving || routeModification || routeRedraw) return;
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  routeRenameRelationId = relationId;
+  const nameInput = document.getElementById('route-rename-name') as HTMLInputElement | null;
+  if (nameInput) nameInput.value = relation.tags.name ?? '';
+  const box = document.getElementById('route-rename-i18n');
+  if (box) {
+    box.textContent = '';
+    const langKeys = Object.keys(relation.tags)
+      .filter((key) => ROUTE_NAME_LANG_RE.test(key) && (relation.tags[key] ?? '').trim())
+      .sort((a, b) => a.localeCompare(b));
+    for (const key of langKeys) {
+      const lang = ROUTE_NAME_LANG_RE.exec(key)?.[1] ?? key.slice(5);
+      addRouteRenameLangRow(lang, relation.tags[key]);
+    }
+  }
+  document.getElementById('route-rename-modal')?.classList.remove('hidden');
+  nameInput?.focus();
+  nameInput?.select();
+}
+
+function closeRouteRenameModal(): void {
+  routeRenameRelationId = null;
+  document.getElementById('route-rename-modal')?.classList.add('hidden');
+}
+
+function applyRouteRenameModal(): void {
+  const relationId = routeRenameRelationId;
+  if (relationId === null) return;
+  const relation = data.relations.get(relationId);
+  if (!relation) { closeRouteRenameModal(); return; }
+  const tags: Record<string, string> = { ...relation.tags };
+  const nameInput = document.getElementById('route-rename-name') as HTMLInputElement | null;
+  const mainName = (nameInput?.value ?? '').trim();
+  if (mainName) tags.name = mainName;
+  else delete tags.name;
+  for (const key of Object.keys(tags)) {
+    if (ROUTE_NAME_LANG_RE.test(key)) delete tags[key];
+  }
+  const box = document.getElementById('route-rename-i18n');
+  box?.querySelectorAll<HTMLDivElement>('.route-rename-i18n-row').forEach((row) => {
+    const langInput = row.querySelector<HTMLInputElement>('.route-rename-lang');
+    const valueInput = row.querySelector<HTMLInputElement>('.route-rename-value');
+    const lang = normalizeLangCode(langInput?.value ?? '');
+    const value = (valueInput?.value ?? '').trim();
+    if (lang && value) tags['name:' + lang] = value;
+  });
+  closeRouteRenameModal();
+  const changed = applyRouteRenamedTagsToRelation(relationId, tags, 'название маршрута');
+  setStatus(changed ? 'Название маршрута обновлено' : 'Название маршрута не изменилось');
 }
 
 function closeRouteNameModal(useSelection: boolean): void {
@@ -13187,6 +13309,18 @@ function updateRoutePanel(): void {
         }
       }
       meta.appendChild(row);
+    }
+    if (!driving && !routeModification && !routeRedraw) {
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'link-btn route-rename-btn';
+      renameBtn.textContent = '✏️ Изменить название';
+      renameBtn.title = 'Изменить name и названия на других языках (name:be, name:ru, …)';
+      renameBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openRouteRenameModal(selected.relation.id);
+      });
+      meta.appendChild(renameBtn);
     }
     {
       // Кнопка запуска просмотра для любого маршрута: у ОТ без stop_position
@@ -32031,6 +32165,25 @@ function bindUi(): void {
   });
   document.getElementById('route-name-apply')?.addEventListener('click', () => closeRouteNameModal(true));
   document.getElementById('route-name-cancel')?.addEventListener('click', () => closeRouteNameModal(false));
+  document.getElementById('route-rename-apply')?.addEventListener('click', () => applyRouteRenameModal());
+  document.getElementById('route-rename-cancel')?.addEventListener('click', () => closeRouteRenameModal());
+  document.getElementById('route-rename-modal')?.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeRouteRenameModal();
+  });
+  document.getElementById('route-rename-add-lang')?.addEventListener('click', () => {
+    const box = document.getElementById('route-rename-i18n');
+    const used = new Set(Array.from(box?.querySelectorAll<HTMLInputElement>('.route-rename-lang') ?? [])
+      .map((input) => normalizeLangCode(input.value)));
+    const lang = COMMON_ALT_LANGS.find((code) => !used.has(code)) ?? 'en';
+    const row = addRouteRenameLangRow(lang, '');
+    row.querySelector<HTMLInputElement>('.route-rename-value')?.focus();
+  });
+  document.getElementById('route-rename-name')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); applyRouteRenameModal(); }
+  });
+  document.getElementById('route-rename-modal')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); closeRouteRenameModal(); }
+  });
   document.getElementById('route-name-modal')?.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) closeRouteNameModal(false);
   });
