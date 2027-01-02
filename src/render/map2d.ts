@@ -1421,10 +1421,13 @@ export class Map2D {
     if (footVisible) {
       const feats = visibleFeatures('pedestrian');
       for (const level of [-2, -1, 0, 1, 2]) {
+        const tunnel = level < 0;
         for (const f of feats) {
           const props = (f.properties ?? {}) as { level?: number; width?: number; dashed?: number; class?: string };
           if ((props.level ?? 0) !== level) continue;
           const width = Math.max(1, Number(props.width ?? 1.2));
+          ctx.save();
+          if (tunnel) ctx.globalAlpha = topoStyle ? 0.45 : 0.4;
           ctx.beginPath();
           tracePath(featureCoordinates(f.geometry), false);
           if (props.dashed) ctx.setLineDash([4, 3]); else ctx.setLineDash([]);
@@ -1437,6 +1440,7 @@ export class Map2D {
           ctx.lineWidth = width;
           ctx.stroke();
           ctx.setLineDash([]);
+          ctx.restore();
         }
       }
     }
@@ -1472,6 +1476,7 @@ export class Map2D {
       // а на одном уровне рельсы ложатся поверх полотна дороги.
       const railFeats = roadsVisible && this.sourceVisibleByLayer('rail') ? visibleFeatures('rail') : [];
       const drawRoadsLevel = (level: number): void => {
+        const tunnel = level < 0;
         for (const pass of ['casing', 'fill'] as const) {
           for (const f of feats) {
             const props = (f.properties ?? {}) as { level?: number; width?: number; w18?: number; class?: string };
@@ -1486,38 +1491,46 @@ export class Map2D {
             // выглядят как раньше; zoom-18 давал вдвое шире и гигантские обочины.
             const realFill = w18 > 0 ? w18 * Math.pow(2, this.zoom - 19) : 0;
             const fillWidth = wide ? Math.max(0.7, realFill > 0 ? realFill : origFill) : origFill * 2;
+            ctx.save();
+            if (tunnel) ctx.globalAlpha = topoStyle ? 0.55 : 0.5;
             ctx.beginPath();
             tracePath(featureCoordinates(f.geometry), false);
             if (pass === 'casing') {
               ctx.setLineDash([]);
               if (topoStyle) {
-                ctx.strokeStyle = '#3d3126';
+                ctx.strokeStyle = tunnel ? '#b8ad9b' : '#3d3126';
                 ctx.lineWidth = fillWidth + (wide ? 1.4 : 1.6);
                 ctx.stroke();
               } else if (wide) {
-                ctx.strokeStyle = '#101216';
+                ctx.strokeStyle = tunnel ? '#aab5c6' : '#101216';
                 ctx.lineWidth = fillWidth + 2.2;
                 ctx.stroke();
               } else {
-                ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+                ctx.strokeStyle = tunnel ? 'rgba(170,181,198,0.85)' : 'rgba(255,255,255,0.9)';
                 ctx.lineWidth = fillWidth + 3.5;
                 ctx.stroke();
-                ctx.strokeStyle = 'rgba(158,148,134,0.85)';
+                ctx.strokeStyle = tunnel ? 'rgba(170,181,198,0.45)' : 'rgba(158,148,134,0.85)';
                 ctx.lineWidth = fillWidth + 1.4;
                 ctx.stroke();
               }
             } else {
-              ctx.strokeStyle = roadFill[cls] ?? (wide && !topoStyle ? '#33373c' : '#ffffff');
+              ctx.strokeStyle = tunnel
+                ? (topoStyle ? '#d8cfbd' : (wide ? '#6f7a8c' : '#8a96a8'))
+                : (roadFill[cls] ?? (wide && !topoStyle ? '#33373c' : '#ffffff'));
               ctx.lineWidth = fillWidth;
               ctx.stroke();
             }
+            ctx.restore();
           }
         }
       };
       const drawRailLevel = (level: number): void => {
+        const tunnel = level < 0;
         for (const f of railFeats) {
           const props = (f.properties ?? {}) as { level?: number };
           if ((props.level ?? 0) !== level) continue;
+          ctx.save();
+          if (tunnel) ctx.globalAlpha = 0.45;
           ctx.beginPath();
           tracePath(featureCoordinates(f.geometry), false);
           ctx.setLineDash([]);
@@ -1529,6 +1542,7 @@ export class Map2D {
           ctx.lineWidth = topoStyle ? 2.4 : 2.2;
           ctx.stroke();
           ctx.setLineDash([]);
+          ctx.restore();
         }
       };
       for (const level of [-2, -1, 0, 1, 2]) {

@@ -1,6 +1,6 @@
 import type { Feature, LineString, MultiLineString } from 'geojson';
 import type { LonLat, OsmData, OsmNode, OsmWay } from './osm/types';
-import { DRIVABLE_ROAD_HIGHWAY_CLASSES, roadOnewayDirection, roadProfileForWay, type RoadProfile } from './roadStyle';
+import { DRIVABLE_ROAD_HIGHWAY_CLASSES, isUndergroundRoadTags, roadOnewayDirection, roadProfileForWay, type RoadProfile } from './roadStyle';
 import { offsetLineLonLat } from './osm/geo';
 import { computeRoadEndAdjustments, roadRenderCoords, type RoadEndAdjustment } from './roadEndSmoothing';
 
@@ -21,6 +21,12 @@ const ARROW_BEFORE_NODE_M = 16;
 /** Минимальный запас до узла и до начала way, м. */
 const ARROW_NODE_CLEARANCE_M = 0.6;
 const ARROW_ROWS_MIN_GAP_M = ARROW_LENGTH_M + 1.2;
+/** Зазор от стрелки до стоп-линии/зебры, м. */
+const ARROW_OBSTACLE_GAP_M = 0.8;
+/** Длина полосы зебры вдоль хода движения (как в signals3d). */
+const ZEBRA_CROSSING_LENGTH_M = 3.8;
+/** Стоп-линия светофора перед узлом, м (как в signals3d). */
+const STOP_LINE_BEFORE_NODE_M = 1.8;
 
 const NORMALIZE_TURN: Record<string, string> = {
   left: 'left', sharp_left: 'sharp_left', slight_left: 'slight_left', slide_left: 'slight_left',
@@ -311,7 +317,7 @@ export function arrowPathsForTokens(tokens: string[], leftHandTraffic = false): 
 
 function isArrowRoad(way: OsmWay): boolean {
   const hw = (way.tags.highway ?? '').trim().toLowerCase();
-  return DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw) && hw !== 'service';
+  return DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw) && hw !== 'service' && !isUndergroundRoadTags(way.tags);
 }
 
 function hasTurnTags(tags: Record<string, string>): boolean {
@@ -406,6 +412,70 @@ function buildWayGeometry(way: OsmWay, data: OsmData, adjustments?: Map<number, 
   const total = cum[cum.length - 1];
   if (total <= 0.01) return null;
   return { nodes, cum, total, kx, ky };
+}
+
+interface ArrowObstacle { a: number; b: number; }
+
+function isZebraCrossingNodeTags(tags: Record<string, string>): boolean {
+  const markings = (tags['crossing:markings'] ?? '').trim().toLowerCase();
+  if (markings) return markings !== 'no' && markings !== 'none';
+  const crossing = (tags.crossing ?? '').trim().toLowerCase();
+  return crossing !== 'unmarked' && crossing !== 'no';
+}
+
+/** Интервалы вдоль way, занятые стоп-линиями светофоров и зебрами переходов. */
+function arrowObstaclesFor(geom: WayGeometry, laneDir: 1 | -1): ArrowObstacle[] {
+  const out: ArrowObstacle[] = [];
+  for (let i = 0; i < geom.nodes.length; i++) {
+    const tags = geom.nodes[i].tags ?? {};
+    const highway = (tags.highway ?? '').trim().toLowerCase();
+    const s = geom.cum[i];
+    if (highway === 'traffic_signals') {
+      const center = s - laneDir * STOP_LINE_BEFORE_NODE_M;
+      out.push({ a: center - 0.6, b: center + 0.6 });
+    }
+    if (highway === 'crossing' && isZebraCrossingNodeTags(tags)) {
+      const half = ZEBRA_CROSSING_LENGTH_M / 2 + 0.2;
+      out.push({ a: s - half, b: s + half });
+    }
+  }
+  return out;
+}
+
+/**
+ * Подобрать центр стрелки так, чтобы она не накладывалась на стоп-линии и зебры
+ * и по возможности оставалась до них (выше по ходу движения). null — места нет.
+ */
+function placeArrowCenterAvoidingObstacles(
+  baseCenter: number,
+  laneDir: 1 | -1,
+  trigS: number,
+  geom: WayGeometry,
+  obstacles: ArrowObstacle[],
+): number | null {
+  const half = ARROW_HALF_LENGTH_M;
+  let center = baseCenter;
+  if (laneDir === 1) {
+    let maxCenter = baseCenter;
+    for (const ob of obstacles) {
+      if (ob.a >= trigS + 0.5) continue;
+      if (trigS - ob.b > 32) continue;
+      maxCenter = Math.min(maxCenter, ob.a - ARROW_OBSTACLE_GAP_M - half);
+    }
+    center = maxCenter;
+    if (center + half > trigS - ARROW_NODE_CLEARANCE_M) return null;
+  } else {
+    let minCenter = baseCenter;
+    for (const ob of obstacles) {
+      if (ob.b <= trigS - 0.5) continue;
+      if (ob.a - trigS > 32) continue;
+      minCenter = Math.max(minCenter, ob.b + ARROW_OBSTACLE_GAP_M + half);
+    }
+    center = minCenter;
+    if (center - half < trigS + ARROW_NODE_CLEARANCE_M) return null;
+  }
+  if (center - half < 0.15 || center + half > geom.total - 0.15) return null;
+  return center;
 }
 
 /** Точка и единичное направление (вперёд по возрастанию индекса) на расстоянии s от начала way. */
@@ -570,6 +640,10 @@ export function buildTurnLaneArrows(
       if (isSignal || isCross) triggerNodes.push(i);
     }
     if (triggerNodes.length === 0) continue;
+    const obstaclesByDir = {
+      1: arrowObstaclesFor(geom, 1),
+      '-1': arrowObstaclesFor(geom, -1),
+    } as const;
     for (const plan of plans) {
       const laneDir = plan.laneDir;
       const placedS: number[] = [];
@@ -579,7 +653,9 @@ export function buildTurnLaneArrows(
         const approachLen = laneDir === 1 ? trigS : geom.total - trigS;
         if (approachLen < ARROW_LENGTH_M + 0.5) continue;
         const back = Math.min(ARROW_BEFORE_NODE_M, approachLen - ARROW_HALF_LENGTH_M - ARROW_NODE_CLEARANCE_M);
-        const centerS = laneDir === 1 ? trigS - back : trigS + back;
+        const baseCenter = laneDir === 1 ? trigS - back : trigS + back;
+        const centerS = placeArrowCenterAvoidingObstacles(baseCenter, laneDir, trigS, geom, obstaclesByDir[laneDir]);
+        if (centerS === null) continue;
         if (placedS.some((s) => Math.abs(s - centerS) < ARROW_ROWS_MIN_GAP_M)) continue;
         const arrows = fitArrowRails(geom, centerS, laneDir, plan.turns, profile, leftHand, way.id);
         if (!arrows) continue;
@@ -598,6 +674,7 @@ export function buildTurnLaneArrows(
       if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw)) continue;
       // На обычных дорогах с turn:lanes не дублируем; на service рестрикшен рисуем независимо.
       if (hw !== 'service' && hasTurnTags(way.tags)) continue;
+      if (isUndergroundRoadTags(way.tags)) continue;
       const profile = roadProfileForWay(way.tags);
       if (!(profile.widthM > 0) || !(profile.laneWidthM > 0)) continue;
       const geom = buildWayGeometry(way, data, roadEndAdjustments);
@@ -616,7 +693,9 @@ export function buildTurnLaneArrows(
         const approachLen = laneDir === 1 ? trigS : geom.total - trigS;
         if (approachLen < ARROW_LENGTH_M + 0.5) continue;
         const back = Math.min(ARROW_BEFORE_NODE_M, approachLen - ARROW_HALF_LENGTH_M - ARROW_NODE_CLEARANCE_M);
-        const centerS = laneDir === 1 ? trigS - back : trigS + back;
+        const baseCenter = laneDir === 1 ? trigS - back : trigS + back;
+        const centerS = placeArrowCenterAvoidingObstacles(baseCenter, laneDir, trigS, geom, arrowObstaclesFor(geom, laneDir));
+        if (centerS === null) continue;
         let laneCount = 1;
         if (oneway !== 0) laneCount = Math.max(1, profile.lanes);
         else laneCount = Math.max(1, laneDir === 1 ? profile.lanesForward : profile.lanesBackward);
@@ -811,6 +890,7 @@ function forEachRoadWay(
     const hw = (way.tags.highway ?? '').trim().toLowerCase();
     if (!DRIVABLE_ROAD_HIGHWAY_CLASSES.has(hw) || (skipService && hw === 'service')) continue;
     if (skip?.has(way.id)) continue;
+    if (isUndergroundRoadTags(way.tags)) continue;
     const profile = roadProfileForWay(way.tags);
     if (!(profile.widthM > 0)) continue;
     const geom = buildWayGeometry(way, data, roadEndAdjustments);

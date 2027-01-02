@@ -54,6 +54,22 @@ const RANKS: Record<string, number> = {
   motorway: 6,
 };
 
+/** Подземный/тоннельный/крытый участок дороги: рисуется бледнее обычных дорог. */
+export function isUndergroundRoadTags(tags: Record<string, string> | undefined | null): boolean {
+  if (!tags) return false;
+  const rawLayer = (tags.layer ?? '').trim().replace(',', '.');
+  if (rawLayer !== '' && Number.isFinite(Number(rawLayer)) && Number(rawLayer) < 0) return true;
+  const tunnel = (tags.tunnel ?? '').trim().toLowerCase();
+  if (tunnel && tunnel !== 'no') return true;
+  const covered = (tags.covered ?? '').trim().toLowerCase();
+  if (covered === 'yes' || covered === 'true' || covered === '1') return true;
+  const indoor = (tags.indoor ?? '').trim().toLowerCase();
+  if (indoor === 'yes' || indoor === 'room' || indoor === 'corridor' || indoor === 'area') return true;
+  const location = (tags.location ?? '').trim().toLowerCase();
+  if (location === 'underground' || location === 'indoor') return true;
+  return false;
+}
+
 /** Направление oneway: +1 вдоль way, -1 против, 0 двусторонняя. */
 export function roadOnewayDirection(tags: Record<string, string>): -1 | 0 | 1 {
   const raw = (tags.oneway ?? '').trim().toLowerCase();

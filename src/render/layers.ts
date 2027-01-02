@@ -4,7 +4,7 @@ import type { OsmData, OsmWay, LonLat } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
 import type { TurnOption } from '../route/graph';
 import { isClosed, offsetLineLonLat, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
-import { pixelsPerMeterAtZoom18, roadProfileForWay } from '../roadStyle';
+import { isUndergroundRoadTags, pixelsPerMeterAtZoom18, roadProfileForWay } from '../roadStyle';
 import { computeRoadEndAdjustments, roadRenderCoords } from '../roadEndSmoothing';
 import { buildRoadMarkings, buildTurnLaneArrows } from '../laneMarkings';
 import { getMapLang, localizedName, mapText } from '../maplang';
@@ -409,14 +409,15 @@ function cleanStreetName(value: string): string {
 
 /** Уровень OSM layer (с учётом bridge/tunnel, если тег не задан), ограниченный -2…2. */
 function osmLayerLevel(tags: Record<string, string>): number {
+  const underground = isUndergroundRoadTags(tags);
   const raw = (tags.layer ?? '').trim().replace(',', '.');
   if (raw !== '' && Number.isFinite(Number(raw))) {
-    return Math.max(-2, Math.min(2, Math.round(Number(raw))));
+    const level = Math.max(-2, Math.min(2, Math.round(Number(raw))));
+    return underground && level >= 0 ? -1 : level;
   }
+  if (underground) return -1;
   const bridge = (tags.bridge ?? '').trim().toLowerCase();
   if (bridge && bridge !== 'no') return 1;
-  const tunnel = (tags.tunnel ?? '').trim().toLowerCase();
-  if (tunnel && tunnel !== 'no') return -1;
   return 0;
 }
 
@@ -606,6 +607,8 @@ const DARK_PEDESTRIAN_COLOR = ['match', ['get', 'class'],
   'track', '#d8c08f',
   'corridor', '#d7dfe9',
   '#b8c4d4'] as unknown as any;
+const DARK_TUNNEL_ROAD_COLOR = '#6f7a8c';
+const TOPO_TUNNEL_ROAD_COLOR = '#d8cfbd';
 const TOPO_ROAD_COLOR = ['match', ['get', 'class'],
   'motorway', '#f2b265', 'trunk', '#f2b265', 'motorway_link', '#f4bd7c', 'trunk_link', '#f4bd7c',
   'primary', '#f4c17a', 'primary_link', '#f4c17a',
@@ -794,32 +797,33 @@ function applyTopoPaint(map: MapLibreMap, topo: boolean): void {
   setPaint('buildings-line', 'line-opacity', topo ? 0.85 : 0.9);
   // Линейные слои по уровням
   for (const level of LINEAR_LEVELS) {
-    setPaint('road-casing-' + level, 'line-color', topo ? '#3d3126' : '#101216');
+    const tunnel = level < 0;
+    setPaint('road-casing-' + level, 'line-color', tunnel ? (topo ? '#b8ad9b' : '#aab5c6') : (topo ? '#3d3126' : '#101216'));
     setPaint('road-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.4 : 2.2, 0.8, topo));
-    setPaint('road-casing-' + level, 'line-opacity', topo ? 0.85 : 0.82);
-    setPaint('roads-' + level, 'line-color', topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR);
+    setPaint('road-casing-' + level, 'line-opacity', tunnel ? (topo ? 0.45 : 0.3) : (topo ? 0.85 : 0.82));
+    setPaint('roads-' + level, 'line-color', tunnel ? (topo ? TOPO_TUNNEL_ROAD_COLOR : DARK_TUNNEL_ROAD_COLOR) : (topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR));
     setPaint('roads-' + level, 'line-width', scaledRoadWidthExpr(0, 0.6, topo));
-    setPaint('roads-' + level, 'line-opacity', topo ? 0.97 : 0.97);
-    setPaint('road-service-casing-' + level, 'line-color', topo ? '#4a3a2a' : '#101216');
+    setPaint('roads-' + level, 'line-opacity', tunnel ? (topo ? 0.55 : 0.52) : (topo ? 0.97 : 0.97));
+    setPaint('road-service-casing-' + level, 'line-color', tunnel ? (topo ? '#b8ad9b' : '#aab5c6') : (topo ? '#4a3a2a' : '#101216'));
     setPaint('road-service-casing-' + level, 'line-width', scaledRoadWidthExpr(topo ? 1.2 : 1.8, 0.7, topo));
-    setPaint('road-service-casing-' + level, 'line-opacity', topo ? 0.8 : 0.82);
-    setPaint('road-service-' + level, 'line-color', topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR);
+    setPaint('road-service-casing-' + level, 'line-opacity', tunnel ? (topo ? 0.45 : 0.3) : (topo ? 0.8 : 0.82));
+    setPaint('road-service-' + level, 'line-color', tunnel ? (topo ? TOPO_TUNNEL_ROAD_COLOR : DARK_TUNNEL_ROAD_COLOR) : (topo ? TOPO_ROAD_COLOR : DARK_ROAD_COLOR));
     setPaint('road-service-' + level, 'line-width', scaledRoadWidthExpr(0, 0.5, topo));
-    setPaint('road-service-' + level, 'line-opacity', topo ? 0.97 : 0.97);
+    setPaint('road-service-' + level, 'line-opacity', tunnel ? (topo ? 0.55 : 0.52) : (topo ? 0.97 : 0.97));
 
     setPaint('pedestrian-casing-' + level, 'line-color', topo ? '#7a5a3c' : '#0b0e13');
     setPaint('pedestrian-casing-' + level, 'line-width', topo ? ['+', ['*', ['get', 'width'], 1.4], 0.8] : ['+', ['*', ['get', 'width'], 1.55], 1.3]);
-    setPaint('pedestrian-casing-' + level, 'line-opacity', topo ? 0.5 : 0.5);
+    setPaint('pedestrian-casing-' + level, 'line-opacity', tunnel ? 0.25 : (topo ? 0.5 : 0.5));
     setPaint('pedestrian-paths-' + level, 'line-color', topo ? TOPO_PEDESTRIAN_COLOR : DARK_PEDESTRIAN_COLOR);
     setPaint('pedestrian-paths-' + level, 'line-width', topo ? ['*', ['get', 'width'], 1.5] : ['*', ['get', 'width'], 1.6]);
-    setPaint('pedestrian-paths-' + level, 'line-opacity', topo ? 0.95 : 0.95);
+    setPaint('pedestrian-paths-' + level, 'line-opacity', tunnel ? 0.42 : (topo ? 0.95 : 0.95));
     setPaint('pedestrian-dashed-' + level, 'line-color', topo ? TOPO_PEDESTRIAN_COLOR : DARK_PEDESTRIAN_COLOR);
     setPaint('pedestrian-dashed-' + level, 'line-width', topo ? ['*', ['get', 'width'], 1.5] : ['*', ['get', 'width'], 1.6]);
-    setPaint('pedestrian-dashed-' + level, 'line-opacity', topo ? 0.95 : 0.95);
+    setPaint('pedestrian-dashed-' + level, 'line-opacity', tunnel ? 0.42 : (topo ? 0.95 : 0.95));
 
     setPaint('rail-casing-' + level, 'line-color', topo ? '#f6f0de' : '#0b0e13');
     setPaint('rail-casing-' + level, 'line-width', topo ? 5.5 : 6);
-    setPaint('rail-casing-' + level, 'line-opacity', topo ? 0.9 : 0.85);
+    setPaint('rail-casing-' + level, 'line-opacity', tunnel ? 0.3 : (topo ? 0.9 : 0.85));
     setPaint('rail-' + level, 'line-color', topo ? '#3f3428' : '#7df9ff');
     setPaint('rail-' + level, 'line-width', topo ? 2.2 : 3.5);
     setPaint('rail-' + level, 'line-dasharray', topo ? [1.2, 1.8] : [3, 2]);
@@ -1219,6 +1223,7 @@ export function initLayers(map: MapLibreMap): void {
   // затем обычные, затем мосты и эстакады; так пешеходный мост (layer=1)
   // оказывается поверх железной дороги, а тоннель — под дорогами.
   for (const level of LINEAR_LEVELS) {
+    const tunnel = level < 0;
     const onlyLevel = ['==', ['get', 'level'], level] as unknown as any;
     const notService = ['!=', ['get', 'class'], 'service'] as unknown as any;
     const onlyService = ['==', ['get', 'class'], 'service'] as unknown as any;
@@ -1227,7 +1232,7 @@ export function initLayers(map: MapLibreMap): void {
       type: 'line',
       source: 'roads',
       filter: ['all', onlyLevel, notService] as unknown as any,
-      paint: { 'line-color': '#101216', 'line-width': scaledRoadWidthExpr(2.2, 0.8), 'line-opacity': 0.82 },
+      paint: { 'line-color': tunnel ? '#aab5c6' : '#101216', 'line-width': scaledRoadWidthExpr(2.2, 0.8), 'line-opacity': tunnel ? 0.3 : 0.82 },
     });
     map.addLayer({
       id: 'roads-' + level,
@@ -1236,9 +1241,9 @@ export function initLayers(map: MapLibreMap): void {
       filter: ['all', onlyLevel, notService] as unknown as any,
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
-        'line-color': roadColor,
+        'line-color': tunnel ? DARK_TUNNEL_ROAD_COLOR : roadColor,
         'line-width': scaledRoadWidthExpr(0, 0.6),
-        'line-opacity': 0.97,
+        'line-opacity': tunnel ? 0.52 : 0.97,
       },
     });
     // Сервисные дороги (дворы, парковки, проезды) — только начиная с zoom 16.
@@ -1248,7 +1253,7 @@ export function initLayers(map: MapLibreMap): void {
       source: 'roads',
       minzoom: SERVICE_ROAD_MIN_ZOOM,
       filter: ['all', onlyLevel, onlyService] as unknown as any,
-      paint: { 'line-color': '#101216', 'line-width': scaledRoadWidthExpr(1.8, 0.7), 'line-opacity': 0.82 },
+      paint: { 'line-color': tunnel ? '#aab5c6' : '#101216', 'line-width': scaledRoadWidthExpr(1.8, 0.7), 'line-opacity': tunnel ? 0.3 : 0.82 },
     });
     map.addLayer({
       id: 'road-service-' + level,
@@ -1258,9 +1263,9 @@ export function initLayers(map: MapLibreMap): void {
       filter: ['all', onlyLevel, onlyService] as unknown as any,
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
-        'line-color': roadColor,
+        'line-color': tunnel ? DARK_TUNNEL_ROAD_COLOR : roadColor,
         'line-width': scaledRoadWidthExpr(0, 0.5),
-        'line-opacity': 0.97,
+        'line-opacity': tunnel ? 0.52 : 0.97,
       },
     });
     map.addLayer({
@@ -2791,7 +2796,7 @@ export function updateData(
         };
         roads.features.push(feature);
         const dir = onewayDirection(way.tags);
-        if (dir !== 0 && feature.geometry.type === 'LineString') {
+        if (dir !== 0 && feature.geometry.type === 'LineString' && !isUndergroundRoadTags(way.tags)) {
           arrows.features.push(...onewayArrowFeatures(feature.geometry.coordinates as LonLat[], dir));
         }
       }
