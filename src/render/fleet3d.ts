@@ -1332,6 +1332,13 @@ export class Fleet3DLayer implements CustomLayerInterface {
     const signature = sigParts.join('|');
     if (signature === this.signature) return;
     this.signature = signature;
+    if (this.map) {
+      const center = this.map.getCenter();
+      this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    } else if (candidates.length > 0 && candidates[0].coords.length > 0) {
+      const c0 = candidates[0].coords[0];
+      this.origin = MercatorCoordinate.fromLngLat([c0[0], c0[1]], 0);
+    }
     this.rebuild(candidates);
     this.map?.triggerRepaint();
   }

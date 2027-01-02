@@ -108,7 +108,9 @@ export class Routes3DLayer implements CustomLayerInterface {
   private camera = new THREE.Camera();
   private scene = new THREE.Scene();
   private renderer?: THREE.WebGLRenderer;
-  private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
+  private root = new THREE.Group();
+  private refOrigin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
+  private origin = this.refOrigin;
   private resolution = new THREE.Vector2(1, 1);
   private lines: RouteLine[] = [];
   private visible = true;
@@ -141,6 +143,10 @@ export class Routes3DLayer implements CustomLayerInterface {
   private leftHandTraffic = false;
   private lastData: OsmData | null = null;
   private lastGroups: RouteGroup[] = [];
+
+  constructor() {
+    this.scene.add(this.root);
+  }
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     this.map = map;
@@ -277,7 +283,7 @@ export class Routes3DLayer implements CustomLayerInterface {
   private clearWormLines(): void {
     const geometries = new Set<THREE.BufferGeometry>();
     for (const entry of this.wormLines) {
-      this.scene.remove(entry.line);
+      this.root.remove(entry.line);
       geometries.add(entry.line.geometry);
     }
     for (const geometry of geometries) geometry.dispose();
@@ -294,7 +300,7 @@ export class Routes3DLayer implements CustomLayerInterface {
     const positions: number[] = [];
     for (const coord of this.draftPath) {
       const m = MercatorCoordinate.fromLngLat(coord as [number, number], WORM_ALTITUDE);
-      positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
+      positions.push(m.x - this.refOrigin.x, m.y - this.refOrigin.y, m.z - this.refOrigin.z);
     }
     const geometry = new LineGeometry();
     geometry.setPositions(positions);
@@ -302,7 +308,7 @@ export class Routes3DLayer implements CustomLayerInterface {
     material.resolution.copy(this.resolution);
     const line = new Line2(geometry, material);
     line.renderOrder = 99;
-    this.scene.add(line);
+    this.root.add(line);
     this.wormLines.push({
       key: '__draft_worm__',
       line,
@@ -331,7 +337,7 @@ export class Routes3DLayer implements CustomLayerInterface {
 
   private clearGpxLines(): void {
     for (const entry of this.gpxLines) {
-      this.scene.remove(entry.line);
+      this.root.remove(entry.line);
       entry.line.geometry.dispose();
       entry.material.dispose();
     }
@@ -355,7 +361,7 @@ export class Routes3DLayer implements CustomLayerInterface {
         const positions: number[] = [];
         for (const coord of coords) {
           const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
-          positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
+          positions.push(m.x - this.refOrigin.x, m.y - this.refOrigin.y, m.z - this.refOrigin.z);
         }
         const addGpxLine = (color: number | string, linewidth: number, opacity: number, renderOrder: number): void => {
           const geometry = new LineGeometry();
@@ -373,7 +379,7 @@ export class Routes3DLayer implements CustomLayerInterface {
           const line = new Line2(geometry, material);
           line.renderOrder = renderOrder;
           line.computeLineDistances();
-          this.scene.add(line);
+          this.root.add(line);
           this.gpxLines.push({
             key: '__gpx_track_' + trackIndex + '__',
             line,
@@ -398,6 +404,18 @@ export class Routes3DLayer implements CustomLayerInterface {
   setData(data: OsmData, groups: RouteGroup[]): void {
     this.lastData = data;
     this.lastGroups = groups.slice();
+    // Держим локальный origin рядом с текущим городом: иначе вдали от Казани
+    // float32-координаты линий теряют точность и «ломаются» зигзагами.
+    let originChanged = false;
+    const center = this.map?.getCenter();
+    if (center) {
+      const next = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+      if (Math.abs(next.x - this.refOrigin.x) > 1e-7 || Math.abs(next.y - this.refOrigin.y) > 1e-7) {
+        originChanged = true;
+        this.refOrigin = next;
+        this.origin = next;
+      }
+    }
     this.clearRoutes();
     this.maxRouteAltitude = BASE_ALTITUDE;
     this.groupAltitudes.clear();
@@ -477,7 +495,7 @@ export class Routes3DLayer implements CustomLayerInterface {
           for (let i = 0; i < chunk.coords.length; i++) {
             const coord = chunk.coords[i];
             const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude + Math.max(0, chunk.elevations[i] ?? 0));
-            positions.push(m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z);
+            positions.push(m.x - this.refOrigin.x, m.y - this.refOrigin.y, m.z - this.refOrigin.z);
           }
           const geometry = new LineGeometry();
           geometry.setPositions(positions);
@@ -496,13 +514,14 @@ export class Routes3DLayer implements CustomLayerInterface {
           const line = new Line2(geometry, material);
           line.renderOrder = 100;
           line.computeLineDistances();
-          this.scene.add(line);
+          this.root.add(line);
           this.lines.push({ key: group.key, line, material, baseWidth, baseOpacity });
         }
       }
     });
     const gpxAltitude = this.maxRouteAltitude + STEP_ALTITUDE;
-    if (gpxAltitude !== this.gpxBuiltAltitude) this.rebuildGpxLines();
+    if (originChanged || gpxAltitude !== this.gpxBuiltAltitude) this.rebuildGpxLines();
+    if (originChanged && this.draftPath.length >= 2) this.rebuildWormLines();
     this.scene.visible = this.visible;
     this.applyStyle();
     this.map?.triggerRepaint();
@@ -551,7 +570,7 @@ export class Routes3DLayer implements CustomLayerInterface {
 
   private clearRoutes(): void {
     for (const entry of this.lines) {
-      this.scene.remove(entry.line);
+      this.root.remove(entry.line);
       entry.line.geometry.dispose();
       entry.material.dispose();
     }
@@ -572,6 +591,15 @@ export class Routes3DLayer implements CustomLayerInterface {
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
     if (!this.renderer || !this.visible) return;
+    if (this.map) {
+      const center = this.map.getCenter();
+      this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    }
+    this.root.position.set(
+      this.refOrigin.x - this.origin.x,
+      this.refOrigin.y - this.origin.y,
+      this.refOrigin.z - this.origin.z,
+    );
     const projection = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix);
     const translation = new THREE.Matrix4().makeTranslation(
       this.origin.x, this.origin.y, this.origin.z,

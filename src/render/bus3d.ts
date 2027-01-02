@@ -673,6 +673,10 @@ export class BusExtrasLayer implements CustomLayerInterface {
       this.map?.triggerRepaint();
       return;
     }
+    if (this.map) {
+      const center = this.map.getCenter();
+      this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    }
     const m = MercatorCoordinate.fromLngLat([lon, lat], 0);
     const unit = m.meterInMercatorCoordinateUnits();
     // Плоскость отсечения — на 1 м ниже поверхности: проекция на земле не отсекается.

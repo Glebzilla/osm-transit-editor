@@ -158,6 +158,20 @@ export class TrafficFurniture3DLayer implements CustomLayerInterface {
     ).join(';');
     if (sig === this.signature) return;
     this.signature = sig;
+    let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+    for (const object of objects) {
+      if (object.lon < minLon) minLon = object.lon;
+      if (object.lon > maxLon) maxLon = object.lon;
+      if (object.lat < minLat) minLat = object.lat;
+      if (object.lat > maxLat) maxLat = object.lat;
+    }
+    if (Number.isFinite(minLon) && Number.isFinite(minLat)) {
+      this.refOrigin = MercatorCoordinate.fromLngLat([(minLon + maxLon) / 2, (minLat + maxLat) / 2], 0);
+    } else if (this.map) {
+      const center = this.map.getCenter();
+      this.refOrigin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    }
+    this.origin = this.refOrigin;
     this.clearInstances();
     this.buckets.clear();
     for (const object of objects) this.addFixture(object);

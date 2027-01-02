@@ -293,6 +293,19 @@ export class StreetSigns3DLayer implements CustomLayerInterface {
     ).join(';');
     if (sig === this.signature) return;
     this.signature = sig;
+    let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+    for (const inter of intersections) {
+      if (inter.lon < minLon) minLon = inter.lon;
+      if (inter.lon > maxLon) maxLon = inter.lon;
+      if (inter.lat < minLat) minLat = inter.lat;
+      if (inter.lat > maxLat) maxLat = inter.lat;
+    }
+    if (Number.isFinite(minLon) && Number.isFinite(minLat)) {
+      this.origin = MercatorCoordinate.fromLngLat([(minLon + maxLon) / 2, (minLat + maxLat) / 2], 0);
+    } else if (this.map) {
+      const center = this.map.getCenter();
+      this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    }
     this.clearAssets();
     this.root.clear();
     this.models = [];

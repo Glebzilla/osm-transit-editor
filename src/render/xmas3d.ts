@@ -3913,6 +3913,10 @@ export class Xmas3DLayer implements CustomLayerInterface {
     const localizedSignature = signature + '|lang=' + getLang() + '|maplang=' + getMapLang();
     if (localizedSignature === this.signature) return;
     this.signature = localizedSignature;
+    if (this.map) {
+      const center = this.map.getCenter();
+      this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    }
     this.clearDynamic();
     this.root.clear();
     this.bbRoot.clear();

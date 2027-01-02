@@ -59,13 +59,19 @@ export class Bridges3DLayer implements CustomLayerInterface {
   private camera = new THREE.Camera();
   private scene = new THREE.Scene();
   private renderer?: THREE.WebGLRenderer;
-  private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
+  private root = new THREE.Group();
+  private refOrigin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
+  private origin = this.refOrigin;
   private resolution = new THREE.Vector2(1, 1);
   private entries: BridgeEntry[] = [];
   private lineMaterials: LineMaterial[] = [];
   private signature: string | null = null;
   private groupVisible: Record<ElevatedKind, boolean> = { road: true, pedestrian: false, rail: true };
   private visible = true;
+
+  constructor() {
+    this.scene.add(this.root);
+  }
 
   onAdd(map: MapLibreMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     this.map = map;
@@ -131,6 +137,24 @@ export class Bridges3DLayer implements CustomLayerInterface {
       .join('|');
     if (signature === this.signature) return;
     this.signature = signature;
+    // Локальный origin выбираем в центре загруженных мостов/эстакад, чтобы
+    // float32-геометрия не теряла точность в других городах (не только в Казани).
+    let minLon = Infinity; let maxLon = -Infinity; let minLat = Infinity; let maxLat = -Infinity;
+    for (const line of lines) {
+      for (const c of line.coords) {
+        if (c[0] < minLon) minLon = c[0];
+        if (c[0] > maxLon) maxLon = c[0];
+        if (c[1] < minLat) minLat = c[1];
+        if (c[1] > maxLat) maxLat = c[1];
+      }
+    }
+    if (Number.isFinite(minLon) && Number.isFinite(minLat)) {
+      this.refOrigin = MercatorCoordinate.fromLngLat([(minLon + maxLon) / 2, (minLat + maxLat) / 2], 0);
+    } else if (this.map) {
+      const center = this.map.getCenter();
+      this.refOrigin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    }
+    this.origin = this.refOrigin;
     this.clear();
 
     // Дороги на мостах — полноценные ленты реальной ширины с разметкой;
@@ -163,9 +187,9 @@ export class Bridges3DLayer implements CustomLayerInterface {
       for (let i = 0; i < line.coords.length; i++) {
         const coord = line.coords[i];
         const m = MercatorCoordinate.fromLngLat(coord as [number, number], line.elevations[i] ?? 0);
-        const x = m.x - this.origin.x;
-        const y = m.y - this.origin.y;
-        const z = m.z - this.origin.z;
+        const x = m.x - this.refOrigin.x;
+        const y = m.y - this.refOrigin.y;
+        const z = m.z - this.refOrigin.z;
         if (i > 0) group.positions.push(prevX, prevY, prevZ, x, y, z);
         prevX = x; prevY = y; prevZ = z;
       }
@@ -188,7 +212,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
       const casing = new Line2(casingGeo as never, casingMat);
       casing.frustumCulled = false;
       casing.renderOrder = 86;
-      this.scene.add(casing);
+      this.root.add(casing);
       const objects: THREE.Object3D[] = [casing];
       this.lineMaterials.push(casingMat);
 
@@ -210,7 +234,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
         deck = new Line2(deckGeo as never, deckMat);
         deck.frustumCulled = false;
         deck.renderOrder = 87;
-        this.scene.add(deck);
+        this.root.add(deck);
         objects.push(deck);
         this.lineMaterials.push(deckMat);
       }
@@ -234,7 +258,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
   /** Точка в локальных Mercator-координатах слоя с учётом высоты (м). */
   private merc(coord: LonLat, altitude: number): [number, number, number] {
     const m = MercatorCoordinate.fromLngLat(coord as [number, number], altitude);
-    return [m.x - this.origin.x, m.y - this.origin.y, m.z - this.origin.z];
+    return [m.x - this.refOrigin.x, m.y - this.refOrigin.y, m.z - this.refOrigin.z];
   }
 
   /** Лента постоянной ширины (м) вдоль линии на высотах elevations + yOffset. */
@@ -269,7 +293,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
       const mesh = new THREE.Mesh(geom, mat);
       mesh.frustumCulled = false;
       mesh.renderOrder = renderOrder;
-      this.scene.add(mesh);
+      this.root.add(mesh);
       objects.push(mesh);
       geometries.push(geom);
       materials.push(mat);
@@ -358,7 +382,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
       const lineObj = new Line2(geom as never, mat);
       lineObj.frustumCulled = false;
       lineObj.renderOrder = 88;
-      this.scene.add(lineObj);
+      this.root.add(lineObj);
       objects.push(lineObj);
       geometries.push(geom);
       materials.push(mat);
@@ -388,7 +412,7 @@ export class Bridges3DLayer implements CustomLayerInterface {
 
   private clear(): void {
     for (const entry of this.entries) {
-      for (const obj of entry.objects) this.scene.remove(obj);
+      for (const obj of entry.objects) this.root.remove(obj);
       entry.dispose();
     }
     this.entries = [];
@@ -397,6 +421,15 @@ export class Bridges3DLayer implements CustomLayerInterface {
 
   render(_gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
     if (!this.renderer || !this.visible) return;
+    if (this.map) {
+      const center = this.map.getCenter();
+      this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+    }
+    this.root.position.set(
+      this.refOrigin.x - this.origin.x,
+      this.refOrigin.y - this.origin.y,
+      this.refOrigin.z - this.origin.z,
+    );
     const projection = new THREE.Matrix4().fromArray(options.defaultProjectionData.mainMatrix);
     const translation = new THREE.Matrix4().makeTranslation(this.origin.x, this.origin.y, this.origin.z);
     this.camera.projectionMatrix = projection.multiply(translation);
