@@ -4,7 +4,7 @@ import type { OsmData, OsmWay, LonLat } from '../osm/types';
 import { distanceMeters, wayCoords } from '../osm/types';
 import type { TurnOption } from '../route/graph';
 import { isClosed, offsetLineLonLat, platformFeature, pointFeature, routeLines, sampleLine, wayFeature, type RouteGroup } from '../osm/geo';
-import { isUndergroundRoadTags, pixelsPerMeterAtZoom18, roadProfileForWay } from '../roadStyle';
+import { isLegacyCrossingTags, isUndergroundRoadTags, pixelsPerMeterAtZoom18, roadProfileForWay } from '../roadStyle';
 import { computeRoadEndAdjustments, roadRenderCoords } from '../roadEndSmoothing';
 import { buildRoadMarkings, buildTurnLaneArrows } from '../laneMarkings';
 import { getMapLang, localizedName, mapText } from '../maplang';
@@ -3055,9 +3055,7 @@ export function updateData(
     for (const id of roadVertexIds) {
       const node = data.nodes.get(id);
       if (!node) continue;
-      const oldCrossing = (node.tags.crossing ?? '').trim().toLowerCase();
-      const legacyCrossing = node.tags.highway === 'crossing'
-        && !!oldCrossing && oldCrossing !== 'no' && oldCrossing !== 'informal';
+      const legacyCrossing = isLegacyCrossingTags(node.tags);
       roadVertices.features.push({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [node.lon, node.lat] },

@@ -2,7 +2,7 @@ import type { Feature, FeatureCollection } from 'geojson';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import type { OsmData, OsmNode } from '../osm/types';
 import { ROAD_CLASSES } from './layers';
-import { roadProfileForWay } from '../roadStyle';
+import { isLegacyCrossingTags, roadProfileForWay } from '../roadStyle';
 
 /**
  * Дорожная инфраструктура из OSM: светофоры (highway=traffic_signals,
@@ -607,9 +607,7 @@ function resolveZebra(node: OsmNode, grid: WayGrid): Zebra | null {
   const incHits = hittingIncident(hits, incident);
   const pool = incHits.length > 0 ? incHits : hits;
   const primary = sortByDistance(pool)[0];
-  const oldCrossing = (node.tags.crossing ?? '').trim().toLowerCase();
-  const legacy = !!oldCrossing && oldCrossing !== 'no' && oldCrossing !== 'informal'
-    && (!node.tags['crossing:signals'] || !node.tags['crossing:markings']);
+  const legacy = isLegacyCrossingTags(node.tags);
   const raisedTable = (node.tags.traffic_calming ?? '').trim().toLowerCase() === 'table';
   return {
     x: primary.qx, z: primary.qz, tx: primary.tx, tz: primary.tz, width: primary.way.width, legacy,

@@ -9,7 +9,7 @@ import stopAccessBothUrl from './assets/stops/stop-access-both.png';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { BBox, LonLat, OsmData, OsmMember, OsmNode, OsmRelation, OsmWay } from './osm/types';
 import { distanceMeters, emptyData, mergeData, wayCoords } from './osm/types';
-import { DRIVABLE_ROAD_HIGHWAY_CLASSES } from './roadStyle';
+import { DRIVABLE_ROAD_HIGHWAY_CLASSES, isLegacyCrossingTags } from './roadStyle';
 import { fetchBBox, fetchElement, fetchElementVersion, fetchRelation, fetchRelationFull, fetchRelationHistory, fetchRelationsByIds, fetchRelationParents, fetchWayRelations, isOsmRateLimitError, osmApiBlockedMs, type OsmRelationHistoryEntry } from './osm/api';
 import { SurroundingsPrefetcher } from './osm/prefetch';
 import { fetchBBoxThroughCache, OsmAreaCache } from './osm/areaCache';
@@ -6177,11 +6177,8 @@ const ROAD_NODE_SPECIAL_KEYS = [
 ];
 const ROAD_NODE_SPECIAL_HIGHWAY = new Set(['crossing', 'traffic_signals', 'stop', 'give_way']);
 function isLegacyCrossing(tags: Record<string, string>): boolean {
-  const old = (tags.crossing ?? '').trim().toLowerCase();
-  if (tags.highway !== 'crossing' || !old || old === 'no' || old === 'informal') return false;
-  // Старый тег crossing=* теперь остаётся для совместимости; переход считается
-  // непереведённым, пока не добавлены новые ключи crossing:signals/crossing:markings.
-  return !tags['crossing:signals'] || !tags['crossing:markings'];
+  // Любой highway=crossing без пары новых ключей (даже с 1–2 тегами всего) требует коррекции.
+  return isLegacyCrossingTags(tags);
 }
 function crossingOptions(tags: Record<string, string>): { marked: boolean; signals: boolean; markings: string } {
   const modernMarkings = (tags['crossing:markings'] ?? '').trim().toLowerCase();

@@ -54,6 +54,15 @@ const RANKS: Record<string, number> = {
   motorway: 6,
 };
 
+/** Переход не на современной схеме: у highway=crossing нет crossing:signals и/или crossing:markings. */
+export function isLegacyCrossingTags(tags: Record<string, string> | undefined | null): boolean {
+  if (!tags) return false;
+  if ((tags.highway ?? '').trim().toLowerCase() !== 'crossing') return false;
+  const signals = (tags['crossing:signals'] ?? '').trim();
+  const markings = (tags['crossing:markings'] ?? '').trim();
+  return !signals || !markings;
+}
+
 /** Подземный/тоннельный/крытый участок дороги: рисуется бледнее обычных дорог. */
 export function isUndergroundRoadTags(tags: Record<string, string> | undefined | null): boolean {
   if (!tags) return false;
