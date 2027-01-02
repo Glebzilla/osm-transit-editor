@@ -8937,6 +8937,237 @@ function orientedRelationChain(relation: OsmRelation): RouteWayChainEntry[] {
   return scoreReversed > scoreForward ? reversed : forward;
 }
 
+interface AutoSortWayOccurrence {
+  wayId: number;
+  role: string;
+  nodes: number[];
+  coords: LonLat[];
+}
+
+function autoSortOccurrenceShareEndpoint(a: AutoSortWayOccurrence, b: AutoSortWayOccurrence): boolean {
+  const aEnds = [a.nodes[0], a.nodes[a.nodes.length - 1]];
+  const bEnds = [b.nodes[0], b.nodes[b.nodes.length - 1]];
+  return aEnds.some((nodeId) => bEnds.includes(nodeId));
+}
+
+function autoSortEntriesFromOccurrences(occurrences: AutoSortWayOccurrence[]): RouteWayChainEntry[] {
+  const out: RouteWayChainEntry[] = [];
+  let total = 0;
+  for (const occurrence of occurrences) {
+    let len = 0;
+    for (let i = 1; i < occurrence.coords.length; i++) len += distanceMeters(occurrence.coords[i - 1], occurrence.coords[i]);
+    out.push({ id: occurrence.wayId, coords: occurrence.coords, start: total, end: total + len });
+    total += len;
+  }
+  return out;
+}
+
+function autoSortReverseOccurrences(occurrences: AutoSortWayOccurrence[]): AutoSortWayOccurrence[] {
+  return occurrences.slice().reverse().map((occurrence) => ({
+    ...occurrence,
+    nodes: occurrence.nodes.slice().reverse(),
+    coords: occurrence.coords.slice().reverse(),
+  }));
+}
+
+function normalizeRouteOrderText(value: string): string {
+  return value.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function routeOrderTextsMatch(left: string, right: string): boolean {
+  if (!left || !right) return false;
+  if (left === right) return true;
+  return left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left));
+}
+
+function stopGroupSortPoint(group: StopGroupForModify): LonLat | null {
+  if (group.stopId !== null) {
+    const stopPoint = liveNodePoint(group.stopId);
+    if (stopPoint) return stopPoint;
+  }
+  for (const platform of group.platforms) {
+    const point = livePlatformPoint(platformRefOfMember(platform));
+    if (point) return point;
+  }
+  return null;
+}
+
+function stopGroupSortNames(group: StopGroupForModify): string[] {
+  const names: string[] = [];
+  const members = [...(group.stop ? [group.stop] : []), ...group.platforms];
+  for (const member of members) {
+    const name = normalizeRouteOrderText(memberDisplayNameForModify(member));
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/** Оценка направления цепочки way для автосортировки: входные остановки — в начале, выходные — в конце. */
+function autoSortDirectionScore(
+  entries: RouteWayChainEntry[],
+  groups: StopGroupForModify[],
+  relation: OsmRelation,
+): number {
+  const total = entries.length > 0 ? entries[entries.length - 1].end : 0;
+  if (!(total > 0)) return 0;
+  const fromText = normalizeRouteOrderText(relation.tags.from ?? '');
+  const toText = normalizeRouteOrderText(relation.tags.to ?? '');
+  let score = 0;
+  for (const group of groups) {
+    const point = stopGroupSortPoint(group);
+    if (!point) continue;
+    const projection = projectPointOnChain(entries, point);
+    if (!projection) continue;
+    const frac = Math.max(0, Math.min(1, projection.distance / total));
+    const role = group.stop?.role ?? group.platforms[0]?.role ?? '';
+    if (role.endsWith('_entry_only')) score += (1 - frac) * 1000;
+    else if (role.endsWith('_exit_only')) score += frac * 1000;
+    const names = stopGroupSortNames(group);
+    if (fromText && names.some((name) => routeOrderTextsMatch(name, fromText))) score += (1 - frac) * 500;
+    if (toText && names.some((name) => routeOrderTextsMatch(name, toText))) score += frac * 500;
+  }
+  return score;
+}
+
+function autoSortRouteWayOccurrences(relation: OsmRelation): AutoSortWayOccurrence[] {
+  const rawOccurrences: AutoSortWayOccurrence[] = [];
+  for (const member of relation.members) {
+    if (member.type !== 'way' || isPlatformMemberRole(member.role)) continue;
+    const way = data.ways.get(member.ref);
+    if (!way) throw new Error('Не загружен way #' + member.ref + ' — откройте маршрут целиком');
+    const nodes = way.nodes.slice();
+    const coords: LonLat[] = [];
+    for (const nodeId of nodes) {
+      const node = data.nodes.get(nodeId);
+      if (!node) throw new Error('Не загружен узел #' + nodeId + ' у way #' + member.ref + ' — откройте маршрут целиком');
+      coords.push([node.lon, node.lat]);
+    }
+    if (coords.length < 2) continue;
+    rawOccurrences.push({ wayId: member.ref, role: member.role, nodes, coords });
+  }
+  if (rawOccurrences.length === 0) return [];
+  const orientedInCurrentOrder = (): AutoSortWayOccurrence[] | null => {
+    const out: AutoSortWayOccurrence[] = [];
+    let prevEndNode: number | null = null;
+    for (const raw of rawOccurrences) {
+      let nodes = raw.nodes.slice();
+      if (prevEndNode !== null) {
+        if (nodes[0] === prevEndNode) {
+          // уже в нужную сторону
+        } else if (nodes[nodes.length - 1] === prevEndNode) {
+          nodes = nodes.reverse();
+        } else return null;
+      }
+      const coords = nodes.map((nodeId) => {
+        const node = data.nodes.get(nodeId)!;
+        return [node.lon, node.lat] as LonLat;
+      });
+      out.push({ ...raw, nodes, coords });
+      prevEndNode = nodes[nodes.length - 1];
+    }
+    return out;
+  };
+  let oriented = orientedInCurrentOrder();
+  if (!oriented) {
+    // Текущий порядок way не непрерывен — собираем цепочку по общим узлам концов.
+    const adjacency = new Map<number, number[]>();
+    rawOccurrences.forEach((occurrence, index) => {
+      const a = occurrence.nodes[0];
+      const b = occurrence.nodes[occurrence.nodes.length - 1];
+      const ends = a === b ? [a] : [a, b];
+      for (const nodeId of ends) {
+        let list = adjacency.get(nodeId);
+        if (!list) { list = []; adjacency.set(nodeId, list); }
+        list.push(index);
+      }
+    });
+    let startNode: number | null = null;
+    for (const [nodeId, list] of adjacency) {
+      if (list.length === 1) { startNode = nodeId; break; }
+    }
+    if (startNode === null) startNode = rawOccurrences[0].nodes[0];
+    const used = new Set<number>();
+    const walked: AutoSortWayOccurrence[] = [];
+    let currentNode = startNode;
+    for (let guard = 0; guard < rawOccurrences.length; guard++) {
+      const candidates = (adjacency.get(currentNode) ?? []).filter((index) => !used.has(index));
+      if (candidates.length === 0) break;
+      const index = candidates[0];
+      used.add(index);
+      const raw = rawOccurrences[index];
+      let nodes = raw.nodes.slice();
+      if (nodes[0] !== currentNode && nodes[nodes.length - 1] === currentNode) nodes = nodes.reverse();
+      const coords = nodes.map((nodeId) => {
+        const node = data.nodes.get(nodeId)!;
+        return [node.lon, node.lat] as LonLat;
+      });
+      walked.push({ ...raw, nodes, coords });
+      currentNode = nodes[nodes.length - 1];
+    }
+    if (walked.length !== rawOccurrences.length) {
+      throw new Error('Не удалось собрать непрерывную цепочку way — проверьте стыки дорог в маршруте');
+    }
+    oriented = walked;
+  }
+  // Направление цепочки: если все остановки/роли указывают на обратный ход, разворачиваем.
+  const groups = extractStopGroupsForModify(relation);
+  const forwardEntries = autoSortEntriesFromOccurrences(oriented);
+  const reversed = autoSortReverseOccurrences(oriented);
+  const reversedEntries = autoSortEntriesFromOccurrences(reversed);
+  const forwardScore = autoSortDirectionScore(forwardEntries, groups, relation);
+  const reversedScore = autoSortDirectionScore(reversedEntries, groups, relation);
+  return reversedScore > forwardScore + 0.001 ? reversed : oriented;
+}
+
+/**
+ * Автосортировка членов отношения маршрута по ходу движения:
+ * way выстраиваются в непрерывную цепочку, остановки/платформы — по проекции
+ * на линию маршрута от начала к концу; пары остаются stop → platform.
+ * Роли и сами объекты не меняются — только порядок членов.
+ */
+function autoSortRouteRelationMembers(relation: OsmRelation): { members: OsmMember[]; changed: boolean; reversed: boolean; stops: number; ways: number } {
+  const orientedWays = autoSortRouteWayOccurrences(relation);
+  const entries = autoSortEntriesFromOccurrences(orientedWays);
+  const groups = extractStopGroupsForModify(relation)
+    .filter((group) => group.stop !== null || group.platforms.length > 0);
+  const indexedGroups = groups.map((group, index) => {
+    const point = stopGroupSortPoint(group);
+    if (!point) throw new Error('Не загружены координаты остановки/платформы — откройте маршрут целиком');
+    const projection = entries.length > 0 ? projectPointOnChain(entries, point) : null;
+    if (!projection) throw new Error('Не удалось привязать остановку к линии маршрута');
+    return { group, index, along: projection.distance };
+  });
+  indexedGroups.sort((left, right) => (Math.abs(left.along - right.along) > 0.5 ? left.along - right.along : left.index - right.index));
+  const stopMembers: OsmMember[] = [];
+  for (const item of indexedGroups) {
+    if (item.group.stop) stopMembers.push({ ...item.group.stop });
+    for (const platform of item.group.platforms) stopMembers.push({ ...platform });
+  }
+  const wayMembers: OsmMember[] = orientedWays.map((occurrence) => ({
+    type: 'way' as const,
+    ref: occurrence.wayId,
+    role: occurrence.role,
+  }));
+  const otherMembers = relation.members.filter((member) => {
+    if (member.type === 'way' && !isPlatformMemberRole(member.role)) return false;
+    if (member.type === 'node' && (isStopRole(member.role) || isPlatformMemberRole(member.role))) return false;
+    if (member.type === 'way' && isPlatformMemberRole(member.role)) return false;
+    return true;
+  }).map((member) => ({ ...member }));
+  const next = [...stopMembers, ...wayMembers, ...otherMembers];
+  const keyOf = (member: OsmMember): string => member.type + ':' + member.ref + ':' + member.role;
+  const changed = next.length !== relation.members.length
+    || next.some((member, index) => keyOf(member) !== keyOf(relation.members[index]));
+  // Было ли направление way развёрнуто относительно исходного порядка.
+  const originalWayIds = relation.members
+    .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
+    .map((member) => member.ref);
+  const reversed = originalWayIds.length > 0 && wayMembers.length > 0
+    && originalWayIds[0] === wayMembers[wayMembers.length - 1].ref
+    && originalWayIds[originalWayIds.length - 1] === wayMembers[0].ref;
+  return { members: next, changed, reversed, stops: indexedGroups.length, ways: wayMembers.length };
+}
+
 /** Точка и направление движения по цепочке маршрута на расстоянии dist от её начала. */
 function chainPointAt(entries: RouteWayChainEntry[], dist: number): { point: LonLat; bearing: number } | null {
   if (entries.length === 0) return null;
@@ -12991,6 +13222,28 @@ function updateRoutePanel(): void {
         });
         routeStopsEl.appendChild(fixOrder);
       }
+      const autoSort = document.createElement('button');
+      autoSort.type = 'button';
+      autoSort.className = 'route-order-fix';
+      autoSort.textContent = '🔀 Упорядочить по маршруту';
+      autoSort.title = 'Автосортировка членов отношения: way — в непрерывную цепочку по ходу движения, остановки и платформы — по порядку вдоль линии от первой до последней (локальная правка, можно отменить)';
+      autoSort.addEventListener('click', () => {
+        const current = data.relations.get(selected.relation.id);
+        if (!current) return;
+        try {
+          const sorted = autoSortRouteRelationMembers(current);
+          if (!sorted.changed) {
+            setStatus('Порядок членов уже соответствует маршруту');
+            return;
+          }
+          editRouteRelationMembers(current.id, sorted.members, 'автосортировка членов маршрута по порядку');
+          setStatus('Маршрут упорядочен по ходу движения: остановок ' + sorted.stops + ', way ' + sorted.ways
+            + (sorted.reversed ? ' · направление развёрнуто' : ''));
+        } catch (error) {
+          setStatus(error instanceof Error ? error.message : String(error), 'error');
+        }
+      });
+      routeStopsEl.appendChild(autoSort);
     }
     if (stopGroups.length > 0) {
       const heading = document.createElement('div');
