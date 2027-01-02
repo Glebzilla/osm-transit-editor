@@ -1134,6 +1134,7 @@ export class Fleet3DLayer implements CustomLayerInterface {
   private scene = new THREE.Scene();
   private renderer?: THREE.WebGLRenderer;
   private origin = MercatorCoordinate.fromLngLat(ORIGIN, 0);
+  private pendingOrigin: MercatorCoordinate | null = null;
   private vehicles: FleetVehicle[] = [];
   private active = false;
   private visible = false;
@@ -1332,12 +1333,22 @@ export class Fleet3DLayer implements CustomLayerInterface {
     const signature = sigParts.join('|');
     if (signature === this.signature) return;
     this.signature = signature;
+    // Origin меняем только при переезде в другой город (далеко от текущего),
+    // и применяем уже после сохранения старых позиций в rebuild(): иначе старые
+    // локальные координаты складывались с новым origin и модельки телепортировались.
+    this.pendingOrigin = null;
     if (this.map) {
       const center = this.map.getCenter();
-      this.origin = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+      const next = MercatorCoordinate.fromLngLat([center.lng, center.lat], 0);
+      if (Math.abs(next.x - this.origin.x) > 0.001 || Math.abs(next.y - this.origin.y) > 0.001) {
+        this.pendingOrigin = next;
+      }
     } else if (candidates.length > 0 && candidates[0].coords.length > 0) {
       const c0 = candidates[0].coords[0];
-      this.origin = MercatorCoordinate.fromLngLat([c0[0], c0[1]], 0);
+      const next = MercatorCoordinate.fromLngLat([c0[0], c0[1]], 0);
+      if (Math.abs(next.x - this.origin.x) > 0.001 || Math.abs(next.y - this.origin.y) > 0.001) {
+        this.pendingOrigin = next;
+      }
     }
     this.rebuild(candidates);
     this.map?.triggerRepaint();
@@ -1517,6 +1528,10 @@ export class Fleet3DLayer implements CustomLayerInterface {
       }
     }
     this.clearVehicles();
+    if (this.pendingOrigin) {
+      this.origin = this.pendingOrigin;
+      this.pendingOrigin = null;
+    }
     this.startTime = now;
     for (const candidate of candidates) {
       const path = this.buildPath(candidate.coords, candidate.elevations, candidate.stops, candidate.segmentOneway, candidate.segmentRoadWidthM, candidate.segmentLaneWidthM);
@@ -1856,8 +1871,22 @@ export class Fleet3DLayer implements CustomLayerInterface {
         if (path.cum[mid] < d) lo = mid + 1;
         else hi = mid;
       }
-      const i = lo;
-      const seg = path.cum[i] - path.cum[i - 1];
+      let i = lo;
+      let seg = path.cum[i] - path.cum[i - 1];
+      if (seg <= 1e-9) {
+        // На стыках way в маршруте бывают совпадающие вершины (нулевой сегмент):
+        // берём соседний ненулевой сегмент, чтобы курс и полоса не сбрасывались.
+        let k = i;
+        while (k < path.cum.length - 1 && path.cum[k + 1] - path.cum[k] <= 1e-9) k++;
+        if (k < path.cum.length && path.cum[k] - path.cum[k - 1] > 1e-9) {
+          i = k;
+        } else {
+          k = i - 1;
+          while (k > 1 && path.cum[k] - path.cum[k - 1] <= 1e-9) k--;
+          if (k >= 1) i = k;
+        }
+        seg = path.cum[i] - path.cum[i - 1];
+      }
       const f = seg > 1e-9 ? Math.max(0, Math.min(1, (d - path.cum[i - 1]) / seg)) : 0;
       const dx = path.xs[i] - path.xs[i - 1];
       const dy = path.ys[i] - path.ys[i - 1];
