@@ -9125,13 +9125,62 @@ function autoSortRouteWayOccurrences(relation: OsmRelation): AutoSortWayOccurren
   return reversedScore > forwardScore + 0.001 ? reversed : oriented;
 }
 
+function stopGroupRouteName(group: StopGroupForModify, lang = ''): string {
+  const members = [...group.platforms, ...(group.stop ? [group.stop] : [])];
+  const tagList: Array<Record<string, string>> = [];
+  for (const member of members) {
+    const tags = member.type === 'node'
+      ? (editedNodes.get(member.ref) ?? data.nodes.get(member.ref)?.tags)
+      : (editedWays.get(member.ref) ?? data.ways.get(member.ref)?.tags);
+    if (tags) tagList.push(tags);
+  }
+  if (lang) {
+    for (const tags of tagList) {
+      const value = (tags['name:' + lang] ?? '').trim();
+      if (value) return value;
+    }
+  }
+  for (const tags of tagList) {
+    const value = (tags.name ?? '').trim();
+    if (value) return value;
+  }
+  return '';
+}
+
+function autoCorrectRouteNameText(oldName: string, newFrom: string, newTo: string, oldFrom: string, oldTo: string): string {
+  if (!oldName.trim()) return oldName;
+  const norm = (value: string): string => value.toLowerCase().replace(/ё/g, 'е').trim();
+  if (norm(oldName).includes(norm(newFrom)) && norm(oldName).includes(norm(newTo))) return oldName;
+  const colon = oldName.indexOf(': ');
+  if (colon >= 0) {
+    const prefix = oldName.slice(0, colon + 2);
+    const rest = oldName.slice(colon + 2).trim();
+    const sepMatch = /\s+([—–→-])\s+/.exec(rest);
+    const sep = sepMatch ? ' ' + sepMatch[1] + ' ' : ' → ';
+    return prefix + newFrom + sep + newTo;
+  }
+  let value = oldName;
+  if (oldFrom && oldTo && value.includes(oldFrom) && value.includes(oldTo)) {
+    value = value.split(oldFrom).join(newFrom).split(oldTo).join(newTo);
+  }
+  return value;
+}
+
 /**
  * Автосортировка членов отношения маршрута по ходу движения:
  * way выстраиваются в непрерывную цепочку, остановки/платформы — по проекции
  * на линию маршрута от начала к концу; пары остаются stop → platform.
  * Роли и сами объекты не меняются — только порядок членов.
  */
-function autoSortRouteRelationMembers(relation: OsmRelation): { members: OsmMember[]; changed: boolean; reversed: boolean; stops: number; ways: number } {
+function autoSortRouteRelationMembers(relation: OsmRelation): {
+  members: OsmMember[];
+  tags: Record<string, string>;
+  changed: boolean;
+  reversed: boolean;
+  stops: number;
+  ways: number;
+  correctedNames: number;
+} {
   const orientedWays = autoSortRouteWayOccurrences(relation);
   const entries = autoSortEntriesFromOccurrences(orientedWays);
   const groups = extractStopGroupsForModify(relation)
@@ -9144,11 +9193,20 @@ function autoSortRouteRelationMembers(relation: OsmRelation): { members: OsmMemb
     return { group, index, along: projection.distance };
   });
   indexedGroups.sort((left, right) => (Math.abs(left.along - right.along) > 0.5 ? left.along - right.along : left.index - right.index));
+  const circular = isCircularTags(relation.tags) || isCircularRouteRelation(relation);
   const stopMembers: OsmMember[] = [];
-  for (const item of indexedGroups) {
-    if (item.group.stop) stopMembers.push({ ...item.group.stop });
-    for (const platform of item.group.platforms) stopMembers.push({ ...platform });
-  }
+  const stopCount = indexedGroups.length;
+  indexedGroups.forEach((item, groupIndex) => {
+    const access: StopAccess | undefined = circular || stopCount < 2
+      ? undefined
+      : groupIndex === 0 ? 'entry' : groupIndex === stopCount - 1 ? 'exit' : undefined;
+    const roleFor = (member: OsmMember): string => {
+      if (circular || stopCount < 2) return member.role;
+      return roleWithStopAccess(member.role, access);
+    };
+    if (item.group.stop) stopMembers.push({ ...item.group.stop, role: roleFor(item.group.stop) });
+    for (const platform of item.group.platforms) stopMembers.push({ ...platform, role: roleFor(platform) });
+  });
   const wayMembers: OsmMember[] = orientedWays.map((occurrence) => ({
     type: 'way' as const,
     ref: occurrence.wayId,
@@ -9162,16 +9220,102 @@ function autoSortRouteRelationMembers(relation: OsmRelation): { members: OsmMemb
   }).map((member) => ({ ...member }));
   const next = [...stopMembers, ...wayMembers, ...otherMembers];
   const keyOf = (member: OsmMember): string => member.type + ':' + member.ref + ':' + member.role;
-  const changed = next.length !== relation.members.length
+  const membersChanged = next.length !== relation.members.length
     || next.some((member, index) => keyOf(member) !== keyOf(relation.members[index]));
-  // Было ли направление way развёрнуто относительно исходного порядка.
+
+  // Автокоррекция тегов по новым крайним остановкам: from/to, name и name:<lang>.
+  const tags: Record<string, string> = { ...relation.tags };
+  let correctedNames = 0;
+  const firstGroup = indexedGroups[0]?.group;
+  const lastGroup = indexedGroups[indexedGroups.length - 1]?.group;
+  if (firstGroup && lastGroup) {
+    const oldFrom = (relation.tags.from ?? '').trim();
+    const oldTo = (relation.tags.to ?? '').trim();
+    const newFromBase = stopGroupRouteName(firstGroup);
+    const newToBase = stopGroupRouteName(lastGroup);
+    if (newFromBase) tags.from = newFromBase;
+    if (newToBase) tags.to = newToBase;
+    const nameKeys = Object.keys(relation.tags).filter((key) =>
+      key === 'name' || ROUTE_NAME_LANG_RE.test(key));
+    for (const key of nameKeys) {
+      const oldValue = (relation.tags[key] ?? '').trim();
+      if (!oldValue) continue;
+      let newFrom = newFromBase;
+      let newTo = newToBase;
+      const lang = key === 'name' ? '' : (ROUTE_NAME_LANG_RE.exec(key)?.[1] ?? '');
+      if (lang) {
+        newFrom = stopGroupRouteName(firstGroup, lang) || newFromBase;
+        newTo = stopGroupRouteName(lastGroup, lang) || newToBase;
+      }
+      if (!newFrom || !newTo) continue;
+      const updated = autoCorrectRouteNameText(oldValue, newFrom, newTo, oldFrom, oldTo);
+      if (updated && updated !== oldValue) {
+        tags[key] = updated;
+        correctedNames += 1;
+      }
+    }
+  }
+  const tagsChanged = Object.keys(tags).length !== Object.keys(relation.tags).length
+    || Object.entries(tags).some(([key, value]) => relation.tags[key] !== value);
   const originalWayIds = relation.members
     .filter((member) => member.type === 'way' && !isPlatformMemberRole(member.role))
     .map((member) => member.ref);
   const reversed = originalWayIds.length > 0 && wayMembers.length > 0
     && originalWayIds[0] === wayMembers[wayMembers.length - 1].ref
     && originalWayIds[originalWayIds.length - 1] === wayMembers[0].ref;
-  return { members: next, changed, reversed, stops: indexedGroups.length, ways: wayMembers.length };
+  return {
+    members: next,
+    tags,
+    changed: membersChanged || tagsChanged,
+    reversed,
+    stops: stopCount,
+    ways: wayMembers.length,
+    correctedNames,
+  };
+}
+
+/** Применить результат автосортировки: члены и теги одним шагом истории. */
+function applyRouteSortedRelation(
+  relationId: number,
+  nextMembers: OsmMember[],
+  nextTags: Record<string, string>,
+  historyLabel: string,
+): void {
+  const relation = data.relations.get(relationId);
+  if (!relation) return;
+  if (routeStopsEdit?.relationId === relationId) routeStopsEditDirty = true;
+  const prevMembers = relation.members.map((member) => ({ ...member }));
+  const prevTags = { ...relation.tags };
+  if (relationId > 0 && !relationPendingBaseline.has(relationId)
+      && !locallyModifiedRelations.has(relationId)
+      && !pendingModifiedRouteXmlParts.some((part) => new RegExp('<relation\\b[^>]*\\bid="' + relationId + '"[^>]*>').test(part))) {
+    relationPendingBaseline.set(relationId, {
+      members: prevMembers.map((member) => ({ ...member })),
+      tags: { ...prevTags },
+    });
+  }
+  const apply = (members: OsmMember[], tags: Record<string, string>): void => {
+    const rel = data.relations.get(relationId);
+    if (!rel) return;
+    rel.members = members.map((member) => ({ ...member }));
+    rel.tags = { ...tags };
+    const normalizedRel = rel.tags.type === 'route' ? normalizeRelationStopOrder(rel) : rel;
+    rel.members = normalizedRel.members.map((member) => ({ ...member }));
+    locallyModifiedRelations.set(relationId, rel);
+    if (editedRelations.has(relationId)) editedRelations.set(relationId, { ...tags });
+    updatePendingRouteXmlForRelation(rel);
+    const updatedGroup = allRouteGroups().find((group) => group.relation.id === relationId);
+    if (updatedGroup && selectedRouteKey) selectedRouteKey = updatedGroup.key;
+    syncRouteTagsView();
+    render();
+    updateRoutePanel();
+    updateMasterDock();
+    renderDraftMembers();
+    updateExportButton();
+    scheduleLocalDraftSave();
+  };
+  apply(nextMembers, nextTags);
+  pushHistory(historyLabel, () => apply(prevMembers, prevTags), () => apply(nextMembers, nextTags));
 }
 
 /** Точка и направление движения по цепочке маршрута на расстоянии dist от её начала. */
@@ -13367,11 +13511,12 @@ function updateRoutePanel(): void {
         try {
           const sorted = autoSortRouteRelationMembers(current);
           if (!sorted.changed) {
-            setStatus('Порядок членов уже соответствует маршруту');
+            setStatus('Порядок и теги уже соответствуют маршруту');
             return;
           }
-          editRouteRelationMembers(current.id, sorted.members, 'автосортировка членов маршрута по порядку');
-          setStatus('Маршрут упорядочен по ходу движения: остановок ' + sorted.stops + ', way ' + sorted.ways
+          applyRouteSortedRelation(current.id, sorted.members, sorted.tags, 'автосортировка и автокоррекция маршрута');
+          setStatus('Маршрут упорядочен и исправлен: остановок ' + sorted.stops + ', way ' + sorted.ways
+            + (sorted.correctedNames > 0 ? ' · названий исправлено: ' + sorted.correctedNames : '')
             + (sorted.reversed ? ' · направление развёрнуто' : ''));
         } catch (error) {
           setStatus(error instanceof Error ? error.message : String(error), 'error');
